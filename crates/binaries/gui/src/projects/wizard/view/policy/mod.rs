@@ -15,27 +15,8 @@ use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Field, FieldSta
 use crate::wizard::{choice_card, field, outline};
 
 use super::super::check::Field as DraftField;
-use super::super::{
-    EFFECTS, Kind, Preset, RuleKind, Wait, Wizard, WizardMsg, describe, effect_label,
-};
+use super::super::{EFFECTS, Preset, RuleKind, Wait, Wizard, WizardMsg, describe, effect_label};
 use super::{input, m};
-
-pub(super) fn title<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
-    let error = w.field_issue(DraftField::Title);
-    field(
-        l,
-        "Session title (optional)",
-        Some("Leave it empty and hn-code names the session after your first message."),
-        error,
-        input(
-            l,
-            Some(DraftField::Title),
-            "e.g. Fix the login bug",
-            &w.inputs().title,
-            WizardMsg::Title,
-        ),
-    )
-}
 
 pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
@@ -88,9 +69,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
     if w.inputs().preset == Preset::Custom {
         col = col.push(rules(l, w));
     }
-    if matches!(w.kind, Kind::Settings(_)) {
-        col = col.push(current(l, w));
-    }
+    col = col.push(current(l, w));
     col.into()
 }
 
@@ -228,15 +207,6 @@ fn choice_button<'a>(l: Ctx, label: &'a str, on: bool, message: WizardMsg) -> El
 
 pub(super) fn wait<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let mut col = column![].spacing(l.space(Spacing::Sm));
-    if w.kind == Kind::Session {
-        col = col.push(choice_card(
-            l,
-            "The usual wait",
-            "hn-code uses the master's setting.",
-            w.inputs().wait == Wait::Keep,
-            m(WizardMsg::Wait(Wait::Keep)),
-        ));
-    }
     col = col
         .push(choice_card(
             l,

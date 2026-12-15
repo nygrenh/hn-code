@@ -11,6 +11,7 @@ use crate::ui::{Ctx, Scroll, Spacing, section};
 
 mod agent;
 mod controls;
+mod flows;
 mod surfaces;
 
 /// The id of the action the screenshots focus.
@@ -19,6 +20,7 @@ pub(crate) const FOCUS_ID: &str = "gallery-focus";
 /// State the page's inputs need.
 pub(crate) struct Gallery {
     editor: text_editor::Content,
+    flows: flows::Flows,
 }
 
 impl std::fmt::Debug for Gallery {
@@ -31,6 +33,7 @@ impl Gallery {
     pub(crate) fn new() -> Self {
         Self {
             editor: text_editor::Content::with_text("A draft that is being written"),
+            flows: flows::Flows::new(),
         }
     }
 
@@ -39,6 +42,7 @@ impl Gallery {
             controls::view(ctx, &self.editor),
             agent::view(ctx),
             surfaces::view(ctx),
+            self.flows.view(ctx),
         ]
         .spacing(ctx.space(Spacing::Xxl))
         .max_width(ctx.extent(Extent::Column));

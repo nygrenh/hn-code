@@ -63,14 +63,9 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         .take(RECENT)
         .map(|session| session.id)
         .collect();
-    let commands = [
-        CommandId::Setup,
-        CommandId::ProjectWizard,
-        CommandId::SessionWizard,
-        CommandId::ConnectDevice,
-    ]
-    .into_iter()
-    .chain(app.active.map(CommandId::SessionSettings));
+    let commands = [CommandId::NewSession, CommandId::ConnectDevice]
+        .into_iter()
+        .chain(app.active.map(CommandId::SessionSettings));
     for id in commands {
         let command = app.command(id);
         let state = match command.availability {

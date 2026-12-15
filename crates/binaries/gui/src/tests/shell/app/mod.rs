@@ -9,7 +9,7 @@ use crate::app::{App, CommandId, Message};
 use crate::dock::{Dir, Pane, Target, Zone};
 use crate::model::Model;
 use crate::palette::Cmd;
-use crate::persist::{SetupProgress, UiState};
+use crate::persist::UiState;
 
 fn demo_app() -> App {
     App::new(
@@ -212,32 +212,6 @@ fn restored_selection_waits_for_its_session_and_respects_user_selection() {
     drop(app.update(Message::SelectSession(other)));
     drop(app.update(Message::Snapshot(std::sync::Arc::new(full))));
     assert_eq!(app.active, Some(other));
-}
-
-#[test]
-fn setup_preferences_survive_app_binding() {
-    let model = crate::demo::model().unwrap();
-    let master = model.newest().unwrap().master();
-    let mut state = UiState::default();
-    state.workspace.selected_setup_master = Some(master);
-    state.workspace.checklist_dismissed = true;
-    state.workspace.setup.push(SetupProgress {
-        master,
-        skipped: vec![crate::onboarding::Step::Project],
-        completed: true,
-    });
-
-    let app = App::new(model, state, true, None);
-    let saved = app.capture_ui_state();
-    assert_eq!(saved.workspace.selected_setup_master, Some(master));
-    assert!(saved.workspace.checklist_dismissed);
-    assert_eq!(saved.workspace.setup.len(), 1);
-    assert_eq!(saved.workspace.setup[0].master, master);
-    assert!(saved.workspace.setup[0].completed);
-    assert_eq!(
-        saved.workspace.setup[0].skipped,
-        [crate::onboarding::Step::Project]
-    );
 }
 
 #[test]

@@ -175,7 +175,6 @@ impl App {
                 }
                 c.auto_connect.remove(&master);
                 c.feedback(Status::MasterRemoved(label));
-                self.onboarding_master_removed(master);
                 self.refresh_masters();
             }
             Err(reason) => c.feedback(Status::local(Operation::Remove, reason)),

@@ -50,7 +50,7 @@ pub(crate) const MAX_RECENT: usize = 4;
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Section {
     Recent,
-    Setup,
+    Connect,
     Sessions,
     Panes,
     Layout,
@@ -62,7 +62,7 @@ impl Section {
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Recent => "RECENT",
-            Self::Setup => "SETUP",
+            Self::Connect => "CONNECT",
             Self::Sessions => "SESSIONS",
             Self::Panes => "PANES",
             Self::Layout => "LAYOUT",

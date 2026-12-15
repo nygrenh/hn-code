@@ -9,7 +9,7 @@ use super::*;
 fn demo_and_runtime_failure_do_not_open_the_masters_pane_or_setup() {
     let mut app = App::new(Model::default(), UiState::default(), true, None);
     assert!(!app.layers.masters());
-    assert!(!app.onboarding_visible());
+    assert!(!app.setup_needed());
     drop(
         app.update(Message::Started(Err(std::sync::Arc::new(gui_err!(
             Runtime,
@@ -17,7 +17,7 @@ fn demo_and_runtime_failure_do_not_open_the_masters_pane_or_setup() {
         ))))),
     );
     assert!(!app.layers.masters());
-    assert!(!app.onboarding_visible());
+    assert!(!app.setup_needed());
 }
 
 #[test]

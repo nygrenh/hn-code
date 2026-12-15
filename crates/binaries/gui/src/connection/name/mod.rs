@@ -145,7 +145,7 @@ impl App {
         let target = form.target;
         let master = target.master();
         if !form.dirty() && !form.verifying() {
-            self.complete_form(owner, None);
+            self.complete_form(owner);
             return Task::none();
         }
         if self
@@ -284,7 +284,7 @@ impl App {
                     }
                     self.connection.feedback(super::Status::DeviceRenamed(name));
                     self.request_lists(master);
-                    self.complete_form(binding.owner, None);
+                    self.complete_form(binding.owner);
                 }
             }
         }

@@ -44,18 +44,7 @@ impl App {
     pub(crate) fn catalog_update(&mut self, message: CatalogMsg) -> Task<Message> {
         match message {
             CatalogMsg::Wizard(message) => return self.wizard_msg(message),
-            CatalogMsg::NewSession(project) => {
-                let open = self.wizard_open(super::wizard::Kind::Session, Some(project.master()));
-                self.wizard_update(super::wizard::WizardMsg::Project(project));
-                if let Some(w) = self
-                    .layers
-                    .wizard_mut()
-                    .filter(|w| w.inputs().project == Some(project))
-                {
-                    w.flow.show(1);
-                }
-                return open;
-            }
+            CatalogMsg::NewSession(project) => self.session_direct(project),
             CatalogMsg::Menu(session) => {
                 let open = self.layers.session_menu().copied() == Some(session);
                 self.layers.set_session_menu((!open).then_some(session));

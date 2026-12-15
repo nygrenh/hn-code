@@ -18,14 +18,7 @@ impl App {
                 .iter()
                 .map(|session| Session(session.id)),
         );
-        ids.extend([
-            Setup,
-            AddMaster,
-            Profiles,
-            ConnectDevice,
-            ProjectWizard,
-            SessionWizard,
-        ]);
+        ids.extend([AddMaster, Profiles, ConnectDevice, NewSession, Defaults]);
         ids.extend(self.active.map(SessionSettings));
         ids.extend(Pane::ALL.map(TogglePane));
         ids.extend(Pane::ALL.map(FocusPane));

@@ -178,6 +178,34 @@ fn a_profile_is_created_then_its_key_is_stored_and_dropped() {
 }
 
 #[test]
+fn a_local_model_takes_the_size_its_server_reports() {
+    let (mut app, recorder) = demo();
+    add(&mut app);
+    pm(&mut app, ProfilesMsg::LocalServer);
+    pm(&mut app, ProfilesMsg::ProbeLocalModels);
+    let (probe_id, _) = only_intent(&recorder);
+    let model = LocalModelView {
+        id: "local-model".into(),
+        context_window_tokens: Some(32768),
+    };
+    drop(app.update(Message::Client(ClientEvent::Intent {
+        id: probe_id,
+        status: IntentStatus::Completed(IntentReply::ProbedLocalModels(Box::new(
+            ProbedLocalModelsView {
+                status: LocalModelListStatus::Listed,
+                models: vec![model.clone()],
+            },
+        ))),
+        action: None,
+    })));
+    pm(&mut app, ProfilesMsg::LocalModel(model));
+    assert_eq!(
+        app.layers.profiles().unwrap().params.context_window,
+        "32768"
+    );
+}
+
+#[test]
 fn local_profile_is_checked_after_the_profile_and_key_are_saved() {
     let (mut app, recorder) = demo();
     let master = app.model.masters[0].id;
@@ -355,10 +383,7 @@ fn local_profile_is_checked_after_the_profile_and_key_are_saved() {
     })));
     nav(&mut app, Nav::Primary);
     assert!(!app.layers.profiles().unwrap().wizard);
-    assert_eq!(
-        app.layers.wizard().unwrap().inputs().profile,
-        Some(crate::projects::wizard::choice_of(&refreshed))
-    );
+    assert!(app.layers.wizard().is_none(), "no session form follows");
 }
 
 #[test]
@@ -755,36 +780,6 @@ fn saved_model_check_is_discarded_after_same_model_profile_revision_changes() {
         action: None,
     })));
     assert!(app.layers.profiles().unwrap().local_model_check.is_none());
-}
-
-#[test]
-fn leaving_the_model_page_returns_to_the_session_wizard() {
-    use crate::projects::wizard::{Kind, WizardMsg};
-    let (mut app, recorder) = demo();
-    let master = app.model.masters[0].id;
-    drop(
-        app.update(Message::Catalog(crate::projects::CatalogMsg::Wizard(
-            WizardMsg::Open(Kind::Session),
-        ))),
-    );
-    drop(app.wizard_msg(WizardMsg::AddModel));
-    fill(&mut app, "gpt-test", "");
-    pm(&mut app, ProfilesMsg::Secret(SecretText::default()));
-    app.profile_submit();
-    let (id, _) = sent_add(&recorder);
-    reply(
-        &mut app,
-        id,
-        IntentReply::Profile(profile(master), Replayed::No),
-    );
-    drop(app.view());
-    assert!(app.layers.profiles().is_none());
-    let wizard = app.layers.wizard().unwrap();
-    assert_eq!(wizard.kind, Kind::Session);
-    assert_eq!(
-        wizard.inputs().profile,
-        Some(crate::projects::wizard::choice_of(&profile(master)))
-    );
 }
 
 #[test]

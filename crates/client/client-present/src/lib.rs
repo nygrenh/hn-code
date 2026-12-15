@@ -21,7 +21,7 @@ pub use local_server::{local_server, reported_context};
 pub use permissions::{
     Action, change_defaults, commands_not_sandboxed, defaults_mode_heading, defaults_model_heading,
     defaults_permissions_heading, defaults_scope, defaults_summary, defaults_title, mode_effect,
-    permission, reads_always_allowed,
+    permission, reading_defaults, reads_always_allowed,
 };
 pub use provider::{
     local_model_list_status, provider_kind, quantization, reasoning_level, sort_by, sort_partition,

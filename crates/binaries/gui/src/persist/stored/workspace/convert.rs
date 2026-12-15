@@ -7,15 +7,13 @@ use client_state::re_exports::{ProjectId, SessionId};
 use client_state::view::{Mode, Q, TurnOverrides};
 
 use crate::dock::Pane;
-use crate::onboarding::Step;
 use crate::persist::{
-    ComposerDraft, ComposerOverride, LocalRecoveryId, RecoveredMessage, SetupProgress,
-    WorkspaceState,
+    ComposerDraft, ComposerOverride, LocalRecoveryId, RecoveredMessage, WorkspaceState,
 };
 
 use super::{
     StoredDraft, StoredMode, StoredOverride, StoredProject, StoredRecoveredMessage, StoredSession,
-    StoredSetupProgress, StoredStep, StoredWorkspace,
+    StoredWorkspace,
 };
 
 impl From<Q<SessionId>> for StoredSession {
@@ -45,30 +43,6 @@ impl From<Q<ProjectId>> for StoredProject {
 impl From<&StoredProject> for Q<ProjectId> {
     fn from(value: &StoredProject) -> Self {
         Self::new(value.master, value.project)
-    }
-}
-
-impl From<Step> for StoredStep {
-    fn from(value: Step) -> Self {
-        match value {
-            Step::Master => Self::Master,
-            Step::Device => Self::Device,
-            Step::Model => Self::Model,
-            Step::Project => Self::Project,
-            Step::Session => Self::Session,
-        }
-    }
-}
-
-impl From<StoredStep> for Step {
-    fn from(value: StoredStep) -> Self {
-        match value {
-            StoredStep::Master => Self::Master,
-            StoredStep::Device => Self::Device,
-            StoredStep::Model => Self::Model,
-            StoredStep::Project => Self::Project,
-            StoredStep::Session => Self::Session,
-        }
     }
 }
 
@@ -135,22 +109,6 @@ impl TryFrom<&WorkspaceState> for StoredWorkspace {
                 })
                 .collect(),
             next_recovery_id: value.next_recovery_id.map(LocalRecoveryId::get),
-            selected_setup_master: value.selected_setup_master,
-            setup: value
-                .setup
-                .iter()
-                .map(|progress| StoredSetupProgress {
-                    master: progress.master,
-                    skipped: progress
-                        .skipped
-                        .iter()
-                        .copied()
-                        .map(StoredStep::from)
-                        .collect(),
-                    completed: progress.completed,
-                })
-                .collect(),
-            checklist_dismissed: value.checklist_dismissed,
         })
     }
 }
@@ -203,17 +161,6 @@ impl TryFrom<&StoredWorkspace> for WorkspaceState {
                 .next_recovery_id
                 .map(LocalRecoveryId::new)
                 .transpose()?,
-            selected_setup_master: value.selected_setup_master,
-            setup: value
-                .setup
-                .iter()
-                .map(|progress| SetupProgress {
-                    master: progress.master,
-                    skipped: progress.skipped.iter().copied().map(Step::from).collect(),
-                    completed: progress.completed,
-                })
-                .collect(),
-            checklist_dismissed: value.checklist_dismissed,
         };
         validate(&workspace)?;
         Ok(workspace)
@@ -270,23 +217,6 @@ fn validate(workspace: &WorkspaceState) -> Result<(), Error> {
             LocalState,
             "workspace recovery id sequence is invalid"
         ));
-    }
-    let mut setup_masters = HashSet::new();
-    for progress in &workspace.setup {
-        if !setup_masters.insert(progress.master) {
-            return Err(gui_err!(
-                LocalState,
-                "workspace has duplicate setup masters"
-            ));
-        }
-        let mut steps = HashSet::new();
-        if progress
-            .skipped
-            .iter()
-            .any(|step| !steps.insert(StoredStep::from(*step)))
-        {
-            return Err(gui_err!(LocalState, "workspace has duplicate setup steps"));
-        }
     }
     Ok(())
 }

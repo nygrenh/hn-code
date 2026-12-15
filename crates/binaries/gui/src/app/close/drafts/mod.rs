@@ -8,7 +8,7 @@ pub(super) fn count(app: &App) -> usize {
         .iter()
         .filter(|layer| match layer {
             Layer::Profiles(form) => form.dirty() || form.submitting_request(),
-            Layer::Wizard(wizard) => wizard.dirty() || wizard.busy() || wizard.partial(),
+            Layer::Wizard(wizard) => wizard.dirty() || wizard.busy(),
             Layer::Device(form) => form.dirty(),
             Layer::ConnectForm(form) => form.dirty(),
             Layer::DeviceRename(form) => form.dirty() || form.busy(),
@@ -23,11 +23,16 @@ pub(super) fn count(app: &App) -> usize {
                 crate::approvals::Draft::Deny(reason) => !reason.is_empty(),
                 crate::approvals::Draft::Remember(_) => true,
             },
+            Layer::NewSession(screen) => screen
+                .launch
+                .as_ref()
+                .is_some_and(crate::launch::Launch::busy),
             Layer::Settings(_)
             | Layer::Palette(_)
             | Layer::Projects(_)
             | Layer::Masters
-            | Layer::Setup
+            | Layer::FolderPicker(_)
+            | Layer::Defaults(_)
             | Layer::RevokeDevice(_)
             | Layer::RemoveMaster(_)
             | Layer::Sidebar

@@ -24,7 +24,7 @@ use crate::live::{self, Live};
 use crate::model::Model;
 use crate::persist::UiState;
 use crate::profiles::{KindChoice, ProfilesMsg};
-use crate::projects::wizard::{Kind, Page, WizardMsg};
+use crate::projects::wizard::WizardMsg;
 use crate::projects::{CatalogMsg, ModeChoice, ProfileChoice};
 use crate::wizard::Nav;
 
@@ -178,20 +178,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     .await;
     let row = h.app.model.masters[0].clone();
 
-    // Register the project through the single-page form.
     let repo = master::repo(root.path());
-    for message in [
-        WizardMsg::Open(Kind::Project),
-        WizardMsg::Master(row.id),
-        WizardMsg::Folder(repo.to_str().unwrap().into()),
-        WizardMsg::Name("smoke".into()),
-        WizardMsg::Nav(Nav::Primary),
-    ] {
-        h.send(Message::Catalog(CatalogMsg::Wizard(message)));
-    }
-    h.until("the project", |h| !h.app.model.list.projects.is_empty())
-        .await;
-    let project = h.app.model.list.projects[0].id;
     // A model profile pointing at the fake provider, from the profile screen.
     h.send(Message::Profiles(ProfilesMsg::Open));
     let list_owner = h.app.layers.profile_owner().unwrap();
@@ -244,22 +231,15 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
             .is_some_and(|count| count > 0)
     })
     .await;
-    h.send(Message::Catalog(CatalogMsg::NewSession(project)));
-    let next = || WizardMsg::Nav(Nav::Primary);
-    if h.app.layers.wizard().unwrap().page() == Page::Project {
-        h.send(Message::Catalog(CatalogMsg::Wizard(next())));
-    }
-    for message in [
-        WizardMsg::Profile(ProfileChoice::Profile(profile, "mock".into())),
-        next(),
-        next(),
-        next(),
-        next(),
-        next(),
-        next(),
-    ] {
-        h.send(Message::Catalog(CatalogMsg::Wizard(message)));
-    }
+    // One click: the folder is registered and the session starts with the saved defaults.
+    h.send(Message::NewSession(crate::new_session::NewSessionMsg::Open));
+    h.app
+        .new_session_folder(crate::folder_pick::Picked::unchecked(
+            repo.to_str().unwrap(),
+        ));
+    h.send(Message::NewSession(
+        crate::new_session::NewSessionMsg::Start,
+    ));
     h.until("the new session to be active", |h| {
         h.app.active.is_some_and(|s| h.app.model.row(s).is_some())
     })
@@ -289,7 +269,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
     })
     .await;
     h.send(Message::Catalog(CatalogMsg::Wizard(WizardMsg::Open(
-        Kind::Settings(session),
+        session,
     ))));
     h.until("editable session settings", |h| {
         h.app
@@ -302,7 +282,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         WizardMsg::Mode(Mode::Plan),
         WizardMsg::Wait(crate::projects::wizard::Wait::Seconds),
         WizardMsg::WaitSeconds("60".into()),
-        next(),
+        WizardMsg::Nav(Nav::Primary),
     ] {
         h.send(Message::Catalog(CatalogMsg::Wizard(message)));
     }

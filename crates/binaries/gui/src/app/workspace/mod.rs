@@ -189,7 +189,6 @@ impl App {
             .iter()
             .map(|kept| (kept.session, kept.overrides))
             .collect();
-        self.onboarding.restore_workspace(workspace);
     }
 }
 

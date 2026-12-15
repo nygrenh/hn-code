@@ -103,15 +103,16 @@ fn escape_confirms_pasted_invite_discard_and_keeps_masters_open() {
 }
 
 #[test]
-fn escape_respects_wizard_overlay_and_keeps_inflight_confirmation_visible() {
-    use crate::projects::wizard::{Kind, WizardMsg};
+fn escape_closes_the_topmost_layer_first() {
     let mut app = all_open();
     drop(app.update(Message::Profiles(crate::profiles::ProfilesMsg::Open)));
-    app.wizard_update(WizardMsg::Open(Kind::Project));
+    let master = client_state::re_exports::MasterId::from_bytes([1; 32]);
+    app.layers
+        .set_defaults(Some(crate::defaults::Defaults::new(master)));
     escape(&mut app);
     assert!(app.settings_open());
     assert!(app.layers.profiles().is_some());
-    assert!(app.layers.wizard().is_none() && app.layers.profiles().is_some());
+    assert!(app.layers.defaults().is_none());
     escape(&mut app);
     assert!(app.layers.profiles().is_none());
 }
@@ -165,11 +166,11 @@ fn stale_form_actions_cannot_save_or_close_a_replacement_owner() {
         owner: stale,
         action: Box::new(Message::Connection(ConnMsg::AddCancel)),
     }));
-    assert!(!app.complete_form(stale, None));
+    assert!(!app.complete_form(stale));
     assert_eq!(app.layers.focus_key(), Some(replacement));
     assert!(app.layers.add_draft().is_some());
 
-    assert!(app.complete_form(replacement, None));
+    assert!(app.complete_form(replacement));
     assert_eq!(app.layers.focus_key(), Some(parent));
     assert!(app.layers.add_draft().is_none());
 }
@@ -186,9 +187,9 @@ fn a_completed_child_cannot_attach_to_a_replacement_parent() {
     app.layers.set_masters(true);
     let replacement = app.layers.focus_key().unwrap();
     assert_ne!(first, replacement);
-    assert!(!app.complete_form(child, None));
+    assert!(!app.complete_form(child));
     assert_eq!(app.layers.focus_key(), Some(replacement));
     let child = app.layers.push_child(replacement, Layer::Sidebar).unwrap();
-    assert!(app.complete_form(child, None));
+    assert!(app.complete_form(child));
     assert_eq!(app.layers.focus_key(), Some(replacement));
 }

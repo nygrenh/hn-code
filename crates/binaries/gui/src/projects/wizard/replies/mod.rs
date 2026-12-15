@@ -6,19 +6,19 @@ use client_state::view::{
     Target,
 };
 
-use crate::app::{App, FlowResult};
+use crate::app::App;
 use crate::form::{Failure, Submission};
 use crate::form::{PhaseFailure, Recovery};
 use crate::projects::ProfileChoice;
 
-use super::{Job, Kind};
+use super::Job;
 
 impl App {
     pub(crate) fn wizard_event(&mut self, event: &ClientEvent) -> bool {
         let ClientEvent::Intent { id, status, action } = event else {
             return false;
         };
-        if self.wizard_read_event(*id, status) || self.wizard_cleanup_event(*id, status) {
+        if self.wizard_read_event(*id, status) {
             return true;
         }
         let Some(w) = self.layers.wizard_mut() else {
@@ -66,27 +66,11 @@ impl App {
                 submission.failed(&job, binding, Failure::Retry(cause));
             }
             IntentStatus::Completed(reply) => {
-                let result = match (target, reply) {
-                    (Target::Projects(master), IntentReply::Project(project, _))
-                        if master == project.id.master() =>
-                    {
-                        Some(FlowResult::ProjectCreated(project.id))
-                    }
-                    (Target::Project(project), IntentReply::Session(row, _))
-                        if project.master() == row.id.master() && project.id() == &row.project =>
-                    {
-                        w.created = Some(row.id);
-                        None
-                    }
+                match (target, reply) {
                     (Target::Session(session), IntentReply::Enqueued(item, _))
                         if session.master() == item.id.master()
-                            && item.kind == ItemKind::SetPolicy =>
-                    {
-                        None
-                    }
-                    (Target::Projects(_), IntentReply::Project(..))
-                    | (Target::Project(_), IntentReply::Session(..))
-                    | (Target::Session(_), IntentReply::Enqueued(..)) => return true,
+                            && item.kind == ItemKind::SetPolicy => {}
+                    (Target::Session(_), IntentReply::Enqueued(..)) => return true,
                     _ => {
                         submission.failed(
                             &job,
@@ -95,22 +79,15 @@ impl App {
                         );
                         return true;
                     }
-                };
+                }
                 if !submission.committed(&job, binding) {
                     return true;
                 }
                 let complete = submission.current().is_none();
                 w.frozen = None;
                 w.acknowledge();
-                let created = w.created;
                 if complete {
-                    if self.complete_form(binding.owner, result)
-                        && let Some(session) = created
-                    {
-                        self.onboarding_session_started();
-                        self.switch_to(session);
-                        self.open_active();
-                    }
+                    self.complete_form(binding.owner);
                 } else {
                     self.wizard_run();
                 }
@@ -127,9 +104,7 @@ impl App {
         else {
             return false;
         };
-        let Kind::Settings(session) = w.kind else {
-            return false;
-        };
+        let session = w.session;
         match status {
             IntentStatus::Completed(IntentReply::SessionDetail(detail))
                 if detail.row.id == session =>
@@ -174,9 +149,7 @@ impl App {
         let Some(w) = self.layers.wizard_mut() else {
             return;
         };
-        let Kind::Settings(session) = w.kind else {
-            return;
-        };
+        let session = w.session;
         if w.rules_read.is_some() || w.existing.is_some() {
             return;
         }
@@ -190,9 +163,6 @@ impl App {
         let Some(w) = self.layers.wizard_mut() else {
             return;
         };
-        if w.cleanup.take().is_some() {
-            w.cleanup_failed = true;
-        }
         if w.rules_read.take().is_some() {
             w.rules_failed = true;
         }

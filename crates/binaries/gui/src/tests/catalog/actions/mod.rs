@@ -13,15 +13,17 @@ use crate::projects::{CatalogMsg, DialogMsg};
 use super::{action_status, app_with, cat, demo, read_reply, renamed, reply, two_masters};
 
 #[test]
-fn new_session_button_opens_a_draft_without_mutation() {
+fn new_session_button_creates_a_session_with_the_saved_defaults() {
     let (mut app, recorder) = demo();
     let project = app.model.list.projects[1].id;
     cat(&mut app, CatalogMsg::NewSession(project));
-    assert!(recorder.take().is_empty());
-    let wizard = app.layers.wizard().unwrap();
-    assert_eq!(wizard.inputs().project, Some(project));
-    assert_eq!(wizard.flow.current(), 1, "starts at the model step");
-    drop(app.view());
+    let sent = recorder.take();
+    assert!(matches!(
+        sent.as_slice(),
+        [(_, Intent::MutateKeyed { mutation: Mutation::CreateSession { project: target, policy: None, .. }, .. })]
+            if *target == project
+    ));
+    assert!(app.layers.wizard().is_none());
 }
 
 #[test]
@@ -170,57 +172,15 @@ fn empty_search_submit_sends_nothing() {
 }
 
 #[test]
-fn projects_management_opens_its_add_project_child_and_gets_focus_back() {
-    use crate::projects::wizard::{Kind, WizardMsg};
-    use crate::wizard::Nav;
-
-    let (mut app, recorder) = demo();
+fn projects_management_opens_new_session_as_a_child_and_gets_focus_back() {
+    let (mut app, _) = demo();
     cat(&mut app, CatalogMsg::Dialog(DialogMsg::Open));
     let parent = app.layers.focus_key().unwrap();
     cat(&mut app, CatalogMsg::Dialog(DialogMsg::AddProject));
     let child = app.layers.focus_key().unwrap();
     assert_ne!(child, parent);
-    assert_eq!(app.layers.wizard().unwrap().kind, Kind::Project);
-    cat(&mut app, CatalogMsg::Wizard(WizardMsg::Name("web".into())));
-    cat(&mut app, CatalogMsg::Wizard(WizardMsg::Nav(Nav::Primary)));
-    assert!(recorder.intents().is_empty(), "a path is required");
-    cat(
-        &mut app,
-        CatalogMsg::Wizard(WizardMsg::Folder(" /srv/web ".into())),
-    );
-    cat(&mut app, CatalogMsg::Wizard(WizardMsg::Nav(Nav::Primary)));
-    let sent = recorder.take();
-    assert!(matches!(
-        sent.as_slice(),
-        [(_, Intent::MutateKeyed { mutation: Mutation::RegisterProject { name, repo_path, .. }, .. })]
-            if name == "web" && repo_path == "/srv/web"
-    ));
-    let project = app.model.list.projects[0].clone();
-    reply(
-        &mut app,
-        sent[0].0,
-        IntentReply::Project(project, Replayed::No),
-    );
-    assert!(app.layers.wizard().is_none());
+    assert!(app.layers.new_session().is_some());
+    drop(app.update(Message::DismissLayer));
+    assert!(app.layers.new_session().is_none());
     assert_eq!(app.layers.focus_key(), Some(parent));
-}
-
-#[test]
-fn add_project_can_choose_which_master_receives_registration() {
-    use crate::projects::wizard::{Kind, WizardMsg};
-    use crate::wizard::Nav;
-
-    let (model, other) = two_masters();
-    let (mut app, recorder) = app_with(model);
-    cat(&mut app, CatalogMsg::Wizard(WizardMsg::Open(Kind::Project)));
-    cat(&mut app, CatalogMsg::Wizard(WizardMsg::Master(other)));
-    cat(
-        &mut app,
-        CatalogMsg::Wizard(WizardMsg::Folder("/srv/web".into())),
-    );
-    cat(&mut app, CatalogMsg::Wizard(WizardMsg::Nav(Nav::Primary)));
-    assert!(matches!(
-        recorder.intents().as_slice(),
-        [Intent::MutateKeyed { mutation: Mutation::RegisterProject { master, .. }, .. }] if *master == other
-    ));
 }

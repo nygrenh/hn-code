@@ -12,7 +12,6 @@ mod dock;
 mod errors;
 mod labels;
 mod live;
-mod onboarding;
 mod prefs;
 mod render;
 mod shell;

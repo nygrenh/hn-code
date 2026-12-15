@@ -97,6 +97,11 @@ pub const fn defaults_model_heading() -> Wording {
     Wording::label("Model")
 }
 
+/// The defaults are being read.
+pub const fn reading_defaults() -> Wording {
+    Wording::label("Reading your defaults")
+}
+
 /// Opens the defaults screen from a warning.
 pub const fn change_defaults() -> Wording {
     Wording::label("Change this")

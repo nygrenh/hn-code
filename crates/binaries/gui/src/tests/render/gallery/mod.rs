@@ -75,6 +75,8 @@ fn every_component_renders_in_both_themes() {
                 "Choose another model",
                 "Reading folder…",
                 "Allowed without asking",
+                "Commands are not sandboxed",
+                "Start coding",
             ] {
                 assert!(
                     probe.text().any(|text| text == label),

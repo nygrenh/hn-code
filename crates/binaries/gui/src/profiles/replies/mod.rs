@@ -7,7 +7,7 @@ use client_state::view::{
     Q, Replayed, Target,
 };
 
-use crate::app::{App, FlowResult, Layer, LayerId};
+use crate::app::{App, Layer, LayerId};
 use crate::form::{Failure, Purpose, Submission};
 
 use super::submit::Attempt;
@@ -234,9 +234,6 @@ impl App {
         let local_server = form.local_server;
         form.phase_key = None;
         form.acknowledge(profile);
-        let created = form
-            .wizard
-            .then_some(FlowResult::ProfileCreated(profile.id));
         let key_saved = matches!(attempt.phase, Task::StoreKey | Task::ReplaceKey);
         if key_saved {
             drop(form.secret.take());
@@ -256,7 +253,7 @@ impl App {
                 let _ = self.refresh_offers(profile.id.master());
                 return;
             }
-            if self.complete_form(owner, created)
+            if self.complete_form(owner)
                 && key_only
                 && let Some(parent) = parent
                 && let Some(Layer::Profiles(form)) = self.layers.layer_mut(parent)

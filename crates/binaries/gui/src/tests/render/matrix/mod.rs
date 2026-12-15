@@ -17,7 +17,7 @@ use crate::model::Model;
 use crate::palette::PaletteMsg;
 use crate::persist::UiState;
 use crate::profiles::ProfilesMsg;
-use crate::projects::wizard::{Kind, Wait, WizardMsg};
+use crate::projects::wizard::{Wait, WizardMsg};
 use crate::projects::{CatalogMsg, DialogMsg};
 use crate::settings::{CODE_FONT, SettingsMsg, ThemeMode, UI_FONT};
 use crate::theme::Pal;
@@ -45,15 +45,16 @@ enum Surface {
     RemoveMaster,
     ProjectList,
     RenameProject,
-    NewProject,
     NewSession,
+    FolderPicker,
+    Defaults,
     SessionSettings,
     Profiles,
     NewProfile,
     EditProfile,
     ReplaceKey,
-    FirstRun,
     Setup,
+    SetupFailed,
     Choices,
     Confirmation,
     Sidebar,
@@ -74,7 +75,7 @@ enum Surface {
     LocalRecovery,
 }
 
-const SURFACES: [(&str, Surface); 39] = [
+const SURFACES: [(&str, Surface); 40] = [
     ("main", Surface::Main),
     ("offline", Surface::Offline),
     ("palette", Surface::Palette),
@@ -87,15 +88,16 @@ const SURFACES: [(&str, Surface); 39] = [
     ("remove-master", Surface::RemoveMaster),
     ("projects", Surface::ProjectList),
     ("rename-project", Surface::RenameProject),
-    ("new-project", Surface::NewProject),
     ("new-session", Surface::NewSession),
+    ("folder-picker", Surface::FolderPicker),
+    ("defaults", Surface::Defaults),
     ("session-settings", Surface::SessionSettings),
     ("profiles", Surface::Profiles),
     ("new-profile", Surface::NewProfile),
     ("edit-profile", Surface::EditProfile),
     ("replace-key", Surface::ReplaceKey),
-    ("first-run", Surface::FirstRun),
     ("setup", Surface::Setup),
+    ("setup-failed", Surface::SetupFailed),
     ("choices", Surface::Choices),
     ("confirmation", Surface::Confirmation),
     ("sidebar", Surface::Sidebar),
@@ -250,19 +252,54 @@ fn fixture(
         Surface::RenameProject => app
             .layers
             .set_project_rename(Some(NameEdit::new(project, "Work".into()))),
-        Surface::NewProject => {
-            drop(app.update(Message::Catalog(CatalogMsg::Dialog(DialogMsg::Open))));
-            drop(app.update(Message::Catalog(CatalogMsg::Dialog(DialogMsg::AddProject))));
-            app.wizard_update(WizardMsg::Folder("relative/path".into()));
-        }
         Surface::SessionSettings => {
             let session = app.active.expect("demo session");
-            app.wizard_update(WizardMsg::Open(Kind::Settings(session)));
+            drop(app.wizard_msg(WizardMsg::Open(session)));
             app.layers.wizard_mut().expect("settings form").existing = Some(Vec::new());
-            app.wizard_update(WizardMsg::Wait(Wait::Seconds));
-            app.wizard_update(WizardMsg::WaitSeconds("invalid".into()));
+            drop(app.wizard_msg(WizardMsg::Wait(Wait::Seconds)));
+            drop(app.wizard_msg(WizardMsg::WaitSeconds("invalid".into())));
         }
-        Surface::NewSession => app.wizard_update(WizardMsg::Open(Kind::Session)),
+        Surface::NewSession => {
+            drop(app.update(Message::NewSession(crate::new_session::NewSessionMsg::Open)));
+            app.new_session_folder(crate::folder_pick::Picked {
+                path: "/workspace/web".into(),
+                name: "web".into(),
+                head: Some("main".into()),
+            });
+        }
+        Surface::FolderPicker => {
+            let mut picker = crate::folder_pick::FolderPicker::new(
+                crate::folder_pick::FolderTarget::NewSession,
+                true,
+                "~/Code".into(),
+            );
+            let repo = |head: &str| {
+                Some(crate::folder_pick::Repo {
+                    head: Some(head.into()),
+                })
+            };
+            picker.shown = crate::folder_pick::Shown::Listed(crate::folder_pick::Listing {
+                path: "~/Code".into(),
+                repo: None,
+                top: None,
+                entries: vec![
+                    crate::folder_pick::Entry {
+                        name: "web".into(),
+                        path: "/home/me/Code/web".into(),
+                        repo: repo("main"),
+                    },
+                    crate::folder_pick::Entry {
+                        name: "notes".into(),
+                        path: "/home/me/Code/notes".into(),
+                        repo: None,
+                    },
+                ],
+            });
+            app.layers.set_folder_picker(Some(picker));
+        }
+        Surface::Defaults => {
+            drop(app.update(Message::Defaults(crate::defaults::DefaultsMsg::Open)))
+        }
         Surface::Profiles => drop(app.update(Message::Profiles(ProfilesMsg::Open))),
         Surface::NewProfile | Surface::EditProfile | Surface::ReplaceKey => {
             let profile = ProfileId::from_bytes([9; 16]);
@@ -290,16 +327,31 @@ fn fixture(
             };
             drop(app.update(Message::Profiles(action)));
         }
-        Surface::FirstRun => {
-            app.onboarding.enabled = true;
-            app.connection.masters.clear();
-            app.onboarding_sync();
-        }
-        Surface::Setup => {
-            app.onboarding.enabled = true;
-            drop(app.update(Message::Onboarding(
-                crate::onboarding::OnbMsg::OpenChecklist,
-            )));
+        Surface::Setup | Surface::SetupFailed => {
+            let spec = crate::launch::Spec {
+                profile: None,
+                project: crate::launch::Project::Folder {
+                    name: "web".into(),
+                    path: "/workspace/web".into(),
+                },
+                model: crate::launch::Model::Saved,
+            };
+            let mut launch = crate::launch::Launch::new(master, spec);
+            if matches!(surface, Surface::SetupFailed) {
+                launch.failure = Some(IntentFailure::Timeout);
+            } else {
+                launch.asked = Some(client_state::view::IntentId::new(1));
+            }
+            app.setup = crate::setup::Setup {
+                master: Some(master),
+                folder: Some(crate::folder_pick::Picked {
+                    path: "/workspace/web".into(),
+                    name: "web".into(),
+                    head: Some("main".into()),
+                }),
+                launch: Some(launch),
+                ..crate::setup::Setup::default()
+            };
         }
         Surface::Choices => app.layers.set_choices(Some(Choices::new(
             "More actions",
@@ -710,18 +762,19 @@ async fn production_render_matrix() {
                             !probe.docks.is_empty(),
                             "{case}: missing production dock probe"
                         );
+                    } else if matches!(surface, Surface::Setup | Surface::SetupFailed) {
+                        let title = client_present::setup_title().headline;
+                        assert!(
+                            probe.text().any(|text| text == title),
+                            "{case}: missing setup screen"
+                        );
+                        assert!(probe.docks.is_empty(), "{case}: dock behind setup");
                     } else {
                         assert!(
                             app.layers.top().is_some(),
                             "{case}: missing production layer"
                         );
-                        if matches!(surface, Surface::Setup | Surface::FirstRun) {
-                            assert!(
-                                probe.text().any(|text| text == "Setup"),
-                                "{case}: missing setup checklist"
-                            );
-                            assert!(probe.containers.contains_key(&Id::new(FOOTER_ID)));
-                        } else if matches!(
+                        if matches!(
                             surface,
                             Surface::Sidebar
                                 | Surface::SessionMenu
@@ -753,8 +806,7 @@ async fn production_render_matrix() {
                     }
                     if matches!(
                         surface,
-                        Surface::NewProject
-                            | Surface::SessionSettings
+                        Surface::SessionSettings
                             | Surface::EditProfile
                             | Surface::ReplaceKey
                             | Surface::RenameDevice
@@ -766,6 +818,17 @@ async fn production_render_matrix() {
                                     text == label && within(bounds, footer)
                                 }),
                                 "{case}: missing {label} in form footer"
+                            );
+                        }
+                    }
+                    if matches!(surface, Surface::NewSession) {
+                        let footer = probe.containers[&Id::new(FOOTER_ID)];
+                        for label in ["Cancel", "Start session"] {
+                            assert!(
+                                probe.text_regions(viewport, None).any(|(bounds, text)| {
+                                    text == label && within(bounds, footer)
+                                }),
+                                "{case}: missing {label} in the new-session footer"
                             );
                         }
                     }

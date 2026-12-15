@@ -48,15 +48,14 @@ impl App {
                 if self.connection.pairing == Some(master) {
                     self.connection.pairing = None;
                     if let Some(origin) = self.connection.pair_form.take() {
-                        self.onboarding_paired(master, origin);
-                        self.complete_form(origin, None);
+                        self.complete_form(origin);
                     }
                 }
                 self.connection.feedback(Status::Connected {
                     label,
                     device: device_name,
                 });
-                if !self.onboarding_visible() {
+                if !self.setup_needed() {
                     self.layers.set_masters(true);
                 }
                 let task = if self.defer_pair_selection(master) {

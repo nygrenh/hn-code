@@ -60,14 +60,12 @@ impl App {
             Message::Started(Ok(live)) => {
                 self.set_live_sink(Arc::new(live.clone()));
                 self.link = Link::Live(live);
-                self.onboarding.enabled = true;
                 self.refresh_masters();
                 if !self.close.frozen {
                     self.open_active();
                 }
             }
             Message::Started(Err(reason)) => {
-                self.onboarding.enabled = false;
                 let reason = LinkDown::Startup(reason);
                 self.link = Link::Down(reason.clone());
                 self.notice(Severity::Error, Cause::Link(reason), None);
@@ -77,7 +75,6 @@ impl App {
             Message::RuntimeNotice(cause, master) => self.notice(Severity::Error, cause, master),
             Message::RuntimeStopped => {
                 self.sink = None;
-                self.onboarding.enabled = false;
                 self.link = Link::Down(LinkDown::Stopped);
                 self.notice(Severity::Error, Cause::Link(LinkDown::Stopped), None);
             }

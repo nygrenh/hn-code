@@ -235,7 +235,7 @@ impl App {
             return crate::wizard::focus_step(nav == Nav::Next);
         }
         if wizard.invite.is_some() {
-            self.complete_form(owner, None);
+            self.complete_form(owner);
             return Task::none();
         }
         if wizard.busy() {
@@ -245,7 +245,7 @@ impl App {
             || nav == Nav::Back && wizard.flow.current() == 0;
         if closing {
             if nav == Nav::Discard || !wizard.dirty() {
-                self.complete_form(owner, None);
+                self.complete_form(owner);
             } else {
                 self.ask_discard();
             }
@@ -317,7 +317,7 @@ impl App {
                 .iter()
                 .any(|row| row.id == invite.id && row.used_at.is_some())
         {
-            self.complete_form(owner, None);
+            self.complete_form(owner);
             self.connection.feedback(super::Status::LinkUsed);
         }
     }

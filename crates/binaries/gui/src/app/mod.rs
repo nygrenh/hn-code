@@ -20,7 +20,6 @@ use crate::layouts::Layout;
 use crate::live::{self, IntentSink};
 use crate::model::Model;
 use crate::notify::{self, Notifier};
-use crate::onboarding::Onboarding;
 use crate::palette::{Cmd, PaletteMsg};
 use crate::persist::{self, UiState, WorkspaceState};
 use crate::projects::Catalog;
@@ -34,9 +33,7 @@ pub(crate) use commands::{Availability, CommandId};
 pub(crate) use intents::MAX_OPEN;
 pub(crate) use intents::{Link, LinkDown};
 pub(crate) use launch::run;
-pub(crate) use layers::{
-    ConfirmMsg, Confirmation, FlowResult, Layer, LayerId, LayerStack, NameEdit,
-};
+pub(crate) use layers::{ConfirmMsg, Confirmation, Layer, LayerId, LayerStack, NameEdit};
 pub(crate) use message::Message;
 pub(crate) use notices::{Cause, LocalOperation, Retry, Severity};
 pub(crate) use undo::{PendingArchive, PendingArchiveState, UndoToken};
@@ -131,7 +128,7 @@ pub(crate) struct App {
     pub(crate) catalog: Catalog,
     /// The model profile screen, when open.
     /// First-run setup and its checklist.
-    pub(crate) onboarding: Onboarding,
+    pub(crate) setup: crate::setup::Setup,
     /// Persistent workspace preferences and locally recovered text.
     pub(crate) workspace: WorkspaceState,
     recovery_sources:
@@ -220,7 +217,7 @@ impl App {
             pending_archives: HashMap::new(),
             queue: QueueUi::default(),
             catalog: Catalog::default(),
-            onboarding: Onboarding::default(),
+            setup: crate::setup::Setup::default(),
             workspace: state.workspace.clone(),
             recovery_sources: HashMap::new(),
             restored_active,
@@ -237,7 +234,6 @@ impl App {
         workspace.collapsed_projects = self.collapsed.iter().copied().collect();
         workspace.collapsed_projects.sort_unstable();
         workspace.active_pane = self.shown[self.active_pane].then_some(self.active_pane);
-        self.onboarding.save_workspace(&mut workspace);
         workspace.composer_drafts = self
             .session_ui
             .iter()

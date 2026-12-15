@@ -59,6 +59,8 @@ pub(crate) struct Catalog {
     pub(crate) show_archived: bool,
     /// Master answers to the last submitted search.
     pub(crate) results: Option<SearchResults>,
+    /// A session started from a project row, with no screen of its own.
+    pub(crate) direct: Option<crate::launch::Launch>,
 }
 
 impl Catalog {
@@ -80,7 +82,7 @@ impl Catalog {
 #[derive(Clone, Debug)]
 pub(crate) enum CatalogMsg {
     Wizard(super::wizard::WizardMsg),
-    /// Creates a session in a project.
+    /// Starts a session in a project with the saved defaults.
     NewSession(Q<ProjectId>),
     /// Opens or closes a session's action menu.
     Menu(Q<SessionId>),

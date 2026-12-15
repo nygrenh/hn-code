@@ -114,16 +114,7 @@ pub(crate) fn render(state: &UiState) -> Result<Vec<u8>, Error> {
         .len()
         .saturating_add(state.workspace.collapsed_projects.len())
         .saturating_add(state.workspace.composer_drafts.len())
-        .saturating_add(state.workspace.recovered_messages.len())
-        .saturating_add(state.workspace.setup.len())
-        .saturating_add(
-            state
-                .workspace
-                .setup
-                .iter()
-                .map(|setup| setup.skipped.len())
-                .fold(0_usize, usize::saturating_add),
-        );
+        .saturating_add(state.workspace.recovered_messages.len());
     let minimal_entry_bytes = u64::try_from(entry_count)
         .unwrap_or(u64::MAX)
         .saturating_mul(2);

@@ -5,11 +5,10 @@ use std::fmt;
 use std::num::NonZeroU64;
 
 use crate::dock::Pane;
-use crate::onboarding::Step;
-use client_state::re_exports::{MasterId, ProjectId, SessionId};
+use client_state::re_exports::{ProjectId, SessionId};
 use client_state::view::{Q, TurnOverrides};
 
-/// Session and setup facts kept by the user between launches.
+/// Session facts kept by the user between launches.
 #[derive(Clone, PartialEq)]
 pub(crate) struct WorkspaceState {
     pub(crate) active_session: Option<Q<SessionId>>,
@@ -22,9 +21,6 @@ pub(crate) struct WorkspaceState {
     pub(crate) recovered_messages: Vec<RecoveredMessage>,
     /// Next local recovery id; `None` means the id space is exhausted.
     pub(crate) next_recovery_id: Option<LocalRecoveryId>,
-    pub(crate) selected_setup_master: Option<MasterId>,
-    pub(crate) setup: Vec<SetupProgress>,
-    pub(crate) checklist_dismissed: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -104,13 +100,6 @@ impl WorkspaceState {
     }
 }
 
-#[derive(Clone, PartialEq)]
-pub(crate) struct SetupProgress {
-    pub(crate) master: MasterId,
-    pub(crate) skipped: Vec<Step>,
-    pub(crate) completed: bool,
-}
-
 impl Default for WorkspaceState {
     fn default() -> Self {
         Self {
@@ -121,9 +110,6 @@ impl Default for WorkspaceState {
             composer_overrides: Vec::new(),
             recovered_messages: Vec::new(),
             next_recovery_id: Some(LocalRecoveryId(NonZeroU64::MIN)),
-            selected_setup_master: None,
-            setup: Vec::new(),
-            checklist_dismissed: false,
         }
     }
 }
@@ -158,17 +144,6 @@ impl fmt::Debug for RecoveredMessage {
     }
 }
 
-impl fmt::Debug for SetupProgress {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("SetupProgress")
-            .field("master", &self.master)
-            .field("skipped", &self.skipped)
-            .field("completed", &self.completed)
-            .finish()
-    }
-}
-
 impl fmt::Debug for WorkspaceState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -180,9 +155,6 @@ impl fmt::Debug for WorkspaceState {
             .field("composer_overrides", &self.composer_overrides)
             .field("recovered_message_count", &self.recovered_messages.len())
             .field("next_recovery_id", &self.next_recovery_id)
-            .field("selected_setup_master", &self.selected_setup_master)
-            .field("setup", &self.setup)
-            .field("checklist_dismissed", &self.checklist_dismissed)
             .finish()
     }
 }

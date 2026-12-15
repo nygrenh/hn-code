@@ -211,7 +211,7 @@ impl Default for ProfileForm {
             local_probe_result: None,
             local_probe_failed: false,
             reported_context: None,
-            use_reported_context: false,
+            use_reported_context: true,
             note: None,
         }
     }

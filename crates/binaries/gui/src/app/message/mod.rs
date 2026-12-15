@@ -18,7 +18,6 @@ use crate::layouts::Which;
 use crate::live::Live;
 use crate::model::Model;
 use crate::notify::NotifyMsg;
-use crate::onboarding::OnbMsg;
 use crate::palette::PaletteMsg;
 use crate::persist::LocalRecoveryId;
 use crate::profiles::ProfilesMsg;
@@ -148,5 +147,8 @@ pub(crate) enum Message {
     /// The model profile screen.
     Profiles(ProfilesMsg),
     /// Setup and its checklist.
-    Onboarding(OnbMsg),
+    Setup(crate::setup::SetupMsg),
+    NewSession(crate::new_session::NewSessionMsg),
+    Folder(crate::folder_pick::FolderMsg),
+    Defaults(crate::defaults::DefaultsMsg),
 }

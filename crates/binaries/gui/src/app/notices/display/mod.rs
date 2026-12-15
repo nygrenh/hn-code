@@ -88,10 +88,6 @@ impl Cause {
             Self::NeedQueueConnection => Wording::label(crate::queue::EDIT_UNAVAILABLE),
             Self::QueueRequiresApp => Wording::label("Queue changes need a running app"),
             Self::EmptyQueueMessage => Wording::label("A queued message cannot be empty"),
-            Self::WizardClosedWhileSending => Wording::label(
-                "Changes may still appear in the list",
-            )
-            .with_detail("The master may have received the requests sent before the form closed."),
             Self::UndoUnavailable => Wording::label("Undo is no longer available"),
         }
     }
@@ -114,9 +110,7 @@ fn action(notice: &Notice, next: Option<NextStep>) -> Option<(&'static str, Mess
         )),
         NextStep::NewSession => Some((
             "New session",
-            Message::Catalog(crate::projects::CatalogMsg::Wizard(
-                crate::projects::wizard::WizardMsg::Open(crate::projects::wizard::Kind::Session),
-            )),
+            Message::NewSession(crate::new_session::NewSessionMsg::Open),
         )),
         NextStep::Refresh
             if matches!(notice.target, Some(client_state::view::Target::Session(_))) =>

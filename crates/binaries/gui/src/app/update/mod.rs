@@ -96,11 +96,6 @@ impl App {
                 )
                 | Message::ToggleProject(_)
                 | Message::Activate(_)
-                | Message::Onboarding(
-                    crate::onboarding::OnbMsg::CloseChecklist(_)
-                        | crate::onboarding::OnbMsg::Select(_, _)
-                        | crate::onboarding::OnbMsg::Skip(_, _),
-                )
                 | Message::Settings(
                     SettingsMsg::Theme(_)
                         | SettingsMsg::Accent(_)
@@ -114,7 +109,6 @@ impl App {
                 )
         );
         let focus = self.layers.focus_key();
-        let dismissed = self.onboarding.dismissed;
         let frame = matches!(message, Message::Frame(_));
         self.queue_observe(&message);
         let task = self.update_inner(message);
@@ -122,10 +116,9 @@ impl App {
             self.queue_sync();
         }
         if !frame && !self.close.frozen {
-            self.onboarding_sync();
+            self.setup_sync();
         }
-        // Escape and a started session dismiss Setup without a persisting message.
-        let task = if persist || dismissed != self.onboarding.dismissed {
+        let task = if persist {
             Task::batch([task, self.save()])
         } else {
             task
@@ -232,12 +225,16 @@ impl App {
             Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::Profiles(m) => return self.profiles_update(m),
-            Message::Onboarding(m) => return self.onboarding_update(m),
+            Message::Setup(m) => return self.setup_update(m),
+            Message::NewSession(m) => return self.new_session_update(m),
+            Message::Folder(m) => return self.folder_update(m),
+            Message::Defaults(m) => return self.defaults_update(m),
             Message::RuntimeStopped => {
                 self.profile_runtime_stopped();
                 self.device_name_runtime_stopped();
                 self.device_runtime_stopped();
                 self.wizard_runtime_stopped();
+                self.launch_runtime_stopped();
                 self.live_update(Message::RuntimeStopped);
                 return self.connection_producers_settled();
             }

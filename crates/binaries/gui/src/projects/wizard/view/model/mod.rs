@@ -15,7 +15,7 @@ use crate::ui::Ctx;
 use crate::wizard::{choice_card, field, outline, solid};
 
 use super::super::check::choice_of;
-use super::super::{Kind, Wizard, WizardMsg};
+use super::super::{Wizard, WizardMsg};
 use super::m;
 
 pub(super) fn model<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
@@ -85,10 +85,7 @@ fn list<'a>(
             m(WizardMsg::Profile(choice_of(profile))),
         ));
     }
-    let help = match w.kind {
-        Kind::Settings(_) => "The session keeps its current model unless you pick another.",
-        _ => "Which model should answer in this session?",
-    };
+    let help = "The session keeps its current model unless you pick another.";
     column![
         field(l, "Model", Some(help), None, cards),
         row![outline(l, "Add another model", m(WizardMsg::AddModel))],

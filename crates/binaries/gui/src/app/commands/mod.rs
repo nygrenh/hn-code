@@ -31,10 +31,9 @@ pub(crate) enum CommandId {
     ToggleSidebar,
     Settings,
     Profiles,
-    Setup,
     AddMaster,
-    ProjectWizard,
-    SessionWizard,
+    NewSession,
+    Defaults,
     SessionSettings(Q<SessionId>),
     ConnectDevice,
     Send,
@@ -142,10 +141,9 @@ impl CommandId {
             | Self::SaveLayout
             | Self::DeleteLayout(_)
             | Self::Profiles
-            | Self::Setup
             | Self::AddMaster
-            | Self::ProjectWizard
-            | Self::SessionWizard
+            | Self::NewSession
+            | Self::Defaults
             | Self::SessionSettings(_)
             | Self::ConnectDevice => None,
         }
@@ -371,34 +369,23 @@ impl App {
                 String::new(),
                 ok,
             ),
-            Setup => (
-                Glyph(Icon::Sparkles),
-                Section::Setup,
-                if self.onboarding_incomplete() {
-                    "Finish setup".into()
-                } else {
-                    "Setup".into()
-                },
-                "Checklist: master, model, project, session".into(),
-                ok,
-            ),
             AddMaster => (
                 Glyph(Icon::Server),
-                Section::Setup,
+                Section::Connect,
                 "Add master".into(),
                 "Connect to another master".into(),
                 ok,
             ),
             Profiles => (
                 Glyph(Icon::Cpu),
-                Section::Setup,
+                Section::Connect,
                 "Model profiles".into(),
                 "Add or edit the models sessions use".into(),
                 ok,
             ),
             ConnectDevice => (
                 Glyph(Icon::Monitor),
-                Section::Setup,
+                Section::Connect,
                 "Connect another device".into(),
                 "Create a connection link".into(),
                 available(
@@ -409,18 +396,18 @@ impl App {
                     "Connect a master first",
                 ),
             ),
-            ProjectWizard => (
-                Glyph(Icon::Folder),
-                Sessions,
-                "Project and first session".into(),
-                "Register a repository and start a session".into(),
-                ok,
-            ),
-            SessionWizard => (
+            NewSession => (
                 Glyph(Icon::MessagePlus),
                 Sessions,
                 "New session".into(),
                 "Start a session in a project".into(),
+                ok,
+            ),
+            Defaults => (
+                Glyph(Icon::Shield),
+                Sessions,
+                "Session defaults".into(),
+                "Mode, permissions and model for new sessions".into(),
                 ok,
             ),
             SessionSettings(session) => (
@@ -523,18 +510,13 @@ impl CommandId {
             Self::ToggleSidebar => Message::ToggleSidebar,
             Self::Settings => Message::Settings(SettingsMsg::Toggle),
             Self::Profiles => Message::Profiles(crate::profiles::ProfilesMsg::Open),
-            Self::ProjectWizard => Message::Catalog(crate::projects::CatalogMsg::Wizard(
-                crate::projects::wizard::WizardMsg::Open(crate::projects::wizard::Kind::Project),
-            )),
-            Self::SessionWizard => Message::Catalog(crate::projects::CatalogMsg::Wizard(
-                crate::projects::wizard::WizardMsg::Open(crate::projects::wizard::Kind::Session),
-            )),
-            Self::SessionSettings(session) => Message::Catalog(
-                crate::projects::CatalogMsg::Wizard(crate::projects::wizard::WizardMsg::Open(
-                    crate::projects::wizard::Kind::Settings(session),
-                )),
-            ),
-            Self::Setup => Message::Onboarding(crate::onboarding::OnbMsg::OpenChecklist),
+            Self::NewSession => Message::NewSession(crate::new_session::NewSessionMsg::Open),
+            Self::Defaults => Message::Defaults(crate::defaults::DefaultsMsg::Open),
+            Self::SessionSettings(session) => {
+                Message::Catalog(crate::projects::CatalogMsg::Wizard(
+                    crate::projects::wizard::WizardMsg::Open(session),
+                ))
+            }
             Self::AddMaster => Message::Connection(crate::connection::ConnMsg::AddOpen),
             Self::ConnectDevice => Message::Connection(crate::connection::ConnMsg::ConnectDevice),
         }
@@ -596,8 +578,8 @@ mod tests {
                 ResetLayout | DeleteLayout(_) => true,
                 Palette | Session(_) | TogglePane(_) | FocusPane(_) | MovePane(_)
                 | MaximizePane(_) | PaneMenu | ApplyLayout(_) | SaveLayout | ToggleTheme
-                | ToggleSidebar | Settings | Profiles | Setup | AddMaster | ProjectWizard
-                | SessionWizard | SessionSettings(_) | ConnectDevice | Send | Stop => false,
+                | ToggleSidebar | Settings | Profiles | AddMaster | NewSession | Defaults
+                | SessionSettings(_) | ConnectDevice | Send | Stop => false,
             }
         }
 
@@ -737,10 +719,9 @@ mod tests {
             ToggleSidebar,
             Settings,
             Profiles,
-            Setup,
             AddMaster,
-            ProjectWizard,
-            SessionWizard,
+            NewSession,
+            Defaults,
             SessionSettings(session),
             ConnectDevice,
             Send,

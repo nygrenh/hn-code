@@ -31,7 +31,11 @@ fn target_master(target: Target) -> MasterId {
 impl App {
     /// Routes terminal flow replies and notices by their affected target.
     pub(crate) fn catalog_event(&mut self, event: &ClientEvent) {
-        if self.wizard_event(event) {
+        if self.launch_event(event)
+            || self.setup_probe_event(event)
+            || self.defaults_event(event)
+            || self.wizard_event(event)
+        {
             return;
         }
         let ClientEvent::Intent { id, status, action } = event else {

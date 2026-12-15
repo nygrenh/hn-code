@@ -16,7 +16,7 @@ pub(crate) use connect::connect_blocked;
 #[cfg(test)]
 use connect::connect_primary;
 pub(crate) use connect::{AddForm, ConnectMode};
-pub(crate) use control::{Busy, LocalAction, LocalControl, LocalState, Locality};
+pub(crate) use control::{Busy, LocalAction, LocalControl, LocalState, Locality, is_loopback};
 pub(crate) use device::{DeviceMsg, DeviceWizard, view as device_view};
 pub(crate) use entries::MasterEntry;
 pub(crate) use invite::SecretText;

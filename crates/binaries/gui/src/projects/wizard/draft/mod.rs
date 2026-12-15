@@ -1,7 +1,7 @@
 //! The draft a wizard collects and the progress of its submission.
 use crate::prelude::*;
 
-use client_state::re_exports::{MasterId, ProjectId, RuleId, SessionId};
+use client_state::re_exports::{MasterId, RuleId, SessionId};
 use client_state::view::{
     AllowRule, ApprovalTimeoutChange, IntentId, Mode, Q, RuleMatcher, SessionRuleView, ToolEffect,
 };
@@ -9,10 +9,9 @@ use client_state::view::{
 use crate::form::PhaseFailure;
 use crate::form::{Binding, Draft, PhaseState, Submission};
 use crate::projects::ProfileChoice;
-use crate::wizard::Flow;
 
+use super::Job;
 use super::run::FrozenRequest;
-use super::{Job, Kind, Page};
 
 pub(crate) use rule::{EFFECTS, RuleDraft, RuleIssue, RuleKind, describe, effect_label};
 
@@ -42,13 +41,10 @@ pub(crate) enum Wait {
     Seconds,
 }
 
-/// Values shared by the creation wizard and the one-page forms.
+/// What the settings form edits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Inputs {
     pub(crate) master: Option<MasterId>,
-    pub(crate) project: Option<Q<ProjectId>>,
-    pub(crate) folder: String,
-    pub(crate) name: Option<String>,
     pub(crate) profile: Option<ProfileChoice>,
     pub(crate) mode: Mode,
     pub(crate) preset: Preset,
@@ -56,30 +52,16 @@ pub(crate) struct Inputs {
     pub(crate) rule: RuleDraft,
     pub(crate) wait: Wait,
     pub(crate) wait_text: String,
-    pub(crate) title: String,
     pub(crate) remove: Vec<RuleId>,
 }
 
-/// The mounted project or session draft and its submission.
+/// The mounted settings draft and its submission.
 #[derive(Debug)]
 pub(crate) struct Wizard {
-    pub(crate) kind: Kind,
-    pub(crate) flow: Flow,
+    pub(crate) session: Q<SessionId>,
     pub(crate) draft: Draft<Inputs>,
-    /// A newly created project verified by a qualified child result.
-    pub(crate) confirmed_project: Option<Q<ProjectId>>,
     pub(crate) submission: Option<Submission<Job, PhaseFailure>>,
     pub(super) frozen: Option<FrozenRequest>,
-    pub(crate) created: Option<Q<SessionId>>,
-    pub(super) cleanup: Option<Q<IntentId>>,
-    pub(super) cleanup_failed: bool,
-    /// The folder check in flight, by number.
-    pub(crate) checking: Option<u64>,
-    pub(crate) checks: u64,
-    /// Why the folder was refused, shown on its field.
-    pub(crate) folder_error: Option<super::folder::CheckError>,
-    /// The folder last seen to be a repository on this computer.
-    pub(crate) folder_ok: Option<String>,
     /// Why the typed rule cannot be added.
     pub(crate) rule_error: Option<RuleIssue>,
     /// The session's live allow-rules, once read.
@@ -90,12 +72,9 @@ pub(crate) struct Wizard {
 }
 
 impl Wizard {
-    pub(crate) fn new(kind: Kind, master: Option<MasterId>) -> Self {
+    pub(crate) fn new(session: Q<SessionId>) -> Self {
         let inputs = Inputs {
-            master,
-            project: None,
-            folder: String::new(),
-            name: None,
+            master: Some(session.master()),
             profile: None,
             mode: Mode::Ask,
             preset: Preset::Ask,
@@ -103,23 +82,13 @@ impl Wizard {
             rule: RuleDraft::default(),
             wait: Wait::Keep,
             wait_text: String::new(),
-            title: String::new(),
             remove: Vec::new(),
         };
         Self {
-            kind,
-            flow: Flow::new(&kind.titles()),
+            session,
             draft: Draft::new(inputs.clone(), inputs),
-            confirmed_project: None,
             submission: None,
             frozen: None,
-            created: None,
-            cleanup: None,
-            cleanup_failed: false,
-            checking: None,
-            checks: 0,
-            folder_error: None,
-            folder_ok: None,
             rule_error: None,
             existing: None,
             rules_read: None,
@@ -139,51 +108,12 @@ impl Wizard {
         self.inputs().master
     }
 
-    pub(crate) fn accept_project(&mut self, project: Q<ProjectId>) {
-        if self.kind == Kind::Session && !self.edits_locked() {
-            self.select_project(project);
-            self.confirmed_project = Some(project);
-        }
-    }
-
-    pub(super) fn select_project(&mut self, project: Q<ProjectId>) {
-        let values = self.inputs_mut();
-        if values.master != Some(project.master()) {
-            values.profile = None;
-        }
-        values.master = Some(project.master());
-        values.project = Some(project);
-    }
-
-    pub(crate) fn accept_profile(&mut self, profile: ProfileChoice) {
-        if !self.edits_locked() && self.created.is_none() {
-            self.inputs_mut().profile = Some(profile);
-        }
-    }
-
     pub(crate) fn dirty(&self) -> bool {
         self.draft.is_dirty_by(Clone::clone)
     }
 
     pub(super) fn acknowledge(&mut self) {
         self.draft.acknowledge(self.inputs().clone());
-    }
-
-    pub(crate) fn page(&self) -> Page {
-        let pages = self.kind.pages();
-        pages
-            .get(self.flow.current())
-            .or(pages.last())
-            .copied()
-            .unwrap_or(Page::Review)
-    }
-
-    /// The project name: typed, or the folder's last part.
-    pub(crate) fn name_shown(&self) -> String {
-        self.inputs()
-            .name
-            .clone()
-            .unwrap_or_else(|| super::folder::basename(&self.inputs().folder))
     }
 
     /// The allow-rules the permissions choice stands for.
@@ -222,13 +152,6 @@ impl Wizard {
             || (self.inputs().wait == Wait::Seconds
                 && self.inputs().wait_text.trim().parse::<u32>().ok()
                     != self.draft.baseline().wait_text.trim().parse::<u32>().ok())
-    }
-
-    /// Whether the permissions step changes anything.
-    pub(crate) fn policy_changes(&self) -> bool {
-        !self.rules_chosen().is_empty()
-            || !self.inputs().remove.is_empty()
-            || self.inputs().wait != Wait::Keep
     }
 
     /// The chosen rules the session does not already have.
@@ -272,14 +195,10 @@ impl Wizard {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.cleanup.is_some() || self.binding().is_some()
+        self.binding().is_some()
     }
 
     pub(crate) fn edits_locked(&self) -> bool {
-        self.frozen.is_some() || self.checking.is_some()
-    }
-
-    pub(crate) const fn partial(&self) -> bool {
-        self.created.is_some() || self.confirmed_project.is_some()
+        self.frozen.is_some()
     }
 }

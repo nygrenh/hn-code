@@ -9,51 +9,27 @@ use crate::connection::master_place;
 use crate::form::{FieldIssue, Validate};
 use crate::projects::ProfileChoice;
 
-use super::{Kind, Page, Wizard, folder};
-
-const MAX_TEXT: usize = 120;
-const MAX_FOLDER: usize = 4096;
+use super::Wizard;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Field {
-    Folder,
-    Name,
     Wait,
-    Title,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Issue {
-    Folder(folder::ShapeIssue),
-    MissingName,
-    TextLimit,
     WaitRange,
-    FolderLimit,
 }
 
 impl Field {
     pub(super) const fn input_id(self) -> &'static str {
-        match self {
-            Self::Folder => "project-folder",
-            Self::Name => "project-name",
-            Self::Wait => "session-approval-wait",
-            Self::Title => "session-title",
-        }
+        "session-approval-wait"
     }
 }
 
 impl Issue {
-    fn text(self, field: Field) -> String {
-        match self {
-            Self::Folder(issue) => issue.text().into(),
-            Self::MissingName => "Give the project a name".into(),
-            Self::TextLimit if field == Field::Title => {
-                format!("A title is at most {MAX_TEXT} UTF-8 bytes")
-            }
-            Self::TextLimit => format!("A name is at most {MAX_TEXT} UTF-8 bytes"),
-            Self::FolderLimit => format!("A repository path is at most {MAX_FOLDER} UTF-8 bytes"),
-            Self::WaitRange => "Enter a wait between 30 and 86400 seconds".into(),
-        }
+    const fn text(self) -> &'static str {
+        "Enter a wait between 30 and 86400 seconds"
     }
 }
 
@@ -62,45 +38,13 @@ impl Validate for Wizard {
     type Issue = Issue;
 
     fn validate(&self) -> Vec<FieldIssue<Field, Issue>> {
-        let mut issues = Vec::new();
-        if self.kind == Kind::Project {
-            if let Err(issue) = folder::shape(&self.inputs().folder) {
-                issues.push(FieldIssue {
-                    field: Field::Folder,
-                    issue: Issue::Folder(issue),
-                });
-            } else if self.inputs().folder.trim().len() > MAX_FOLDER {
-                issues.push(FieldIssue {
-                    field: Field::Folder,
-                    issue: Issue::FolderLimit,
-                });
-            }
-            let name = self.name_shown();
-            if name.trim().is_empty() {
-                issues.push(FieldIssue {
-                    field: Field::Name,
-                    issue: Issue::MissingName,
-                });
-            } else if name.trim().len() > MAX_TEXT {
-                issues.push(FieldIssue {
-                    field: Field::Name,
-                    issue: Issue::TextLimit,
-                });
-            }
-        }
         if self.wait_change().is_none() {
-            issues.push(FieldIssue {
+            return vec![FieldIssue {
                 field: Field::Wait,
                 issue: Issue::WaitRange,
-            });
+            }];
         }
-        if self.inputs().title.trim().len() > MAX_TEXT {
-            issues.push(FieldIssue {
-                field: Field::Title,
-                issue: Issue::TextLimit,
-            });
-        }
-        issues
+        Vec::new()
     }
 }
 
@@ -109,7 +53,7 @@ impl Wizard {
         self.validate()
             .into_iter()
             .find(|issue| issue.field == field)
-            .map(|issue| issue.issue.text(field))
+            .map(|issue| issue.issue.text().to_owned())
     }
 }
 
@@ -138,39 +82,9 @@ impl App {
             .any(|m| Some(m.id) == master && matches!(m.phase, MasterPhase::Ready))
     }
 
-    /// Whether the master runs on this computer, so its folders can be looked at.
-    pub(crate) fn wizard_master_local(&self, master: Option<MasterId>) -> bool {
-        self.connection
-            .masters
-            .iter()
-            .find(|m| Some(m.id) == master)
-            .is_some_and(|m| folder::is_local(&m.endpoints))
-    }
-
-    /// The model the wizard will use: the pick, the one just added, or the only one.
+    /// The model the form will use: the pick, if any.
     pub(crate) fn wizard_profile(&self, w: &Wizard) -> Option<ProfileChoice> {
-        if let Some(pick) = &w.inputs().profile {
-            return Some(pick.clone());
-        }
-        if matches!(w.kind, Kind::Settings(_)) {
-            return None;
-        }
-        let offers = self.catalog.offers.get(&w.inputs().master?)?;
-        let [profile] = offers.profiles.as_slice() else {
-            return None;
-        };
-        let id = *profile.id.id();
-        offers
-            .profiles
-            .iter()
-            .find(|p| *p.id.id() == id)
-            .map(choice_of)
-    }
-
-    /// Why the folder cannot be used, by its shape or after a refusal.
-    pub(crate) fn wizard_folder_issue(&self, w: &Wizard) -> Option<String> {
-        w.field_issue(Field::Folder)
-            .or_else(|| w.folder_error.map(|issue| issue.text().into()))
+        w.inputs().profile.clone()
     }
 
     fn wizard_master_issue(&self, w: &Wizard) -> Option<String> {
@@ -183,30 +97,6 @@ impl App {
                 self.wizard_master_label(Some(master))
             )
         })
-    }
-
-    fn wizard_project_issue(&self, w: &Wizard) -> Option<String> {
-        let usable = w.inputs().project.is_some_and(|id| {
-            self.model
-                .list
-                .projects
-                .iter()
-                .any(|p| p.id == id && !p.archived)
-        });
-        if w.inputs().project.is_some() && w.inputs().project == w.confirmed_project {
-            return self.wizard_master_issue(w);
-        }
-        if !self.model.list.loaded {
-            return Some("Reading your projects…".into());
-        }
-        if !usable {
-            return Some("Choose a project".into());
-        }
-        self.wizard_master_issue(w)
-    }
-
-    pub(crate) fn wizard_name_issue(&self, w: &Wizard) -> Option<String> {
-        w.field_issue(Field::Name)
     }
 
     fn wizard_model_issue(&self, w: &Wizard) -> Option<String> {
@@ -226,8 +116,7 @@ impl App {
                 let profile = self.wizard_profile(w);
                 let offered = self.catalog.offers.get(&master);
                 match profile.as_ref().and_then(ProfileChoice::profile) {
-                    None if matches!(w.kind, Kind::Settings(_)) => None,
-                    None => Some("Choose a model".into()),
+                    None => None,
                     Some(id)
                         if offered.is_some_and(|o| o.profiles.iter().any(|p| *p.id.id() == id)) =>
                     {
@@ -253,73 +142,33 @@ impl App {
         }
     }
 
-    fn wizard_page_issue(&self, w: &Wizard, page: Page) -> Option<String> {
-        match page {
-            Page::Project => self.wizard_project_issue(w),
-            Page::Model => self.wizard_model_issue(w),
-            Page::Mode => self.wizard_mode_issue(w),
-            Page::Permissions => None,
-            Page::Wait => w.field_issue(Field::Wait),
-            Page::Title => w.field_issue(Field::Title),
-            Page::Review => self.wizard_review_issue(w),
-        }
-    }
-
-    fn wizard_review_issue(&self, w: &Wizard) -> Option<String> {
-        let earlier = w.kind.pages().iter().filter(|p| **p != Page::Review);
-        if let Some(issue) = earlier.filter_map(|p| self.wizard_page_issue(w, *p)).next() {
-            return Some(issue);
-        }
-        None
-    }
-
-    /// Why the primary button of the current page is disabled.
+    /// Why the primary button of the form is disabled.
     pub(crate) fn wizard_blocked(&self, w: &Wizard) -> Option<String> {
-        if w.cleanup_failed {
-            return Some("Use Cancel to retry removing what was created".into());
-        }
-        if w.checking.is_some() {
-            return Some("Checking the folder…".into());
-        }
         if w.busy() {
             return Some("Waiting for the master to confirm this request".into());
         }
         if w.edits_locked() {
             return self.wizard_master_issue(w);
         }
-        match w.kind {
-            Kind::Session if w.created.is_some() && w.page() == Page::Review => {
-                w.field_issue(Field::Wait)
-            }
-            Kind::Session => self.wizard_page_issue(w, w.page()),
-            Kind::Project => self
-                .wizard_folder_issue(w)
-                .or_else(|| self.wizard_name_issue(w))
-                .or_else(|| self.wizard_master_issue(w)),
-            Kind::Settings(session) => {
-                if w.existing.is_none() {
-                    return Some("Load the current settings first".into());
-                }
-                if !self.model.row(session).is_some_and(|row| !row.archived) {
-                    return Some("The session is no longer available".into());
-                }
-                self.wizard_master_issue(w)
-                    .or_else(|| {
-                        (w.inputs().profile != w.draft.baseline().profile)
-                            .then(|| self.wizard_model_issue(w))
-                            .flatten()
-                    })
-                    .or_else(|| {
-                        (w.inputs().mode != w.draft.baseline().mode)
-                            .then(|| self.wizard_mode_issue(w))
-                            .flatten()
-                    })
-                    .or_else(|| w.field_issue(Field::Wait))
-                    .or_else(|| {
-                        (!self.wizard_settings_changed(w)).then(|| "Nothing changed yet".into())
-                    })
-            }
+        if w.existing.is_none() {
+            return Some("Load the current settings first".into());
         }
+        if !self.model.row(w.session).is_some_and(|row| !row.archived) {
+            return Some("The session is no longer available".into());
+        }
+        self.wizard_master_issue(w)
+            .or_else(|| {
+                (w.inputs().profile != w.draft.baseline().profile)
+                    .then(|| self.wizard_model_issue(w))
+                    .flatten()
+            })
+            .or_else(|| {
+                (w.inputs().mode != w.draft.baseline().mode)
+                    .then(|| self.wizard_mode_issue(w))
+                    .flatten()
+            })
+            .or_else(|| w.field_issue(Field::Wait))
+            .or_else(|| (!self.wizard_settings_changed(w)).then(|| "Nothing changed yet".into()))
     }
 
     fn wizard_settings_changed(&self, w: &Wizard) -> bool {

@@ -6,7 +6,6 @@ use iced::widget::operation;
 use iced::{Task, event::Status};
 
 use crate::connection::{ConnMsg, DeviceMsg};
-use crate::onboarding::OnbMsg;
 use crate::palette::PaletteMsg;
 use crate::projects::{CatalogMsg, DialogMsg, wizard::WizardMsg};
 use crate::settings::SettingsMsg;
@@ -140,9 +139,20 @@ impl App {
             ))),
             Some(Layer::RevokeDevice(_)) => self.update(Message::Connection(ConnMsg::RevokeCancel)),
             Some(Layer::RemoveMaster(_)) => self.update(Message::Connection(ConnMsg::RemoveCancel)),
-            Some(Layer::Setup) => self.layers.setup_id().map_or_else(Task::none, |owner| {
-                self.onboarding_update(OnbMsg::CloseChecklist(owner))
-            }),
+            Some(Layer::FolderPicker(_)) => {
+                self.layers.set_folder_picker(None);
+                Task::none()
+            }
+            Some(Layer::NewSession(screen)) => {
+                if screen.launch.as_ref().is_none_or(|launch| !launch.busy()) {
+                    self.layers.set_new_session(None);
+                }
+                Task::none()
+            }
+            Some(Layer::Defaults(_)) => {
+                self.layers.set_defaults(None);
+                Task::none()
+            }
             Some(Layer::SessionMenu(_)) => {
                 self.layers.set_session_menu(None);
                 Task::none()
@@ -163,9 +173,6 @@ impl App {
                 match **confirmation {
                     Confirmation::Discard | Confirmation::Destructive(_) => {
                         self.layers.set_confirmation(None);
-                    }
-                    Confirmation::LeaveWizard => {
-                        self.wizard_update(WizardMsg::Leave(crate::projects::wizard::Leave::Stay))
                     }
                 }
                 Task::none()

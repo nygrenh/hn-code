@@ -216,9 +216,13 @@ impl App {
                 .style(theme::flat(p.border)),
         ];
         let show_inline = self.sidebar && ctx.size != SizeClass::Compact;
-        let content = row![reveal(side, show_inline, l.reduce).horizontal(), main];
+        let content: Element<'_, Message> = if self.setup_needed() {
+            self.setup_screen(l)
+        } else {
+            row![reveal(side, show_inline, l.reduce).horizontal(), main].into()
+        };
         let base_active = self.layers.active_frame(None);
-        let mut layers = vec![super::layers::gate(content.into(), base_active)];
+        let mut layers = vec![super::layers::gate(content, base_active)];
         layers.extend(self.layers.iter().filter_map(|layer| {
             let view = match layer {
                 Layer::Palette(_) => Some(palette::view(self, ctx)),
@@ -262,10 +266,16 @@ impl App {
                     .layers
                     .id_of(layer)
                     .map(|id| connection::remove_view(self, l, id, **ask)),
-                Layer::Setup => self
+                Layer::FolderPicker(picker) => self
                     .layers
                     .id_of(layer)
-                    .map(|id| crate::onboarding::view(self, l, id)),
+                    .map(|id| crate::folder_pick::view(self, l, id, picker)),
+                Layer::NewSession(screen) => {
+                    Some(crate::new_session::view(l, &self.new_session_props(screen)))
+                }
+                Layer::Defaults(screen) => {
+                    Some(crate::defaults::view(l, &self.defaults_props(screen)))
+                }
                 Layer::Choices(menu) => self
                     .layers
                     .id_of(layer)

@@ -22,7 +22,9 @@ impl App {
         match message {
             DialogMsg::Open => {}
             DialogMsg::Close => self.layers.set_dialog(None),
-            DialogMsg::AddProject => return self.add_project_open(None),
+            DialogMsg::AddProject => {
+                return self.new_session_update(crate::new_session::NewSessionMsg::Open);
+            }
             DialogMsg::RenameStart(project) => return self.project_rename_start(project),
             DialogMsg::RenameInput(text) => {
                 if let Some(edit) = self.layers.project_rename_mut() {

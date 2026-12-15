@@ -3,10 +3,9 @@ use crate::prelude::*;
 
 use crate::dock::Pane;
 use crate::layouts::{builtin, default_layout};
-use crate::onboarding::Step;
 use crate::persist::{
-    ComposerDraft, ComposerOverride, LocalRecoveryId, MAX_STATE_BYTES, RecoveredMessage,
-    SetupProgress, UiState, WorkspaceState, load, parse, render, save,
+    ComposerDraft, ComposerOverride, LocalRecoveryId, MAX_STATE_BYTES, RecoveredMessage, UiState,
+    WorkspaceState, load, parse, render, save,
 };
 use crate::settings::{Accent, Settings, ThemeMode};
 use client_state::re_exports::{MasterId, ProfileId, ProjectId, SessionId};
@@ -71,13 +70,6 @@ fn state_round_trips_through_the_file_format() {
             text: "failed send 🌱\n  ".into(),
         }],
         next_recovery_id: Some(LocalRecoveryId::new(2).unwrap()),
-        selected_setup_master: Some(second),
-        setup: vec![SetupProgress {
-            master: second,
-            skipped: vec![Step::Model, Step::Project],
-            completed: true,
-        }],
-        checklist_dismissed: true,
     };
     let back = parse(&render(&s).unwrap());
     assert!(back.warnings.is_empty(), "{:?}", back.warnings);

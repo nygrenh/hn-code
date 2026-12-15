@@ -18,9 +18,6 @@ pub(crate) struct StoredWorkspace {
     composer_overrides: Vec<StoredOverride>,
     recovered_messages: Vec<StoredRecoveredMessage>,
     next_recovery_id: Option<u64>,
-    selected_setup_master: Option<MasterId>,
-    setup: Vec<StoredSetupProgress>,
-    checklist_dismissed: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -65,21 +62,4 @@ struct StoredRecoveredMessage {
     id: u64,
     session: StoredSession,
     text: String,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct StoredSetupProgress {
-    master: MasterId,
-    skipped: Vec<StoredStep>,
-    completed: bool,
-}
-
-#[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]
-enum StoredStep {
-    Master,
-    Device,
-    Model,
-    Project,
-    Session,
 }

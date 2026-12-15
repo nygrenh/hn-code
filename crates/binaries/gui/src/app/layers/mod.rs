@@ -7,6 +7,9 @@ use client_state::view::Q;
 use super::close::Prompt as ClosePrompt;
 use crate::approvals::{Draft, Key};
 use crate::connection::{AddForm, DeviceName, DeviceWizard, RemoveAsk};
+use crate::defaults::Defaults;
+use crate::folder_pick::FolderPicker;
+use crate::new_session::NewSession;
 use crate::palette::PaletteState;
 use crate::profiles::ProfileForm;
 use crate::projects::{Dialog, EditDraft, wizard::Wizard};
@@ -41,7 +44,9 @@ pub(crate) enum Layer {
     Wizard(Box<Wizard>),
     Device(Box<DeviceWizard>),
     Masters,
-    Setup,
+    FolderPicker(Box<FolderPicker>),
+    NewSession(Box<NewSession>),
+    Defaults(Box<Defaults>),
     ConnectForm(Box<AddForm>),
     DeviceRename(Box<DeviceName>),
     ProjectRename(Box<NameEdit<ProjectId>>),
@@ -92,12 +97,6 @@ impl<I> NameEdit<I> {
     pub(crate) fn dirty(&self) -> bool {
         self.original != self.name
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FlowResult {
-    ProfileCreated(Q<ProfileId>),
-    ProjectCreated(Q<ProjectId>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -304,12 +303,6 @@ impl LayerStack {
         self.stack.get(index).map(|mounted| mounted.id)
     }
 
-    #[cfg(test)]
-    pub(crate) fn profile_parent(&self) -> Option<LayerId> {
-        let index = self.index(|layer| matches!(layer, Layer::Profiles(_)))?;
-        self.stack.get(index)?.parent
-    }
-
     pub(crate) fn wizard_id(&self) -> Option<LayerId> {
         self.stack
             .iter()
@@ -357,15 +350,6 @@ impl LayerStack {
         self.set_unit(Layer::Sidebar, open);
     }
 
-    pub(crate) fn setup_id(&self) -> Option<LayerId> {
-        let index = self.index(|layer| matches!(layer, Layer::Setup))?;
-        self.stack.get(index).map(|mounted| mounted.id)
-    }
-
-    pub(crate) fn set_setup(&mut self, open: bool) {
-        self.set_unit(Layer::Setup, open);
-    }
-
     #[cfg(test)]
     pub(crate) fn masters(&self) -> bool {
         self.index(|layer| matches!(layer, Layer::Masters))
@@ -390,39 +374,9 @@ impl LayerStack {
 }
 
 impl super::App {
-    /// A reply closes only its originating form. Any result goes to the
-    /// recorded parent. The update boundary restores focus when needed.
-    pub(crate) fn complete_form(&mut self, owner: LayerId, result: Option<FlowResult>) -> bool {
-        let Some(parent) = self.layers.complete(owner) else {
-            return false;
-        };
-        if let (Some(parent), Some(result)) = (parent, result) {
-            self.apply_form_result(parent, result);
-        }
-        true
-    }
-
-    fn apply_form_result(&mut self, parent: LayerId, result: FlowResult) {
-        match result {
-            FlowResult::ProfileCreated(profile) => {
-                let choice = self
-                    .catalog
-                    .offers
-                    .get(&profile.master())
-                    .and_then(|offers| offers.profiles.iter().find(|row| row.id == profile))
-                    .map(crate::projects::wizard::choice_of);
-                if let (Some(choice), Some(wizard)) = (choice, self.layers.wizard_at(parent))
-                    && wizard.master() == Some(profile.master())
-                {
-                    wizard.accept_profile(choice);
-                }
-            }
-            FlowResult::ProjectCreated(project) => {
-                if let Some(wizard) = self.layers.wizard_at(parent) {
-                    wizard.accept_project(project);
-                }
-            }
-        }
+    /// A reply closes only its originating form. The update boundary restores focus.
+    pub(crate) fn complete_form(&mut self, owner: LayerId) -> bool {
+        self.layers.complete(owner).is_some()
     }
 }
 
@@ -575,6 +529,36 @@ surface!(
     [],
     set_confirmation,
     take_confirmation,
+    child
+);
+
+surface!(
+    FolderPicker,
+    FolderPicker,
+    [folder_picker],
+    [folder_picker_mut],
+    set_folder_picker,
+    take_folder_picker,
+    child
+);
+
+surface!(
+    NewSession,
+    NewSession,
+    [new_session],
+    [new_session_mut],
+    set_new_session,
+    take_new_session,
+    child
+);
+
+surface!(
+    Defaults,
+    Defaults,
+    [defaults],
+    [defaults_mut],
+    set_defaults,
+    take_defaults,
     child
 );
 

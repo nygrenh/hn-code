@@ -179,8 +179,6 @@ pub enum StartBlock {
 pub enum LaunchStep {
     /// Saving the model profile.
     Profile,
-    /// Storing its key.
-    Key,
     /// Registering the project folder.
     Project,
     /// Saving the defaults that point at the model.
@@ -193,7 +191,6 @@ pub enum LaunchStep {
 pub const fn launch_progress(step: LaunchStep) -> Wording {
     Wording::label(match step {
         LaunchStep::Profile => "Saving your model",
-        LaunchStep::Key => "Storing your key",
         LaunchStep::Project => "Opening the project",
         LaunchStep::Defaults => "Saving your defaults",
         LaunchStep::Session => "Starting the session",
@@ -204,7 +201,6 @@ pub const fn launch_progress(step: LaunchStep) -> Wording {
 pub const fn launch_failed(step: LaunchStep) -> Wording {
     Wording::label(match step {
         LaunchStep::Profile => "Your model could not be saved",
-        LaunchStep::Key => "Your key could not be stored",
         LaunchStep::Project => "The project could not be opened",
         LaunchStep::Defaults => "Your defaults could not be saved",
         LaunchStep::Session => "The session could not be started",

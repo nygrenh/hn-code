@@ -46,6 +46,26 @@ fn or(text: &str, empty: &str) -> String {
     }
 }
 
+/// The model's lines; a context size nobody knows is left out rather than shown as unset.
+fn model_lines<'a>(
+    form: &ProfileForm,
+    params: &crate::profiles::ParamsDraft,
+    from: &str,
+) -> Vec<(&'a str, String)> {
+    let mut lines = vec![("Model", form.model.trim().to_owned())];
+    if !params.context_window.trim().is_empty() || form.base_url.trim().is_empty() {
+        lines.push((
+            "Context window",
+            format!("{}{from}", or(&params.context_window, "Provider default")),
+        ));
+    }
+    lines.push((
+        "Longest answer",
+        format!("{}{from}", or(&params.max_output, "Provider default")),
+    ));
+    lines
+}
+
 pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let master = form.target(&app.model);
     let offers = master.and_then(|m| app.catalog.offers.get(&m));
@@ -86,22 +106,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 ("Server address", or(&form.base_url, "Provider default")),
             ],
         ),
-        section(
-            l,
-            form,
-            Step::Model,
-            &[
-                ("Model", form.model.trim().to_owned()),
-                (
-                    "Context window",
-                    format!("{}{from}", or(&params.context_window, "Provider default")),
-                ),
-                (
-                    "Longest answer",
-                    format!("{}{from}", or(&params.max_output, "Provider default")),
-                ),
-            ],
-        ),
+        section(l, form, Step::Model, &model_lines(form, &params, from)),
         section(
             l,
             form,

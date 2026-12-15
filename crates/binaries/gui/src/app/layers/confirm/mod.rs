@@ -17,7 +17,6 @@ mod destructive;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Confirmation {
     Discard,
-    LeaveWizard,
     Destructive(Destructive),
 }
 
@@ -63,7 +62,7 @@ impl App {
         };
         match self.layers.top() {
             Some(Layer::Profiles(_) | Layer::ConnectForm(_) | Layer::DeviceRename(_)) => {
-                self.complete_form(parent, None);
+                self.complete_form(parent);
                 Task::none()
             }
             Some(Layer::Wizard(_)) => {
@@ -89,8 +88,7 @@ impl App {
                 Task::none()
             }
             Some(
-                Layer::Setup
-                | Layer::Palette(_)
+                Layer::Palette(_)
                 | Layer::Settings(_)
                 | Layer::Sidebar
                 | Layer::Choices(_)
@@ -99,6 +97,9 @@ impl App {
                 | Layer::SessionMenu(_)
                 | Layer::RevokeDevice(_)
                 | Layer::RemoveMaster(_)
+                | Layer::FolderPicker(_)
+                | Layer::NewSession(_)
+                | Layer::Defaults(_)
                 | Layer::CloseConsent(_),
             )
             | None => Task::none(),
@@ -142,15 +143,6 @@ pub(in crate::app) fn view(
                     ActionState::Enabled(Message::Confirm(ConfirmMsg::KeepEditing(owner))),
                 ),
             ],
-            None,
-        )
-        .into(),
-        Confirmation::LeaveWizard => Modal::new(
-            l,
-            "Keep or remove your changes?",
-            ModalSize::Small,
-            crate::projects::wizard::leave_question(app, owner, l),
-            [],
             None,
         )
         .into(),
