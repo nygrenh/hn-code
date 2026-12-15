@@ -325,6 +325,8 @@ impl App {
                 if !self.toggled.remove(&key) {
                     self.toggled.insert(key);
                 }
+                // Following would snap away from the row the person just opened.
+                self.follow = false;
             }
             Message::ToggleSidebar => self.toggle_sidebar(),
             Message::ToggleTheme => self.toggle_theme(),

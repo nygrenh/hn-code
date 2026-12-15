@@ -50,6 +50,8 @@ enum Identity {
 
 struct State {
     focused: bool,
+    /// Whether the ring shows: keyboard focus only, not a pointer press.
+    ring: bool,
     identity: Option<Identity>,
 }
 
@@ -60,10 +62,12 @@ impl Focusable for State {
 
     fn focus(&mut self) {
         self.focused = true;
+        self.ring = true;
     }
 
     fn unfocus(&mut self) {
         self.focused = false;
+        self.ring = false;
     }
 }
 
@@ -101,6 +105,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Focus<'_> {
     fn state(&self) -> tree::State {
         tree::State::new(State {
             focused: false,
+            ring: false,
             identity: self.identity.clone(),
         })
     }
@@ -116,6 +121,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Focus<'_> {
         } else {
             // Native button state retains a press until release.
             state.focused = false;
+            state.ring = false;
             state.identity = self.identity.clone();
             tree.children = self.children();
         }
@@ -152,7 +158,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Focus<'_> {
                 .as_widget()
                 .draw(child, renderer, theme, style, layout, cursor, viewport);
         }
-        if tree.state.downcast_ref::<State>().is_focused()
+        if tree.state.downcast_ref::<State>().ring
             && let Some(bounds) = layout.bounds().intersection(viewport)
         {
             renderer.with_layer(bounds, |renderer| {
@@ -222,6 +228,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Focus<'_> {
                     let focused = cursor.is_over(layout.bounds()) && cursor.is_over(*viewport);
                     if state.focused != focused {
                         state.focused = focused;
+                        state.ring = false;
                         shell.request_redraw();
                     }
                 }

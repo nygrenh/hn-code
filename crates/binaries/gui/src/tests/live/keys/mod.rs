@@ -82,6 +82,20 @@ fn expanded_rows_follow_their_id_after_an_insert() {
 }
 
 #[test]
+fn opening_a_row_stops_following_the_end() {
+    let (mut app, _recorder) = connected();
+    let session = app.active.unwrap();
+    let tool = running_turn(&app).tool_calls().next().unwrap().id;
+    app.follow = true;
+    let key = RowKey {
+        session,
+        row: RowId::Tool(tool),
+    };
+    drop(app.update(Message::ToggleRow(key)));
+    assert!(!app.follow);
+}
+
+#[test]
 fn the_same_block_id_on_two_masters_gets_distinct_keys() {
     let (app, _recorder) = connected();
     let session = app.active.unwrap();
