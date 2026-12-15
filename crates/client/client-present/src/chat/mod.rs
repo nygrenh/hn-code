@@ -112,6 +112,53 @@ pub const fn approval_answer(answer: ApprovalAnswer) -> &'static str {
     }
 }
 
+/// How far a remembered approval reaches, narrowest first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RememberScope {
+    /// Commands that start with the same words.
+    CommandStart,
+    /// Files matching a path pattern.
+    FilePattern,
+    /// Everything this tool does.
+    Everything,
+}
+
+impl RememberScope {
+    /// The scopes that make sense for `kind`, narrowest first.
+    pub const fn offered(kind: ToolKind) -> &'static [Self] {
+        match kind {
+            ToolKind::Run => &[Self::CommandStart, Self::Everything],
+            ToolKind::Edit | ToolKind::Write => &[Self::FilePattern, Self::Everything],
+            _ => &[Self::Everything],
+        }
+    }
+
+    /// The choice's label for a call of `kind`.
+    pub const fn label(self, kind: ToolKind) -> &'static str {
+        match (self, kind) {
+            (Self::CommandStart, _) => "Commands starting with…",
+            (Self::FilePattern, _) => "Files matching…",
+            (Self::Everything, ToolKind::Run) => "Every command",
+            (Self::Everything, ToolKind::Edit | ToolKind::Write) => "Every file change",
+            (Self::Everything, _) => "Everything this tool does",
+        }
+    }
+
+    /// The label above the text the scope needs; `None` when it needs none.
+    pub const fn field(self) -> Option<&'static str> {
+        match self {
+            Self::CommandStart => Some("Command starts with"),
+            Self::FilePattern => Some("File path (* matches any part)"),
+            Self::Everything => None,
+        }
+    }
+}
+
+/// The line above the scope choice of "Allow for this session".
+pub const fn remember_heading() -> &'static str {
+    "Don't ask again this session for:"
+}
+
 /// The line under the transcript while the agent is busy.
 pub fn working(phase: Option<TurnPhase>, waiting_on_you: bool) -> Wording {
     if waiting_on_you || phase == Some(TurnPhase::AwaitingApproval) {

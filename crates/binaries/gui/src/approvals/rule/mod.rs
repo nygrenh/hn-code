@@ -15,14 +15,21 @@ pub(crate) enum MatcherKind {
 }
 
 impl MatcherKind {
-    pub(crate) const ALL: [Self; 3] = [Self::Any, Self::ArgvPrefix, Self::PathGlob];
+    /// The matcher a scope stands for.
+    pub(crate) const fn of(scope: client_present::RememberScope) -> Self {
+        match scope {
+            client_present::RememberScope::CommandStart => Self::ArgvPrefix,
+            client_present::RememberScope::FilePattern => Self::PathGlob,
+            client_present::RememberScope::Everything => Self::Any,
+        }
+    }
 
-    /// Short label for the selector.
-    pub(crate) const fn label(self) -> &'static str {
+    /// The scope this matcher is shown as.
+    pub(crate) const fn scope(self) -> client_present::RememberScope {
         match self {
-            Self::Any => "Any arguments",
-            Self::ArgvPrefix => "Command prefix",
-            Self::PathGlob => "Path glob",
+            Self::ArgvPrefix => client_present::RememberScope::CommandStart,
+            Self::PathGlob => client_present::RememberScope::FilePattern,
+            Self::Any => client_present::RememberScope::Everything,
         }
     }
 }
@@ -62,11 +69,6 @@ impl RuleDraft {
     /// The tool the rule allows.
     pub(crate) fn tool(&self) -> &str {
         &self.tool
-    }
-
-    /// The effect the rule allows.
-    pub(crate) const fn effect(&self) -> ToolEffect {
-        self.effect
     }
 
     /// The text the selected matcher edits; `None` for [`MatcherKind::Any`].

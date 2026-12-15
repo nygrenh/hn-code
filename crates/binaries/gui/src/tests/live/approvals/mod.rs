@@ -215,6 +215,33 @@ fn approve_and_remember_sends_the_edited_matcher() {
 }
 
 #[test]
+fn remembering_a_call_that_cannot_be_narrowed_asks_for_a_pattern_not_everything() {
+    use client_state::view::{ContentView, TranscriptEntry};
+    let (mut app, recorder) = connected();
+    let key = pending_approval(&app);
+    let mut model = (*app.model).clone();
+    let view = Arc::make_mut(model.transcripts.get_mut(&key.0).unwrap());
+    for turn in &mut view.turns {
+        for entry in &mut Arc::make_mut(turn).entries {
+            if let TranscriptEntry::Tool(call) = entry {
+                call.args = ContentView::Inline(r#"{"path":"src/*.rs"}"#.into());
+            }
+        }
+    }
+    drop(app.update(Message::Snapshot(Arc::new(model))));
+    send(&mut app, ApprovalMsg::Remember(key));
+    send(&mut app, ApprovalMsg::ApproveRemembered(key));
+    assert!(recorder.take().is_empty(), "the pattern is still blank");
+    send(&mut app, ApprovalMsg::MatcherText(key, "src/**".into()));
+    send(&mut app, ApprovalMsg::ApproveRemembered(key));
+    let sent = respond(&recorder.take());
+    let [(ApprovalDecision::Approve, Some(rule))] = sent.as_slice() else {
+        panic!("one approve expected");
+    };
+    assert_eq!(rule.matcher, RuleMatcher::PathGlob("src/**".into()));
+}
+
+#[test]
 fn approve_and_remember_with_any_arguments_sends_an_any_rule() {
     let (mut app, recorder) = connected();
     let key = pending_approval(&app);

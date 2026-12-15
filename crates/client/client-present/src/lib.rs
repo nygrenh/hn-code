@@ -3,9 +3,9 @@
 #![deny(clippy::use_debug)]
 
 pub use chat::{
-    ApprovalAnswer, ToolKind, approval_answer, approval_question, composer_hint, mode_picker,
-    model_picker, session_model, thinking, tool_change, tool_kind, tool_result, tool_subject,
-    tool_verb, working,
+    ApprovalAnswer, RememberScope, ToolKind, approval_answer, approval_question, composer_hint,
+    mode_picker, model_picker, remember_heading, session_model, thinking, tool_change, tool_kind,
+    tool_result, tool_subject, tool_verb, working,
 };
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};

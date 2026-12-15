@@ -404,3 +404,25 @@ fn local_server_wording_covers_found_key_and_none() {
     let detail = reported_context(Some(32_768)).unwrap().detail.unwrap();
     assert_eq!(detail, "32,768 tokens, reported by the server");
 }
+
+#[test]
+fn remembering_offers_the_narrowest_scope_first_in_plain_words() {
+    use crate::{RememberScope, ToolKind};
+    let run = RememberScope::offered(ToolKind::Run);
+    assert_eq!(
+        run,
+        [RememberScope::CommandStart, RememberScope::Everything]
+    );
+    assert_eq!(run[0].label(ToolKind::Run), "Commands starting with…");
+    assert_eq!(run[1].label(ToolKind::Run), "Every command");
+    assert_eq!(
+        RememberScope::offered(ToolKind::Edit)[0],
+        RememberScope::FilePattern
+    );
+    for kind in [ToolKind::Run, ToolKind::Edit, ToolKind::Other] {
+        for scope in RememberScope::offered(kind) {
+            let text = scope.label(kind);
+            assert!(!text.contains("glob") && !text.contains("argv") && !text.contains("prefix"));
+        }
+    }
+}

@@ -6,7 +6,7 @@ use client_state::view::{AllowRule, ApprovalDecision, AttentionState, Intent, Mu
 
 use crate::app::App;
 
-use super::{ActivityAnswer, ApprovalMsg, Draft, Key, RuleDraft, clamp_reason};
+use super::{ActivityAnswer, ApprovalMsg, Draft, Key, MatcherKind, RuleDraft, clamp_reason};
 
 impl App {
     /// Applies an approval card event.
@@ -34,7 +34,18 @@ impl App {
             }
             ApprovalMsg::Remember(key) => {
                 if let Some(rule) = self.suggestion(key) {
-                    let draft = Draft::Remember(RuleDraft::from_rule(&rule));
+                    let mut draft = RuleDraft::from_rule(&rule);
+                    // No safe narrowing was found: ask for one rather than default to everything.
+                    if draft.kind == MatcherKind::Any
+                        && let Some(scope) = client_present::RememberScope::offered(
+                            client_present::tool_kind(draft.tool()),
+                        )
+                        .first()
+                        .filter(|scope| **scope != client_present::RememberScope::Everything)
+                    {
+                        draft.kind = MatcherKind::of(*scope);
+                    }
+                    let draft = Draft::Remember(draft);
                     self.layers.set_approval_editor(Some((key, draft)));
                 }
             }

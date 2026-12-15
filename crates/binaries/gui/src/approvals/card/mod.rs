@@ -42,26 +42,23 @@ fn msg(m: ApprovalMsg) -> Message {
 fn remember_editor<'a>(cx: CardCx<'a>, key: super::Key, d: &'a RuleDraft) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
+    let tool = client_present::tool_kind(d.tool());
+    let offered: Vec<MatcherKind> = client_present::RememberScope::offered(tool)
+        .iter()
+        .map(|scope| MatcherKind::of(*scope))
+        .collect();
     let kinds = crate::ui::choice(
         l,
-        MatcherKind::ALL.map(|kind| {
+        offered.iter().map(|kind| {
             crate::ui::Choice::new(
-                kind.label(),
-                ActionState::Enabled(msg(ApprovalMsg::Matcher(key, kind))),
+                kind.scope().label(tool),
+                ActionState::Enabled(msg(ApprovalMsg::Matcher(key, *kind))),
             )
         }),
-        MatcherKind::ALL.iter().position(|kind| *kind == d.kind),
+        offered.iter().position(|kind| *kind == d.kind),
     );
     let mut col = column![
-        l.label(
-            format!(
-                "Always allow {} to {} in this session",
-                d.tool(),
-                client_present::tool_effect(d.effect()).headline(client_present::Case::Lower)
-            ),
-            Type::Small,
-            p.muted
-        ),
+        l.label(client_present::remember_heading(), Type::Small, p.muted),
         container(kinds)
             .padding(l.space(Spacing::Xxs))
             .style(theme::bordered(p, p.raised, l.radius(Radius::Md))),
@@ -74,7 +71,7 @@ fn remember_editor<'a>(cx: CardCx<'a>, key: super::Key, d: &'a RuleDraft) -> Ele
         };
         col = col.push(Field::new(
             l,
-            "Matching value",
+            d.kind.scope().field().unwrap_or_default(),
             hint,
             value,
             FieldState::Editable(Box::new(move |t| msg(ApprovalMsg::MatcherText(key, t)))),
@@ -83,7 +80,7 @@ fn remember_editor<'a>(cx: CardCx<'a>, key: super::Key, d: &'a RuleDraft) -> Ele
     let go = d.rule().map_or_else(
         || {
             ActionState::Disabled(client_present::Wording::label(
-                "Enter a matching rule first",
+                "Fill in the field above first",
             ))
         },
         |_| ActionState::Enabled(msg(ApprovalMsg::ApproveRemembered(key))),
