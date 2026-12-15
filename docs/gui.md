@@ -31,7 +31,7 @@ The sidebar has actions for **New session**, **Connect another device** and, wit
 - **Conversation**: the active session's transcript and the composer.
 - **Queue**: the active session's work queue. It is closed by default; when it holds failed items a top-bar button, for example "1 queue problem", opens it.
 - **Activity**: what needs you, across every master.
-- **Changes**, **Editor** and **Terminal**: placeholders that say "Coming soon". Nothing in them works yet.
+- **Changes**, **Editor** and **Terminal** are not built yet. They stay out of the Panes menu and the palette; saved layouts that mention them still load.
 
 Panes are moved by dragging their headers, resized by dragging the dividers, and maximised from their header. The command palette lists the panes, layouts and sessions. Built-in layouts are **Focus conversation** and **Queue and activity**; **Save current layout** keeps the current arrangement under a name, and **Reset layout** restores the default.
 
