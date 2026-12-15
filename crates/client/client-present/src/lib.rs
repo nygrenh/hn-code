@@ -19,16 +19,17 @@ pub use labels::{
 };
 pub use local_server::{local_server, reported_context};
 pub use permissions::{
-    Action, change_defaults, commands_not_sandboxed, defaults_mode_heading, defaults_model_heading,
-    defaults_permissions_heading, defaults_scope, defaults_summary, defaults_title, mode_effect,
-    permission, reading_defaults, reads_always_allowed,
+    Action, add_nothing, change_defaults, commands_not_sandboxed, defaults_mode_heading,
+    defaults_model_heading, defaults_permissions_heading, defaults_scope, defaults_summary,
+    defaults_title, mode_effect, permission, reading_defaults, reads_always_allowed,
+    session_permissions_chip, session_permissions_lines, session_permissions_now,
 };
 pub use provider::{
     local_model_list_status, provider_kind, quantization, reasoning_level, sort_by, sort_partition,
 };
 pub use queue::{
-    QueuePhase, delivery, item_kind, item_phase, lane_kind, outbox_state, queue_phase,
-    queue_preview, queue_row_text,
+    QueuePhase, delivery, follow_up_sending, follow_up_waiting, item_kind, item_phase, lane_kind,
+    outbox_state, queue_phase, queue_preview, queue_row_text,
 };
 pub use setup::{
     LaunchStep, StartBlock, address_label, change_model, checking_key, choose_another_folder,

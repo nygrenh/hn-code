@@ -54,8 +54,21 @@ impl IntentSink for Recorder {
 }
 
 impl Recorder {
-    fn take(&self) -> Vec<(IntentId, Intent)> {
+    /// Everything sent since the last take.
+    fn take_all(&self) -> Vec<(IntentId, Intent)> {
         std::mem::take(&mut *self.sent.lock().unwrap())
+    }
+
+    /// What was sent, without the background reads of the open session's rules.
+    fn take(&self) -> Vec<(IntentId, Intent)> {
+        let mut sent = self.take_all();
+        sent.retain(|(_, intent)| {
+            !matches!(
+                intent,
+                Intent::Read(client_state::view::ReadRequest::GetSession(_))
+            )
+        });
+        sent
     }
 
     fn intents(&self) -> Vec<Intent> {

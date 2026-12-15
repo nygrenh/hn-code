@@ -28,12 +28,20 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
             p.muted,
         ));
     }
+    let now = w
+        .existing
+        .as_deref()
+        .map(client_state::view::SessionPermissions::of);
+    if let Some(now) = now {
+        col = col.push(allowed_now(l, now));
+    }
+    let has_rules = w.existing.as_ref().is_some_and(|rules| !rules.is_empty());
     let mut presets = column![].spacing(l.space(Spacing::Sm));
     for (preset, title, detail) in [
         (
             Preset::Ask,
-            "Ask me first",
-            "hn-code asks before it reads, edits or runs anything that needs permission.",
+            client_present::add_nothing(has_rules),
+            "hn-code asks before it edits or runs anything that is not already allowed.",
         ),
         (
             Preset::Reads,
@@ -71,6 +79,27 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
     }
     col = col.push(current(l, w));
     col.into()
+}
+
+/// What the session may do without asking right now, from its rules.
+fn allowed_now<'a>(l: Ctx, now: client_state::view::SessionPermissions) -> Element<'a, Message> {
+    let p = l.pal;
+    let mut lines = column![].spacing(l.space(Spacing::Xs));
+    for line in client_present::session_permissions_lines(now) {
+        lines = lines.push(l.label(line.headline.into_owned(), Type::Body, p.text));
+        if let Some(detail) = line.detail {
+            lines = lines.push(l.label(detail.into_owned(), Type::Small, p.muted));
+        }
+    }
+    field(
+        l,
+        client_present::session_permissions_now()
+            .headline
+            .into_owned(),
+        None::<&str>,
+        None,
+        lines,
+    )
 }
 
 /// The session's existing rules, each with a Remove toggle.

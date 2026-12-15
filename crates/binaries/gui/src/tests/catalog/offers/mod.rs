@@ -75,12 +75,12 @@ fn a_ready_master_is_asked_for_profiles_and_modes_once_per_connection() {
     );
     let model = Arc::clone(&app.model);
     drop(app.update(Message::Snapshot(Arc::clone(&model))));
-    assert!(recorder.take().is_empty(), "asked once while connected");
+    assert!(recorder.intents().is_empty(), "asked once while connected");
     let mut offline = (*model).clone();
     offline.masters[0].phase = MasterPhase::Disconnected;
     drop(app.update(Message::Snapshot(Arc::new(offline))));
     drop(app.update(Message::Snapshot(model)));
-    assert_eq!(recorder.take().len(), 2, "asked again after a reconnect");
+    assert_eq!(recorder.intents().len(), 2, "asked again after a reconnect");
 }
 
 #[test]
@@ -159,15 +159,68 @@ fn a_failed_offer_read_is_shown_once_and_retried_only_on_refresh_or_reconnect() 
     for _ in 0..3 {
         drop(app.update(Message::Snapshot(Arc::clone(&model))));
     }
-    assert!(recorder.take().is_empty(), "not retried on every snapshot");
+    assert!(
+        recorder.intents().is_empty(),
+        "not retried on every snapshot"
+    );
     assert!(app.notices.is_empty(), "one notice");
 
     drop(app.update(Message::Profiles(ProfilesMsg::Refresh(master))));
-    assert_eq!(recorder.take().len(), 2, "an explicit refresh reads again");
+    assert_eq!(
+        recorder.intents().len(),
+        2,
+        "an explicit refresh reads again"
+    );
 
     let mut offline = (*model).clone();
     offline.masters[0].phase = MasterPhase::Disconnected;
     drop(app.update(Message::Snapshot(Arc::new(offline))));
     drop(app.update(Message::Snapshot(model)));
-    assert_eq!(recorder.take().len(), 2, "a reconnect reads again");
+    assert_eq!(recorder.intents().len(), 2, "a reconnect reads again");
+}
+
+#[test]
+fn the_composer_chip_shows_the_rules_the_session_really_has() {
+    use client_state::re_exports::RuleId;
+    use client_state::view::{
+        Permission, RuleMatcher, SessionDetailView, SessionRuleView, ToolEffect,
+    };
+    let (mut app, recorder, sent) = first_snapshot(crate::demo::model().unwrap());
+    answer_offers(&mut app, &sent, &[Mode::Agent]);
+    let session = app.active.unwrap();
+    assert!(app.session_permissions().is_none(), "unknown until read");
+    app.open_active();
+    assert!(
+        recorder
+            .take_all()
+            .iter()
+            .any(|(_, i)| *i == Intent::Read(ReadRequest::GetSession(session))),
+        "opening a session reads its rules"
+    );
+    let rule = |n, effect| SessionRuleView {
+        id: RuleId::from_bytes([n; 16]),
+        tool: "*".into(),
+        effect,
+        matcher: Some(RuleMatcher::Any),
+    };
+    let detail = SessionDetailView {
+        row: app.model.row(session).unwrap().clone(),
+        mode: Mode::Agent,
+        default_profile: None,
+        active_leaf: None,
+        approval_timeout: None,
+        allow_rules: vec![
+            rule(1, ToolEffect::WriteWorkspace),
+            rule(2, ToolEffect::RunProcess),
+        ],
+    };
+    read_reply(
+        &mut app,
+        ReadRequest::GetSession(session),
+        Ok(IntentReply::SessionDetail(Box::new(detail))),
+    );
+    let now = app.session_permissions().unwrap();
+    assert_eq!(now.edit, Permission::Allow);
+    assert_eq!(now.run_commands, Permission::Allow);
+    drop(app.view());
 }

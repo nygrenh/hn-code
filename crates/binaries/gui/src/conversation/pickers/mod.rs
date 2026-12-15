@@ -50,6 +50,27 @@ pub(super) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             .view(l),
         );
     }
+    if matches!(mode, ModeChoice::Mode(client_state::view::Mode::Agent))
+        && let Some(now) = app.session_permissions()
+    {
+        let words = client_present::session_permissions_chip(now);
+        let tone = if now.run_commands == client_state::view::Permission::Allow {
+            crate::ui::Tone::Warning
+        } else {
+            crate::ui::Tone::Neutral
+        };
+        line = line.push(
+            crate::ui::Chip::new(
+                words.headline.into_owned(),
+                crate::ui::ActionState::Enabled(Message::Catalog(CatalogMsg::Wizard(
+                    crate::projects::wizard::WizardMsg::Open(session),
+                ))),
+            )
+            .icon(Icon::Tune)
+            .tone(tone)
+            .view(l),
+        );
+    }
     let (profiles, profile) = app.profile_picker();
     if !profiles.is_empty() {
         let default = app.default_profile_name();

@@ -68,6 +68,23 @@ pub const fn delivery(delivery: Delivery) -> Wording {
     })
 }
 
+/// Where a follow-up the master holds stands, under the composer.
+pub const fn follow_up_waiting(delivery: Option<Delivery>) -> Wording {
+    Wording::label(match delivery {
+        Some(Delivery::Steer) => "Will be added during the current response",
+        Some(Delivery::NextTurn) | None => "Sends after the current response",
+    })
+}
+
+/// A follow-up not yet confirmed by the master.
+pub const fn follow_up_sending(state: OutboxState) -> Wording {
+    Wording::label(match state {
+        OutboxState::Pending | OutboxState::Sent => "Sending…",
+        OutboxState::Uncertain => "Waiting for confirmation",
+        OutboxState::Conflict => "Conflicts with a newer change",
+    })
+}
+
 /// Whether the master has confirmed a local change.
 pub const fn outbox_state(state: OutboxState) -> Wording {
     Wording::label(match state {

@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use client_state::view::{Mode, Permission, SessionDefaults};
+use client_state::view::{Mode, Permission, SessionDefaults, SessionPermissions};
 
 use crate::Wording;
 
@@ -69,6 +69,50 @@ pub fn defaults_summary(defaults: &SessionDefaults) -> Vec<Wording> {
         permission(Action::Edit, defaults.edit),
         permission(Action::RunCommands, defaults.run_commands),
     ]
+}
+
+/// The composer chip: what the session may do without asking, in one line.
+pub fn session_permissions_chip(now: SessionPermissions) -> Wording {
+    let label = match (now.edit, now.run_commands) {
+        (Permission::Allow, Permission::Allow) => "Edits and commands allowed",
+        (Permission::Allow, _) => "Edits allowed, commands ask",
+        (_, Permission::Allow) => "Commands allowed, edits ask",
+        _ if now.other_rules => "Some actions allowed",
+        _ => "Asks before changes",
+    };
+    let wording = Wording::label(label);
+    if now.run_commands == Permission::Allow {
+        wording.with_detail(commands_unsandboxed_text())
+    } else {
+        wording
+    }
+}
+
+/// Heading of what a session may do without asking, as it stands.
+pub const fn session_permissions_now() -> Wording {
+    Wording::label("Allowed without asking right now")
+}
+
+/// What a session may do without asking, one line per thing.
+pub fn session_permissions_lines(now: SessionPermissions) -> Vec<Wording> {
+    let mut lines = vec![
+        reads_always_allowed(),
+        permission(Action::Edit, now.edit),
+        permission(Action::RunCommands, now.run_commands),
+    ];
+    if now.other_rules {
+        lines.push(Wording::label("Some narrower actions are allowed too"));
+    }
+    lines
+}
+
+/// Title of the choice that adds nothing, when the session already has rules.
+pub const fn add_nothing(has_rules: bool) -> &'static str {
+    if has_rules {
+        "Don't add anything"
+    } else {
+        "Ask me first"
+    }
 }
 
 /// Where the defaults apply.

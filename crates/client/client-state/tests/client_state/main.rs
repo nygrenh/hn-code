@@ -27,6 +27,7 @@ mod lifecycle;
 mod local_server;
 mod merged;
 mod outbox;
+mod permissions;
 mod projects;
 mod properties;
 mod providers;

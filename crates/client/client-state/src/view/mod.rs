@@ -17,8 +17,8 @@ pub use blob::{AttemptView, BlobText, BlobTextStep, MAX_BLOB_TEXT_BYTES, WorkIte
 pub use catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, OpenRouterView,
     ProfileParams, ProfileView, ProjectView, ProviderView, ReasoningChoice, SessionDetailView,
-    SessionListView, SessionRow, SessionRuleView, StopAcceptedView, StopTargetView, ToolView,
-    ViewSource, WorkItemView,
+    SessionListView, SessionPermissions, SessionRow, SessionRuleView, StopAcceptedView,
+    StopTargetView, ToolView, ViewSource, WorkItemView,
 };
 pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CatalogFreshness,

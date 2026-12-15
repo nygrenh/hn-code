@@ -31,6 +31,18 @@ fn target_master(target: Target) -> MasterId {
 impl App {
     /// Routes terminal flow replies and notices by their affected target.
     pub(crate) fn catalog_event(&mut self, event: &ClientEvent) {
+        if let ClientEvent::Intent {
+            status: IntentStatus::Completed(_),
+            action: Some(action),
+            ..
+        } = event
+            && matches!(
+                action.kind,
+                MutationKind::SetPolicy | MutationKind::RespondApproval
+            )
+        {
+            self.refresh_permissions();
+        }
         if self.launch_event(event)
             || self.setup_probe_event(event)
             || self.defaults_event(event)

@@ -9,7 +9,7 @@ use time_base::Timestamp;
 
 use super::codes::{
     ApprovalOutcome, ApprovalState, Effects, FailureClass, ItemKind, ItemState, LaneKind, Mode,
-    ProviderKind, SessionStatus, TitleSource, ToolEffect,
+    Permission, ProviderKind, SessionStatus, TitleSource, ToolEffect,
 };
 use super::intent::{Delivery, RuleMatcher, TurnOverrides};
 use super::session::{Actor, BlobRefView};
@@ -136,6 +136,55 @@ pub struct SessionDetailView {
     pub approval_timeout: Option<std::time::Duration>,
     /// Live allow-rules of the session policy.
     pub allow_rules: Vec<SessionRuleView>,
+}
+
+/// What a session may do without asking, from its live rules.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionPermissions {
+    /// Editing project files, for any file.
+    pub edit: Permission,
+    /// Running commands, any command.
+    pub run_commands: Permission,
+    /// Whether narrower rules allow some other actions.
+    pub other_rules: bool,
+}
+
+impl SessionPermissions {
+    /// What `rules` let a session do without asking.
+    pub fn of(rules: &[SessionRuleView]) -> Self {
+        let whole =
+            |rule: &SessionRuleView| rule.tool == "*" && rule.matcher == Some(RuleMatcher::Any);
+        let covers = |effect: ToolEffect| {
+            rules
+                .iter()
+                .any(|rule| rule.effect == effect && whole(rule))
+        };
+        let permission = |effect| {
+            if covers(effect) {
+                Permission::Allow
+            } else {
+                Permission::Ask
+            }
+        };
+        Self {
+            edit: permission(ToolEffect::WriteWorkspace),
+            run_commands: permission(ToolEffect::RunProcess),
+            other_rules: rules.iter().any(|rule| {
+                !(whole(rule)
+                    && matches!(
+                        rule.effect,
+                        ToolEffect::WriteWorkspace | ToolEffect::RunProcess
+                    ))
+            }),
+        }
+    }
+}
+
+impl SessionDetailView {
+    /// What the session's rules let it do without asking.
+    pub fn permissions(&self) -> SessionPermissions {
+        SessionPermissions::of(&self.allow_rules)
+    }
 }
 
 /// A live allow-rule of a session policy.

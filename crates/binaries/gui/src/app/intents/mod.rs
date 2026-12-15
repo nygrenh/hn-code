@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use client_state::re_exports::SessionId;
 use client_state::view::{
-    ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentId, Mutation, Q, StopRequest,
+    ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentId, IntentReply, Mutation, Q,
+    ReadRequest, StopRequest,
 };
 use iced::Task;
 use iced::widget::text_editor;
@@ -153,8 +154,32 @@ impl App {
         }
     }
 
+    /// Reads the active session's rules again, so the composer shows what applies.
+    pub(crate) fn refresh_permissions(&mut self) {
+        if let (Some(id), Some(sink)) = (self.active, &self.sink)
+            && let Err(error) = sink.submit(Intent::Read(ReadRequest::GetSession(id)))
+        {
+            tracing::warn!(%error, "session rules not read");
+        }
+    }
+
+    /// What the active session may do without asking, once its rules were read.
+    pub(crate) fn session_permissions(&self) -> Option<client_state::view::SessionPermissions> {
+        let id = self.active?;
+        match self
+            .model
+            .remote(&ReadRequest::GetSession(id))
+            .value
+            .as_deref()
+        {
+            Some(IntentReply::SessionDetail(detail)) => Some(detail.permissions()),
+            _ => None,
+        }
+    }
+
     /// Follows the active session's transcript with live deltas.
     pub(crate) fn open_active(&mut self) {
+        self.refresh_permissions();
         let (Some(id), Some(sink)) = (self.active, self.sink.clone()) else {
             return;
         };

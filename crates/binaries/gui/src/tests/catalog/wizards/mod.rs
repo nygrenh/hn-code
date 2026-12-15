@@ -106,7 +106,7 @@ fn detail_with(
 }
 
 fn read_id(recorder: &super::Recorder) -> IntentId {
-    let sent = recorder.take();
+    let sent = recorder.take_all();
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(matches!(sent[0].1, Intent::Read(_)));
     sent[0].0
@@ -151,5 +151,5 @@ fn a_failed_rules_read_shows_and_can_be_retried() {
     assert!(app.layers.wizard().unwrap().rules_failed);
     send(&mut app, WizardMsg::ReloadRules);
     assert!(!app.layers.wizard().unwrap().rules_failed);
-    assert_eq!(recorder.take().len(), 1);
+    assert_eq!(recorder.take_all().len(), 1);
 }

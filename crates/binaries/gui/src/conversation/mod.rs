@@ -30,6 +30,7 @@ pub(crate) mod ending;
 mod entries;
 pub(crate) mod keys;
 pub(crate) mod link;
+pub(crate) mod pending;
 mod pickers;
 pub(crate) mod tool;
 
@@ -244,8 +245,17 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             }
         }
     };
+    let pending = app
+        .active
+        .and_then(|id| pending::view(app, l, id))
+        .map(|lines| {
+            container(lines)
+                .max_width(l.extent(Extent::Column))
+                .padding(iced::padding::horizontal(l.space(gutter(l))).bottom(l.space(Spacing::Sm)))
+        });
     column![
         main,
+        container(pending).center_x(Fill),
         container(gate(composer(app, l), app.layers.inline().is_none()))
             .center_x(Fill)
             .padding(iced::padding::bottom(l.space(match l.size {

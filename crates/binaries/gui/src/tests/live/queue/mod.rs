@@ -576,3 +576,22 @@ fn rows_group_into_now_next_and_done() {
     assert_eq!(sections[2].rows.len(), 2);
     assert_eq!(sections[0].title(), "Now");
 }
+
+#[test]
+fn a_queued_follow_up_shows_above_the_composer_with_its_state() {
+    let (mut app, _recorder) = with_queue(three);
+    let session = app.active.unwrap();
+    let shown = crate::conversation::pending::waiting(&app, session);
+    assert_eq!(shown.len(), 3);
+    assert_eq!(shown[0].text, "message 1");
+    assert_eq!(shown[0].state, "Sends after the current response");
+    drop(app.view());
+    show(
+        &mut app,
+        queue_view(
+            session,
+            vec![entry(item(session, 1, ItemState::Running, 1))],
+        ),
+    );
+    assert!(crate::conversation::pending::waiting(&app, session).is_empty());
+}

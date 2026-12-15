@@ -413,11 +413,17 @@ fn remembering_offers_the_narrowest_scope_first_in_plain_words() {
         run,
         [RememberScope::CommandStart, RememberScope::Everything]
     );
-    assert_eq!(run[0].label(ToolKind::Run), "Commands starting with…");
-    assert_eq!(run[1].label(ToolKind::Run), "Every command");
     assert_eq!(
-        RememberScope::offered(ToolKind::Edit)[0],
-        RememberScope::FilePattern
+        RememberScope::CommandStart.label(ToolKind::Run),
+        "Commands starting with…"
+    );
+    assert_eq!(
+        RememberScope::Everything.label(ToolKind::Run),
+        "Every command"
+    );
+    assert_eq!(
+        RememberScope::offered(ToolKind::Edit),
+        [RememberScope::FilePattern, RememberScope::Everything]
     );
     for kind in [ToolKind::Run, ToolKind::Edit, ToolKind::Other] {
         for scope in RememberScope::offered(kind) {
@@ -425,4 +431,24 @@ fn remembering_offers_the_narrowest_scope_first_in_plain_words() {
             assert!(!text.contains("glob") && !text.contains("argv") && !text.contains("prefix"));
         }
     }
+}
+
+#[test]
+fn the_permission_chip_tells_what_the_session_really_allows() {
+    use Permission::{Allow, Ask};
+    use client_state::view::{Permission, SessionPermissions};
+    let chip = |edit, run_commands, other_rules| {
+        crate::session_permissions_chip(SessionPermissions {
+            edit,
+            run_commands,
+            other_rules,
+        })
+        .headline
+        .into_owned()
+    };
+    assert_eq!(chip(Allow, Allow, false), "Edits and commands allowed");
+    assert_eq!(chip(Allow, Ask, false), "Edits allowed, commands ask");
+    assert_eq!(chip(Ask, Allow, false), "Commands allowed, edits ask");
+    assert_eq!(chip(Ask, Ask, true), "Some actions allowed");
+    assert_eq!(chip(Ask, Ask, false), "Asks before changes");
 }

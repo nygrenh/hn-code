@@ -53,8 +53,21 @@ impl Recorder {
             .collect()
     }
 
-    fn take_ids(&self) -> Vec<(IntentId, Intent)> {
+    /// Everything sent since the last take.
+    fn take_all_ids(&self) -> Vec<(IntentId, Intent)> {
         std::mem::take(&mut *self.intents.lock().unwrap())
+    }
+
+    /// What was sent, without the background reads of the open session's rules.
+    fn take_ids(&self) -> Vec<(IntentId, Intent)> {
+        let mut sent = self.take_all_ids();
+        sent.retain(|(_, intent)| {
+            !matches!(
+                intent,
+                Intent::Read(client_state::view::ReadRequest::GetSession(_))
+            )
+        });
+        sent
     }
 }
 
