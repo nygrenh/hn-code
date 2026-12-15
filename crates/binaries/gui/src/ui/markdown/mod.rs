@@ -116,6 +116,17 @@ impl View<'_> {
     }
 }
 
+/// Space kept clear around an inline code chip, whose padding does not move its neighbours.
+const CODE_GAP: &str = "\u{2009}";
+
+/// Whether a code chip gets a gap before and after, given the characters next to it.
+fn code_gaps(before: Option<char>, after: Option<char>) -> (bool, bool) {
+    (
+        before.is_some(),
+        after.is_some_and(|c| !matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']')),
+    )
+}
+
 /// One paragraph of styled runs; web links report clicks and nothing else.
 fn rich(
     ctx: Ctx,
@@ -130,7 +141,18 @@ fn rich(
     let mut spans: Vec<Span<'static, String, Font>> = Vec::with_capacity(runs.len());
     let mut runs = runs.into_iter().peekable();
     let mut label = String::new();
+    let mut before = None;
     while let Some(run) = runs.next() {
+        let after = runs.peek().and_then(|next| next.text.chars().next());
+        let (gap_before, gap_after) = if run.style.code {
+            code_gaps(before, after)
+        } else {
+            (false, false)
+        };
+        before = run.text.chars().last();
+        if gap_before {
+            spans.push(span(CODE_GAP).font(base).size(size));
+        }
         let mut font = if run.style.code { MONO } else { base };
         if run.style.bold {
             font.weight = SEMIBOLD.weight;
@@ -167,6 +189,9 @@ fn rich(
             part = part.color(p.accent).underline(true).link(url);
         }
         spans.push(part);
+        if gap_after {
+            spans.push(span(CODE_GAP).font(base).size(size));
+        }
         if let Some(hint) = hint {
             spans.push(
                 span(hint)
@@ -206,5 +231,20 @@ pub(crate) fn markdown(
         column![body, note].spacing(ctx.space(Spacing::Sm)).into()
     } else {
         body
+    }
+}
+
+#[cfg(test)]
+mod gap_tests {
+    use crate::prelude::*;
+
+    use super::code_gaps;
+
+    #[test]
+    fn code_chips_keep_off_their_neighbours() {
+        assert_eq!(code_gaps(Some('g'), Some('a')), (true, true));
+        assert_eq!(code_gaps(None, Some(' ')), (false, true));
+        assert_eq!(code_gaps(Some(' '), Some('.')), (true, false));
+        assert_eq!(code_gaps(Some(' '), None), (true, false));
     }
 }
