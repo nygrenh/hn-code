@@ -21,8 +21,8 @@ pub(crate) struct Offers {
 /// A mode picker entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ModeChoice {
-    /// The session's mode, when known.
-    Default(Option<Mode>),
+    /// The session's mode, while it is unknown.
+    Default,
     /// An override.
     Mode(Mode),
 }
@@ -30,10 +30,7 @@ pub(crate) enum ModeChoice {
 impl fmt::Display for ModeChoice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Default(Some(mode)) => {
-                write!(formatter, "{} (session)", crate::labels::mode_name(*mode))
-            }
-            Self::Default(None) => formatter.write_str("session mode"),
+            Self::Default => formatter.write_str("session mode"),
             Self::Mode(mode) => formatter.write_str(&crate::labels::mode_name(*mode)),
         }
     }
@@ -43,7 +40,7 @@ impl ModeChoice {
     /// The mode override this entry stands for.
     pub(crate) const fn mode(self) -> Option<Mode> {
         match self {
-            Self::Default(_) => None,
+            Self::Default => None,
             Self::Mode(mode) => Some(mode),
         }
     }
@@ -86,13 +83,14 @@ fn profile_label(profile: &ProfileView) -> String {
 }
 
 impl Offers {
-    /// Mode entries: the session default, then the master's modes; empty
-    /// until the master reported them.
+    /// Mode entries: the master's modes, led by a session entry only while the
+    /// session's own mode is unknown; empty until the master reported them.
     pub(crate) fn mode_choices(&self, session: Option<Mode>) -> Vec<ModeChoice> {
         if self.modes.is_empty() {
             return Vec::new();
         }
-        std::iter::once(ModeChoice::Default(session))
+        let own = session.is_none().then_some(ModeChoice::Default);
+        own.into_iter()
             .chain(self.modes.iter().copied().map(ModeChoice::Mode))
             .collect()
     }
@@ -116,7 +114,8 @@ impl Offers {
     pub(crate) fn mode_selected(overrides: TurnOverrides, session: Option<Mode>) -> ModeChoice {
         overrides
             .mode
-            .map_or(ModeChoice::Default(session), ModeChoice::Mode)
+            .or(session)
+            .map_or(ModeChoice::Default, ModeChoice::Mode)
     }
 
     /// The model entry `overrides` selects; an unlisted profile shows its id.

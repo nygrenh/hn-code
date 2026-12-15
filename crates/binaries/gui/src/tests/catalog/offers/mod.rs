@@ -92,13 +92,10 @@ fn pickers_are_empty_until_the_master_answers_then_list_only_its_entries() {
     let (modes, selected) = app.mode_picker();
     assert_eq!(
         modes,
-        vec![
-            ModeChoice::Default(Some(Mode::Agent)),
-            ModeChoice::Mode(Mode::Ask),
-            ModeChoice::Mode(Mode::Agent),
-        ]
+        vec![ModeChoice::Mode(Mode::Ask), ModeChoice::Mode(Mode::Agent)],
+        "the session's own mode is one entry, not a second 'session' entry"
     );
-    assert_eq!(selected, ModeChoice::Default(Some(Mode::Agent)));
+    assert_eq!(selected, ModeChoice::Mode(Mode::Agent));
     let (profiles, selected) = app.profile_picker();
     let labels: Vec<_> = profiles.iter().map(ToString::to_string).collect();
     assert_eq!(
@@ -116,7 +113,7 @@ fn picked_mode_and_model_go_with_sent_turns_until_reset() {
     let session = app.active.unwrap();
     let (modes, _) = app.mode_picker();
     let (profiles, _) = app.profile_picker();
-    cat(&mut app, CatalogMsg::PickMode(session, modes[1]));
+    cat(&mut app, CatalogMsg::PickMode(session, modes[0]));
     cat(
         &mut app,
         CatalogMsg::PickProfile(session, profiles[2].clone()),
@@ -137,7 +134,7 @@ fn picked_mode_and_model_go_with_sent_turns_until_reset() {
             delivery: Delivery::NextTurn,
         })]
     );
-    cat(&mut app, CatalogMsg::PickMode(session, modes[0]));
+    cat(&mut app, CatalogMsg::PickMode(session, modes[1]));
     cat(
         &mut app,
         CatalogMsg::PickProfile(session, profiles[0].clone()),

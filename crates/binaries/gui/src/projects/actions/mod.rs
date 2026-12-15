@@ -94,7 +94,9 @@ impl App {
             CatalogMsg::SearchSubmit => self.search_masters(),
             CatalogMsg::Dialog(m) => return self.dialog_update(m),
             CatalogMsg::PickMode(session, choice) => {
-                self.catalog.overrides.entry(session).or_default().mode = choice.mode();
+                let own = self.model.transcript(session).map(|view| view.mode);
+                let mode = choice.mode().filter(|mode| Some(*mode) != own);
+                self.catalog.overrides.entry(session).or_default().mode = mode;
             }
             CatalogMsg::PickProfile(session, choice) => {
                 self.catalog.overrides.entry(session).or_default().profile = choice.profile();

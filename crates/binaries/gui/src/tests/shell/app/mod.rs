@@ -181,7 +181,7 @@ fn composer_mode_and_model_survive_a_restart() {
     // Choosing the session default again leaves nothing to keep.
     drop(app.update(Message::Catalog(CatalogMsg::PickMode(
         active,
-        ModeChoice::Default(None),
+        ModeChoice::Default,
     ))));
     assert!(
         app.capture_ui_state()

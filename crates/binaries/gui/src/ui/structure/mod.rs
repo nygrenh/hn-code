@@ -18,6 +18,7 @@ pub(crate) struct Scroll<'a> {
     on_scroll: Option<Box<dyn Fn(scrollable::Viewport) -> Message + 'a>>,
     height: Length,
     cap: Option<f32>,
+    gutter: bool,
 }
 
 impl<'a> Scroll<'a> {
@@ -29,6 +30,7 @@ impl<'a> Scroll<'a> {
             on_scroll: None,
             height: Length::Shrink,
             cap: None,
+            gutter: false,
         }
     }
 
@@ -50,6 +52,12 @@ impl<'a> Scroll<'a> {
         self
     }
 
+    /// Keeps the scrollbar beside the content instead of over it.
+    pub(crate) const fn gutter(mut self) -> Self {
+        self.gutter = true;
+        self
+    }
+
     pub(crate) const fn max_height(mut self, height: f32) -> Self {
         self.cap = Some(height);
         self
@@ -66,6 +74,10 @@ impl<'a> From<Scroll<'a>> for Element<'a, Message> {
             .width(Length::Fill)
             .height(scroll.height)
             .style(crate::theme::scrollbar(scroll.ctx.pal));
+        if scroll.gutter {
+            let bar = scrollable::Scrollbar::new().spacing(scroll.ctx.space(Spacing::Xs));
+            content = content.direction(scrollable::Direction::Vertical(bar));
+        }
         if let Some(id) = scroll.id {
             content = content.id(id);
         }

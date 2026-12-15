@@ -21,7 +21,7 @@ pub(super) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let mut line = row![].spacing(l.space(Spacing::Xs)).align_y(Center);
     let (modes, mode) = app.mode_picker();
     if modes.is_empty() {
-        if let ModeChoice::Default(Some(current)) = mode {
+        if let ModeChoice::Mode(current) = mode {
             line = line.push(
                 crate::ui::Chip::new(
                     crate::labels::mode_name(current),
@@ -33,10 +33,8 @@ pub(super) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         }
     } else {
         let face = |choice: &ModeChoice| match choice {
-            ModeChoice::Default(Some(mode)) | ModeChoice::Mode(mode) => {
-                crate::labels::mode_name(*mode)
-            }
-            ModeChoice::Default(None) => client_present::mode_picker().to_owned(),
+            ModeChoice::Mode(mode) => crate::labels::mode_name(*mode),
+            ModeChoice::Default => client_present::mode_picker().to_owned(),
         };
         line = line.push(
             select_chip(

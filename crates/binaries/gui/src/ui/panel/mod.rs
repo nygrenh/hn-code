@@ -91,6 +91,7 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
             container(header).id(HEADER_ID).width(Length::Fill),
             Scroll::new(ctx, anchored(modal.body))
                 .id(BODY_ID)
+                .gutter()
                 .height(Length::Fill),
         ]
         .spacing(chrome)
