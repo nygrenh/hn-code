@@ -5,7 +5,9 @@ use id_base::{IdempotencyKey, ProfileId, ProjectId, SessionId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::SessionSummary;
-use crate::types::{AllowRuleW, Archived, MAX_TITLE, Mode, PageToken, Replayed, WireEventHash};
+use crate::types::{
+    AllowRuleW, Archived, MAX_TITLE, Mode, PageToken, Permission, Replayed, WireEventHash,
+};
 use crate::validate::{list, range, text};
 
 const MAX_SESSION_PAGE: u16 = 200;
@@ -218,7 +220,48 @@ impl Validate for SessionPolicyInfo {
     }
 }
 
+/// The saved defaults every new session starts from. Reads never ask; commands are
+/// not sandboxed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionDefaultsW {
+    /// Mode of a new session.
+    pub mode: Mode,
+    /// Model profile of a new session.
+    pub default_profile: Option<ProfileId>,
+    /// Editing project files.
+    pub edit: Permission,
+    /// Running commands.
+    pub run_commands: Permission,
+}
+
+/// Reads the saved session defaults (0x021E).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GetSessionDefaults {}
+
+/// Replaces the saved session defaults as a whole; existing sessions are unchanged
+/// (0x0220). Idempotent by nature.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetSessionDefaults {
+    /// The new defaults.
+    pub defaults: SessionDefaultsW,
+}
+
+/// The saved session defaults, answering get and set (0x021F).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionDefaultsInfo {
+    /// The defaults in force.
+    pub defaults: SessionDefaultsW,
+}
+
 no_bounds!(
+    GetSessionDefaults,
+    SetSessionDefaults,
+    SessionDefaultsInfo,
+    SessionDefaultsW,
     ArchiveSession,
     UnarchiveSession,
     DeleteSession,
@@ -243,4 +286,7 @@ wire_body! {
     ReopenSession => REOPEN_SESSION,
     GetSessionPolicy => GET_SESSION_POLICY,
     SessionPolicyInfo => SESSION_POLICY_INFO,
+    GetSessionDefaults => GET_SESSION_DEFAULTS,
+    SessionDefaultsInfo => SESSION_DEFAULTS_INFO,
+    SetSessionDefaults => SET_SESSION_DEFAULTS,
 }

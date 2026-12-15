@@ -179,6 +179,15 @@ pub fn policy() -> SessionPolicyW {
     }
 }
 
+pub fn defaults() -> SessionDefaultsW {
+    SessionDefaultsW {
+        mode: Mode::AGENT,
+        default_profile: Some(ProfileId::from_bytes(id16())),
+        edit: Permission::ALLOW,
+        run_commands: Permission::ASK,
+    }
+}
+
 pub fn device() -> DeviceInfo {
     DeviceInfo {
         device_id: DeviceId::from_bytes([0xFF; 32]),

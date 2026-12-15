@@ -92,6 +92,9 @@ kinds! {
     GET_SESSION_POLICY = 0x021B, "GetSessionPolicy", ClientToServer, REQ, Some(Kind::SESSION_POLICY_INFO), Bounded;
     SESSION_POLICY_INFO = 0x021C, "SessionPolicyInfo", ServerToClient, RESP, None, Encoded;
     UNARCHIVE_PROJECT = 0x021D, "UnarchiveProject", ClientToServer, REQ, Some(Kind::PROJECT_UPDATED), Bounded;
+    GET_SESSION_DEFAULTS = 0x021E, "GetSessionDefaults", ClientToServer, REQ, Some(Kind::SESSION_DEFAULTS_INFO), Bounded;
+    SESSION_DEFAULTS_INFO = 0x021F, "SessionDefaultsInfo", ServerToClient, RESP, None, Bounded;
+    SET_SESSION_DEFAULTS = 0x0220, "SetSessionDefaults", ClientToServer, REQ, Some(Kind::SESSION_DEFAULTS_INFO), Bounded;
 
     LIST_PROFILES = 0x0301, "ListProfiles", ClientToServer, REQ, Some(Kind::PROFILE_LIST), Bounded;
     PROFILE_LIST = 0x0302, "ProfileList", ServerToClient, RESP, None, Encoded;

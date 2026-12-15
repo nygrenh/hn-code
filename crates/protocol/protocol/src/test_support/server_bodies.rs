@@ -157,6 +157,10 @@ pub fn server_bodies() -> Vec<ServerBody> {
         }
         .into(),
         SessionPolicyInfo { policy: policy() }.into(),
+        SessionDefaultsInfo {
+            defaults: defaults(),
+        }
+        .into(),
         ProfileList {
             profiles: vec![profile()],
             title_profile: Some(ProfileId::from_bytes(ID)),

@@ -90,8 +90,8 @@ pub(crate) fn create_session(body: &protocol::CreateSession) -> Result<CreateSes
         .map(|title| check("title", Title::new(title)))
         .transpose()?;
     let (mode, default_profile) = match body.policy {
-        Some(policy) => (mode(policy.mode)?, policy.default_profile),
-        None => (Mode::Ask, None),
+        Some(policy) => (Some(mode(policy.mode)?), policy.default_profile),
+        None => (None, None),
     };
     Ok(CreateSession {
         project_id: body.project_id,

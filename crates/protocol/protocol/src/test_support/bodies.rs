@@ -178,6 +178,11 @@ pub fn client_bodies() -> Vec<ClientBody> {
         GetSession { session_id: sid() }.into(),
         ReopenSession { session_id: sid() }.into(),
         GetSessionPolicy { session_id: sid() }.into(),
+        GetSessionDefaults {}.into(),
+        SetSessionDefaults {
+            defaults: defaults(),
+        }
+        .into(),
         ListProfiles {}.into(),
         AddProfile {
             name: s(MAX_NAME),

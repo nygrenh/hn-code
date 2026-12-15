@@ -10,6 +10,10 @@ open_code!(
     Mode { ASK = 1 => "ask", PLAN = 2 => "plan", AGENT = 3 => "agent" }
 );
 open_code!(
+    /// Whether an action runs without asking first.
+    Permission { ASK = 1 => "ask", ALLOW = 2 => "allow" }
+);
+open_code!(
     /// Core-derived session status (D3.3).
     SessionStatus {
         IDLE = 1 => "idle",

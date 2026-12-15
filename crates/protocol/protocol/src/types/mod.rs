@@ -13,7 +13,7 @@ pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockKind, CatalogStale, DataCollectionCode,
     DeviceKind, Effects, EndReason, FailureClass, FallbackPolicyCode, GoodbyeReason, ItemKind,
     ItemState, LaneKind, LocalModelListStatus, ModalityCode, Mode, ModelParamCode, OutputStream,
-    PageReset, ParameterPolicyCode, PriceKind, ProviderKindCode, QuantizationCode,
+    PageReset, ParameterPolicyCode, Permission, PriceKind, ProviderKindCode, QuantizationCode,
     ReasoningBudgetSupport, ReasoningLevel, ReasoningModeCode, ReasoningRequirement,
     ReasoningVisibilityCode, RefreshCatalog, ResetReason, RetentionCode, SessionStatus, SortByCode,
     SortPartitionCode, TitleSource, ToolEffect, TurnPhase,

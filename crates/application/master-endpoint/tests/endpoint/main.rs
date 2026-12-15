@@ -27,6 +27,7 @@ mod client;
 mod conformance;
 mod connections;
 mod decode;
+mod defaults;
 mod devices;
 mod e2e;
 mod e2e_queue;
@@ -65,6 +66,19 @@ pub(crate) async fn session_in(
     client: &mut Client,
     mode: protocol::Mode,
 ) -> SessionId {
+    // Fixture sessions ask first; the master's own default allows edits and commands.
+    client
+        .request(ClientBody::SetSessionDefaults(
+            protocol::SetSessionDefaults {
+                defaults: protocol::SessionDefaultsW {
+                    mode,
+                    default_profile: None,
+                    edit: protocol::Permission::ASK,
+                    run_commands: protocol::Permission::ASK,
+                },
+            },
+        ))
+        .await;
     let project = match client
         .request(ClientBody::RegisterProject(RegisterProject {
             name: String::from("repo"),

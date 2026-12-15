@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod blob;
+mod defaults;
 mod devices;
 mod lifecycle;
 mod profiles;
@@ -264,6 +265,8 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
             )))
         }
         ClientBody::GetSession(body) => work::session_detail(conn, body.session_id).await,
+        ClientBody::GetSessionDefaults(_) => defaults::get(conn).await,
+        ClientBody::SetSessionDefaults(body) => defaults::set(conn, &body).await,
         ClientBody::ListProfiles(_) => profiles::list(conn).await,
         ClientBody::AddProfile(body) => profiles::add(conn, body).await,
         ClientBody::UpdateProfile(body) => profiles::update(conn, &body).await,
