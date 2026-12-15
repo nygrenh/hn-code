@@ -61,11 +61,7 @@ fn type_scale<'a>(ctx: Ctx) -> Element<'a, Message> {
                 Type::Body,
                 "Body: ask a question or describe a change.",
             ),
-            sample(
-                ctx,
-                Type::Small,
-                "Small: not sandboxed, and can reach the network.",
-            ),
+            sample(ctx, Type::Small, "Small: commands are not sandboxed."),
             sample(
                 ctx,
                 Type::Caption,

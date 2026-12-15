@@ -6,13 +6,12 @@ use super::intent::{AllowRule, RuleMatcher};
 use super::session::ContentView;
 use super::tool::ToolCallView;
 
-/// Effects in the order a suggested rule prefers them: the most consequential.
-const PREFERENCE: [ToolEffect; 5] = [
+/// Effects a suggested rule may name, most consequential first. Reads never ask
+/// and no tool is networked, so a rule for either would do nothing.
+const PREFERENCE: [ToolEffect; 3] = [
     ToolEffect::RunProcess,
     ToolEffect::WriteWorkspace,
-    ToolEffect::Network,
     ToolEffect::External,
-    ToolEffect::ReadWorkspace,
 ];
 
 impl ToolCallView {
@@ -41,11 +40,10 @@ impl ToolCallView {
             ToolEffect::RunProcess => program.map_or(RuleMatcher::Any, |program| {
                 RuleMatcher::ArgvPrefix(vec![program])
             }),
-            ToolEffect::WriteWorkspace | ToolEffect::ReadWorkspace => path
-                .map_or(RuleMatcher::Any, |path| {
-                    RuleMatcher::PathGlob(path.to_owned())
-                }),
-            ToolEffect::Network | ToolEffect::External | ToolEffect::Unknown(_) => RuleMatcher::Any,
+            ToolEffect::WriteWorkspace => path.map_or(RuleMatcher::Any, |path| {
+                RuleMatcher::PathGlob(path.to_owned())
+            }),
+            _ => RuleMatcher::Any,
         };
         Some(AllowRule {
             tool: self.tool.clone(),

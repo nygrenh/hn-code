@@ -195,11 +195,8 @@ impl Wizard {
         };
         match self.inputs().preset {
             Preset::Ask => Vec::new(),
-            Preset::Reads => vec![any(ToolEffect::ReadWorkspace)],
-            Preset::Edits => vec![
-                any(ToolEffect::ReadWorkspace),
-                any(ToolEffect::WriteWorkspace),
-            ],
+            Preset::Reads => Vec::new(),
+            Preset::Edits => vec![any(ToolEffect::WriteWorkspace)],
             Preset::Custom => self.inputs().rules.clone(),
         }
     }

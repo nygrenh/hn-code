@@ -87,18 +87,11 @@ fn shell_syntax_or_a_leading_assignment_suggests_any() {
 
 #[test]
 fn path_tools_suggest_their_path_as_glob_only_when_it_is_plain() {
-    for (tool, effect, args) in [
-        (
-            "read_file",
-            ToolEffect::ReadWorkspace,
-            r#"{"path":"src/lib.rs","range":{"start":1}}"#,
-        ),
-        (
-            "edit",
-            ToolEffect::WriteWorkspace,
-            r#"{"path":"src/lib.rs","old":"a","new":"b"}"#,
-        ),
-    ] {
+    for (tool, effect, args) in [(
+        "edit",
+        ToolEffect::WriteWorkspace,
+        r#"{"path":"src/lib.rs","old":"a","new":"b"}"#,
+    )] {
         assert_eq!(
             suggested(tool, effect, args),
             RuleMatcher::PathGlob(String::from("src/lib.rs")),
@@ -119,6 +112,18 @@ fn path_tools_suggest_their_path_as_glob_only_when_it_is_plain() {
             suggested("write", ToolEffect::WriteWorkspace, &args),
             RuleMatcher::Any,
             "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn reads_and_network_never_suggest_a_rule_that_could_do_nothing() {
+    for effect in [ToolEffect::ReadWorkspace, ToolEffect::Network] {
+        assert!(
+            call("read_file", vec![effect], r#"{"path":"a"}"#)
+                .suggested_rule()
+                .is_none(),
+            "{effect:?}"
         );
     }
 }
