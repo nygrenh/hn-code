@@ -174,6 +174,7 @@ fn bounded_key(query: &ReadRequest) -> bool {
         ReadRequest::ListProjects { .. }
         | ReadRequest::GetSession(_)
         | ReadRequest::ListProfiles(_)
+        | ReadRequest::GetSessionDefaults(_)
         | ReadRequest::ListDevices(_)
         | ReadRequest::ListInvites(_)
         | ReadRequest::GetMasterInfo(_)

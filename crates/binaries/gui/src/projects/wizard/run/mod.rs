@@ -227,7 +227,7 @@ impl Wizard {
                 project: inputs.project.ok_or(PhaseFailure::SubmissionUnavailable)?,
                 title: (!title.is_empty()).then(|| title.to_owned()),
                 policy: SessionPolicyChoice {
-                    mode: inputs.mode,
+                    mode: Some(inputs.mode),
                     default_profile: profile,
                 },
             },

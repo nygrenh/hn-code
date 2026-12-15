@@ -244,7 +244,7 @@ impl Connected {
                 project: project.id,
                 title: Some(String::from("e2e")),
                 policy: Some(SessionPolicyChoice {
-                    mode: Mode::Ask,
+                    mode: Some(Mode::Ask),
                     default_profile: Some(*profile.id.id()),
                 }),
             }))

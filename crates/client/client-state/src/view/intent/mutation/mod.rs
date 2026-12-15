@@ -14,7 +14,7 @@ use super::IntentFailure;
 pub use params::{
     AllowRule, ApprovalDecision, ApprovalTimeoutChange, BaseUrlChange, ConflictPolicy,
     ConflictResolution, Delivery, MAX_AUTO_REBASES, ProfileChange, QueueMove, RuleMatcher,
-    SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
+    SecretBytes, SessionDefaults, SessionPolicyChoice, StopRequest, TurnOverrides,
 };
 
 mod params;

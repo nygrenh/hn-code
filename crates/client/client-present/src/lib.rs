@@ -16,6 +16,10 @@ pub use labels::{
     SessionLabelScope, device_name, master_name, profile_name, project_name, session_labels,
     session_name,
 };
+pub use permissions::{
+    Action, commands_not_sandboxed, defaults_scope, defaults_summary, mode_effect, permission,
+    reads_always_allowed,
+};
 pub use provider::{
     local_model_list_status, provider_kind, quantization, reasoning_level, sort_by, sort_partition,
 };
@@ -37,6 +41,7 @@ mod event;
 mod failure;
 mod format;
 mod labels;
+mod permissions;
 mod provider;
 mod queue;
 mod status;

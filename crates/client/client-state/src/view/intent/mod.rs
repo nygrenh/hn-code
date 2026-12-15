@@ -12,7 +12,8 @@ use super::models::ModelsQuery;
 pub use mutation::{
     AllowRule, ApprovalDecision, ApprovalTimeoutChange, BaseUrlChange, ConflictPolicy,
     ConflictResolution, Delivery, MAX_AUTO_REBASES, Mutation, MutationKind, ProfileChange,
-    QueueMove, RuleMatcher, SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
+    QueueMove, RuleMatcher, SecretBytes, SessionDefaults, SessionPolicyChoice, StopRequest,
+    TurnOverrides,
 };
 pub use outcome::{
     IntentFailure, IntentReply, IntentStatus, OutboxPersistence, OutboxRow, OutboxState,
@@ -79,6 +80,8 @@ pub enum ReadRequest {
     GetSession(Q<SessionId>),
     /// Lists model profiles.
     ListProfiles(MasterId),
+    /// Reads the saved session defaults; answered with [`IntentReply::SessionDefaults`].
+    GetSessionDefaults(MasterId),
     /// Lists the master's paired devices, revoked ones included.
     ListDevices(MasterId),
     /// Lists the master's invites, without their codes.
@@ -161,6 +164,7 @@ impl ReadRequest {
             | Self::SearchSessions { master, .. }
             | Self::ListApprovals { master, .. } => *master,
             Self::ListProfiles(master)
+            | Self::GetSessionDefaults(master)
             | Self::ListModels(master, _)
             | Self::ListLocalModels(master, _)
             | Self::GetMasterInfo(master)
@@ -213,6 +217,14 @@ pub enum Intent {
     },
     /// A durable change under a fresh random idempotency key.
     Mutate(Mutation),
+    /// Replaces the master's saved session defaults as a whole; answered with
+    /// [`IntentReply::SessionDefaults`]. Absolute, so never queued or replayed.
+    SetSessionDefaults {
+        /// The master.
+        master: MasterId,
+        /// The new defaults.
+        defaults: SessionDefaults,
+    },
     /// One-shot unsaved local endpoint probe; never queued or replayed.
     ProbeLocalModels {
         /// The master.
@@ -297,6 +309,11 @@ impl fmt::Debug for Intent {
                 .field("base_url", &"<redacted>")
                 .field("secret", &"<redacted>")
                 .finish(),
+            Self::SetSessionDefaults { master, defaults } => formatter
+                .debug_struct("SetSessionDefaults")
+                .field("master", master)
+                .field("defaults", defaults)
+                .finish(),
             Self::Connect(master) => formatter.debug_tuple("Connect").field(master).finish(),
             Self::Disconnect(master) => formatter.debug_tuple("Disconnect").field(master).finish(),
             Self::Pair { master, ticket } => formatter
@@ -372,7 +389,9 @@ impl Intent {
             | Self::SubscribeAttention(master)
             | Self::UnsubscribeAttention(master) => *master,
             Self::Pair { master, .. } | Self::ResolveConflict { master, .. } => *master,
-            Self::ProbeLocalModels { master, .. } => *master,
+            Self::ProbeLocalModels { master, .. } | Self::SetSessionDefaults { master, .. } => {
+                *master
+            }
             Self::Mutate(mutation) | Self::MutateKeyed { mutation, .. } => mutation.master(),
             Self::Read(read) => read.master(),
             Self::OpenSession { session, .. }

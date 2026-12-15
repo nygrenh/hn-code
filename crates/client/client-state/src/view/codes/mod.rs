@@ -62,6 +62,10 @@ view_code!(
     Mode { Ask = 1 => "ask", Plan = 2 => "plan", Agent = 3 => "agent" }
 );
 view_code!(
+    /// Whether an action runs without asking first.
+    Permission { Ask = 1 => "ask", Allow = 2 => "allow" }
+);
+view_code!(
     /// Core-derived session status, shown as received.
     SessionStatus {
         Idle = 1 => "idle",

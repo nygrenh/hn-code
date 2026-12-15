@@ -24,8 +24,8 @@ pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CatalogFreshness,
     DataCollection, DeviceKind, Effects, FailureClass, FallbackPolicy, FileChange, InterruptReason,
     ItemKind, ItemState, LaneKind, LocalModelListStatus, Modality, Mode, ModelParam,
-    NotFoundEntity, OutputStream, PageReset, ParameterPolicy, PolicyDecision, ProviderKind,
-    Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
+    NotFoundEntity, OutputStream, PageReset, ParameterPolicy, Permission, PolicyDecision,
+    ProviderKind, Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
     ReasoningVisibility, Retention, RpcCode, SessionStatus, SortBy, SortPartition, TitleSource,
     ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, WorkspaceOutcome,
 };
@@ -43,7 +43,8 @@ pub use intent::{
     Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MAX_AUTO_REBASES, Mutation,
     MutationKind, OutboxPersistence, OutboxRow, OutboxState, PageCursor, PreconditionView,
     ProfileChange, QueueMove, ReadRequest, Replayed, RpcFailure, RpcFailureDetail, RuleMatcher,
-    SecretBytes, SendPreview, SessionPolicyChoice, StopRequest, TurnOverrides, UploadProgress,
+    SecretBytes, SendPreview, SessionDefaults, SessionPolicyChoice, StopRequest, TurnOverrides,
+    UploadProgress,
 };
 pub use invite::{InviteParts, MAX_INVITE_ENDPOINTS, MAX_INVITE_LABEL};
 pub use merged::{MasterListPart, MasterRow, MergedMasters};

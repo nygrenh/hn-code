@@ -16,7 +16,7 @@ use super::super::codes::{
 use super::super::devices::{CreatedInvite, DeviceInfoView, InviteInfoView};
 use super::super::models::{LocalModelsView, ModelPageView, ProbedLocalModelsView};
 use super::super::session::Actor;
-use super::mutation::MutationKind;
+use super::mutation::{MutationKind, SessionDefaults};
 use super::{IntentId, PageCursor};
 use crate::view::Target;
 
@@ -62,6 +62,8 @@ pub enum IntentReply {
         /// Profile used for auto-titles.
         title_profile: Option<ProfileId>,
     },
+    /// The master's saved session defaults.
+    SessionDefaults(SessionDefaults),
     /// What the master offers.
     MasterInfo(Box<MasterInfoView>),
     /// One page of a model catalogue.

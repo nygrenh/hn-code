@@ -17,6 +17,7 @@ mod conflict;
 mod contracts;
 mod convergence;
 mod correlation;
+mod defaults;
 mod devices;
 mod drafts;
 mod fixtures;

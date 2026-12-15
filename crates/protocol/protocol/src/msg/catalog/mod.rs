@@ -186,13 +186,13 @@ pub struct UnarchiveProject {
     pub idempotency_key: IdempotencyKey,
 }
 
-/// Initial session policy.
+/// Initial session policy. The master applies its saved permissions in the same create.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionPolicySpec {
-    /// Mode.
-    pub mode: Mode,
-    /// Default model profile.
+    /// Mode; `None` takes the master's saved default.
+    pub mode: Option<Mode>,
+    /// Default model profile; `None` takes the master's saved default.
     pub default_profile: Option<ProfileId>,
 }
 
@@ -204,7 +204,7 @@ pub struct CreateSession {
     pub project_id: ProjectId,
     /// Title, at most 200 bytes; `None` = auto-title after the first turn.
     pub title: Option<String>,
-    /// Initial policy; `None` = master default.
+    /// Initial policy; `None` = the master's saved defaults.
     pub policy: Option<SessionPolicySpec>,
     /// Idempotency key.
     pub idempotency_key: IdempotencyKey,

@@ -19,11 +19,20 @@ use protocol::{
 use crate::outbox::MESSAGE_MEDIA_TYPE;
 use crate::view::{
     AllowRule, ApprovalDecision, ApprovalFilter, Delivery, IncludeArchived, IntentFailure, Mode,
-    Mutation, ReadRequest, RuleMatcher, SessionPolicyChoice, TurnOverrides,
+    Mutation, ReadRequest, RuleMatcher, SessionDefaults, SessionPolicyChoice, TurnOverrides,
 };
 
 mod provider;
 mod work;
+
+pub(crate) fn wire_defaults(defaults: SessionDefaults) -> protocol::SessionDefaultsW {
+    protocol::SessionDefaultsW {
+        mode: wire_mode(defaults.mode),
+        default_profile: defaults.default_profile,
+        edit: protocol::Permission::new(defaults.edit.code()),
+        run_commands: protocol::Permission::new(defaults.run_commands.code()),
+    }
+}
 
 pub(crate) fn wire_mode(mode: Mode) -> protocol::Mode {
     protocol::Mode::new(mode.code())
@@ -52,7 +61,7 @@ const fn wire_delivery(delivery: Delivery) -> protocol::Delivery {
 
 fn wire_policy(policy: SessionPolicyChoice) -> SessionPolicySpec {
     SessionPolicySpec {
-        mode: wire_mode(policy.mode),
+        mode: policy.mode.map(wire_mode),
         default_profile: policy.default_profile,
     }
 }
@@ -354,6 +363,9 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
             session_id: *session.id(),
         }),
         ReadRequest::ListProfiles(_) => ClientBody::ListProfiles(ListProfiles {}),
+        ReadRequest::GetSessionDefaults(_) => {
+            ClientBody::GetSessionDefaults(protocol::GetSessionDefaults {})
+        }
         ReadRequest::ListDevices(_) => ClientBody::ListDevices(ListDevices {}),
         ReadRequest::ListInvites(_) => ClientBody::ListInvites(ListInvites {}),
         ReadRequest::GetMasterInfo(_) => ClientBody::GetMasterInfo(GetMasterInfo {}),

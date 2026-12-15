@@ -84,6 +84,29 @@ impl MasterState {
                     }
                 }
             }
+            Intent::SetSessionDefaults { master, defaults } => {
+                if master != self.id || self.phase != MasterPhase::Ready {
+                    ctx.intent(id, IntentStatus::Failed(IntentFailure::NotConnected));
+                } else if self.corr.inflight()
+                    >= self
+                        .negotiated
+                        .as_ref()
+                        .map_or(0, |n| usize::from(n.limits.max_inflight))
+                {
+                    ctx.intent(id, IntentStatus::Failed(IntentFailure::Busy));
+                } else {
+                    let body = ClientBody::SetSessionDefaults(protocol::SetSessionDefaults {
+                        defaults: crate::wire::intent_out::wire_defaults(defaults),
+                    });
+                    self.send_request(
+                        ctx,
+                        Purpose::Read(id),
+                        SubId(0),
+                        ctx.config.request_deadline,
+                        body,
+                    );
+                }
+            }
             Intent::Read(read) => self.on_read(ctx, id, read),
             Intent::OpenSession {
                 session,
@@ -163,6 +186,7 @@ impl MasterState {
             | ReadRequest::ListSessions { .. }
             | ReadRequest::GetSession(..)
             | ReadRequest::ListProfiles(..)
+            | ReadRequest::GetSessionDefaults(..)
             | ReadRequest::ListDevices(..)
             | ReadRequest::ListInvites(..)
             | ReadRequest::GetMasterInfo(..)

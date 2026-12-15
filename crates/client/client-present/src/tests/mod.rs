@@ -248,3 +248,56 @@ fn closing_names_what_would_be_lost_without_internal_words() {
         }
     }
 }
+
+fn permission_wording_says_commands_are_not_sandboxed_and_never_mentions_the_web() {
+    use client_state::view::{Mode, Permission, SessionDefaults};
+
+    use crate::{Action, commands_not_sandboxed, defaults_scope, defaults_summary, permission};
+
+    let allowing = SessionDefaults {
+        mode: Mode::Agent,
+        default_profile: None,
+        edit: Permission::Allow,
+        run_commands: Permission::Allow,
+    };
+    let run = permission(Action::RunCommands, Permission::Allow);
+    assert!(
+        run.detail
+            .as_deref()
+            .is_some_and(|text| text.contains("not sandbox"))
+    );
+    assert!(commands_not_sandboxed().headline.contains("not sandboxed"));
+    let mut texts = vec![defaults_scope()];
+    texts.extend(defaults_summary(&allowing));
+    texts.push(permission(Action::Edit, Permission::Ask));
+    texts.push(permission(Action::RunCommands, Permission::Ask));
+    for wording in texts {
+        let all = format!(
+            "{} {}",
+            wording.headline,
+            wording.detail.as_deref().unwrap_or_default()
+        )
+        .to_lowercase();
+        assert!(
+            !all.contains("network") && !all.contains("web") && !all.contains("internet"),
+            "{all}"
+        );
+    }
+}
+
+#[test]
+fn only_do_the_work_consults_the_permissions() {
+    use client_state::view::Mode;
+
+    use crate::mode_effect;
+
+    for mode in [Mode::Ask, Mode::Plan] {
+        let detail = mode_effect(mode).detail.expect("detail");
+        assert!(
+            detail.contains("never edits files or runs commands"),
+            "{detail}"
+        );
+    }
+    let agent = mode_effect(Mode::Agent).detail.expect("detail");
+    assert!(agent.contains("unless the permissions allow it"));
+}

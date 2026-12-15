@@ -38,6 +38,7 @@ impl Owner {
                     | Intent::MutateKeyed { .. }
                     | Intent::Read(_)
                     | Intent::ProbeLocalModels { .. }
+                    | Intent::SetSessionDefaults { .. }
                     | Intent::SubscribeAttention(_)
                     | Intent::UnsubscribeAttention(_)
                     | Intent::DiscardFailedDraft { .. }

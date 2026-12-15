@@ -134,7 +134,7 @@ pub fn client_bodies() -> Vec<ClientBody> {
             project_id: pid(),
             title: Some(s(MAX_TITLE)),
             policy: Some(SessionPolicySpec {
-                mode: Mode::new(u16::MAX),
+                mode: Some(Mode::new(u16::MAX)),
                 default_profile: Some(prof()),
             }),
             idempotency_key: key(),

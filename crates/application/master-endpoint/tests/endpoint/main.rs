@@ -120,7 +120,7 @@ pub(crate) async fn session_in(
             project_id: project,
             title: Some(String::from("test")),
             policy: Some(SessionPolicySpec {
-                mode,
+                mode: Some(mode),
                 default_profile: Some(profile),
             }),
             idempotency_key: key(),

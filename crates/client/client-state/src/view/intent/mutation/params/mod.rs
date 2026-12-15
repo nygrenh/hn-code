@@ -10,7 +10,7 @@ use std::fmt;
 use id_base::{ItemId, ProfileId};
 use protocol::WriteOnlySecret;
 
-use super::super::super::codes::{Mode, ToolEffect};
+use super::super::super::codes::{Mode, Permission, ToolEffect};
 
 /// An API key on its way to a master: put-only. Zeroized on drop, redacted in
 /// `Debug`, and with no accessor.
@@ -56,10 +56,24 @@ pub struct TurnOverrides {
 /// Initial policy of a new session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionPolicyChoice {
-    /// Mode.
-    pub mode: Mode,
-    /// Default model profile.
+    /// Mode; `None` takes the master's saved default.
+    pub mode: Option<Mode>,
+    /// Default model profile; `None` takes the master's saved default.
     pub default_profile: Option<ProfileId>,
+}
+
+/// The master's saved defaults for new sessions. Reads never ask, and commands are
+/// not sandboxed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionDefaults {
+    /// Mode of a new session.
+    pub mode: Mode,
+    /// Model profile of a new session.
+    pub default_profile: Option<ProfileId>,
+    /// Editing project files.
+    pub edit: Permission,
+    /// Running commands.
+    pub run_commands: Permission,
 }
 
 /// What a stop reaches.

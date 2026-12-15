@@ -77,6 +77,7 @@ impl RequestViews {
             | Intent::CloseQueue(_)
             | Intent::DiscardFailedDraft { .. }
             | Intent::ResolveConflict { .. }
+            | Intent::SetSessionDefaults { .. }
             | Intent::ProbeLocalModels { .. } => {}
         }
     }

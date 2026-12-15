@@ -17,10 +17,10 @@ use crate::view::{
     AttemptState, AttemptView, BlobChunkView, BlobRefView, ContentView, CreatedInvite, Delivery,
     DeviceInfoView, DeviceKind, Effects, FailureClass, IntentReply, InviteInfoView, InviteLink,
     ItemKind, ItemState, LaneKind, MasterInfoView, Mode, NotFoundEntity, PageCursor, PairingSecret,
-    PreconditionView, ProjectView, ProviderKind, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
-    RuleMatcher, SessionDetailView, SessionRow, SessionRuleView, SessionStatus, StopAcceptedView,
-    StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides, WorkItemDetailView,
-    WorkItemView,
+    Permission, PreconditionView, ProjectView, ProviderKind, Replayed, RpcCode, RpcFailure,
+    RpcFailureDetail, RuleMatcher, SessionDefaults, SessionDetailView, SessionRow, SessionRuleView,
+    SessionStatus, StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView,
+    TurnOverrides, WorkItemDetailView, WorkItemView,
 };
 use provider::{local_models, model_page, profile_view};
 
@@ -316,6 +316,12 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
                 .collect::<Result<_, _>>()?,
             title_profile: body.title_profile,
         },
+        ServerBody::SessionDefaultsInfo(body) => IntentReply::SessionDefaults(SessionDefaults {
+            mode: Mode::from_code(body.defaults.mode.get()),
+            default_profile: body.defaults.default_profile,
+            edit: Permission::from_code(body.defaults.edit.get()),
+            run_commands: Permission::from_code(body.defaults.run_commands.get()),
+        }),
         ServerBody::MasterInfo(body) => IntentReply::MasterInfo(Box::new(master_info(body))),
         ServerBody::ModelPage(body) => IntentReply::Models(Box::new(model_page(body)?)),
         ServerBody::LocalModels(body) => IntentReply::LocalModels(Box::new(local_models(body))),

@@ -91,7 +91,7 @@ pub(crate) fn stored_mutation(
                 project: Q::new(master, body.project_id),
                 title: body.title,
                 policy: body.policy.map(|policy| SessionPolicyChoice {
-                    mode: mode(policy.mode),
+                    mode: policy.mode.map(mode),
                     default_profile: policy.default_profile,
                 }),
             },

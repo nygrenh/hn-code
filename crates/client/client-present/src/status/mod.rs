@@ -144,11 +144,10 @@ pub const fn approval_state(state: ApprovalState) -> Wording {
 /// The permission a proposed tool use needs.
 pub const fn tool_effect(effect: ToolEffect) -> Wording {
     Wording::label(match effect {
-        ToolEffect::ReadWorkspace => "Read workspace",
-        ToolEffect::WriteWorkspace => "Write to workspace",
+        ToolEffect::ReadWorkspace => "Read project files",
+        ToolEffect::WriteWorkspace => "Edit project files",
         ToolEffect::RunProcess => "Run a command",
-        ToolEffect::Network => "Access the network",
-        ToolEffect::External => "Access an external service",
+        ToolEffect::Network | ToolEffect::External => "Use something outside the project",
         ToolEffect::Unknown(_) => "Unknown permission",
     })
 }
