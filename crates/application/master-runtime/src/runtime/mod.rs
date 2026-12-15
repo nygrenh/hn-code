@@ -273,10 +273,11 @@ impl MasterRuntime {
             .await;
         let janitor_deadline = Instant::now() + parts.store_op_deadline;
         let swept = self.janitor_owner.shutdown(janitor_deadline).await;
-        self.resources.close();
         let supervisor_deadline =
             Instant::now() + parts.actor_shutdown_deadline + parts.store_op_deadline;
         let supervised = self.supervisor_owner.shutdown(supervisor_deadline).await;
+        // Closed only after the actors drained: a turn that sees it first fails instead of interrupting.
+        self.resources.close();
         let catalog_deadline = Instant::now() + parts.store_op_deadline;
         let catalogued = self.catalog_owner.shutdown(catalog_deadline).await;
         info!("master runtime stopped");
