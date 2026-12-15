@@ -98,13 +98,13 @@ A change saves at once. The defaults live on the master and are shared by every 
 
 ### Session settings
 
-Open a session, then choose **Session settings** in the sidebar or command palette. Change its default model, mode and approval timeout, or its own allow-rules (a preset or your own rules; rules apply to this session only). Existing rules are kept unless you remove them, and the change waits behind work already in the session's turn lane. The session-detail API does not report the current approval timeout; blank keeps it, `unlimited` removes the deadline, and a supported duration sets a new one.
+Open a session, then choose **Session settings** in the sidebar or command palette. Change its default model, mode and approval timeout, or its own allow-rules (a preset or your own rules; rules apply to this session only). The page opens with **Allowed without asking right now**, read from the session's live rules (reading, editing, running commands, and a note when narrower rules exist), so it matches what the session really does. Existing rules are kept unless you remove them (with a rule present, the first preset reads **Don't add anything**), and the change waits behind work already in the session's turn lane. The session-detail API does not report the current approval timeout; blank keeps it, `unlimited` removes the deadline, and a supported duration sets a new one.
 
 ### Composer and turns
 
 The composer sends to the active session; a turn that cannot be sent puts its text back into an empty composer. While work runs, **Stop** (`Ctrl .`) stops it, and a message sent meanwhile is queued.
 
-Above the composer, a mode chip (**How hn-code works**) and a model chip override the session's mode and model for the next turns, from the lists the master reports. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. The GUI keeps an override until you change it back, and remembers it across restarts on this device only; the CLI's `hn-code send --mode` and `--profile` apply to one turn only.
+Above the composer, a mode chip (**How hn-code works**) and a model chip override the session's mode and model for the next turns, from the lists the master reports. The mode list has one entry per mode; the session's own mode is simply the selected one. In **Do the work** mode a permission chip beside them says what the session may do without asking, for example **Edits and commands allowed** (amber when commands are allowed); it is read from the session's rules and opens Session settings. Messages waiting to be sent, whether queued behind a running turn or still being sent, appear as lines above the composer with their state, such as **Sends after the current response**, without opening the Queue. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. The GUI keeps an override until you change it back, and remembers it across restarts on this device only; the CLI's `hn-code send --mode` and `--profile` apply to one turn only.
 
 Under a finished turn, a footer shows the model, the active time and the token usage (input, output, reasoning and cache reads), followed by the billed cost when the provider reported it; an unknown cost is left out rather than shown as zero. When routing served the turn with another model, such as an OpenRouter fallback, a **served by** chip names it. A turn that did not complete shows its outcome and reason instead of the model and time.
 
@@ -163,16 +163,16 @@ What the assistant does appears between its messages as short rows:
 A tool call that needs approval shows a card inline in the transcript, with a question such as "Let hn-code edit this file?" and what it would touch. The badge in the top bar counts approvals waiting on any master and opens Activity.
 
 - **Allow once**.
-- **Allow for this session** adds a session allow-rule. It appears when a rule can be suggested; its tooltip names the rule, and the rule can be edited before confirming.
+- **Allow for this session** adds a session allow-rule. It appears when a rule can be suggested; its tooltip names the rule. A second step, **Don't ask again this session for:**, offers plain choices, narrowest first: **Commands starting with…** (you type the start of the command) or **Every command**, and **Files matching…** or **Every file change** for edits. A call that cannot be narrowed safely starts on the narrow choice with its field empty, so "allow everything" is never the default.
 - **Don't allow** asks for an optional reason, which is passed to the model.
 
-The first answer from any client wins; a card answered elsewhere shows who resolved it.
+The first answer from any client wins; a card answered elsewhere shows who resolved it, by device name or as **this device**.
 
 ## Activity and notifications
 
 The Activity pane lists what needs you (approvals, failed turns, interrupted work) above earlier items, across every master. Each card can **Open session** or **Copy details**; an approval can be answered right there with **Approve** or **Deny**.
 
-Approvals waiting, turns finished and turns failed also appear as toasts; clicking one opens its session. No toast is shown for the session already in view. Only a few are shown at once, the oldest dropping first, and an approval's toast goes away once it is answered.
+Approvals waiting, turns finished and turns failed also appear as toasts; clicking one opens its session. No toast is shown for the session already in view, approvals included, since its card is on screen. Only a few are shown at once, the oldest dropping first, and an approval's toast goes away once it is answered.
 
 While the window is unfocused, the GUI can also send desktop notifications. On Linux this uses `notify-send`; where it is missing, nothing is sent.
 
