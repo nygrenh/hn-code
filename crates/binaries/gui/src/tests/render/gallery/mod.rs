@@ -71,6 +71,8 @@ fn every_component_renders_in_both_themes() {
                 "Expand",
                 "Do the work",
                 "Send again",
+                "No model server found",
+                "Choose another model",
                 "Reading folder…",
                 "Allowed without asking",
             ] {

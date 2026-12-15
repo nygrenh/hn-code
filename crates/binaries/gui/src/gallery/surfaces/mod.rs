@@ -175,6 +175,17 @@ fn problems<'a>(ctx: Ctx) -> Element<'a, Message> {
                 )
                 .actions([action("Send again", ActionKind::Secondary)])
                 .view(ctx),
+            Problem::new(Severity::Warning, "No model server found")
+                .body("Start your local server and it appears here. You can also use an online service.")
+                .actions([action("Choose a service", ActionKind::Secondary)])
+                .view(ctx),
+            Problem::new(Severity::Error, "This model cannot use tools")
+                .body("It can answer questions but not edit files or run commands.")
+                .actions([
+                    action("Choose another model", ActionKind::Primary),
+                    action("Just answer", ActionKind::Secondary),
+                ])
+                .view(ctx),
             notice(
                 ctx,
                 Severity::Warning,
