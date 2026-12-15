@@ -13,7 +13,7 @@ use crate::theme::Extent;
 use crate::ui::{
     Action, ActionKind, ActionState, Callout, Chip, ChoiceRow, Ctx, EmptyState, FolderBrowser,
     FolderEntry, FolderListing, Line, Mark, Menu, PaneHeader, Popover, Problem, Side, Spacing, Tip,
-    Tone, notice, toast,
+    Tone, Wordmark, notice, toast,
 };
 
 use super::group;
@@ -34,6 +34,7 @@ pub(super) fn view<'a>(ctx: Ctx) -> Element<'a, Message> {
         problems(ctx),
         folders(ctx),
         headers(ctx),
+        wordmarks(ctx),
     ]
     .spacing(ctx.space(Spacing::Xxl))
     .into()
@@ -242,5 +243,13 @@ fn headers<'a>(ctx: Ctx) -> Element<'a, Message> {
                 .actions([tool(Icon::Maximize, "Maximize"), tool(Icon::X, "Close")])
                 .view(ctx),
         ],
+    )
+}
+
+fn wordmarks<'a>(ctx: Ctx) -> Element<'a, Message> {
+    group(
+        ctx,
+        "Wordmark",
+        [Wordmark::Hyphen, Wordmark::Dot, Wordmark::Tile].map(|mark| mark.view(ctx)),
     )
 }

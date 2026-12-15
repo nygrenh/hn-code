@@ -44,6 +44,7 @@ pub(crate) use structure::{Scroll, section};
 pub(crate) use thought::Thought;
 pub(crate) use tone::Tone;
 pub(crate) use tool_row::{ToolResult, ToolRow};
+pub(crate) use wordmark::Wordmark;
 
 mod action;
 mod approval;
@@ -72,6 +73,7 @@ mod surface;
 mod thought;
 mod tone;
 mod tool_row;
+mod wordmark;
 
 /// Monospace face.
 pub(crate) const MONO: Font = Font::MONOSPACE;
