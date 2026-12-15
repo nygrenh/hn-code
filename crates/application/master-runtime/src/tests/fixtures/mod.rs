@@ -244,7 +244,7 @@ pub(crate) fn create_command(project: &Project, profile: Option<ProfileId>) -> C
     CreateSession {
         project_id: project.project_id,
         title: None,
-        mode: Mode::Ask,
+        mode: Some(Mode::Ask),
         default_profile: profile,
     }
 }

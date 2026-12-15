@@ -117,7 +117,7 @@ async fn secrets_are_absent_from_debug_and_tracing_output() {
     wait_for("turn finished", || async {
         let entry = runtime.get_session(session_id).await.ok()?;
         (entry.parts().summary.status == catalog::SessionStatus::Idle
-            && entry.parts().summary.indexed_through.get() > 1)
+            && entry.parts().summary.indexed_through.get() > 2)
             .then_some(())
     })
     .await;

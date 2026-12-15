@@ -144,7 +144,7 @@ async fn collection_removes_unregistered_aged_blobs_and_keeps_registered_ones() 
     wait_for("the long text blob", || async {
         let entry = runtime.get_session(session_id).await.ok()?;
         let summary = &entry.parts().summary;
-        (summary.status == catalog::SessionStatus::Idle && summary.indexed_through.get() > 1)
+        (summary.status == catalog::SessionStatus::Idle && summary.indexed_through.get() > 2)
             .then_some(())
     })
     .await;

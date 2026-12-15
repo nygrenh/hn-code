@@ -28,7 +28,7 @@ async fn wait_idle_after_turn(runtime: &MasterRuntime, session_id: SessionId) {
     wait_for("an idle session after a turn", || async {
         let entry = runtime.get_session(session_id).await.ok()?;
         let summary = &entry.parts().summary;
-        (summary.status == SessionStatus::Idle && summary.indexed_through.get() > 1).then_some(())
+        (summary.status == SessionStatus::Idle && summary.indexed_through.get() > 2).then_some(())
     })
     .await;
 }

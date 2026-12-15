@@ -32,8 +32,8 @@ pub struct CreateSession {
     pub project_id: ProjectId,
     /// An initial title.
     pub title: Option<Title>,
-    /// The initial mode.
-    pub mode: Mode,
+    /// The initial mode; `None` takes the master default.
+    pub mode: Option<Mode>,
     /// The default profile; `None` takes the master default.
     pub default_profile: Option<ProfileId>,
 }

@@ -277,7 +277,7 @@ impl MasterRuntime {
             .shared
             .call(store.load_master(), "master read failed")
             .await?
-            .and_then(|master| master.parts().default_profile);
+            .and_then(|master| master.parts().defaults.default_profile);
         let selection = MasterProfileSelection {
             default_profile,
             title_profile: profile,

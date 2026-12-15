@@ -3,8 +3,8 @@
 use crate::prelude::*;
 
 use catalog::{
-    Actor, CreateSessionBegin, IdempotencyCompletion, IdempotencyOutcome, SessionIndexEntry,
-    SessionSummary, SessionTitle, TitleSource,
+    Actor, CreateSessionBegin, IdempotencyCompletion, IdempotencyOutcome, SessionDefaults,
+    SessionIndexEntry, SessionSummary, SessionTitle, TitleSource,
 };
 use id_base::{IdempotencyKey, SessionId};
 use session::{Session, SessionKey, SessionSeed};
@@ -12,6 +12,7 @@ use session::{Session, SessionKey, SessionSeed};
 use crate::{
     CommandOutcome, CreateSession, convert,
     data_dir::{create_private_dir, remove_tree, rename_synced, session_db},
+    defaults,
     digest::{CommandIdentity, reference},
     error::session_call,
     ids::{self, OsIds},
@@ -74,13 +75,15 @@ pub(crate) async fn create_session(
     project
         .ensure_open()
         .map_err(|source| Error::catalog(source, "project refuses sessions"))?;
-    let default_profile = match command.default_profile {
-        Some(profile) => Some(profile),
-        None => shared
-            .call(shared.store().load_master(), "master read failed")
-            .await?
-            .and_then(|master| master.parts().default_profile),
-    };
+    let defaults = shared
+        .call(shared.store().load_master(), "master read failed")
+        .await?
+        .map_or_else(SessionDefaults::initial, |master| master.parts().defaults);
+    let default_profile = command.default_profile.or(defaults.default_profile);
+    let mode = command
+        .mode
+        .unwrap_or_else(|| convert::session_mode(defaults.mode));
+    let policy = defaults::policy(&defaults)?;
     let session_id = ids::mint(SessionId::random)?;
     let at = now()?;
     let (title, title_source) = match &command.title {
@@ -93,7 +96,7 @@ pub(crate) async fn create_session(
         summary: SessionSummary::initial(
             title,
             title_source,
-            convert::mode(command.mode),
+            convert::mode(mode),
             default_profile,
             at,
         ),
@@ -117,9 +120,9 @@ pub(crate) async fn create_session(
             master_id: shared.master_id,
         },
         project_id: command.project_id,
-        mode: command.mode,
+        mode,
         default_profile_id: default_profile,
-        policy: None,
+        policy,
         title: command.title,
         created_by: convert::actor(by),
         created_at: at,
@@ -242,7 +245,7 @@ fn identity(command: &CreateSession) -> Result<CommandIdentity, Error> {
                 .as_ref()
                 .map(|title| title.as_str().as_bytes()),
         )
-        .field(command.mode.as_str().as_bytes())
+        .optional(command.mode.map(|mode| mode.as_str().as_bytes()))
         .optional(
             command
                 .default_profile

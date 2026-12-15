@@ -10,6 +10,7 @@ mod approvals;
 mod attention;
 mod catalogue;
 mod create;
+mod defaults;
 mod delete;
 mod devices;
 mod fixtures;

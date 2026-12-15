@@ -3,10 +3,10 @@ use crate::prelude::*;
 
 use catalog::{
     Actor, ArchivedFilter, AttentionEntry, ChangeSeq, Device, DeviceStaticPub, FeedChange,
-    FeedCursor, FeedPage, FeedPosition, FeedRead, MasterProfileSelection, Page, PageLimit, Project,
-    Revision,
+    FeedCursor, FeedPage, FeedPosition, FeedRead, Page, PageLimit, Project, Revision,
+    SessionDefaults,
 };
-use id_base::{IdempotencyKey, ProfileId, ProjectId};
+use id_base::{IdempotencyKey, ProjectId};
 
 use super::MasterRuntime;
 use observe_base::tracing::warn;
@@ -129,30 +129,39 @@ impl MasterRuntime {
             .await
     }
 
-    /// Sets the profile new sessions and default-less turns use.
+    /// The saved defaults new sessions start from.
     ///
     /// # Errors
     ///
-    /// `Catalog` with `NotFound{Profile}`, `Timeout`.
+    /// `Catalog`, `Timeout`.
     ///
     /// # Panics
     ///
     /// Never panics.
-    pub async fn set_default_profile(&self, profile: Option<ProfileId>) -> Result<(), Error> {
-        let store = self.shared.store();
-        let current = self
+    pub async fn session_defaults(&self) -> Result<SessionDefaults, Error> {
+        Ok(self
             .shared
-            .call(store.load_master(), "master read failed")
+            .call(self.shared.store().load_master(), "master read failed")
             .await?
-            .map(|master| master.parts().title_profile);
-        let selection = MasterProfileSelection {
-            default_profile: profile,
-            title_profile: current.flatten(),
-        };
+            .map_or_else(SessionDefaults::initial, |master| master.parts().defaults))
+    }
+
+    /// Saves the defaults of new sessions: mode, model profile and permissions together.
+    /// Existing sessions are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `NotFound{Profile}` when the profile does not exist, `Timeout`.
+    /// Nothing is saved on error.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn set_session_defaults(&self, defaults: SessionDefaults) -> Result<(), Error> {
         self.shared
             .call(
-                store.set_master_profiles(selection),
-                "default profile not set",
+                self.shared.store().set_session_defaults(defaults),
+                "session defaults not saved",
             )
             .await
             .map(drop)

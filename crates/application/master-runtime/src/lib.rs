@@ -77,6 +77,7 @@ mod config;
 mod convert;
 mod create;
 mod data_dir;
+mod defaults;
 mod delete;
 mod digest;
 mod error;

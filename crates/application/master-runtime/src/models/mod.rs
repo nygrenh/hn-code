@@ -76,7 +76,7 @@ impl Resolver {
                 .call(shared.store().load_master(), "master read failed")
                 .await?
             {
-                Some(master) => match master.parts().default_profile {
+                Some(master) => match master.parts().defaults.default_profile {
                     Some(profile_id) => profile_id,
                     None => return Ok(None),
                 },

@@ -41,7 +41,7 @@ async fn idle_after_turn(runtime: &MasterRuntime, session_id: SessionId) {
     wait_for("an idle session after a turn", || async {
         let entry = runtime.get_session(session_id).await.ok()?;
         let summary = &entry.parts().summary;
-        (summary.status == SessionStatus::Idle && summary.indexed_through.get() > 1).then_some(())
+        (summary.status == SessionStatus::Idle && summary.indexed_through.get() > 2).then_some(())
     })
     .await;
 }
@@ -54,6 +54,14 @@ async fn two_sessions(env: &Env) -> (MasterRuntime, SessionId, SessionId) {
         .await
         .expect("start runtime");
     let project = register(&runtime, env).await;
+    runtime
+        .set_session_defaults(catalog::SessionDefaults {
+            edit: catalog::Permission::Ask,
+            run_commands: catalog::Permission::Ask,
+            ..catalog::SessionDefaults::initial()
+        })
+        .await
+        .expect("defaults ask");
     let profile = add_profile(&runtime, "fake", None).await;
     let profile = Some(profile.parts().profile_id);
     let first = titled(&runtime, &project, profile, "first").await;
@@ -68,7 +76,7 @@ async fn titled(
     title: &str,
 ) -> SessionId {
     let mut command = create_command(project, profile);
-    command.mode = Mode::Agent;
+    command.mode = Some(Mode::Agent);
     command.title = Some(Title::new(title).expect("title"));
     timeout(WAIT, runtime.create_session(command, device(), key()))
         .await

@@ -68,6 +68,15 @@ pub(crate) const fn mode(mode: Mode) -> SessionMode {
     }
 }
 
+/// The session mode of a catalog mode.
+pub(crate) const fn session_mode(mode: SessionMode) -> Mode {
+    match mode {
+        SessionMode::Ask => Mode::Ask,
+        SessionMode::Plan => Mode::Plan,
+        SessionMode::Agent => Mode::Agent,
+    }
+}
+
 /// The catalog title of a session title.
 pub(crate) fn title(title: &Title) -> Result<SessionTitle, Error> {
     SessionTitle::try_from(title.as_str()).map_err(|source| Error::catalog(source, "invalid title"))
