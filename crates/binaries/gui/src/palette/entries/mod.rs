@@ -20,8 +20,9 @@ impl App {
         );
         ids.extend([AddMaster, Profiles, ConnectDevice, NewSession, Defaults]);
         ids.extend(self.active.map(SessionSettings));
-        ids.extend(Pane::ALL.map(TogglePane));
-        ids.extend(Pane::ALL.map(FocusPane));
+        let built = Pane::ALL.into_iter().filter(|pane| pane.is_built());
+        ids.extend(built.clone().map(TogglePane));
+        ids.extend(built.map(FocusPane));
         ids.extend([Dir::Left, Dir::Right, Dir::Up, Dir::Down].map(MovePane));
         ids.extend((0..layouts::builtin().len()).map(|i| ApplyLayout(Which::Builtin(i))));
         for i in 0..self.saved_layouts.len() {

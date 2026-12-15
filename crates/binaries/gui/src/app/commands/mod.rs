@@ -228,35 +228,15 @@ impl App {
                     "Keep at least one pane open",
                 );
                 let title = format!("{} {}", if shown { "Hide" } else { "Show" }, pane.title());
-                let title = if pane.coming_soon().is_some() {
-                    format!("{title} (coming soon)")
-                } else {
-                    title
-                };
-                (
-                    Glyph(pane_icon(pane)),
-                    Panes,
-                    title,
-                    pane.coming_soon().map_or_else(String::new, str::to_owned),
-                    state,
-                )
+                (Glyph(pane_icon(pane)), Panes, title, String::new(), state)
             }
             FocusPane(pane) => {
-                let title = if pane.coming_soon().is_some() {
-                    format!("Focus {} (coming soon)", pane.title())
+                let title = format!("Focus {}", pane.title());
+                let detail = if self.active_pane == pane {
+                    "active".into()
                 } else {
-                    format!("Focus {}", pane.title())
+                    String::new()
                 };
-                let detail = pane.coming_soon().map_or_else(
-                    || {
-                        if self.active_pane == pane {
-                            "active".into()
-                        } else {
-                            String::new()
-                        }
-                    },
-                    str::to_owned,
-                );
                 (Glyph(Icon::Crosshair), Panes, title, detail, ok)
             }
             PaneMenu => (
@@ -455,6 +435,7 @@ impl App {
     pub(crate) fn pane_choices(&self) -> Vec<crate::app::layers::ChoiceEntry> {
         Pane::ALL
             .into_iter()
+            .filter(|pane| pane.is_built())
             .map(|pane| {
                 let id = CommandId::FocusPane(pane);
                 let command = self.command(id);
@@ -638,26 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn unfinished_panes_remain_in_palette_with_coming_soon_explanations() {
-        let app = App::new(
-            crate::model::Model::default(),
-            crate::persist::UiState::default(),
-            true,
-            None,
-        );
-        for pane in [Pane::Changes, Pane::Editor, Pane::Terminal] {
-            let explanation = pane.coming_soon().unwrap();
-            for id in [CommandId::TogglePane(pane), CommandId::FocusPane(pane)] {
-                let command = app.command(id);
-                assert!(command.title.contains("coming soon"));
-                assert_eq!(command.detail, explanation);
-                assert!(app.palette_entries().iter().any(|entry| entry.cmd == id));
-            }
-        }
-    }
-
-    #[test]
-    fn pane_menu_uses_registry_wording_for_unfinished_panes() {
+    fn unbuilt_panes_are_hidden_from_palette_and_pane_menu() {
         let app = App::new(
             crate::model::Model::default(),
             crate::persist::UiState::default(),
@@ -665,11 +627,15 @@ mod tests {
             None,
         );
         let choices = app.pane_choices();
-        for pane in [Pane::Changes, Pane::Editor, Pane::Terminal] {
-            let command = app.command(CommandId::FocusPane(pane));
-            assert!(choices.iter().any(|entry| {
-                entry.label.contains(&command.title) && entry.label.contains(&command.detail)
-            }));
+        assert_eq!(
+            choices.len(),
+            Pane::ALL.iter().filter(|p| p.is_built()).count()
+        );
+        for pane in Pane::ALL.into_iter().filter(|p| !p.is_built()) {
+            assert!(!choices.iter().any(|e| e.label.contains(pane.title())));
+            for id in [CommandId::TogglePane(pane), CommandId::FocusPane(pane)] {
+                assert!(!app.palette_entries().iter().any(|entry| entry.cmd == id));
+            }
         }
     }
 

@@ -394,19 +394,13 @@ fn palette_offers_sessions_and_never_hides_the_last_pane() {
 }
 
 #[test]
-fn pane_menu_explains_unfinished_panes_and_selection_opens_the_pane() {
+fn pane_menu_lists_only_built_panes_and_selection_opens_the_pane() {
     let mut app = demo_app();
     drop(app.update(Message::PaneMenu));
-    let editor_index = Pane::Editor.index();
     let id = app.layers.focus_key().unwrap();
-    drop(app.choices_update(crate::app::layers::ChoiceMsg::Pick(id, editor_index)));
-    assert_eq!(app.active_pane, Pane::Editor);
-    assert!(
-        Pane::Editor
-            .coming_soon()
-            .unwrap()
-            .starts_with("Coming soon:")
-    );
+    let built: Vec<_> = Pane::ALL.into_iter().filter(|p| p.is_built()).collect();
+    drop(app.choices_update(crate::app::layers::ChoiceMsg::Pick(id, 1)));
+    assert_eq!(app.active_pane, built[1]);
 }
 
 #[test]

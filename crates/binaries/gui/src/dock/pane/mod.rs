@@ -45,6 +45,11 @@ impl Pane {
         }
     }
 
+    /// Whether the pane has working content and is offered to the user.
+    pub(crate) const fn is_built(self) -> bool {
+        self.coming_soon().is_none()
+    }
+
     /// Stable index used by the saved layout file.
     pub(crate) const fn index(self) -> usize {
         self as usize
