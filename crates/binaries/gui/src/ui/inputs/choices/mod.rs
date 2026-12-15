@@ -11,17 +11,17 @@ use crate::app::layers::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 use crate::theme::{IconSize, Radius, Type};
 
 use super::super::action::{Focus, Ring};
-use super::super::{Action, ActionKind, ActionState, Ctx, Spacing, para};
+use super::super::{Action, ActionKind, ActionState, Chip, Ctx, Spacing, para};
 
-pub(crate) fn select<'a, T: PartialEq>(
-    ctx: Ctx,
+/// The picked option's label and the state that opens the choice list.
+fn picker<T: PartialEq>(
     title: &str,
     options: impl IntoIterator<Item = T>,
     current: Option<&T>,
     label: impl Fn(&T) -> String,
     pick: impl Fn(T) -> Message,
     empty: Wording,
-) -> Element<'a, Message> {
+) -> (String, ActionState) {
     let selected_label = current.map_or_else(|| title.to_owned(), &label);
     let mut selected = 0;
     let entries: Vec<_> = options
@@ -44,7 +44,35 @@ pub(crate) fn select<'a, T: PartialEq>(
             title, entries, selected,
         )))))
     };
-    Action::new(format!("{selected_label} ▾"), ActionKind::Secondary, state).view(ctx)
+    (selected_label, state)
+}
+
+pub(crate) fn select<'a, T: PartialEq>(
+    ctx: Ctx,
+    title: &str,
+    options: impl IntoIterator<Item = T>,
+    current: Option<&T>,
+    label: impl Fn(&T) -> String,
+    pick: impl Fn(T) -> Message,
+    empty: Wording,
+) -> Element<'a, Message> {
+    let (shown, state) = picker(title, options, current, label, pick, empty);
+    Action::new(format!("{shown} ▾"), ActionKind::Secondary, state).view(ctx)
+}
+
+/// A compact chip that opens the same list as [`select`]; its face is `shown`.
+pub(crate) fn select_chip<T: PartialEq>(
+    title: &str,
+    options: impl IntoIterator<Item = T>,
+    current: Option<&T>,
+    label: impl Fn(&T) -> String,
+    shown: impl Fn(&T) -> String,
+    pick: impl Fn(T) -> Message,
+    empty: Wording,
+) -> Chip {
+    let face = current.map_or_else(|| title.to_owned(), shown);
+    let (_, state) = picker(title, options, current, label, pick, empty);
+    Chip::new(face, state).menu(false)
 }
 
 pub(crate) enum SwitchState<'a> {

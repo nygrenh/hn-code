@@ -139,7 +139,7 @@ fn rows<'a>(ctx: Ctx) -> Element<'a, Message> {
                 .view(ctx),
             ToolRow::new(Icon::Terminal, "Running", "npm run dev")
                 .result(ToolResult::Running {
-                    elapsed: "12 s".to_owned(),
+                    elapsed: Some("12 s".to_owned()),
                 })
                 .disclosure(false, msg())
                 .view(ctx),

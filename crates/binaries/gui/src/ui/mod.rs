@@ -27,7 +27,7 @@ pub(crate) use feedback::{Block, EmptyState, notice, toast};
 pub(crate) use folder::{FolderBrowser, FolderEntry, FolderListing};
 pub(crate) use inputs::{
     Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, SwitchState, choice,
-    select, switch,
+    select, select_chip, switch,
 };
 pub(crate) use line::Line;
 pub(crate) use look::Look;

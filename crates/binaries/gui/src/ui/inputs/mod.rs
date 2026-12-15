@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-pub(crate) use choices::{Choice, SwitchState, choice, select, switch};
+pub(crate) use choices::{Choice, SwitchState, choice, select, select_chip, switch};
 pub(crate) use editor::{Editor, EditorHeight, EditorState, Submit};
 pub(crate) use field::{Field, FieldState};
 

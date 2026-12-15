@@ -40,7 +40,8 @@ impl Thought {
                 .width(Length::Fill)
                 .into()
         } else {
-            Line::new(ctx, self.text)
+            let first = self.text.lines().find(|line| !line.trim().is_empty());
+            Line::new(ctx, first.unwrap_or_default().trim())
                 .font(italic)
                 .size(Type::Small)
                 .color(p.muted)

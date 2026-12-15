@@ -22,8 +22,8 @@ pub(crate) enum ToolResult {
     },
     /// Added and removed line counts.
     Changes { added: usize, removed: usize },
-    /// Still going, with the time so far.
-    Running { elapsed: String },
+    /// Still going, with the time so far when known.
+    Running { elapsed: Option<String> },
 }
 
 pub(crate) struct ToolRow<'a> {
@@ -143,12 +143,10 @@ fn result_view<'a>(ctx: Ctx, result: ToolResult) -> Element<'a, Message> {
         ]
         .spacing(gap)
         .into(),
-        ToolResult::Running { elapsed } => row![
-            ctx.status_dot(p.accent, Control::DotLg, true),
-            ctx.label(elapsed, Type::Small, p.muted),
-        ]
-        .spacing(ctx.space(Spacing::Sm))
-        .align_y(Center)
-        .into(),
+        ToolResult::Running { elapsed } => row![ctx.status_dot(p.accent, Control::DotLg, true)]
+            .push(elapsed.map(|elapsed| ctx.label(elapsed, Type::Small, p.muted)))
+            .spacing(ctx.space(Spacing::Sm))
+            .align_y(Center)
+            .into(),
     }
 }
