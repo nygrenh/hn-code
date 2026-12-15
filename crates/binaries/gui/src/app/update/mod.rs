@@ -301,6 +301,7 @@ impl App {
             }
             Message::SelectSession(id) => {
                 self.switch_to(id);
+                self.refresh_permissions();
                 self.open_active();
             }
             Message::ToggleProject(p) => {

@@ -179,7 +179,6 @@ impl App {
 
     /// Follows the active session's transcript with live deltas.
     pub(crate) fn open_active(&mut self) {
-        self.refresh_permissions();
         let (Some(id), Some(sink)) = (self.active, self.sink.clone()) else {
             return;
         };
@@ -188,6 +187,7 @@ impl App {
             self.opened.push_back(id);
             return;
         }
+        self.refresh_permissions();
         let open = Intent::OpenSession {
             session: id,
             deltas: DeltaPreference::On,

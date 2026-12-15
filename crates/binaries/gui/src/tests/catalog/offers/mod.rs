@@ -189,13 +189,13 @@ fn the_composer_chip_shows_the_rules_the_session_really_has() {
     answer_offers(&mut app, &sent, &[Mode::Agent]);
     let session = app.active.unwrap();
     assert!(app.session_permissions().is_none(), "unknown until read");
-    app.open_active();
+    drop(app.update(Message::SelectSession(session)));
     assert!(
         recorder
             .take_all()
             .iter()
             .any(|(_, i)| *i == Intent::Read(ReadRequest::GetSession(session))),
-        "opening a session reads its rules"
+        "selecting a session reads its rules"
     );
     let rule = |n, effect| SessionRuleView {
         id: RuleId::from_bytes([n; 16]),
@@ -223,4 +223,23 @@ fn the_composer_chip_shows_the_rules_the_session_really_has() {
     assert_eq!(now.edit, Permission::Allow);
     assert_eq!(now.run_commands, Permission::Allow);
     drop(app.view());
+}
+
+#[test]
+fn snapshots_do_not_reread_the_session_rules() {
+    let (mut app, recorder, sent) = first_snapshot(crate::demo::model().unwrap());
+    answer_offers(&mut app, &sent, &[Mode::Agent]);
+    app.open_active();
+    drop(recorder.take_all());
+    let model = Arc::clone(&app.model);
+    for _ in 0..5 {
+        drop(app.update(Message::Snapshot(Arc::clone(&model))));
+    }
+    assert!(
+        !recorder
+            .take_all()
+            .iter()
+            .any(|(_, i)| matches!(i, Intent::Read(ReadRequest::GetSession(_)))),
+        "a snapshot must not read the rules again"
+    );
 }
