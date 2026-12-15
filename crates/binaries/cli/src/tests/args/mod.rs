@@ -193,7 +193,9 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
         ),
         (
             vec!["sessions", "new", "--profile", UUID],
-            Fails(ClapKind::MissingRequiredArgument),
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Sessions(SessionsCommand::New(new))) if new.mode.is_none() && new.profile.is_some()),
+            ),
         ),
         (
             vec!["sessions", "new", "--mode", "chaos"],
