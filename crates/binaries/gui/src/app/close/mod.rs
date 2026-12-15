@@ -209,6 +209,15 @@ impl App {
             self.close.deferred_reconnect = Some(master);
             Task::none()
         } else {
+            // A version mismatch is terminal until the user disconnects.
+            if self.connection.entry(master).is_some_and(|entry| {
+                matches!(
+                    entry.phase,
+                    client_state::view::MasterPhase::VersionMismatch { .. }
+                )
+            }) {
+                drop(self.connection_update(crate::connection::ConnMsg::Disconnect(master)));
+            }
             self.connection_update(crate::connection::ConnMsg::Connect(master))
         }
     }

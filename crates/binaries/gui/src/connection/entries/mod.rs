@@ -34,12 +34,10 @@ impl MasterEntry {
             (_, MasterPhase::PairingRequired) => Some(
                 "The master does not know this device. Remove it and connect again with a new connection link.",
             ),
-            (_, MasterPhase::VersionMismatch { .. }) => {
-                Some("The master speaks another protocol version. Upgrade hn-code or the master.")
-            }
             (
                 _,
-                MasterPhase::Disconnected
+                MasterPhase::VersionMismatch { .. }
+                | MasterPhase::Disconnected
                 | MasterPhase::Connecting
                 | MasterPhase::Handshaking
                 | MasterPhase::Negotiating
@@ -57,6 +55,19 @@ impl MasterEntry {
                 self.phase,
                 MasterPhase::Disconnected | MasterPhase::Backoff { .. }
             )
+    }
+
+    /// Whether connecting again can help: a retry, or a restarted master after a version mismatch.
+    pub(crate) fn reconnectable(&self) -> bool {
+        self.can_connect()
+            || (self.state == MasterState::Active
+                && matches!(self.phase, MasterPhase::VersionMismatch { .. }))
+    }
+
+    /// What a version mismatch means and what fixes it, for a master that `local` says runs here.
+    pub(crate) fn version_advice(&self, local: bool) -> Option<client_present::Wording> {
+        matches!(self.phase, MasterPhase::VersionMismatch { .. })
+            .then(|| client_present::version_mismatch(self.phase, local, Some(self.id)))
     }
 
     pub(crate) fn ready(&self) -> bool {

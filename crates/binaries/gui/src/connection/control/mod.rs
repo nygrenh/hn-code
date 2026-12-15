@@ -128,7 +128,7 @@ impl LocalControl {
     }
 }
 
-fn state_of(status: LocalMasterStatus) -> LocalState {
+pub(super) fn state_of(status: LocalMasterStatus) -> LocalState {
     match status {
         LocalMasterStatus::Stopped => LocalState::Stopped,
         LocalMasterStatus::Running(master) => LocalState::Running {
@@ -244,7 +244,7 @@ impl App {
                 c.feedback(Status::ProcessDone(action));
                 let reconnect = target
                     .filter(|_| running && action != LocalAction::Stop)
-                    .filter(|id| c.entry(*id).is_some_and(MasterEntry::can_connect));
+                    .filter(|id| c.entry(*id).is_some_and(MasterEntry::reconnectable));
                 if let Some(master) = reconnect {
                     return self.connect_after_local_operation(master);
                 }

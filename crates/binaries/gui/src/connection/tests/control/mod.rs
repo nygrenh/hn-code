@@ -220,3 +220,91 @@ fn a_different_running_master_gets_no_start_offer() {
     assert!(!c.local.offers_start(c, &c.masters[0]));
     drop(app.view());
 }
+
+#[test]
+fn launch_wants_a_local_master_unless_only_remote_ones_exist() {
+    let mut app = local_app(MasterPhase::Disconnected);
+    assert!(app.connection.wants_local_master());
+    app.connection.masters[0].endpoints = vec![String::from("wss://host:7000")];
+    assert!(!app.connection.wants_local_master());
+    app.connection.masters.clear();
+    assert!(app.connection.wants_local_master());
+}
+
+#[test]
+fn a_started_master_reconnects_the_local_entry_that_was_waiting() {
+    let (mut app, recorder) = {
+        let (mut app, recorder) = app_with(Some(MasterPhase::Backoff {
+            until: std::time::Instant::now(),
+        }));
+        app.connection.masters[0].endpoints = vec![String::from("ws://127.0.0.1:7000")];
+        app.connection.local_data_dir = Some("/data".into());
+        (app, recorder)
+    };
+    app.connection.local.busy = Some(Busy::Checking);
+    send(&mut app, ConnMsg::Autostarted(Ok(running())));
+    assert!(app.connection.local.busy.is_none());
+    assert_eq!(app.connection.local.state, running());
+    assert!(matches!(
+        recorder.take().as_slice(),
+        [Intent::Connect(id)] if *id == master()
+    ));
+}
+
+#[test]
+fn a_restarted_master_clears_a_version_mismatch_before_connecting() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::VersionMismatch {
+        min: Some(0),
+        max: Some(0),
+    }));
+    app.connection.masters[0].endpoints = vec![String::from("ws://127.0.0.1:7000")];
+    app.connection.local_data_dir = Some("/data".into());
+    send(&mut app, ConnMsg::Autostarted(Ok(running())));
+    assert!(matches!(
+        recorder.take().as_slice(),
+        [Intent::Disconnect(a), Intent::Connect(b)] if *a == master() && *b == master()
+    ));
+}
+
+#[test]
+fn a_failed_or_stopped_autostart_connects_nothing_and_says_why() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::Disconnected));
+    app.connection.masters[0].endpoints = vec![String::from("ws://127.0.0.1:7000")];
+    app.connection.local_data_dir = Some("/data".into());
+    send(&mut app, ConnMsg::Autostarted(Ok(LocalState::Stopped)));
+    assert!(recorder.take().is_empty());
+    send(
+        &mut app,
+        ConnMsg::Autostarted(Err(failure("port 7000 is already in use"))),
+    );
+    assert!(recorder.take().is_empty());
+    assert_eq!(app.connection.local.state, LocalState::Unknown);
+    assert!(status(&app).contains("port 7000 is already in use"));
+}
+
+#[test]
+fn version_advice_depends_on_the_older_side_and_where_the_master_runs() {
+    use client_present::NextStep;
+    let entry = |min, max| {
+        let mut entry = super::entry(MasterPhase::VersionMismatch { min, max });
+        entry.endpoints = vec![String::from("ws://127.0.0.1:7000")];
+        entry
+    };
+    let next = |entry: &MasterEntry, local| entry.version_advice(local).unwrap().next;
+    let older_master = entry(Some(0), Some(0));
+    assert_eq!(
+        next(&older_master, true),
+        Some(NextStep::RestartMaster {
+            master: Some(master())
+        })
+    );
+    assert_eq!(next(&older_master, false), Some(NextStep::UpdateMaster));
+    let newer_master = entry(Some(u16::MAX), Some(u16::MAX));
+    assert_eq!(next(&newer_master, true), Some(NextStep::UpdateApp));
+    assert!(older_master.reconnectable());
+    assert!(
+        super::entry(MasterPhase::Ready)
+            .version_advice(true)
+            .is_none()
+    );
+}

@@ -56,6 +56,13 @@ pub(super) fn detail<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Elem
     if let Some(hint) = m.hint() {
         col = col.push(l.label(hint, Type::Small, p.amber));
     }
+    let local = c.local_data_dir.is_some() && c.local.locality(c, m) != Locality::Remote;
+    if let Some(advice) = m.version_advice(local) {
+        col = col.push(l.label(advice.headline.to_string(), Type::Small, p.amber));
+        if let Some(detail) = advice.detail {
+            col = col.push(l.label(detail.to_string(), Type::Small, p.muted));
+        }
+    }
     col = col.push(actions);
     if c.local_data_dir.is_some() && c.local.locality(c, m) != Locality::Remote {
         col = col.push(local_section(l, c, m));

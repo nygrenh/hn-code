@@ -29,6 +29,7 @@ pub(crate) use when::Clock;
 
 use status::Status;
 
+mod autostart;
 mod connect;
 mod control;
 mod device;
@@ -70,6 +71,8 @@ pub(crate) enum ConnMsg {
     LocalRefresh(MasterId),
     /// A local status check (no action) or action finished.
     LocalDone(Option<LocalAction>, Result<LocalState, Arc<Error>>),
+    /// The launch-time check that the local master runs finished.
+    Autostarted(Result<LocalState, Arc<Error>>),
     OpenLog,
     LogOpened(Result<(), Arc<Error>>),
     Close,

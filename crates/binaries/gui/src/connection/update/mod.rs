@@ -65,6 +65,7 @@ impl App {
             ConnMsg::LocalDo(master, action) => return self.local_do(master, action),
             ConnMsg::LocalRefresh(master) => return self.local_refresh_for(master),
             ConnMsg::LocalDone(action, result) => return self.local_done(action, result),
+            ConnMsg::Autostarted(result) => return self.autostarted(result),
             ConnMsg::OpenLog => return self.open_log_folder(),
             ConnMsg::LogOpened(result) => self.log_opened(result),
             ConnMsg::Open => self.layers.set_masters(true),

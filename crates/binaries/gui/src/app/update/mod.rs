@@ -62,6 +62,7 @@ impl App {
                             | ConnMsg::Removed(..)
                             | ConnMsg::LocalStarted(..)
                             | ConnMsg::LocalDone(..)
+                            | ConnMsg::Autostarted(..)
                             | ConnMsg::LogOpened(..)
                             | ConnMsg::CredentialSaved(..)
                             | ConnMsg::CredentialSaveFailed(..)
@@ -276,7 +277,8 @@ impl App {
             }
             Message::Started(result) => {
                 self.live_update(Message::Started(result));
-                return self.connection_producers_settled();
+                let autostart = self.autostart_local_master();
+                return Task::batch([autostart, self.connection_producers_settled()]);
             }
             Message::DismissNotice(id) => self.notices.dismiss(id),
             Message::Undo(token) => {
