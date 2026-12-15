@@ -19,8 +19,9 @@ pub use labels::{
 };
 pub use local_server::{local_server, reported_context};
 pub use permissions::{
-    Action, commands_not_sandboxed, defaults_scope, defaults_summary, mode_effect, permission,
-    reads_always_allowed,
+    Action, change_defaults, commands_not_sandboxed, defaults_mode_heading, defaults_model_heading,
+    defaults_permissions_heading, defaults_scope, defaults_summary, defaults_title, mode_effect,
+    permission, reads_always_allowed,
 };
 pub use provider::{
     local_model_list_status, provider_kind, quantization, reasoning_level, sort_by, sort_partition,
@@ -28,6 +29,15 @@ pub use provider::{
 pub use queue::{
     QueuePhase, delivery, item_kind, item_phase, lane_kind, outbox_state, queue_phase,
     queue_preview, queue_row_text,
+};
+pub use setup::{
+    LaunchStep, StartBlock, address_label, change_model, checking_key,
+    choose_another_folder, choose_folder, folder_fact, folder_picker_title,
+    folder_remote, key_help, key_refused, launch_failed, launch_progress, look_again,
+    looking_for_server, model_connected, model_heading, model_id_label, new_session_title,
+    no_server_found, open_folder, project_heading, saved_model, server_found, server_needs_key,
+    service, session_model_heading, setup_title, setup_waiting, start_blocked, start_coding,
+    start_session, use_found_server, use_something_else,
 };
 pub use status::{
     approval_outcome, approval_state, attempt_state, block_abort_reason, device_kind,
@@ -48,6 +58,7 @@ mod local_server;
 mod permissions;
 mod provider;
 mod queue;
+mod setup;
 mod status;
 mod wording;
 

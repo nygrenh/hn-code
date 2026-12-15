@@ -77,6 +77,31 @@ pub fn defaults_scope() -> Wording {
         .with_detail("They apply to new sessions only; sessions that already exist keep their own.")
 }
 
+/// The defaults screen.
+pub fn defaults_title() -> Wording {
+    Wording::label("Session defaults").with_detail("What every new session starts with.")
+}
+
+/// Heading of the mode choice on the defaults screen.
+pub const fn defaults_mode_heading() -> Wording {
+    Wording::label("How it works")
+}
+
+/// Heading of the permission choices on the defaults screen.
+pub const fn defaults_permissions_heading() -> Wording {
+    Wording::label("Without asking")
+}
+
+/// Heading of the model choice on the defaults screen.
+pub const fn defaults_model_heading() -> Wording {
+    Wording::label("Model")
+}
+
+/// Opens the defaults screen from a warning.
+pub const fn change_defaults() -> Wording {
+    Wording::label("Change this")
+}
+
 const fn commands_unsandboxed_text() -> &'static str {
     "A command can do anything your account can, including outside the project folder. hn-code does not sandbox it."
 }
