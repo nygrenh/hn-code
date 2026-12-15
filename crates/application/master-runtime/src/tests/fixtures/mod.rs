@@ -56,6 +56,8 @@ pub(crate) struct Env {
     pub(crate) tools: Arc<StaticToolRegistry>,
     /// Model catalogue sources; none unless a test adds one.
     pub(crate) catalogs: ModelCatalogs,
+    /// Replaces the SQLite session store when set.
+    pub(crate) session_store: Option<Arc<dyn SessionStore>>,
 }
 
 impl Env {
@@ -73,6 +75,7 @@ impl Env {
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
             tools: Arc::new(StaticToolRegistry::empty()),
             catalogs: ModelCatalogs::new(),
+            session_store: None,
         }
     }
 
@@ -110,7 +113,10 @@ impl Env {
         let blob_pool = self.pool.clone();
         let ports = MasterPorts {
             master_store: Arc::new(store),
-            session_store: Arc::new(SqliteSessionStore::new()),
+            session_store: self
+                .session_store
+                .clone()
+                .unwrap_or_else(|| Arc::new(SqliteSessionStore::new())),
             blobs: Arc::new(StoreBlobsFactory::new(
                 move |dir: &Path| {
                     FileBlobStore::new(dir.to_path_buf(), blob_pool.clone(), FsLimits::DEFAULT)
