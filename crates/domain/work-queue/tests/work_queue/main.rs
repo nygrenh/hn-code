@@ -11,6 +11,7 @@ mod edits;
 mod fixtures;
 mod idempotency;
 mod lanes;
+mod policy;
 mod props;
 mod recovery;
 mod resources;

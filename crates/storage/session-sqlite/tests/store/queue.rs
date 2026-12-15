@@ -29,7 +29,7 @@ fn policy() -> SetPolicy {
     };
     let any = AllowRuleSpec {
         tool: AllowRuleTool::new("*").unwrap(),
-        effect: Effect::ReadWorkspace,
+        effect: Effect::RunProcess,
         matcher: AllowMatcher::Any,
     };
     SetPolicy::new(

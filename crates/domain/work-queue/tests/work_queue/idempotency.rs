@@ -176,15 +176,15 @@ fn distinct_commands() -> Vec<WorkCommand> {
             )
             .unwrap(),
         ),
-        policy(add_rule("*", Effect::Network, AllowMatcher::Any)),
-        policy(add_rule("*", Effect::External, AllowMatcher::Any)),
+        policy(add_rule("fetch", Effect::Network, AllowMatcher::Any)),
+        policy(add_rule("plugin", Effect::External, AllowMatcher::Any)),
         policy(add_rule(
-            "*",
+            "fetch",
             Effect::Network,
             AllowMatcher::PathGlob(RulePattern::new("a").unwrap()),
         )),
         policy(add_rule(
-            "*",
+            "fetch",
             Effect::Network,
             AllowMatcher::ArgvPrefix(RulePattern::new("a").unwrap()),
         )),

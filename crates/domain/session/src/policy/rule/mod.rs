@@ -10,7 +10,7 @@ use crate::convert::{effect_from_record, effect_to_record, record_error};
 use super::glob;
 
 /// The `AllowRule.tool_name` that covers any tool.
-pub(super) const ANY_TOOL: &str = "*";
+const ANY_TOOL: &str = "*";
 
 /// An allow-rule with its minted id. A passive record over validated values.
 #[derive(Clone, Debug, Eq, PartialEq)]

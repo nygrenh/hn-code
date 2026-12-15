@@ -197,7 +197,7 @@ async fn run_policy(fixture: &mut Fixture) {
         .map(|r| r.id);
     let mut rules = vec![PolicyRuleChange::Add(AllowRuleSpec {
         tool: AllowRuleTool::new("*").unwrap(),
-        effect: Effect::ReadWorkspace,
+        effect: Effect::RunProcess,
         matcher: AllowMatcher::Any,
     })];
     rules.extend(removable.map(PolicyRuleChange::Remove));

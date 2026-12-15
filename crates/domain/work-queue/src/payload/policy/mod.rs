@@ -58,6 +58,18 @@ pub struct AllowRuleSpec {
     pub matcher: AllowMatcher,
 }
 
+impl AllowRuleSpec {
+    /// Whether the rule can ever change a decision. Reads are always allowed, and
+    /// network or external effects need a rule that names the tool.
+    pub fn can_apply(&self) -> bool {
+        match self.effect {
+            Effect::ReadWorkspace => false,
+            Effect::Network | Effect::External => self.tool.as_str() != "*",
+            Effect::WriteWorkspace | Effect::RunProcess => true,
+        }
+    }
+}
+
 /// One change to the session's allow-rules.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PolicyRuleChange {
@@ -127,7 +139,8 @@ impl SetPolicy {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidValue`] for more than 32 rule changes.
+    /// Returns [`ErrorKind::InvalidValue`] for more than 32 rule changes, or an added rule
+    /// that can never apply (see [`AllowRuleSpec::can_apply`]).
     pub fn new(
         mode: Option<Mode>,
         default_profile: ProfileChoice,
@@ -135,6 +148,12 @@ impl SetPolicy {
         rules: Vec<PolicyRuleChange>,
     ) -> Result<Self, Error> {
         if rules.len() > MAX_RULE_CHANGES {
+            return Err(invalid_value("policy_rules"));
+        }
+        if rules.iter().any(|change| match change {
+            PolicyRuleChange::Add(rule) => !rule.can_apply(),
+            PolicyRuleChange::Remove(_) => false,
+        }) {
             return Err(invalid_value("policy_rules"));
         }
         Ok(Self {

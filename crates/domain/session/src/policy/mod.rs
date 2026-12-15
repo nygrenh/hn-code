@@ -11,8 +11,6 @@ use work_queue::{
 
 use crate::{IdSource, PolicySet, SessionLimit, convert::effect_to_record, failure::violated};
 
-use rule::ANY_TOOL;
-
 pub use rule::{AllowRule, ToolArgs, ToolDecision};
 
 mod glob;
@@ -73,8 +71,7 @@ impl Policy {
     /// Decides one effect of a call to `tool` in `mode`, the turn's resolved mode.
     ///
     /// Reads are always allowed. Ask and Plan permit nothing else. Agent needs a
-    /// matching rule or an approval; `network` and `external` only accept a rule that
-    /// names the tool, because a `*` rule is not explicit (S3-1 §2.10).
+    /// matching rule or an approval.
     pub fn evaluate(
         &self,
         mode: Mode,
@@ -88,13 +85,9 @@ impl Policy {
         if mode != Mode::Agent {
             return ToolDecision::NotPermitted;
         }
-        let explicit_only = matches!(effect, Effect::Network | Effect::External);
         self.rules
             .values()
-            .find(|rule| {
-                rule.matches(tool, effect, args)
-                    && !(explicit_only && rule.tool.as_str() == ANY_TOOL)
-            })
+            .find(|rule| rule.matches(tool, effect, args))
             .map_or(ToolDecision::NeedsApproval, |rule| {
                 ToolDecision::RuleAllowed(rule.id)
             })
@@ -103,7 +96,8 @@ impl Policy {
     /// Decides a whole call: the most restrictive decision over its effects.
     ///
     /// An unknown effect bit counts as `external`, the safe default for tools whose
-    /// effects this build cannot read. A call without effects is allowed.
+    /// effects this build cannot read. A call without effects is allowed. A process rule
+    /// also covers the writes of the same call: a command is not sandboxed.
     pub fn evaluate_call(
         &self,
         mode: Mode,
@@ -111,9 +105,15 @@ impl Policy {
         effects: EffectSet,
         args: &ToolArgs<'_>,
     ) -> ToolDecision {
+        let process_rule = effects.contains(effect_to_record(Effect::RunProcess))
+            && self
+                .evaluate(mode, tool, Effect::RunProcess, args)
+                .matched_rule()
+                .is_some();
         let mut decisions: Vec<ToolDecision> = Effect::ALL
             .iter()
             .filter(|effect| effects.contains(effect_to_record(**effect)))
+            .filter(|effect| !(process_rule && **effect == Effect::WriteWorkspace))
             .map(|effect| self.evaluate(mode, tool, *effect, args))
             .collect();
         if effects.has_unknown_bits() {

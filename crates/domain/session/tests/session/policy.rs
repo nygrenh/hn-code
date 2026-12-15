@@ -89,6 +89,9 @@ fn mode_by_effect_table_without_rules() {
 #[test]
 fn mode_by_effect_table_with_a_matching_rule() {
     for effect in Effect::ALL.iter().copied() {
+        if effect == Effect::ReadWorkspace {
+            continue;
+        }
         let policy = with_rules(vec![rule("tool", effect, AllowMatcher::Any)]);
         let id = policy.rules().next().unwrap().id;
         for mode in Mode::ALL.iter().copied() {
@@ -107,17 +110,43 @@ fn mode_by_effect_table_with_a_matching_rule() {
 }
 
 #[test]
-fn a_wildcard_rule_covers_writes_and_processes_but_is_not_explicit_for_network_or_external() {
-    for (effect, allowed) in [
-        (Effect::WriteWorkspace, true),
-        (Effect::RunProcess, true),
-        (Effect::Network, false),
-        (Effect::External, false),
-    ] {
+fn a_wildcard_rule_covers_writes_and_processes() {
+    for effect in [Effect::WriteWorkspace, Effect::RunProcess] {
         let policy = with_rules(vec![rule("*", effect, AllowMatcher::Any)]);
         let decision = policy.evaluate(Mode::Agent, "tool", effect, &NO_ARGS);
-        assert_eq!(decision != ToolDecision::NeedsApproval, allowed, "{effect}");
+        assert!(matches!(decision, ToolDecision::RuleAllowed(_)), "{effect}");
     }
+}
+
+/// `run_command` declares process and write effects; a command rule must be enough.
+#[test]
+fn a_process_rule_alone_allows_a_command_that_also_declares_a_write() {
+    let effects = effects(&[
+        event_records::Effect::RunProcess,
+        event_records::Effect::WriteWorkspace,
+    ]);
+    let policy = with_rules(vec![rule(
+        "run_command",
+        Effect::RunProcess,
+        AllowMatcher::Any,
+    )]);
+    assert!(matches!(
+        policy.evaluate_call(Mode::Agent, "run_command", effects, &NO_ARGS),
+        ToolDecision::RuleAllowed(_)
+    ));
+}
+
+#[test]
+fn a_write_rule_alone_does_not_allow_a_command() {
+    let effects = effects(&[
+        event_records::Effect::RunProcess,
+        event_records::Effect::WriteWorkspace,
+    ]);
+    let policy = with_rules(vec![rule("*", Effect::WriteWorkspace, AllowMatcher::Any)]);
+    assert_eq!(
+        policy.evaluate_call(Mode::Agent, "run_command", effects, &NO_ARGS),
+        ToolDecision::NeedsApproval
+    );
 }
 
 #[test]
@@ -256,6 +285,10 @@ fn a_call_takes_the_most_restrictive_decision_over_its_effects() {
             Mode::Agent,
             effects(&[Code::RunProcess, Code::WriteWorkspace])
         ),
+        ToolDecision::RuleAllowed(id)
+    );
+    assert_eq!(
+        call(Mode::Agent, effects(&[Code::RunProcess, Code::External])),
         ToolDecision::NeedsApproval
     );
     assert_eq!(
