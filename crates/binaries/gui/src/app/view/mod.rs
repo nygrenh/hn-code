@@ -54,7 +54,7 @@ impl App {
                         .project_of(active)
                         .map_or(session.clone(), |project| {
                             format!(
-                                "{} · {session}",
+                                "{session} · {}",
                                 client_present::project_name(&project.name)
                             )
                         });
@@ -117,10 +117,21 @@ impl App {
             Pane::Conversation => conversation::view(self, l),
             Pane::Activity => approvals::list(self, l),
             Pane::Queue => queue::view(self, l),
-            other => container(crate::ui::para(l, placeholder(other), Type::Body, p.muted))
-                .padding(l.space(Spacing::Md))
-                .center(Fill)
-                .into(),
+            other => container(
+                column![
+                    icon(
+                        super::commands::pane_icon(other),
+                        l.icon_size(IconSize::Lg),
+                        p.faint
+                    ),
+                    crate::ui::para(l, placeholder(other), Type::Body, p.muted),
+                ]
+                .spacing(l.space(Spacing::Sm))
+                .align_x(Center),
+            )
+            .padding(l.space(Spacing::Md))
+            .center(Fill)
+            .into(),
         };
         let bottom = crate::ui::TipPosition::Bottom;
         let mut actions = vec![self.command_action(CommandId::MaximizePane(pane), false, bottom)];

@@ -497,7 +497,7 @@ pub(crate) const fn pane_icon(pane: Pane) -> Icon {
         Pane::Conversation => Icon::Message,
         Pane::Queue => Icon::List,
         Pane::Changes => Icon::Diff,
-        Pane::Activity => Icon::Alert,
+        Pane::Activity => Icon::Bell,
         Pane::Editor => Icon::FileCode,
         Pane::Terminal => Icon::Terminal,
     }

@@ -144,8 +144,16 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
         feedback.map(|text| crate::ui::para(l, text, Type::Small, p.muted))
     ]
     .spacing(l.space(Spacing::Xxs));
+    let card = container(row)
+        .padding(l.space(Spacing::Md))
+        .width(Fill)
+        .style(crate::theme::bordered(
+            p,
+            p.raised,
+            l.radius(crate::theme::Radius::Md),
+        ));
     Some(crate::app::layers::item_gate(
-        row.into(),
+        card.into(),
         format!(
             "attention:{}:{}:{identity}",
             e.session.master(),
@@ -201,29 +209,63 @@ fn approval_actions(app: &App, key: Key, actions: &mut Vec<Action>) -> Option<St
     })
 }
 
-/// The Activity pane body.
+/// Whether an entry waits on the person, as opposed to being history.
+const fn needs_you(state: &AttentionState) -> bool {
+    matches!(
+        state,
+        AttentionState::AwaitingApproval { .. }
+            | AttentionState::TurnFailed { .. }
+            | AttentionState::Interrupted { .. }
+            | AttentionState::Unknown(_)
+    )
+}
+
+/// The Activity pane body: what needs you, then what finished.
 pub(crate) fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let p = l.pal;
-    let rows: Vec<_> = app
-        .model
-        .attention
-        .entries
-        .iter()
-        .filter_map(|e| entry(app, l, e))
-        .collect();
-    if rows.is_empty() {
-        return container(l.label("Nothing needs your attention.", Type::Body, p.faint))
-            .center(Fill)
-            .into();
+    let mut sections = column![]
+        .spacing(l.space(Spacing::Md))
+        .padding(l.space(Spacing::Md));
+    let mut any = false;
+    for (title, urgent) in [("Needs you", true), ("Earlier", false)] {
+        let rows: Vec<_> = app
+            .model
+            .attention
+            .entries
+            .iter()
+            .filter(|e| needs_you(&e.state) == urgent)
+            .filter_map(|e| entry(app, l, e))
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        any = true;
+        sections = sections.push(
+            column![
+                l.label(title, Type::Caption, p.muted)
+                    .font(crate::ui::MEDIUM),
+                column(rows).spacing(l.space(Spacing::Sm))
+            ]
+            .spacing(l.space(Spacing::Sm)),
+        );
     }
-    crate::ui::Scroll::new(
-        l,
-        column(rows)
-            .spacing(l.space(Spacing::Sm))
-            .padding(l.space(Spacing::Md)),
-    )
-    .height(Fill)
-    .into()
+    if !any {
+        return container(
+            column![
+                l.label("Nothing needs your attention", Type::Body, p.text),
+                l.label(
+                    "Approvals and finished work from all sessions appear here.",
+                    Type::Small,
+                    p.faint
+                ),
+            ]
+            .spacing(l.space(Spacing::Xs))
+            .align_x(iced::Center),
+        )
+        .center(Fill)
+        .into();
+    }
+    crate::ui::Scroll::new(l, sections).height(Fill).into()
 }
 
 #[cfg(test)]
@@ -231,6 +273,12 @@ mod tests {
     use crate::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn only_waiting_states_need_the_person() {
+        assert!(needs_you(&AttentionState::Unknown(1)));
+        assert!(!needs_you(&AttentionState::None));
+    }
 
     #[test]
     fn cleared_attention_is_filtered_but_unknown_attention_is_visible() {
