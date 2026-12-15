@@ -2,6 +2,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::use_debug)]
 
+pub use chat::{
+    ApprovalAnswer, ToolKind, approval_answer, approval_question, composer_hint, mode_picker,
+    model_picker, session_model, thinking, tool_kind, tool_result, tool_verb, working,
+};
 pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
 pub use event::{client_event, notification};
 pub use failure::{failure, intent_status};
@@ -21,6 +25,7 @@ pub use status::{
 };
 pub use wording::{Case, NextStep, Wording};
 
+mod chat;
 mod ending;
 mod event;
 mod failure;
