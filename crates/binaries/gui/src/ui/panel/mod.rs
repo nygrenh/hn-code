@@ -87,16 +87,18 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
                 )
             }),
         );
+        // The panel hugs its content; the body scrolls only past the room left by header and footer.
+        let room = ctx.scaled(height).min(ctx.viewport_height - 2.0 * chrome);
+        let bands = ctx.control(Control::Lg) * 2.0 + chrome * 4.0;
         let body = column![
             container(header).id(HEADER_ID).width(Length::Fill),
             Scroll::new(ctx, anchored(modal.body))
                 .id(BODY_ID)
                 .gutter()
-                .height(Length::Fill),
+                .max_height((room - bands).max(0.0)),
         ]
         .spacing(chrome)
-        .width(Length::Fill)
-        .height(Length::Fill);
+        .width(Length::Fill);
         let body = if modal.footer.is_empty() {
             body
         } else {
@@ -109,7 +111,6 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
         let panel = container(body)
             .id(PANEL_ID)
             .width(Length::Fill)
-            .height(Length::Fill)
             .max_width(ctx.scaled(width))
             .max_height(ctx.scaled(height))
             .padding(chrome)
@@ -122,7 +123,7 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
         ))
         .padding(chrome)
         .center(Length::Fill)
-        .style(theme::flat(theme::alpha(pal.bg, 0.62)))
+        .style(theme::flat(pal.scrim()))
         .into()
     }
 }

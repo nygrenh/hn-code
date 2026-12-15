@@ -212,7 +212,7 @@ impl Elevation {
             Self::Raised => (if dark { 0.35 } else { 0.07 }, 4.0, 18.0),
             Self::Overlay => (if dark { 0.45 } else { 0.12 }, 8.0, 28.0),
             Self::Lifted => (0.5, 14.0, 34.0),
-            Self::Modal => (if dark { 0.55 } else { 0.18 }, 18.0, 48.0),
+            Self::Modal => (if dark { 0.6 } else { 0.3 }, 18.0, 48.0),
         };
         Shadow {
             color: Color::from_rgba(0.0, 0.0, 0.0, alpha),

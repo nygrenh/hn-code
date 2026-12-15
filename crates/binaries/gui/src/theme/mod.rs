@@ -11,6 +11,8 @@ pub(crate) use styles::*;
 pub(crate) use tokens::*;
 
 mod styles;
+#[cfg(test)]
+mod tests;
 mod tokens;
 
 /// A colour from 0xRRGGBB.
@@ -81,7 +83,7 @@ impl Pal {
                 code_bg: hex(0x16161a),
                 kw: hex(0xc4a7ff),
                 string: hex(0x9fd29a),
-                comment: hex(0x62697a),
+                comment: hex(0x7d8596),
                 number: hex(0xf0a874),
                 ty: hex(0x6fd0c5),
                 func: hex(0x8fb4ff),
@@ -104,11 +106,11 @@ impl Pal {
                 on_accent: hex(0xffffff),
                 green: hex(0x167640),
                 amber: hex(0x8c5c17),
-                red: hex(0xc93b46),
+                red: hex(0xbe323d),
                 code_bg: hex(0xf5f5f8),
                 kw: hex(0x8250df),
                 string: hex(0x2f7d32),
-                comment: hex(0x8b93a1),
+                comment: hex(0x697080),
                 number: hex(0xc2570c),
                 ty: hex(0x0f766e),
                 func: hex(0x2563eb),
@@ -200,6 +202,14 @@ impl Pal {
             ty: f(self.ty),
             func: f(self.func),
         }
+    }
+
+    /// The dimming behind a modal, faded with the tokens; dark enough in light mode too.
+    pub(crate) fn scrim(&self) -> Color {
+        alpha(
+            Color::BLACK,
+            self.bg.a * if self.dark { 0.55 } else { 0.32 },
+        )
     }
 
     /// A faint accent wash.

@@ -30,7 +30,7 @@ pub(super) fn context(size: Size, dark: bool, scale: f32) -> Ctx {
         ..Settings::default()
     };
     Ctx {
-        look: Look::new(Pal::new(dark), &settings).sized(SizeClass::of(size)),
+        look: Look::new(Pal::new(dark), &settings).sized(size),
         size: SizeClass::of(size),
         now: Instant::now(),
     }

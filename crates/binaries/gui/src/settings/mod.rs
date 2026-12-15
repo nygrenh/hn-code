@@ -60,7 +60,7 @@ impl Accent {
             Self::Indigo => (0x8f98ff, 0x4f5bdb),
             Self::Violet => (0xc29bff, 0x8250df),
             Self::Teal => (0x4fd1c5, 0x0f766e),
-            Self::Green => (0x6fd98f, 0x1f8f4e),
+            Self::Green => (0x6fd98f, 0x1a8045),
             Self::Amber => (0xf0b45a, 0xb45f06),
             Self::Rose => (0xff8fa8, 0xd6336c),
         };

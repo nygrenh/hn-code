@@ -247,7 +247,117 @@ fn modal_scroll_keeps_chrome_fixed_and_focus_stays_in_the_active_frame() {
 }
 
 fn move_focus(harness: &mut Harness<'_>, forward: bool) {
+    // The ring follows keyboard input, so the traversal starts with the key.
+    drop(harness.send(
+        &[key(key::Named::Tab, key::Code::Tab, Modifiers::empty())],
+        mouse::Cursor::Unavailable,
+    ));
     operate_focus(harness, Box::new(crate::ui::focus_operation(forward)));
+}
+
+#[test]
+fn a_short_modal_hugs_its_content_and_a_tall_one_stays_inside_the_window() {
+    let size = Size::new(1000.0, 900.0);
+    let ctx = context(size, true, 1.0);
+    let short = |ctx| {
+        Modal::new(
+            ctx,
+            "Short",
+            ModalSize::Large,
+            para(ctx, "One line", crate::theme::Type::Body, ctx.pal.text),
+            [Action::new(
+                "Done",
+                ActionKind::Primary,
+                ActionState::Enabled(Message::ResetLayout),
+            )],
+            None,
+        )
+    };
+    let mut harness = Harness::new(short(ctx), 1000, 900);
+    let panel = harness.measure().containers[&Id::new(PANEL_ID)];
+    assert!(panel.height < 250.0, "a one-line modal is {panel:?}");
+
+    let squeezed = context(Size::new(1000.0, 300.0), true, 1.0);
+    let tall = Modal::new(
+        squeezed,
+        "Tall",
+        ModalSize::Large,
+        para(
+            squeezed,
+            "Line\n".repeat(80),
+            crate::theme::Type::Body,
+            squeezed.pal.text,
+        ),
+        [Action::new(
+            "Done",
+            ActionKind::Primary,
+            ActionState::Enabled(Message::ResetLayout),
+        )],
+        None,
+    );
+    let mut harness = Harness::new(tall, 1000, 300);
+    let measure = harness.measure();
+    let window = iced::Rectangle::with_size(Size::new(1000.0, 300.0));
+    assert!(within(measure.containers[&Id::new(FOOTER_ID)], window));
+}
+
+#[test]
+fn a_disabled_primary_keeps_a_dimmed_fill() {
+    let ctx = context(Size::new(240.0, 80.0), true, 1.0);
+    let render = |state| {
+        let mut harness = Harness::new(
+            iced::widget::container(
+                Action::new("Save", ActionKind::Primary, state)
+                    .width(Length::Fill)
+                    .view(ctx),
+            )
+            .padding(20.0),
+            240,
+            80,
+        );
+        harness.draw(ctx.pal, mouse::Cursor::Unavailable)
+    };
+    let pixel = |pixmap: &tiny_skia::Pixmap| {
+        let at = pixmap.pixel(30, 40).expect("inside");
+        [at.red(), at.green(), at.blue()]
+    };
+    let enabled = pixel(&render(ActionState::Enabled(Message::ResetLayout)));
+    let disabled = pixel(&render(ActionState::Disabled(Wording::label("Not yet"))));
+    let page = [0x13, 0x13, 0x16];
+    assert_ne!(disabled, page, "a disabled primary still has a fill");
+    assert_ne!(disabled, enabled, "and the fill is dimmed");
+}
+
+#[test]
+fn a_click_focuses_without_a_ring_and_a_key_brings_it_back() {
+    let ctx = context(Size::new(360.0, 200.0), true, 1.0);
+    let button = || {
+        Action::new(
+            "Apply",
+            ActionKind::Secondary,
+            ActionState::Enabled(Message::ResetLayout),
+        )
+        .id("apply")
+    };
+    let mut harness = Harness::new(
+        iced::widget::container(button().view(ctx)).padding(20.0),
+        360,
+        200,
+    );
+    let idle = harness.draw(ctx.pal, mouse::Cursor::Unavailable);
+    let centre = iced::Point::new(60.0, 40.0);
+    let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    drop(harness.send(&[press], mouse::Cursor::Available(centre)));
+    assert_eq!(harness.measure().focused, [Id::new("apply")]);
+    let clicked = harness.draw(ctx.pal, mouse::Cursor::Unavailable);
+    let area = iced::Rectangle::with_size(Size::new(360.0, 200.0));
+    assert_eq!(focus_ring_pixels(&idle, &clicked, area), 0);
+    drop(harness.send(
+        &[key(key::Named::Tab, key::Code::Tab, Modifiers::empty())],
+        mouse::Cursor::Unavailable,
+    ));
+    let keyed = harness.draw(ctx.pal, mouse::Cursor::Unavailable);
+    assert!(focus_ring_pixels(&idle, &keyed, area) >= 10);
 }
 
 fn operate_focus(harness: &mut Harness<'_>, mut operation: Box<dyn Operation>) {
