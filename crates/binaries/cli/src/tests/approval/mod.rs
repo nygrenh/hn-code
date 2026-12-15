@@ -23,10 +23,10 @@ fn remember_rules_parse_every_matcher_form() {
             },
         ),
         (
-            "*:read_workspace:*",
+            "*:write_workspace:*",
             AllowRule {
                 tool: String::from("*"),
-                effect: ToolEffect::ReadWorkspace,
+                effect: ToolEffect::WriteWorkspace,
                 matcher: RuleMatcher::Any,
             },
         ),
@@ -72,6 +72,26 @@ fn malformed_remember_rules_are_usage_errors() {
         assert!(
             error.message().contains("malformed --remember rule"),
             "{text}"
+        );
+    }
+}
+
+/// Rules that could never change a decision are refused before anything is sent.
+#[test]
+fn rules_that_do_nothing_are_refused_with_the_reason() {
+    for (text, reason) in [
+        ("read_file:read_workspace", "reads are always allowed"),
+        ("*:read_workspace:*", "reads are always allowed"),
+        ("*:network", "no tool uses this effect"),
+        ("fetch:network", "no tool uses this effect"),
+        ("*:external", "no tool uses this effect"),
+    ] {
+        let error = parse_rule(text).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Usage, "{text}");
+        assert!(
+            error.message().contains(reason),
+            "{text}: {}",
+            error.message()
         );
     }
 }

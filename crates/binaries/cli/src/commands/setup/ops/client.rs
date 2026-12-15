@@ -263,7 +263,7 @@ impl Ops for ClientOps {
                 project: Q::new(master, session.project),
                 title: session.title.clone(),
                 policy: Some(SessionPolicyChoice {
-                    mode: session.mode,
+                    mode: Some(session.mode),
                     default_profile: session.profile,
                 }),
             }))

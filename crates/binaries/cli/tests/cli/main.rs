@@ -9,6 +9,7 @@
 
 mod common;
 mod connect;
+mod defaults;
 mod fake;
 mod history;
 mod idempotency;

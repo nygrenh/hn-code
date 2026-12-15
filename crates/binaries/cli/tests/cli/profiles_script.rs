@@ -190,6 +190,18 @@ pub(crate) fn respond(shared: &Shared, corr: Corr, body: &ClientBody) -> Option<
             profiles: vec![profile(true), routed()],
             title_profile: None,
         }),
+        ClientBody::GetSessionDefaults(_) => {
+            ServerBody::SessionDefaultsInfo(protocol::SessionDefaultsInfo {
+                defaults: *shared.defaults.lock().unwrap(),
+            })
+        }
+        ClientBody::SetSessionDefaults(set) => {
+            note(shared, Seen::SetDefaults(set.defaults));
+            *shared.defaults.lock().unwrap() = set.defaults;
+            ServerBody::SessionDefaultsInfo(protocol::SessionDefaultsInfo {
+                defaults: set.defaults,
+            })
+        }
         ClientBody::ListModels(list) => {
             note(shared, Seen::ListModels(list.clone()));
             ServerBody::ModelPage(page(usize::from(list.after.is_some())))

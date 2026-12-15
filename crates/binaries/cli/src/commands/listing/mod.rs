@@ -137,6 +137,7 @@ async fn rows(
                     | IntentReply::Sessions { .. }
                     | IntentReply::SessionDetail(..)
                     | IntentReply::Profiles { .. }
+                    | IntentReply::SessionDefaults(..)
                     | IntentReply::MasterInfo(..)
                     | IntentReply::Models(..)
                     | IntentReply::LocalModels(..)

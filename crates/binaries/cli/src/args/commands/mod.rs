@@ -22,6 +22,7 @@ pub(crate) use profiles::{
     ProfilesUpdate, ProviderArg, ReasoningArg, RoutingArgs,
 };
 
+pub(crate) use defaults::{DefaultsCommand, DefaultsSet};
 pub(crate) use history::{
     BranchCommand, BranchList, BranchSwitch, EditResendArgs, OverrideArgs, PolicyCommand,
     PolicySet, RegenerateArgs, RetryArgs, SessionArg, TitleCommand,
@@ -33,6 +34,7 @@ pub(crate) use queue::{
 pub(crate) use setup::SetupArgs;
 pub(crate) use work::{ApprovalsArgs, ApproveArgs, DenyArgs, ExecArgs};
 
+mod defaults;
 mod history;
 mod master;
 mod pairing;
@@ -66,6 +68,9 @@ pub(crate) enum Command {
     /// Model profiles of a master.
     #[command(subcommand)]
     Profiles(ProfilesCommand),
+    /// What new sessions start with: mode, model and what runs without asking.
+    #[command(subcommand)]
+    Defaults(DefaultsCommand),
     /// Model catalogues the master reads from providers.
     #[command(subcommand)]
     Models(ModelsCommand),
@@ -130,6 +135,7 @@ impl Command {
             Self::Profiles(command) => {
                 !matches!(command, ProfilesCommand::Ls | ProfilesCommand::Check(_))
             }
+            Self::Defaults(_) => false,
             Self::Queue(queue) => !matches!(queue.command, None | Some(QueueCommand::Ls(_))),
             Self::Branch(command) => matches!(command, BranchCommand::Switch(_)),
             Self::Policy(command) => matches!(command, PolicyCommand::Set(_)),

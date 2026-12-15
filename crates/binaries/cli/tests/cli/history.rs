@@ -299,7 +299,7 @@ async fn policy_show_lists_rule_ids_and_set_sends_the_changes() {
                 "set",
                 &session,
                 "--allow",
-                "read_file:read_workspace",
+                "write_file:write_workspace",
                 "--remove-rule",
                 &RULE.to_string(),
                 "--approval-timeout",

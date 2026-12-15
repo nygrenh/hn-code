@@ -66,6 +66,8 @@ pub(crate) struct Shared {
     pub(crate) revoked: Mutex<HashSet<DeviceId>>,
     /// Connections accepted so far.
     pub(crate) accepted: AtomicUsize,
+    /// The saved session defaults.
+    pub(crate) defaults: Mutex<protocol::SessionDefaultsW>,
 }
 
 /// A lifecycle, queue or history request as the fake received it.
@@ -123,6 +125,7 @@ pub(crate) enum Seen {
     SetProfileSecret(client_state::re_exports::ProfileId),
     ListModels(protocol::ListModels),
     ListLocalModels(client_state::re_exports::ProfileId),
+    SetDefaults(protocol::SessionDefaultsW),
 }
 
 /// How a keyed request meets the idempotency table.
@@ -183,6 +186,12 @@ impl FakeMaster {
             keys: Mutex::new(Vec::new()),
             revoked: Mutex::new(HashSet::new()),
             accepted: AtomicUsize::new(0),
+            defaults: Mutex::new(protocol::SessionDefaultsW {
+                mode: protocol::Mode::AGENT,
+                default_profile: None,
+                edit: protocol::Permission::ALLOW,
+                run_commands: protocol::Permission::ALLOW,
+            }),
         });
         let task = tokio::spawn(serve(listener, Arc::clone(&shared)));
         Self { shared, url, task }

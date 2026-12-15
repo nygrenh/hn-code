@@ -1,7 +1,7 @@
 //! Allow-rule text (`--remember` and the inline prompt) and approval wording.
 //!
 //! A rule is `TOOL:EFFECT[:MATCHER]`. `TOOL` is a tool name or `*`, `EFFECT`
-//! an effect name such as `run_process`, and `MATCHER` is `*` (any arguments,
+//! `write_workspace` or `run_process`, and `MATCHER` is `*` (any arguments,
 //! the default), `argv=WORD…` (a command whose argv starts with these
 //! space-separated words) or `glob=PATTERN` (paths matching a glob).
 use crate::prelude::*;
@@ -9,14 +9,8 @@ use crate::prelude::*;
 use client_state::re_exports::DeviceId;
 use client_state::view::{Actor, AllowRule, ApprovalState, RuleMatcher, ToolEffect};
 
-/// Every effect a rule can name.
-const EFFECTS: [ToolEffect; 5] = [
-    ToolEffect::ReadWorkspace,
-    ToolEffect::WriteWorkspace,
-    ToolEffect::RunProcess,
-    ToolEffect::Network,
-    ToolEffect::External,
-];
+/// Every effect a rule can name. Reads never ask, and no tool uses the others.
+const EFFECTS: [ToolEffect; 2] = [ToolEffect::WriteWorkspace, ToolEffect::RunProcess];
 
 /// Parses a rule.
 ///
@@ -49,7 +43,13 @@ pub(crate) fn parse_rule_of(text: &str, flag: &str) -> Result<AllowRule, Error> 
     let effect = EFFECTS
         .into_iter()
         .find(|known| known.wire_name() == effect)
-        .ok_or_else(|| malformed("unknown effect"))?;
+        .ok_or_else(|| match effect {
+            "read_workspace" => malformed("reads are always allowed, so the rule would do nothing"),
+            "network" | "external" => {
+                malformed("no tool uses this effect, so the rule would do nothing")
+            }
+            _ => malformed("unknown effect"),
+        })?;
     let matcher = match matcher {
         None | Some("*") => RuleMatcher::Any,
         Some(rest) => {

@@ -12,14 +12,15 @@ use client_state::view::{
 use observe_base::tracing::debug;
 
 use crate::args::{
-    BranchCommand, Cli, Command, DevicesCommand, InvitesCommand, MastersCommand, ModelsCommand,
-    PolicyCommand, ProfilesCommand, ProjectsCommand, SessionsCommand, TitleCommand,
+    BranchCommand, Cli, Command, DefaultsCommand, DevicesCommand, InvitesCommand, MastersCommand,
+    ModelsCommand, PolicyCommand, ProfilesCommand, ProjectsCommand, SessionsCommand, TitleCommand,
 };
 use crate::client::Client;
 use crate::config::Settings;
 
 mod approvals;
 mod catalog;
+mod defaults;
 pub(crate) mod devices;
 mod history;
 pub(crate) mod listing;
@@ -236,6 +237,12 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Profiles(ProfilesCommand::Check(args))) => {
             profiles::check_profile(settings, wanted, args, json).await
         }
+        Some(Command::Defaults(DefaultsCommand::Show)) => {
+            defaults::show(settings, wanted, json).await
+        }
+        Some(Command::Defaults(DefaultsCommand::Set(args))) => {
+            defaults::set(settings, wanted, args, json).await
+        }
         Some(Command::Models(ModelsCommand::Ls(args))) => {
             models::list(settings, wanted, args, json).await
         }
@@ -332,6 +339,7 @@ pub(crate) async fn resolve_session(
         | IntentReply::Sessions { .. }
         | IntentReply::SessionDetail(..)
         | IntentReply::Profiles { .. }
+        | IntentReply::SessionDefaults(..)
         | IntentReply::MasterInfo(..)
         | IntentReply::Models(..)
         | IntentReply::LocalModels(..)

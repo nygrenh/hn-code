@@ -73,8 +73,8 @@ async fn create_session(
         Some(project) => project,
         None => only_project(client, master).await?,
     };
-    let policy = args.mode.map(|mode| SessionPolicyChoice {
-        mode: mode.into(),
+    let policy = (args.mode.is_some() || args.profile.is_some()).then(|| SessionPolicyChoice {
+        mode: args.mode.map(Into::into),
         default_profile: args.profile,
     });
     let create = Mutation::CreateSession {

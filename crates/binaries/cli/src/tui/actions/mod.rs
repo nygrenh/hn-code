@@ -144,6 +144,7 @@ impl Ui<'_> {
                 | IntentReply::Enqueued(..)
                 | IntentReply::StopAccepted(..)
                 | IntentReply::Projects(..)
+                | IntentReply::SessionDefaults(..)
                 | IntentReply::Sessions { .. }
                 | IntentReply::SessionDetail(..)
                 | IntentReply::MasterInfo(..)

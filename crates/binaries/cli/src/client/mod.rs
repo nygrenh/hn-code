@@ -311,7 +311,7 @@ impl Client {
             | Intent::CloseQueue(..)
             | Intent::DiscardFailedDraft { .. }
             | Intent::ResolveConflict { .. }) => other,
-            other @ Intent::ProbeLocalModels { .. } => other,
+            other @ (Intent::ProbeLocalModels { .. } | Intent::SetSessionDefaults { .. }) => other,
         };
         debug!(?intent, "sending");
         let master = intent.master();
@@ -331,7 +331,7 @@ impl Client {
             | Intent::CloseQueue(..)
             | Intent::DiscardFailedDraft { .. }
             | Intent::ResolveConflict { .. } => None,
-            Intent::ProbeLocalModels { .. } => None,
+            Intent::ProbeLocalModels { .. } | Intent::SetSessionDefaults { .. } => None,
         };
         let id = self.handle.intent(intent).map_err(Error::runtime)?;
         loop {
