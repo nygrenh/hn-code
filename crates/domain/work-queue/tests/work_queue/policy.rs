@@ -6,12 +6,13 @@ use hn_code_work_queue::{
 };
 
 fn add(tool: &str, effect: Effect) -> Result<SetPolicy, hn_code_work_queue::Error> {
+    let tool = AllowRuleTool::new(tool)?;
     SetPolicy::new(
         None,
         ProfileChoice::Keep,
         TimeoutChoice::Keep,
         vec![PolicyRuleChange::Add(AllowRuleSpec {
-            tool: AllowRuleTool::new(tool).unwrap(),
+            tool: tool.clone(),
             effect,
             matcher: AllowMatcher::Any,
         })],
