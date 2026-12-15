@@ -27,8 +27,8 @@ pub(crate) use diff_view::DiffView;
 pub(crate) use feedback::{EmptyState, notice, toast};
 pub(crate) use folder::{FolderBrowser, FolderEntry, FolderListing};
 pub(crate) use inputs::{
-    Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, SwitchState,
-    choice, select, select_chip, switch,
+    Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, SwitchState, choice,
+    select, select_chip, switch,
 };
 pub(crate) use line::Line;
 pub(crate) use look::Look;

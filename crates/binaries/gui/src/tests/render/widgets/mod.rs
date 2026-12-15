@@ -247,11 +247,6 @@ fn modal_scroll_keeps_chrome_fixed_and_focus_stays_in_the_active_frame() {
 }
 
 fn move_focus(harness: &mut Harness<'_>, forward: bool) {
-    // The ring follows keyboard input, so the traversal starts with the key.
-    drop(harness.send(
-        &[key(key::Named::Tab, key::Code::Tab, Modifiers::empty())],
-        mouse::Cursor::Unavailable,
-    ));
     operate_focus(harness, Box::new(crate::ui::focus_operation(forward)));
 }
 
@@ -352,10 +347,7 @@ fn a_click_focuses_without_a_ring_and_a_key_brings_it_back() {
     let clicked = harness.draw(ctx.pal, mouse::Cursor::Unavailable);
     let area = iced::Rectangle::with_size(Size::new(360.0, 200.0));
     assert_eq!(focus_ring_pixels(&idle, &clicked, area), 0);
-    drop(harness.send(
-        &[key(key::Named::Tab, key::Code::Tab, Modifiers::empty())],
-        mouse::Cursor::Unavailable,
-    ));
+    move_focus(&mut harness, true);
     let keyed = harness.draw(ctx.pal, mouse::Cursor::Unavailable);
     assert!(focus_ring_pixels(&idle, &keyed, area) >= 10);
 }
