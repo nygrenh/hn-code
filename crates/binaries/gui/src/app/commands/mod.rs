@@ -432,6 +432,15 @@ impl App {
         self.update(id.action())
     }
 
+    /// The position of the active pane among [`Self::pane_choices`].
+    pub(crate) fn pane_picked(&self) -> usize {
+        Pane::ALL
+            .into_iter()
+            .filter(|pane| pane.is_built())
+            .position(|pane| pane == self.active_pane)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn pane_choices(&self) -> Vec<crate::app::layers::ChoiceEntry> {
         Pane::ALL
             .into_iter()
@@ -439,13 +448,8 @@ impl App {
             .map(|pane| {
                 let id = CommandId::FocusPane(pane);
                 let command = self.command(id);
-                let label = if command.detail.is_empty() {
-                    command.title
-                } else {
-                    format!("{} — {}", command.title, command.detail)
-                };
                 crate::app::layers::ChoiceEntry {
-                    label,
+                    label: command.title,
                     state: match command.availability {
                         Availability::Ready => crate::app::layers::ChoiceState::Enabled(id.press()),
                         Availability::Disabled(reason) => {
@@ -538,7 +542,14 @@ impl App {
         if let Some(shortcut) = command.hint {
             tip = tip.shortcut(shortcut);
         }
-        Action::icon_only(glyph, tip, ActionKind::Ghost, state).selected(selected)
+        match id {
+            // Send is the composer's one filled action; Stop is a labelled secondary.
+            CommandId::Send => Action::icon_only(glyph, tip, ActionKind::Primary, state),
+            CommandId::Stop => Action::new("Stop", ActionKind::Secondary, state)
+                .icon(glyph)
+                .tip(tip),
+            _ => Action::icon_only(glyph, tip, ActionKind::Ghost, state).selected(selected),
+        }
     }
 }
 

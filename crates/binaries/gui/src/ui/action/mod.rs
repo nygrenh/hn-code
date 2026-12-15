@@ -8,7 +8,7 @@ use iced::{Border, Center, Color, Element, Length};
 
 use crate::app::Message;
 use crate::icons::{Icon, icon};
-use crate::theme::{self, Elevation, Extent, HAIRLINE, IconSize, Radius, Type};
+use crate::theme::{self, Control, Elevation, Extent, HAIRLINE, IconSize, Radius, Type};
 
 use super::{Ctx, Line, Spacing, para, shadowed};
 
@@ -20,6 +20,10 @@ pub(crate) use step::{focus_control, focus_step};
 
 mod focus;
 mod step;
+
+/// Opacity of a disabled primary's fill and label.
+const DIMMED_FILL: f32 = 0.4;
+const DIMMED_LABEL: f32 = 0.75;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ActionKind {
@@ -138,6 +142,7 @@ pub(crate) struct Action {
     selected: bool,
     checked: bool,
     width: Length,
+    tall: bool,
     id: Option<Id>,
 }
 
@@ -153,6 +158,7 @@ impl Action {
             selected: false,
             checked: false,
             width: Length::Shrink,
+            tall: false,
             id: None,
         }
     }
@@ -188,6 +194,12 @@ impl Action {
 
     pub(crate) const fn width(mut self, width: Length) -> Self {
         self.width = width;
+        self
+    }
+
+    /// A form-height button with a centred label, for the one main action of a screen.
+    pub(crate) const fn tall(mut self) -> Self {
+        self.tall = true;
         self
     }
 
@@ -240,12 +252,18 @@ impl Action {
         let kind = self.kind;
         let selected = self.selected;
         let checked = self.checked;
-        let foreground = if !enabled {
-            p.muted
-        } else if kind == ActionKind::Primary {
-            action_foreground(p.accent, p.on_accent)
-        } else {
+        let filled = kind == ActionKind::Primary;
+        let foreground = if filled {
+            let on = action_foreground(p.accent, p.on_accent);
+            if enabled {
+                on
+            } else {
+                theme::alpha(on, DIMMED_LABEL)
+            }
+        } else if enabled {
             p.text
+        } else {
+            p.muted
         };
         let identity = self.label.clone();
         let radius = ctx.radius(Radius::Sm);
@@ -263,19 +281,31 @@ impl Action {
             };
             face = face.push(Line::new(ctx, label).size(Type::Small).color(foreground));
         }
+        let tall = self.tall;
+        let face: Element<'a, Message> = if tall {
+            container(face)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .into()
+        } else {
+            face.into()
+        };
         let padding = if self.icon_only {
             [ctx.space(Spacing::Sm), ctx.space(Spacing::Sm)]
         } else {
             [ctx.space(Spacing::Sm), ctx.space(Spacing::Md)]
         };
-        let ctrl = button(face)
-            .width(self.width)
-            .padding(padding)
+        let mut ctrl = button(face).width(self.width).padding(padding);
+        if tall {
+            ctrl = ctrl.height(ctx.control(Control::Lg));
+        }
+        let ctrl = ctrl
             .clip(true)
             .style(move |_, status| {
                 let active = matches!(status, button::Status::Hovered | button::Status::Pressed);
                 let background = match kind {
                     ActionKind::Primary if enabled => Some(p.accent),
+                    ActionKind::Primary => Some(theme::alpha(p.accent, DIMMED_FILL)),
                     _ if active || selected => Some(if selected { p.active } else { p.hover }),
                     _ => None,
                 };
@@ -348,7 +378,7 @@ fn most_contrast(background: Color) -> Color {
     }
 }
 
-pub(super) fn contrast(a: Color, b: Color) -> f32 {
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
     fn luminance(c: Color) -> f32 {
         fn linear(channel: f32) -> f32 {
             if channel <= 0.04045 {

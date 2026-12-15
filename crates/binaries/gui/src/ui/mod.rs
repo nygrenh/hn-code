@@ -9,7 +9,8 @@ use crate::theme::Type;
 
 pub(crate) use crate::theme::Spacing;
 pub(crate) use action::{
-    Action, ActionKind, ActionState, Tip, TipPosition, focus_control, focus_step, icon_button,
+    Action, ActionKind, ActionState, Tip, TipPosition, contrast, focus_control, focus_step,
+    icon_button,
 };
 #[cfg(test)]
 pub(crate) use action::{focus_control_operation, focus_operation};
@@ -26,8 +27,8 @@ pub(crate) use diff_view::DiffView;
 pub(crate) use feedback::{EmptyState, notice, toast};
 pub(crate) use folder::{FolderBrowser, FolderEntry, FolderListing};
 pub(crate) use inputs::{
-    Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, SwitchState, choice,
-    select, select_chip, switch,
+    Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, Swatch, SwitchState,
+    choice, select, select_chip, swatches, switch,
 };
 pub(crate) use line::Line;
 pub(crate) use look::Look;
