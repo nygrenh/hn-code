@@ -2,7 +2,10 @@
 //! unarchive and list projects.
 use crate::prelude::*;
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use catalog::{
     Actor, CatalogEntity, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite, Project,
