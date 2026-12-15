@@ -14,6 +14,8 @@ pub(crate) struct Choices {
     title: String,
     entries: Vec<ChoiceEntry>,
     selected: usize,
+    /// An anchored dropdown with this entry ticked, instead of a modal list.
+    dropdown: Option<usize>,
 }
 
 impl Choices {
@@ -32,7 +34,14 @@ impl Choices {
             title: title.into(),
             entries,
             selected,
+            dropdown: None,
         }
+    }
+
+    /// Shows the list as a dropdown under the top bar, with entry `picked` ticked.
+    pub(crate) const fn dropdown(mut self, picked: usize) -> Self {
+        self.dropdown = Some(picked);
+        self
     }
 }
 
@@ -156,6 +165,9 @@ pub(in crate::app) fn view<'a>(
 ) -> Element<'a, Message> {
     use crate::ui::{Action, ActionKind, ActionState, Modal, ModalSize};
 
+    if let Some(picked) = choices.dropdown {
+        return dropdown(choices, picked, id, ctx);
+    }
     let rows = choices.entries.iter().enumerate().map(|(index, entry)| {
         let state = match &entry.state {
             ChoiceState::Enabled(_) => {
@@ -183,6 +195,48 @@ pub(in crate::app) fn view<'a>(
         None,
     )
     .into()
+}
+
+/// The list as a menu under the top bar; a press outside closes it.
+fn dropdown<'a>(
+    choices: &'a Choices,
+    picked: usize,
+    id: LayerId,
+    ctx: Ctx,
+) -> Element<'a, Message> {
+    use iced::widget::{Space, container, mouse_area, stack};
+
+    use crate::theme::{Control, Elevation, Extent, Radius};
+    use crate::ui::{ActionState, ChoiceRow, Mark, Menu, Spacing, shadowed};
+
+    let rows = choices.entries.iter().enumerate().map(|(index, entry)| {
+        let state = match &entry.state {
+            ChoiceState::Enabled(_) => {
+                ActionState::Enabled(Message::Choices(ChoiceMsg::Pick(id, index)))
+            }
+            ChoiceState::Disabled(reason) => ActionState::Disabled(reason.clone()),
+            ChoiceState::Pending => ActionState::Pending,
+        };
+        ChoiceRow::new(entry.label.clone(), Mark::Tick(index == picked), state)
+            .id(choice_control(id, index))
+    });
+    let menu = shadowed(
+        Menu::new(Extent::Menu, rows).view(ctx),
+        ctx.elevation(Elevation::Overlay),
+        ctx.radius(Radius::Lg),
+    );
+    let backdrop = mouse_area(Space::new().width(Fill).height(Fill))
+        .on_press(Message::Choices(ChoiceMsg::Close(id)));
+    let placed = container(menu)
+        .width(Fill)
+        .height(Fill)
+        .align_right(Fill)
+        .padding(iced::Padding {
+            top: ctx.control(Control::Lg) + ctx.space(Spacing::Sm),
+            right: ctx.space(Spacing::Lg),
+            ..iced::Padding::ZERO
+        });
+    stack![backdrop, placed].into()
 }
 
 #[cfg(test)]
@@ -234,6 +288,15 @@ mod tests {
         drop(app.choices_update(ChoiceMsg::Submit));
         assert_ne!(app.sidebar, before);
         assert!(app.layers.choices().is_none());
+    }
+    #[test]
+    fn the_pane_menu_is_a_dropdown_that_ticks_the_active_pane() {
+        let model = crate::demo::model().unwrap();
+        let mut app = App::new(model, crate::persist::UiState::default(), true, None);
+        drop(app.update(Message::PaneMenu));
+        let menu = app.layers.choices().unwrap();
+        assert_eq!(menu.dropdown, Some(app.pane_picked()));
+        assert!(menu.entries.iter().all(|entry| !entry.label.contains('—')));
     }
     #[test]
     fn click_from_a_replaced_menu_cannot_select_or_close_its_replacement() {

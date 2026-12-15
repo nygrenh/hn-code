@@ -10,8 +10,12 @@ use iced::widget::{Space, column, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::{App, Message};
+use crate::icons::Icon;
 use crate::theme;
-use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Field, FieldState, Line};
+use crate::ui::{
+    Action, ActionBar, ActionKind, ActionState, Callout, Choice, Ctx, Field, FieldState, Line,
+    Tone, choice,
+};
 use crate::wizard::{choice_card, field, outline};
 
 use super::super::check::Field as DraftField;
@@ -81,25 +85,25 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
     col.into()
 }
 
-/// What the session may do without asking right now, from its rules.
+/// What the session may do without asking right now, as a summary rather than options.
 fn allowed_now<'a>(l: Ctx, now: client_state::view::SessionPermissions) -> Element<'a, Message> {
-    let p = l.pal;
-    let mut lines = column![].spacing(l.space(Spacing::Xs));
-    for line in client_present::session_permissions_lines(now) {
-        lines = lines.push(l.label(line.headline.into_owned(), Type::Body, p.text));
-        if let Some(detail) = line.detail {
-            lines = lines.push(l.label(detail.into_owned(), Type::Small, p.muted));
-        }
-    }
-    field(
-        l,
+    let lines = client_present::session_permissions_lines(now)
+        .into_iter()
+        .map(|line| match line.detail {
+            Some(detail) => format!("{} {detail}", line.headline),
+            None => line.headline.into_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Callout::new(
+        Tone::Neutral,
         client_present::session_permissions_now()
             .headline
             .into_owned(),
-        None::<&str>,
-        None,
-        lines,
     )
+    .icon(Icon::Shield)
+    .body(lines)
+    .view(l)
 }
 
 /// The session's existing rules, each with a Remove toggle.
@@ -140,7 +144,7 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
         ]
         .into(),
         (None, false) => l
-            .label("Reading the current rules…", Type::Small, p.amber)
+            .label("Reading the current rules…", Type::Small, p.muted)
             .into(),
     };
     field(
@@ -165,24 +169,30 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
             .align_y(Center),
         );
     }
-    let mut effects = row![].spacing(l.space(Spacing::Sm));
-    for effect in EFFECTS {
-        effects = effects.push(choice_button(
-            l,
-            effect_label(effect),
-            w.inputs().rule.effect == effect,
-            WizardMsg::RuleEffect(effect),
-        ));
-    }
-    let mut kinds = row![].spacing(l.space(Spacing::Sm));
-    for kind in RuleKind::ALL {
-        kinds = kinds.push(choice_button(
-            l,
-            kind.label(),
-            w.inputs().rule.kind == kind,
-            WizardMsg::RuleKind(kind),
-        ));
-    }
+    let effects = choice(
+        l,
+        EFFECTS.map(|effect| {
+            Choice::new(
+                effect_label(effect),
+                ActionState::Enabled(m(WizardMsg::RuleEffect(effect))),
+            )
+        }),
+        EFFECTS
+            .iter()
+            .position(|effect| *effect == w.inputs().rule.effect),
+    );
+    let kinds = choice(
+        l,
+        RuleKind::ALL.map(|kind| {
+            Choice::new(
+                kind.label(),
+                ActionState::Enabled(m(WizardMsg::RuleKind(kind))),
+            )
+        }),
+        RuleKind::ALL
+            .iter()
+            .position(|kind| *kind == w.inputs().rule.kind),
+    );
     col = col.push(field(
         l,
         "Tool",
@@ -190,14 +200,8 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
         None,
         input(l, None, "*", &w.inputs().rule.tool, WizardMsg::RuleTool),
     ));
-    col = col.push(field(
-        l,
-        "What it may do",
-        None::<&str>,
-        None,
-        effects.wrap(),
-    ));
-    col = col.push(field(l, "When", None::<&str>, None, kinds.wrap()));
+    col = col.push(field(l, "What it may do", None::<&str>, None, effects));
+    col = col.push(field(l, "When", None::<&str>, None, kinds));
     if w.inputs().rule.kind != RuleKind::Any {
         let hint = if w.inputs().rule.kind == RuleKind::Command {
             "cargo test"
@@ -222,16 +226,6 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     }
     col = col.push(row![outline(l, "Add rule", m(WizardMsg::RuleAdd))]);
     col.into()
-}
-
-fn choice_button<'a>(l: Ctx, label: &'a str, on: bool, message: WizardMsg) -> Element<'a, Message> {
-    Action::new(
-        label,
-        ActionKind::Secondary,
-        ActionState::Enabled(m(message)),
-    )
-    .selected(on)
-    .view(l)
 }
 
 pub(super) fn wait<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {

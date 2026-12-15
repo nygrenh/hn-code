@@ -8,10 +8,11 @@ use crate::ui::Spacing;
 use iced::Element;
 use iced::widget::column;
 
+use crate::app::Severity;
 use crate::app::{App, Message};
 use crate::projects::CatalogMsg;
-use crate::ui::{ActionState, Ctx, Field, FieldState, ModalSize};
-use crate::wizard::{Nav, anchored, outline};
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Field, FieldState, ModalSize, Problem};
+use crate::wizard::{Nav, anchored};
 
 use super::{Wizard, WizardMsg};
 
@@ -93,17 +94,13 @@ pub(crate) fn view<'a>(
         .into()
     } else if w.existing.is_none() {
         if w.rules_failed {
-            column![
-                crate::ui::para(
-                    l,
-                    "Could not read the current settings.",
-                    Type::Body,
-                    l.pal.red
-                ),
-                outline(l, "Try again", m(WizardMsg::ReloadRules)),
-            ]
-            .spacing(l.space(Spacing::Md))
-            .into()
+            Problem::new(Severity::Error, "Could not read the current settings")
+                .actions([Action::new(
+                    "Try again",
+                    ActionKind::Secondary,
+                    ActionState::Enabled(m(WizardMsg::ReloadRules)),
+                )])
+                .view(l)
         } else {
             crate::ui::para(l, "Reading the current settings…", Type::Body, l.pal.muted).into()
         }
@@ -127,7 +124,7 @@ pub(crate) fn view<'a>(
         l,
         owner,
         "Session settings",
-        ModalSize::Large,
+        ModalSize::Medium,
         body.map(scope),
         state,
     )

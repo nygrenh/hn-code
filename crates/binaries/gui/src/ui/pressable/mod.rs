@@ -31,14 +31,24 @@ pub(super) struct Pressable {
 }
 
 impl Pressable {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "implements focusable rows and chips"
-    )]
     pub(super) fn view<'a>(
         self,
         ctx: Ctx,
         content: impl Into<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        self.view_as(ctx, content, None)
+    }
+
+    /// Like [`Self::view`], with an id that keyboard focus can target.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "implements focusable rows and chips"
+    )]
+    pub(super) fn view_as<'a>(
+        self,
+        ctx: Ctx,
+        content: impl Into<Element<'a, Message>>,
+        id: Option<iced::advanced::widget::Id>,
     ) -> Element<'a, Message> {
         let face = self.face;
         let (press, tip) = match self.state {
@@ -78,7 +88,7 @@ impl Pressable {
             press,
             ring,
             face.radius,
-            None,
+            id,
             self.label,
         ));
         match tip {

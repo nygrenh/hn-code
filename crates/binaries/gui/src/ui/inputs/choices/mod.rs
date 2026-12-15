@@ -11,7 +11,7 @@ use crate::app::layers::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 use crate::theme::{IconSize, Radius, Type};
 
 use super::super::action::{Focus, Ring};
-use super::super::{Action, ActionKind, ActionState, Chip, Ctx, Spacing, para};
+use super::super::{Action, ActionKind, ActionState, Chip, ChoiceRow, Ctx, Mark, Spacing, para};
 
 /// The picked option's label and the state that opens the choice list.
 fn picker<T: PartialEq>(
@@ -140,6 +140,7 @@ impl Choice {
     }
 }
 
+/// One pick from a few short options as a segmented row, or from described options as rows.
 pub(crate) fn choice<'a>(
     ctx: Ctx,
     entries: impl IntoIterator<Item = Choice>,
@@ -147,38 +148,28 @@ pub(crate) fn choice<'a>(
 ) -> Element<'a, Message> {
     let entries: Vec<_> = entries.into_iter().collect();
     if entries.len() <= 4 && entries.iter().all(|entry| entry.detail.is_none()) {
-        return row(entries
-            .into_iter()
-            .enumerate()
-            .map(|(index, entry)| button(ctx, entry, selected == Some(index), Length::Shrink)))
+        return row(entries.into_iter().enumerate().map(|(index, entry)| {
+            Action::new(entry.label, ActionKind::Secondary, entry.state)
+                .selected(selected == Some(index))
+                .checked(selected == Some(index))
+                .view(ctx)
+        }))
         .spacing(ctx.space(Spacing::Xxs))
         .wrap()
         .into();
     }
     column(entries.into_iter().enumerate().map(|(index, entry)| {
-        let detail = entry.detail.clone();
-        let mut item = column![button(ctx, entry, selected == Some(index), Length::Fill)]
-            .spacing(ctx.space(Spacing::Xxs))
-            .width(Length::Fill);
-        if let Some(detail) = detail {
-            item = item.push(para(ctx, detail, Type::Caption, ctx.pal.muted));
+        let mut item = ChoiceRow::new(
+            entry.label,
+            Mark::Tick(selected == Some(index)),
+            entry.state,
+        );
+        if let Some(detail) = entry.detail {
+            item = item.detail(detail);
         }
-        item.into()
+        item.view(ctx)
     }))
-    .spacing(ctx.space(Spacing::Sm))
+    .spacing(ctx.space(Spacing::Xxs))
     .width(Length::Fill)
     .into()
-}
-
-fn button<'a>(ctx: Ctx, entry: Choice, selected: bool, width: Length) -> Element<'a, Message> {
-    let title = if selected {
-        format!("✓ {}", entry.label)
-    } else {
-        entry.label
-    };
-    Action::new(title, ActionKind::Secondary, entry.state)
-        .selected(selected)
-        .checked(selected)
-        .width(width)
-        .view(ctx)
 }

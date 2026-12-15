@@ -8,10 +8,12 @@ use iced::{Element, Fill};
 
 use crate::app::Message;
 use crate::icons::Icon;
+use crate::settings::Accent;
 use crate::theme::Type;
 use crate::ui::{
     Action, ActionKind, ActionState, Chip, Choice, Ctx, Editor, EditorHeight, EditorState, Field,
-    FieldState, ListRow, Spacing, SwitchState, Tip, Tone, badge, choice, select, switch,
+    FieldState, ListRow, Spacing, Swatch, SwitchState, Tip, Tone, badge, choice, select, swatches,
+    switch,
 };
 
 use super::{FOCUS_ID, group, sample, strip};
@@ -100,7 +102,36 @@ fn actions<'a>(ctx: Ctx) -> Element<'a, Message> {
                 .view(ctx),
         ],
     );
-    group(ctx, "Actions", states.into_iter().chain([focus]))
+    let main = strip(
+        ctx,
+        [Action::new("Start coding", ActionKind::Primary, on())
+            .width(Fill)
+            .tall()
+            .view(ctx)],
+    );
+    let main_off = strip(
+        ctx,
+        [Action::new("Start coding", ActionKind::Primary, off())
+            .width(Fill)
+            .tall()
+            .view(ctx)],
+    );
+    let composer = strip(
+        ctx,
+        [
+            Action::icon_only(Icon::ArrowUp, Tip::new("Send"), ActionKind::Primary, on()).view(ctx),
+            Action::icon_only(Icon::ArrowUp, Tip::new("Send"), ActionKind::Primary, off())
+                .view(ctx),
+            Action::new("Stop", ActionKind::Secondary, on())
+                .icon(Icon::Square)
+                .view(ctx),
+        ],
+    );
+    group(
+        ctx,
+        "Actions",
+        states.into_iter().chain([focus, main, main_off, composer]),
+    )
 }
 
 fn chips<'a>(ctx: Ctx) -> Element<'a, Message> {
@@ -207,6 +238,27 @@ fn inputs<'a>(ctx: Ctx, editor: &'a text_editor::Content) -> Element<'a, Message
                     ),
                     choice(ctx, options.map(|o| Choice::new(o, on())), Some(1)),
                 ],
+            ),
+            choice(
+                ctx,
+                [
+                    Choice::new("Ask me first", on()).detail("hn-code asks before it edits."),
+                    Choice::new("Let it edit", on()).detail("Edits need no answer."),
+                ],
+                Some(0),
+            ),
+            swatches(
+                ctx,
+                Accent::ALL.map(|a| {
+                    let pal = crate::theme::Pal::themed(ctx.pal.dark, a);
+                    Swatch {
+                        label: a.name().to_owned(),
+                        color: pal.accent,
+                        on: pal.on_accent,
+                        state: on(),
+                    }
+                }),
+                Some(0),
             ),
             Editor::new(
                 ctx,

@@ -32,6 +32,7 @@ pub(crate) struct ChoiceRow {
     detail: Option<String>,
     icon: Option<Icon>,
     meta: Option<String>,
+    id: Option<iced::advanced::widget::Id>,
 }
 
 impl ChoiceRow {
@@ -43,6 +44,7 @@ impl ChoiceRow {
             detail: None,
             icon: None,
             meta: None,
+            id: None,
         }
     }
 
@@ -53,6 +55,12 @@ impl ChoiceRow {
 
     pub(crate) const fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Names the row for keyboard focus.
+    pub(crate) fn id(mut self, id: impl Into<iced::advanced::widget::Id>) -> Self {
+        self.id = Some(id.into());
         self
     }
 
@@ -129,7 +137,7 @@ impl ChoiceRow {
             width: Length::Fill,
             padding: [ctx.space(Spacing::Sm), ctx.space(Spacing::Md)].into(),
         }
-        .view(ctx, content)
+        .view_as(ctx, content, self.id)
     }
 }
 

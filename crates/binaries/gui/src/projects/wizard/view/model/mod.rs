@@ -36,7 +36,7 @@ pub(super) fn model<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Mess
     let remote = app.profile_count_remote(master);
     match (remote.value, remote.fetch) {
         (None, Fetch::Idle | Fetch::InFlight) => l
-            .label(format!("Reading your models from {label}…"), Type::Body, p.amber)
+            .label(format!("Reading your models from {label}…"), Type::Body, p.muted)
             .into(),
         (None, Fetch::Failed(_)) => retry(format!("Could not read the models from {label}.")).into(),
         (Some(0), _) => column![
@@ -104,7 +104,7 @@ pub(super) fn mode<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Messa
         .unwrap_or_default();
     if modes.is_empty() {
         return l
-            .label(format!("Reading what {label} offers…"), Type::Body, p.amber)
+            .label(format!("Reading what {label} offers…"), Type::Body, p.muted)
             .into();
     }
     let allowed = w

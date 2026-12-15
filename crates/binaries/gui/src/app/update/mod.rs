@@ -219,8 +219,10 @@ impl App {
             Message::Palette(m) => return self.palette_update(m),
             Message::Command(id) => return self.run_command(id),
             Message::PaneMenu => {
+                let picked = self.pane_picked();
                 return self.choices_update(super::layers::ChoiceMsg::Open(Box::new(
-                    super::layers::Choices::new("Panes", self.pane_choices(), 0),
+                    super::layers::Choices::new("Panes", self.pane_choices(), picked)
+                        .dropdown(picked),
                 )));
             }
             Message::Choices(message) => return self.choices_update(message),
