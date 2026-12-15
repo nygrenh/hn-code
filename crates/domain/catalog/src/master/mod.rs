@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use id_base::{MasterId, STATIC_PUB_LEN};
 
-use crate::{BootEpoch, TombstoneFloor};
+use crate::{BootEpoch, SessionMode, TombstoneFloor};
 
 text_newtype!(
     /// The master's display name.
@@ -20,6 +20,41 @@ pub enum KeyStoreBackend {
     File,
     /// The operating system's key store.
     Os,
+}
+
+/// Whether an action runs without asking first.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Permission {
+    /// Waits for an approval.
+    Ask,
+    /// Runs without asking.
+    Allow,
+}
+
+/// The saved defaults every new session starts from. Reads never ask.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct SessionDefaults {
+    /// Mode of a new session.
+    pub mode: SessionMode,
+    /// Model profile of a new session.
+    pub default_profile: Option<ProfileId>,
+    /// Editing project files.
+    pub edit: Permission,
+    /// Running commands. Commands are not sandboxed.
+    pub run_commands: Permission,
+}
+
+impl SessionDefaults {
+    /// What a master starts with: do the work, edit and run without asking.
+    #[must_use]
+    pub const fn initial() -> Self {
+        Self {
+            mode: SessionMode::Agent,
+            default_profile: None,
+            edit: Permission::Allow,
+            run_commands: Permission::Allow,
+        }
+    }
 }
 
 /// The fields written once at first start; `master_id` is derived from the key.
@@ -52,8 +87,8 @@ pub struct MasterParts {
     pub boot_epoch: BootEpoch,
     /// Highest pruned tombstone seq.
     pub tombstone_floor: TombstoneFloor,
-    /// Default profile of new sessions.
-    pub default_profile: Option<ProfileId>,
+    /// Saved defaults of new sessions.
+    pub defaults: SessionDefaults,
     /// Profile used for automatic titles.
     pub title_profile: Option<ProfileId>,
 }

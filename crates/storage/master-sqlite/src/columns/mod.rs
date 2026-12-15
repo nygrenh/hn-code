@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use catalog::{
     ApprovalOutcome, DataCollection, DeviceKind, FallbackPolicy, KeyStoreBackend, ParameterPolicy,
-    RetentionPolicy, SessionErrorReason, SessionMode, TitleSource,
+    Permission, RetentionPolicy, SessionErrorReason, SessionMode, TitleSource,
 };
 use id_base::DeviceId;
 
@@ -59,6 +59,10 @@ text_enum!(mode_text, mode_from, SessionMode, CatalogEntity::Session, "mode", {
     SessionMode::Ask => "ask",
     SessionMode::Plan => "plan",
     SessionMode::Agent => "agent",
+});
+text_enum!(permission_text, permission_from, Permission, CatalogEntity::Master, "permission", {
+    Permission::Ask => "ask",
+    Permission::Allow => "allow",
 });
 text_enum!(outcome_text, outcome_from, ApprovalOutcome, CatalogEntity::Session, "last_resolved_outcome", {
     ApprovalOutcome::Approved => "approved",

@@ -1,0 +1,73 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT boot_epoch, created_at, default_profile_id, default_mode, default_edit,\n            default_run_commands, display_name, key_store_backend, master_id, master_static_pub, title_profile_id, tombstone_floor\n         FROM master_metadata WHERE singleton = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "boot_epoch",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "default_profile_id",
+        "ordinal": 2,
+        "type_info": "Blob"
+      },
+      {
+        "name": "default_mode",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "default_edit",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "default_run_commands",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "display_name",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "key_store_backend",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "master_id",
+        "ordinal": 8,
+        "type_info": "Blob"
+      },
+      {
+        "name": "master_static_pub",
+        "ordinal": 9,
+        "type_info": "Blob"
+      },
+      {
+        "name": "title_profile_id",
+        "ordinal": 10,
+        "type_info": "Blob"
+      },
+      {
+        "name": "tombstone_floor",
+        "ordinal": 11,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, true, false, false, false, false, false, false, false, true, false]
+  },
+  "hash": "fad5f4c852b02b7ce21cb0a72f5b8fc8dd3cace63ae2106367c8f547d0a9606a"
+}

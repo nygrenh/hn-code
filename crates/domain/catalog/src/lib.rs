@@ -64,7 +64,10 @@ pub use invite::{
     Invite, InviteAttempts, InviteCode, InviteCodeHash, InviteCodeSalt, InviteLabel, InviteParts,
     InviteRejection, InviteState, InviteStatus, InviteTtl, NewInvite, ensure_invite_capacity,
 };
-pub use master::{KeyStoreBackend, MasterDisplayName, MasterMetadata, MasterParts, NewMaster};
+pub use master::{
+    KeyStoreBackend, MasterDisplayName, MasterMetadata, MasterParts, NewMaster, Permission,
+    SessionDefaults,
+};
 pub use profile::{
     BaseUrl, ContextWindowTokens, CredentialRef, DataCollection, FallbackModels, FallbackPolicy,
     LatencyMillis, MAX_FALLBACK_MODELS, MAX_ROUTING_PROVIDERS, MaxOutputTokens, MaxPrice,

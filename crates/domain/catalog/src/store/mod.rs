@@ -9,8 +9,8 @@ use crate::{
     FeedPosition, FeedRead, IdempotencyRecord, IdempotencyRef, IdempotentWrite, IndexUpdate,
     IndexUpdateOutcome, Invite, MasterMetadata, ModelProfile, NewInvite, NewMaster, Page,
     PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project, RepoPath,
-    SessionAvailability, SessionFilter, SessionIndexEntry, SessionPageCursor, Tombstone,
-    TombstoneFloor, TombstoneRetention,
+    SessionAvailability, SessionDefaults, SessionFilter, SessionIndexEntry, SessionPageCursor,
+    Tombstone, TombstoneFloor, TombstoneRetention,
 };
 
 pub use commands::{
@@ -93,6 +93,16 @@ pub trait MasterStore: Send + Sync {
     fn set_master_profiles(
         &self,
         selection: MasterProfileSelection,
+    ) -> BoxFuture<'_, Result<MasterMetadata, Error>>;
+
+    /// Sets the saved defaults of new sessions, including their default profile, in one write.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` on `Profile` when the selected profile does not exist; nothing changes.
+    fn set_session_defaults(
+        &self,
+        defaults: SessionDefaults,
     ) -> BoxFuture<'_, Result<MasterMetadata, Error>>;
 
     /// Inserts a project.

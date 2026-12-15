@@ -48,7 +48,7 @@ fn master_parts() -> MasterParts {
         created_at: at(1),
         boot_epoch: hn_code_catalog::BootEpoch::MIN,
         tombstone_floor: hn_code_catalog::TombstoneFloor::MIN,
-        default_profile: None,
+        defaults: hn_code_catalog::SessionDefaults::initial(),
         title_profile: None,
     }
 }

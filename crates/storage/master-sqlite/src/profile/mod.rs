@@ -616,7 +616,7 @@ async fn usage(conn: &mut SqliteConnection, profile_id: ProfileId) -> StoreResul
     };
     Ok(ProfileUsage {
         session_defaults: int_from(sessions, ENTITY, "used_by_sessions")?,
-        is_master_default: selected(|parts| parts.default_profile),
+        is_master_default: selected(|parts| parts.defaults.default_profile),
         is_title_profile: selected(|parts| parts.title_profile),
     })
 }

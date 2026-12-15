@@ -1,9 +1,10 @@
 //! Profiles: uniqueness, revisions, credentials and the in-use rule.
 use catalog::{
     Actor, AddProfile, BaseUrl, CatalogEntity, CreateSessionFinish, CredentialRef, ErrorKind,
-    MasterProfileSelection, MasterStore, ModelName, Precondition, ProfileName, ProfileParams,
-    ProviderSettings, ReasoningConfig, ReasoningEffort, RemoveProfile, Revision, SecretState,
-    SetProfileCredential, TemperatureMilli, TombstoneTarget, UpdateProfile,
+    MasterProfileSelection, MasterStore, ModelName, Permission, Precondition, ProfileName,
+    ProfileParams, ProviderSettings, ReasoningConfig, ReasoningEffort, RemoveProfile, Revision,
+    SecretState, SessionDefaults, SessionMode, SetProfileCredential, TemperatureMilli,
+    TombstoneTarget, UpdateProfile,
 };
 use id_base::ProfileId;
 
@@ -284,7 +285,10 @@ async fn master_default_and_title_selections_block_removal() {
         })
         .await
         .expect("select");
-    assert_eq!(selected.parts().default_profile, Some(profile_id(1)));
+    assert_eq!(
+        selected.parts().defaults.default_profile,
+        Some(profile_id(1))
+    );
     assert_eq!(selected.parts().title_profile, Some(profile_id(1)));
     assert_eq!(
         kind_of(
@@ -304,7 +308,7 @@ async fn master_default_and_title_selections_block_removal() {
         })
         .await
         .expect("clear");
-    assert_eq!(cleared.parts().default_profile, None);
+    assert_eq!(cleared.parts().defaults.default_profile, None);
     fixture
         .store
         .remove_profile(remove(1), fixture.write())
@@ -329,7 +333,10 @@ async fn selecting_a_missing_profile_is_not_found_and_changes_nothing() {
             entity: CatalogEntity::Profile
         }
     );
-    assert_eq!(fixture.master().await.parts().default_profile, None);
+    assert_eq!(
+        fixture.master().await.parts().defaults.default_profile,
+        None
+    );
 }
 
 #[tokio::test]
@@ -403,5 +410,59 @@ async fn profiles_list_by_name_within_the_limit() {
             .expect("list")
             .len(),
         1
+    );
+}
+
+#[tokio::test]
+async fn a_new_master_defaults_to_doing_the_work_and_allowing_edits_and_commands() {
+    let fixture = Fixture::new().await;
+    assert_eq!(
+        fixture.master().await.parts().defaults,
+        SessionDefaults::initial()
+    );
+    assert_eq!(SessionDefaults::initial().mode, SessionMode::Agent);
+}
+
+#[tokio::test]
+async fn session_defaults_are_saved_together_and_survive_a_reload() {
+    let fixture = Fixture::new().await;
+    fixture
+        .store
+        .add_profile(add(1), fixture.write())
+        .await
+        .expect("add");
+    let defaults = SessionDefaults {
+        mode: SessionMode::Plan,
+        default_profile: Some(profile_id(1)),
+        edit: Permission::Ask,
+        run_commands: Permission::Allow,
+    };
+    let saved = fixture
+        .store
+        .set_session_defaults(defaults)
+        .await
+        .expect("save");
+    assert_eq!(saved.parts().defaults, defaults);
+    assert_eq!(fixture.master().await.parts().defaults, defaults);
+}
+
+#[tokio::test]
+async fn defaults_naming_a_missing_profile_are_refused_and_change_nothing() {
+    let fixture = Fixture::new().await;
+    let defaults = SessionDefaults {
+        mode: SessionMode::Ask,
+        default_profile: Some(profile_id(9)),
+        edit: Permission::Ask,
+        run_commands: Permission::Ask,
+    };
+    assert_eq!(
+        kind_of(fixture.store.set_session_defaults(defaults).await),
+        ErrorKind::NotFound {
+            entity: CatalogEntity::Profile
+        }
+    );
+    assert_eq!(
+        fixture.master().await.parts().defaults,
+        SessionDefaults::initial()
     );
 }

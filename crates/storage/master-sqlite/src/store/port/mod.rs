@@ -12,8 +12,8 @@ use catalog::{
     PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project,
     PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
     RemoveProfile, RenameDevice, RepoPath, RetiredCredential, RevokeDevice, SessionAvailability,
-    SessionFilter, SessionIndexEntry, SessionPageCursor, SetProfileCredential, TitleSearch,
-    Tombstone, TombstoneFloor, TombstoneRetention, UnarchiveProject, UnarchiveSession,
+    SessionDefaults, SessionFilter, SessionIndexEntry, SessionPageCursor, SetProfileCredential,
+    TitleSearch, Tombstone, TombstoneFloor, TombstoneRetention, UnarchiveProject, UnarchiveSession,
     UpdateProfile, UpdateProject,
 };
 use id_base::{DeviceId, InviteId, ProfileId, ProjectId, SessionId};
@@ -36,6 +36,13 @@ impl MasterStore for SqliteMasterStore {
         selection: MasterProfileSelection,
     ) -> BoxFuture<'_, Result<MasterMetadata, Error>> {
         Box::pin(self.set_master_profiles(selection))
+    }
+
+    fn set_session_defaults(
+        &self,
+        defaults: SessionDefaults,
+    ) -> BoxFuture<'_, Result<MasterMetadata, Error>> {
+        Box::pin(self.set_session_defaults(defaults))
     }
 
     fn register_project(

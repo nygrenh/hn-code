@@ -3,12 +3,15 @@ use crate::prelude::*;
 
 use catalog::{
     BootEpoch, FeedCursor, FeedPosition, MasterDisplayName, MasterMetadata, MasterParts,
-    MasterProfileSelection, NewMaster, TombstoneFloor,
+    MasterProfileSelection, NewMaster, SessionDefaults, TombstoneFloor,
 };
 use id_base::{MasterId, ProfileId};
 
 use crate::{
-    columns::{backend_from, backend_text, bytes_from, time_from},
+    columns::{
+        backend_from, backend_text, bytes_from, mode_from, mode_text, permission_from,
+        permission_text, time_from,
+    },
     error::{conflict, not_found},
     profile::profile_exists,
 };
@@ -19,6 +22,9 @@ struct MasterRow {
     boot_epoch: i64,
     created_at: i64,
     default_profile_id: Option<Vec<u8>>,
+    default_mode: String,
+    default_edit: String,
+    default_run_commands: String,
     display_name: String,
     key_store_backend: String,
     master_id: Vec<u8>,
@@ -46,7 +52,12 @@ impl TryFrom<MasterRow> for MasterMetadata {
             boot_epoch: BootEpoch::try_from(row.boot_epoch).stored(ENTITY, "boot_epoch")?,
             tombstone_floor: TombstoneFloor::try_from(row.tombstone_floor)
                 .stored(ENTITY, "tombstone_floor")?,
-            default_profile: profile(row.default_profile_id, "default_profile_id")?,
+            defaults: SessionDefaults {
+                mode: mode_from(&row.default_mode)?,
+                default_profile: profile(row.default_profile_id, "default_profile_id")?,
+                edit: permission_from(&row.default_edit)?,
+                run_commands: permission_from(&row.default_run_commands)?,
+            },
             title_profile: profile(row.title_profile_id, "title_profile_id")?,
         })
     }
@@ -144,14 +155,49 @@ impl SqliteMasterStore {
         tx.commit().await.sql(ENTITY)?;
         Ok(master)
     }
+
+    pub(crate) async fn set_session_defaults(
+        &self,
+        defaults: SessionDefaults,
+    ) -> StoreResult<MasterMetadata> {
+        let mut tx = self.begin_write().await?;
+        if let Some(profile) = defaults.default_profile
+            && !profile_exists(&mut tx, profile).await?
+        {
+            return Err(not_found(CatalogEntity::Profile));
+        }
+        let default_profile = defaults.default_profile.map(ProfileId::into_bytes);
+        let default_profile = default_profile.as_ref().map(<[u8; 16]>::as_slice);
+        let mode = mode_text(defaults.mode);
+        let edit = permission_text(defaults.edit);
+        let run_commands = permission_text(defaults.run_commands);
+        let updated = sqlx::query!(
+            "UPDATE master_metadata SET default_profile_id = ?1, default_mode = ?2,
+                default_edit = ?3, default_run_commands = ?4
+             WHERE singleton = 1",
+            default_profile,
+            mode,
+            edit,
+            run_commands,
+        )
+        .execute(&mut *tx)
+        .await
+        .sql(ENTITY)?;
+        if updated.rows_affected() == 0 {
+            return Err(not_found(ENTITY));
+        }
+        let master = load_required(&mut tx).await?;
+        tx.commit().await.sql(ENTITY)?;
+        Ok(master)
+    }
 }
 
 /// Reads the singleton.
 pub(crate) async fn load(conn: &mut SqliteConnection) -> StoreResult<Option<MasterMetadata>> {
     sqlx::query_as!(
         MasterRow,
-        "SELECT boot_epoch, created_at, default_profile_id, display_name, key_store_backend,
-            master_id, master_static_pub, title_profile_id, tombstone_floor
+        "SELECT boot_epoch, created_at, default_profile_id, default_mode, default_edit,
+            default_run_commands, display_name, key_store_backend, master_id, master_static_pub, title_profile_id, tombstone_floor
          FROM master_metadata WHERE singleton = 1"
     )
     .fetch_optional(conn)

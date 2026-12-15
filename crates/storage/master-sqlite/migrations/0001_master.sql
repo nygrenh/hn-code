@@ -13,7 +13,10 @@ CREATE TABLE master_metadata (
   next_change_seq      INTEGER NOT NULL CHECK (next_change_seq >= 1),
   tombstone_floor      INTEGER NOT NULL DEFAULT 0 CHECK (tombstone_floor >= 0),
   default_profile_id   BLOB NULL REFERENCES model_profiles(profile_id) ON DELETE RESTRICT,
-  title_profile_id     BLOB NULL REFERENCES model_profiles(profile_id) ON DELETE RESTRICT
+  title_profile_id     BLOB NULL REFERENCES model_profiles(profile_id) ON DELETE RESTRICT,
+  default_mode         TEXT NOT NULL DEFAULT 'agent' CHECK (default_mode IN ('ask','plan','agent')),
+  default_edit         TEXT NOT NULL DEFAULT 'allow' CHECK (default_edit IN ('ask','allow')),
+  default_run_commands TEXT NOT NULL DEFAULT 'allow' CHECK (default_run_commands IN ('ask','allow'))
 ) STRICT;
 
 CREATE TABLE projects (
