@@ -38,7 +38,7 @@ hn-code master start      # start it again (reports it when already running)
 hn-code master stop       # drain and stop it
 ```
 
-`hn-code-gui` offers the same first-run flow in a window: **Start master and connect**, device name, model, project, session, then **Open chat**. Run it from the Nix shell on Linux: `nix develop --command hn-code-gui`.
+`hn-code-gui` does the same on one screen, **Setup**: it starts the master on this computer, finds a model server there or takes an OpenRouter or OpenAI-compatible key, asks for a project folder, and **Start coding** creates the session. Run it from the Nix shell on Linux: `nix develop --command hn-code-gui`.
 
 ### Use a master on another computer
 
@@ -72,13 +72,14 @@ With a model, a project and a session in place, `hn-code` opens the chat on the 
 
 ## Everyday use
 
-Modes: `ask` and `plan` give the model read-only tools; `agent` also lets it edit files and run commands, each gated by session allow-rules or your approval. The session works directly in the project folder and records which files each turn changed; committing is up to you. Finished turns report token usage and, where the provider bills it, cost.
+Modes: `ask` and `plan` give the model read-only tools; `agent` also lets it edit files and run commands. What may run without asking is a saved default of the master, shared by every device and applied to new sessions: a new master starts with editing and commands allowed, and commands are not sandboxed. Change it with `hn-code defaults set --edit ask --commands ask`, or in the GUI under **Session defaults**; anything not allowed waits for session allow-rules or your approval. The session works directly in the project folder and records which files each turn changed; committing is up to you. Finished turns report token usage and, where the provider bills it, cost.
 
 ```text
 hn-code sessions ls                                # every master, grouped by master and project
 hn-code send --session <id> "fix the failing test" # queue a turn; --wait waits for its outcome
 hn-code approvals                                  # pending approvals of every session
 hn-code approve <session> <approval>
+hn-code defaults show                              # what new sessions start with
 hn-code follow --session <id>                      # print the transcript as it commits
 ```
 
@@ -123,6 +124,7 @@ SQLx queries are checked offline against each storage crate's `.sqlx/` metadata 
 ```text
 hn-code-gui                 # every master paired in the config directory
 hn-code-gui --demo          # built-in sample sessions, sends nothing
+hn-code-gui --gallery       # every UI component in every state
 ```
 
 On Linux, run it from the Nix dev shell, which puts the windowing and graphics libraries on the library path: `nix develop --command cargo run -p hn-code-gui`. See [docs/gui.md](docs/gui.md).

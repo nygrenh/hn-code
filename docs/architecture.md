@@ -20,7 +20,7 @@ Crates live at `crates/<category>/<crate>` with package names `hn-code-<crate>`.
 | ports and adapters | `agent` ◄ `agent-openai`, `agent-openrouter` (over `agent-http-base`), `tools-workspace`; `exec` ◄ `exec-local`; `folder` ◄ `folder-git`; `blobs` ◄ `blobs-fs` | model providers and catalogues, tools, command execution, change tracking, blob storage                                   |
 | storage            | `storage-base`, `master-sqlite`, `session-sqlite`, `client-cache-sqlite`                                                                                       | the one SQLite open path and the three schema crates                                                                      |
 | application        | `turn-engine`, `session-runtime`, `master-runtime`, `master-endpoint`                                                                                          | the turn loop, the session actor, the master runtime and its protocol server                                              |
-| client             | `client-state`, `client-runtime`, `tui-inline`                                                                                                                 | sans-I/O client core, its async driver, the inline terminal renderer                                                      |
+| client             | `client-state`, `client-present`, `client-runtime`, `tui-inline`, `tui-wizard`                                                                                 | sans-I/O client core, shared wording, its async driver, the inline terminal renderer, the terminal wizards                |
 | binaries           | `process-base`, `master`, `cli`, `gui`                                                                                                                         | `hn-code-master`, `hn-code`, `hn-code-gui`                                                                                |
 
 Dependency direction runs downward. The rules below are enforced by `scripts/check_crate_graph.py`, which `scripts/verify.sh` runs:
@@ -112,7 +112,9 @@ Acquisition is all-or-nothing in that fixed order, so there is no hold-and-wait 
 
 The turn engine runs provider rounds (streamed through the `ModelProvider` port) and tool calls until the model stops, a bound is hit, or the turn is stopped. Provider deadlines (first event, idle gap, whole call), the tool-round limit and the turn's active budget are all bounded; approval waits do not count against the budget.
 
-Tools declare effects: `read_workspace`, `write_workspace`, `run_process`, `network`, `external`. Reads are always allowed. `ask` and `plan` offer only read-only tools; in `agent` mode every other effect needs a session allow-rule or a durable approval. An approval is an `approvals` row plus an `ApprovalRequested` event; the first answer from any client wins, and "remember" adds an allow-rule in the same commit. Approvals have no timeout unless the session policy sets one.
+Tools declare effects: `read_workspace`, `write_workspace`, `run_process`, `network`, `external`. Reads are always allowed. `ask` and `plan` offer only read-only tools; in `agent` mode every other effect needs a session allow-rule or a durable approval. An approval is an `approvals` row plus an `ApprovalRequested` event; the first answer from any client wins, and "remember" adds an allow-rule in the same commit. Approvals have no timeout unless the session policy sets one. A rule that could never apply, such as a read rule, is refused when it is added.
+
+**Session defaults** are stored once on the master (`SessionDefaults` in `hn-code-catalog`, read and replaced with `GetSessionDefaults` and `SetSessionDefaults`): the mode, the default model profile, and whether editing and running commands ask or are allowed. `CreateSession` fills a mode or profile it omits from the defaults, and the master writes the allow-rules the defaults grant into the session's genesis commit, so the session starts complete in one operation. A session never changes when the defaults do. A new master starts with `agent` mode and both permissions allowed.
 
 ### Model providers
 
@@ -176,7 +178,7 @@ An event fits in `MAX_EVENT_BYTES`; larger content (attachments, large tool argu
 
 - `client.db` (`hn-code-client-cache-sqlite`): the master registry, the durable outbox of unconfirmed changes, cursors, the catalog cache, cached sessions and verified event records of every master. Both clients may have it open at once; one store thread owns the connection.
 - `keys/`: this device's Noise key for each master (`hn-code-key-store` file backend). Keys never enter `client.db`.
-- `gui-state.json`: the GUI's layout and settings.
+- `gui-state.json`: the GUI's layout, settings and composer choices.
 
 ## Protocol
 
@@ -198,26 +200,30 @@ Subscriptions (catalog, session events, queue, attention) replay from the client
 - **Outbox:** each mutation keeps one idempotency key across every send, so a change survives reconnects and restarts and is applied once. A change that carries a secret is never stored in it.
 - **Multi-master:** one runtime serves every registered master. An unreachable master's sessions are shown from the cache, marked offline.
 - **`hn-code`** (`hn-code-cli`): subcommands for scripting (`--json`, stable exit codes), and without a subcommand the inline TUI. `hn-code-tui-inline` is a hand-written renderer: finished history goes to the terminal's native scrollback and only a short live region is redrawn. When stdout is not a terminal the CLI uses a plain sink.
-- **`hn-code-gui`** (iced) renders the same view types: a session sidebar, a tiling dock of panes, a command palette and settings.
+- **`hn-code-client-present`** holds the wording every client shares: labels, failure messages with what to do next, tool-row verbs, queue phases, Setup and permission texts. It is plain functions over the view types, with no UI dependency, so the CLI, the inline TUI and the GUI describe the same state in the same words.
+- **`hn-code-gui`** (iced) renders the same view types: a session sidebar, a tiling dock of panes, a command palette and settings. Screens are built from shared components under `ui/`, components from design tokens under `theme/`, and text comes from `hn-code-client-present`; `scripts/gui_conventions.py` enforces the first two (see [gui.md](gui.md#design-system)). Behaviour lives below the GUI: it submits `Intent`s and renders what the snapshot says. Its screens are Setup, New session, session defaults, masters and devices, model profiles, session settings and the panes (conversation, queue, activity).
 
 First-launch and model setup belong to the executable clients. Starting a local
 background master is a process operation shared through `hn-code-process-base`;
 connecting to it still redeems a normal invite through the client runtime. A
 remote master uses exactly the same pairing flow. Model setup reads the master's
 provider capabilities and model catalogue and creates a profile through the
-existing client intents (`ListModels` and `AddProfile` on the wire). Client
-wizards never write master storage directly or introduce domain dependencies
-into the client crates.
+existing client intents (`ListModels` and `AddProfile` on the wire). Clients
+never write master storage directly or introduce domain dependencies into the
+client crates.
 
-Project and session setup compose `RegisterProject` and `CreateSession`; the
-review covers the requested changes, and each operation has its own outcome.
-Registration remains committed
-if the subsequent session operation fails or is cancelled. Session settings
-compose `GetSession`, model/mode offers and `SetPolicy`, preserving allow-rules.
-Policy changes execute through the existing turn lane, so enqueue acceptance is
-reported separately from application. Since session details do not expose the
-current approval timeout, the wizard offers keep/set/unlimited without
-inventing a current value.
+Both clients compose the same operations, each with its own outcome. The CLI
+wizards run `RegisterProject`, `CreateSession` and, for session settings,
+`GetSession`, model/mode offers and `SetPolicy`. The GUI's Setup and New
+session screens run one ordered launch: `AddProfile` when a model is new,
+`RegisterProject` when the folder is new, `SetSessionDefaults` to point the
+defaults at the model, then `CreateSession`. Each step keeps its own
+idempotency key, so a retry repeats only the failed step; a project that was
+registered stays registered if a later step fails. Policy changes execute
+through the existing turn lane, so enqueue acceptance is reported separately
+from application. Since session details do not expose the current approval
+timeout, session settings offer keep/set/unlimited without inventing a current
+value.
 
 Sharing a connection means creating a fresh `CreateInvite` through the connected
 master, from either client. The resulting link retains the normal expiry,

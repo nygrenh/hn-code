@@ -8,22 +8,32 @@ hn-code-gui --reset-db [--config-dir <dir>]
 ```
 
 - `--demo` shows built-in sample sessions and sends nothing.
-- `--gallery` shows every UI component in every state, the design reference.
+- `--gallery` shows every shared UI component in every state: the design reference (see [Design system](#design-system)).
 - `--config-dir` sets the config directory; otherwise `HN_CODE_CONFIG_DIR`, then the platform default, as for the CLI.
 - `--reset-db` deletes the shared client database and its SQLite sidecars, then exits without opening a window. Close both clients first. This permanently removes saved master connections, pending commands and cached sessions without prompting; keys and `gui-state.json` remain. Pair again after resetting. A missing database is harmless, and an open database is refused. See [database resets](cli.md#config-directory-and-clientdb).
 
-Layout, panes, saved layouts and settings are kept in `gui-state.json` in the config directory. A damaged file is not fatal: the GUI starts with defaults and shows a notice. On Linux, run it from the Nix dev shell, which provides the windowing and graphics libraries.
+Layout, panes, saved layouts, settings and the composer's mode and model choices are kept in `gui-state.json` in the config directory. A damaged file is not fatal: the GUI starts with defaults and shows a notice. On Linux, run it from the Nix dev shell, which provides the windowing and graphics libraries.
+
+## First launch: Setup
+
+When nothing can run a session yet, Setup replaces the window. That is the case with no master paired, and with a connected master that has no model profile. It asks for two things and has one button:
+
+- **Model.** The GUI starts the master of this computer on launch when none runs (it keeps running after the GUI closes; stop it with `hn-code master stop`) and pairs with it. It then asks that master to look for a model server on the usual local addresses. A server that answers is used as found: its models are listed, **Change model** picks another, and a server that wants an API key asks for it first. **Use something else** offers **OpenRouter** or **OpenAI or compatible** instead: an API key, a model id and, for a compatible server, an address. **Look again** repeats the search.
+- **Project.** **Choose project** opens a folder browser (see [New session](#new-session)).
+- **Start coding** saves the model profile, opens the project, points the saved defaults at the model, and starts the session, one step at a time. A step that fails says which and offers **Retry** for that step only. The button is disabled with the reason beside it until both parts are chosen.
+
+While no master answers, Setup offers **Set up on this computer** or **Use another computer**; the second takes a connection link (see [Masters and pairing](#masters-and-pairing)). If commands would run without asking, Setup says so and offers **Change this** (see [Session defaults](#session-defaults)). Once a session has started, Setup does not come back. The master's startup log is `logs/master.log` in its data directory. Demo mode never shows Setup.
 
 ## Window
 
-The sidebar lists sessions by master and project, with a search field and the masters list at the bottom. The rest of the window is a dock of panes:
+The sidebar has actions for **New session**, **Connect another device** and, with a session open, **Session settings**; then recent sessions, then sessions by project with a search field, and the masters list at the bottom. The rest of the window is a dock of panes:
 
 - **Conversation**: the active session's transcript and the composer.
-- **Queue**: the active session's work queue.
-- **Changes**: diffs of the session's changes.
-- **Activity**: notifications across every master.
+- **Queue**: the active session's work queue. It is closed by default; when it holds failed items a top-bar button, for example "1 queue problem", opens it.
+- **Activity**: what needs you, across every master.
+- **Changes**, **Editor** and **Terminal**: placeholders that say "Coming soon". Nothing in them works yet.
 
-Panes are moved by dragging their headers, resized by dragging the dividers, and maximised from their header. The command palette lists the panes, layouts and sessions; a layout can be saved under a name and applied later.
+Panes are moved by dragging their headers, resized by dragging the dividers, and maximised from their header. The command palette lists the panes, layouts and sessions. Built-in layouts are **Focus conversation** and **Queue and activity**; **Save current layout** keeps the current arrangement under a name, and **Reset layout** restores the default.
 
 ### Keyboard
 
@@ -35,106 +45,66 @@ Panes are moved by dragging their headers, resized by dragging the dividers, and
 | `Ctrl B`                | show or hide the sidebar          |
 | `Ctrl T`                | switch between light and dark     |
 | `Ctrl ,`                | open or close settings            |
+| `Ctrl .`                | stop the running work             |
 | `Alt Shift` + arrow     | move the focused pane             |
 | `Escape`                | close the topmost overlay         |
 | `Enter` / `Shift Enter` | in the composer: send / new line  |
 
-`Escape` closes one overlay per press, topmost first: the palette, then settings, then model profiles, then the projects dialog, then the masters pane.
-
 ## Masters and pairing
 
-Open the masters pane from the sidebar's masters list. It shows every paired master with its connection state.
+Open the masters pane from **Manage** in the sidebar's masters list. It shows every paired master with its connection state.
 
-### First launch
-
-With no master paired, `hn-code-gui` shows a full-window **Set up hn-code** flow with a
-progress header instead of the normal window:
-
-1. **Connect a master**: choose a server on this computer (**Start master and
-   connect**; it runs in the background and keeps running after the GUI closes)
-   or **Connect** to another with a connection link. Local startup finds
-   `hn-code-master` beside the GUI executable or on `PATH`; its startup log is
-   `logs/master.log` in the master's data directory.
-2. **Device name**: how this computer appears in the master's device list; it
-   can be renamed later in **Masters**.
-3. **Add a model**: opens the model profile flow below.
-4. **Add a project**: a Git repository on the master's computer.
-5. **Start a session**: ends with **You are ready to chat** and **Open chat**.
-
-Progress is derived from what the master already has, so closing hn-code mid-way
-resumes at the first missing step on the next launch. The GUI has no stop button for the background master; stop it with `hn-code master stop`. **Skip for now** leaves
-the flow once a master is paired. Demo mode never shows it.
-
-### Setup checklist
-
-**Setup** in the sidebar (labelled **Setup · finish** while something is
-missing) and in the command palette lists the five steps with done, to do or
-unknown marks. **Continue setup** returns to the guided flow; **Close** hides
-the list.
-
-To pair a new master, choose **Add master…** and paste a connection link (`hn-code://pair?…`) from `hn-code-master invite` on the master's machine, or from another paired device. A label and this device's name are optional. **Pair** connects and registers the master once it accepts; the pasted link is cleared from the form as soon as it is submitted and is never stored. A link works once. Pairing a master that is already registered replaces its stored address and credential and keeps its cache.
+To pair a master, choose **Add master…**, or in Setup **Use another computer**, and paste a connection link (`hn-code://pair?…`) from `hn-code-master invite` on the master's machine, or from another paired device. A label and this device's name are optional. The form can also start the master of this computer. The pasted link is cleared from the form as soon as it is submitted and is never stored. A link works once. Pairing a master that is already registered replaces its stored address and credential and keeps its cache.
 
 For a selected master the pane offers:
 
 - **Connect now** / **Disconnect**.
 - **Connect when hn-code starts**: auto-connect; the change applies at the next start.
+- For a master on this computer: **Start**, **Stop**, **Restart** and **Open log folder**.
 - **Remove…**: forgets the master here, with its device key, cached sessions and unsent changes. Optionally revoke this device on the master first (the master must be connected); if the revoke fails nothing is forgotten.
 - **Devices**: every device paired with the master. Rename one, or revoke it; a revoked device disconnects at once. The master refuses to revoke its last active device.
-- **Connection links**: enter a label and lifetime, choose **Review connection link**, then **Create connection link**. The new link is hidden until **Show link** and can be copied into setup on another device; it is dropped when the pane closes. Open invites can be revoked.
+- **Connection links**: open links, which can be revoked, and **Create connection link** with a label and a lifetime.
 
-**Connect another device** in the sidebar or command palette opens a two-step
-flow: name the new device (optional) and how long the link works, then review
-and **Create link**. The link is hidden until **Show link**; **Copy link** puts
-it on the clipboard. The page then waits for the new device to connect and
-shows when it has. On the new device, choose **Connect** in first-launch setup
-or run `hn-code setup`. The link works once and expires; it is a temporary
-credential for one new device.
+**Connect another device** in the sidebar or command palette asks for the new device's name (optional) and how long the link works, then **Create link**. The link is hidden until **Show link**; **Copy link** puts it on the clipboard. The page then waits for the new device to connect and shows when it has. On the new device, choose **Use another computer** in Setup or **Add master…**, or run `hn-code setup`. The link works once and expires; it is a temporary credential for one new device.
 
 When a master no longer knows this device, the GUI says so and asks you to pair again from the masters pane.
 
 ## Projects and sessions
 
-**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine. Each project can be renamed, or archived once all its sessions are archived or deleted: while it has live sessions, **Archive** is disabled and says why. An archived project shows **Unarchive**, sent against the revision shown; if another client changed the project first, the dialog says so and you can try again once the list refreshes. A rename is refused when another client changed the project first.
+### New session
 
-**Project and first session** in the sidebar or command palette is a
-step-by-step wizard: master, repository folder (checked for being a Git
-repository), name, a model and mode, permissions
-for Agent mode, then a review. The repository path belongs to the master's
-machine. Every step keeps what you typed when a check fails. If the project is
-registered but session creation fails, the project stays and the wizard retries
-only the missing part. Closing mid-way asks whether to keep what was created or
-remove it.
+**New session** in the sidebar or command palette opens one screen with a project, a summary of the saved defaults and **Start session**.
 
-**New session** on a project, in the sidebar or in the command palette, is the
-same wizard for an existing project. Ask and Plan use read-only tools; Agent
-can make changes under the permission choice you make: ask first, read freely,
-read and edit freely, or your own rules. Confirmation creates the session and
-opens its conversation without sending a message to the model. When no model
-exists the wizard offers to add one first and returns with the draft intact.
+- **Project**: a registered project, or **Choose a folder** / **Another folder**, which opens the folder browser. The browser lists the master's folders when the master runs on this computer, and marks Git repositories with their branch or commit. For a master on another computer it cannot list folders: type the full path there. A folder that cannot be a project says why and what to do (not a Git repository, inside a repository, a file, unreadable, inside hn-code's own data). A new folder is registered as a project when the session starts.
+- **Defaults**: the screen lists what the session may do without asking, with **Change this** to open [Session defaults](#session-defaults). A warning shows when commands run without asking.
+- **Advanced**, shown when the master has more than one model profile: use another model than the saved default for this session.
+- **Start session** creates the session in the project folder and opens its conversation without sending a message to the model. If a step fails, the screen says which and retries only that step.
 
-Each session row has a menu to rename, archive, unarchive or delete it;
-deleting asks for confirmation and removes the session's log and blobs on the
-master; the project folder stays. **Show archived** lists archived sessions. The search
-field filters the loaded sessions as you type; `Enter` searches every
-connected master.
+The **+** on a project row starts a session in that project at once, with the saved defaults. **Manage projects** (the **+** in the **Projects** header) lists the registered projects of every master. **Add project** there opens New session. Each project can be renamed, or archived once all its sessions are archived or deleted: while it has live sessions, **Archive** is disabled and says why. An archived project shows **Unarchive**, sent against the revision shown; if another client changed the project first, the dialog says so and you can try again once the list refreshes. A rename is refused when another client changed the project first.
 
-A master that cannot be reached shows its cached sessions and marks them `offline · cached`.
+Sessions work directly in the project folder, your own checkout. Nothing is copied, branched or committed for you.
+
+Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and removes the session's log and blobs on the master; the project folder stays. The eye button in the **Projects** header toggles **Show archived**. The search field filters the loaded sessions as you type; `Enter` searches every connected master. A master that cannot be reached shows its cached sessions and marks them `offline · cached`.
+
+### Session defaults
+
+**Session defaults** in the command palette, or **Change this** where a screen shows the defaults, opens the defaults every new session starts with:
+
+- **How it works**: the mode. **Answer questions** and **Plan first** read the project and never edit files or run commands, whatever the permissions say. **Do the work** reads, edits files and runs commands.
+- **Without asking**: whether editing files and running commands wait for an approval. Reading never asks. Allowing commands carries a warning that they are not sandboxed.
+- **Model**: the model profile new sessions use.
+
+A change saves at once. The defaults live on the master and are shared by every device; they apply to new sessions only, and existing sessions keep their own. A new master starts with `agent` mode and editing and commands allowed.
 
 ### Session settings
 
-Open a session, then choose **Session settings** in the sidebar or command
-palette. Change its default model, mode and approval timeout, or keep existing
-settings. Review before choosing **Queue settings**. Existing tool allow-rules
-are preserved, and the change waits behind work already in the session's turn
-lane. The session-detail API does not report the current approval timeout;
-blank keeps it, `unlimited` removes the deadline, and a supported duration
-sets a new one. Composer overrides remain in effect until you change them.
+Open a session, then choose **Session settings** in the sidebar or command palette. Change its default model, mode and approval timeout, or its own allow-rules (a preset or your own rules; rules apply to this session only). Existing rules are kept unless you remove them, and the change waits behind work already in the session's turn lane. The session-detail API does not report the current approval timeout; blank keeps it, `unlimited` removes the deadline, and a supported duration sets a new one.
 
 ### Composer and turns
 
-The composer sends to the active session; a turn that cannot be sent puts its text back into an empty composer. While a turn runs, the stop button stops it.
+The composer sends to the active session; a turn that cannot be sent puts its text back into an empty composer. While work runs, **Stop** (`Ctrl .`) stops it, and a message sent meanwhile is queued.
 
-Above the composer, the mode and model pickers override the session's mode and model profile for the next turns, from the lists the master reports. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. **The GUI keeps an override until you change it back**, so every following turn uses it; the CLI's `hn-code send --mode` and `--profile` apply to one turn only.
+Above the composer, a mode chip (**How hn-code works**) and a model chip override the session's mode and model for the next turns, from the lists the master reports. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. The GUI keeps an override until you change it back, and remembers it across restarts on this device only; the CLI's `hn-code send --mode` and `--profile` apply to one turn only.
 
 Under a finished turn, a footer shows the model, the active time and the token usage (input, output, reasoning and cache reads), followed by the billed cost when the provider reported it; an unknown cost is left out rather than shown as zero. When routing served the turn with another model, such as an OpenRouter fallback, a **served by** chip names it. A turn that did not complete shows its outcome and reason instead of the model and time.
 
@@ -142,20 +112,20 @@ On a finished turn you can **regenerate** it, or **edit** its message and resend
 
 ## Queue
 
-The queue pane shows the active session's lanes: queued and running work, and recently finished items. For a selected item:
+The queue pane shows the active session's work in three groups: **Now** (running), **Next** (queued) and **Done**. Finished internal work, such as titles, is left out. For an item:
 
 - **Move up** / **Move down** within its lane.
-- **Steer running turn** / **Send as next turn**: delivers a queued message into the running turn, or as its own turn.
-- **Edit**: replaces a queued message's text. The editor first loads the whole message from the master (a row shows only its start); **Save** stays disabled until it is loaded, and if it cannot be read the editor says so and nothing can be saved. A long message is read in chunks of the size the connection negotiated, so **Edit** is disabled until the master is connected. Under the editor, the item's execution attempts (number, start, finish and state) and its retries are listed.
+- **Send during the response** / **Send after the response**: delivers a queued message into the running turn, or as its own turn.
+- **Edit**: replaces a queued message's text. The editor first loads the whole message from the master (a row shows only its start); **Save** stays disabled until it is loaded, and if it cannot be read nothing can be saved. **Details** lists the item's execution attempts (number, start, finish and state) and its retries.
 - **Cancel** a queued item; **Retry** a failed, interrupted or stopped one.
 
-A change still on its way shows `sending` or `saving…`. One marked **not saved** is held in memory only (for example a long message that is uploaded first): it is lost if hn-code exits before the master confirms it.
+A change still on its way shows `Waiting to send`, `Saving…` or `Waiting for confirmation`; one that lost a race says `Resolve the conflict to continue`.
 
 Every edit is checked against the item's revision, the one the editor loaded. When someone else changed the item first, the pane says so and offers **Rebase** (apply your change to the newer item) or **Discard**.
 
 ## Model profiles
 
-**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master. For a saved OpenAI-compatible profile, **Check models** asks that master to list models using the stored profile and shows the typed outcome, exact configured-id match, and returned ids with context sizes when available. **Add a model profile** opens the wizard on its own page; **Edit** and **Replace key** on a listed profile open the edit flow and the key form. During first launch, **Add a model** in setup opens the same wizard, and once the model exists, **Set up first session** continues to the project wizard.
+**Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master. For a saved OpenAI-compatible profile, **Check models** asks that master to list models using the stored profile and shows the typed outcome, exact configured-id match, and returned ids with context sizes when available. **Add a model profile** opens the wizard on its own page; **Edit** and **Replace key** on a listed profile open the edit flow and the key form. Setup connects a first model without this wizard; the wizard is for everything else.
 
 ### Adding a profile
 
@@ -169,31 +139,40 @@ A header shows the steps and your place; **Back**, **Cancel** and the primary bu
 6. **Name**: a short name, 1 to 64 characters, suggested from the model; you pick the profile by it when starting a session.
 7. **Review**: every choice, with the key shown only as stored securely on the master.
 
-**Create profile** then runs as phases shown on screen: create the profile, then store the API key on the master. A local server is checked again automatically after these writes finish. If the chosen id is absent and the server reports one model, **Use _model-id_** updates the saved profile and checks it again. An authentication failure offers **Replace key** while keeping the profile settings. After the saved check, **Use in a session** enters the session flow with that exact profile selected. If a phase fails the page says why in plain words and offers **Back to the wizard** with the draft intact or a retry of just the failed phase. The done screen offers **Use it in a project**.
+**Create profile** then runs as phases shown on screen: create the profile, then store the API key on the master. A local server is checked again automatically after these writes finish. If the chosen id is absent and the server reports one model, **Use _model-id_** updates the saved profile and checks it again. An authentication failure offers **Replace key** while keeping the profile settings. After the saved check, **Use in a session** closes the wizard; start a session from **New session**. If a phase fails the page says why in plain words and offers a retry of just the failed phase.
 
 ### Editing a profile
 
-**Edit** loads a profile into the same wizard without the provider step; the master and provider stay fixed. **Save changes** sends only the fields that differ and says **Nothing changed** when nothing does. Each edit is checked against the profile's revision: if another client changed it first, the wizard says so and keeps your changes; refresh the list and edit again. The done screen reads **Saved** with the profile's name.
+**Edit** loads a profile into the same wizard without the provider step; the master and provider stay fixed. Only the fields that differ are sent, and the wizard says **Nothing changed** when nothing does. Each edit is checked against the profile's revision: if another client changed it first, the wizard says so and keeps your changes; refresh the list and edit again.
 
 **Replace key** on a listed profile asks for a new key. It needs the master connected; the key is masked, sent once and cleared from the form on every submit, and the form reports whether the key was replaced. The old key is never wiped by an edit.
 
 ## Transcript
 
-Messages and answers are shown as Markdown: headings, lists, quotes, tables, rules, links and code. HTML is shown as written and images are not loaded. A code block has a **Copy** button for its whole text and scrolls sideways; a command's output shows its first lines until you **Expand** it. Only `http` and `https` links open, on click, in your browser; a link whose text hides its destination is followed by the host name. Very long text is cut on screen with a note, and **Copy** still has all of it.
+Messages and answers are shown as Markdown: headings, lists, quotes, tables, strikethrough, rules, links and code. HTML is shown as written and images are not loaded. A code block has a language label, a **Copy** button for its whole text, and scrolls sideways; it has no syntax colours. Only `http` and `https` links open, on click, in your browser; a link whose text hides its destination is followed by the host name. Very long text is cut on screen with a note, and **Copy** still has all of it.
+
+What the assistant does appears between its messages as short rows:
+
+- A tool call is one row: a verb and its subject (`Read src/main.rs`, `Searched`, `Edited`, `Wrote`, `Ran cargo test`, or `Used` for other tools). While it runs the verb is in the present tense and the last lines of output show. A finished edit shows how many lines it added and removed; a command shows **Done** or **Failed**.
+- The chevron opens what the call did: the change as a diff, else the command's output (the first lines until you **Expand** it), else why it failed.
+- A **Thought** row is the model's reasoning, one line until opened.
+- A line under the transcript says what is going on: **Working…**, **Waiting for you** or **Stopping…**. **Jump to latest** brings the view back to the end after you scroll away; while you are at the end the transcript follows new output.
 
 ## Approvals
 
-A tool call that needs approval shows a card inline in the transcript, with its effects. The badge in the top bar counts approvals waiting on any master.
+A tool call that needs approval shows a card inline in the transcript, with a question such as "Let hn-code edit this file?" and what it would touch. The badge in the top bar counts approvals waiting on any master and opens Activity.
 
-- **Approve** once.
-- **Approve & remember…** approves and adds a session allow-rule. The card suggests one (this command, this path, or this tool) that can be edited before confirming.
-- **Deny…** asks for an optional reason, which is passed to the model.
+- **Allow once**.
+- **Allow for this session** adds a session allow-rule. It appears when a rule can be suggested; its tooltip names the rule, and the rule can be edited before confirming.
+- **Don't allow** asks for an optional reason, which is passed to the model.
 
 The first answer from any client wins; a card answered elsewhere shows who resolved it.
 
-## Notifications
+## Activity and notifications
 
-Approvals waiting, turns finished and turns failed appear as toasts; clicking one opens its session. Only a few are shown at once, the oldest dropping first, and an approval's toast goes away once it is answered. The Activity pane lists notifications across masters.
+The Activity pane lists what needs you (approvals, failed turns, interrupted work) above earlier items, across every master. Each card can **Open session** or **Copy details**; an approval can be answered right there with **Approve** or **Deny**.
+
+Approvals waiting, turns finished and turns failed also appear as toasts; clicking one opens its session. No toast is shown for the session already in view. Only a few are shown at once, the oldest dropping first, and an approval's toast goes away once it is answered.
 
 While the window is unfocused, the GUI can also send desktop notifications. On Linux this uses `notify-send`; where it is missing, nothing is sent.
 
@@ -205,5 +184,37 @@ Settings (`Ctrl ,`) apply immediately and are saved:
 - **Font sizes** for the interface and for code.
 - **Sidebar width**.
 - **Reduce motion**: turns animations off.
-- **Toasts** and **desktop notifications**, each on or off.
+- **Show in-app notifications** and **Show desktop notifications in the background**, each on or off.
 - **Reset to defaults**.
+
+## Design system
+
+Every screen is built from shared components, and every component from design tokens, so a change to the look is made in one place. Under `crates/binaries/gui/src`:
+
+- `theme/`: the tokens. `Pal` holds the colours of one mode; `tokens` holds the scales `Spacing`, `Radius`, `Type`, `IconSize`, `Control`, `Extent`, `Elevation` and `Motion`. Sizes scale with the user's font setting.
+- `ui/`: the components (`Action`, `Field`, `ChoiceRow`, `Callout`, `Modal`, `ToolRow`, `CodeBlock` and the rest). A screen asks the per-frame `Ctx` for tokens (`ctx.space(Spacing::Md)`, `ctx.pal`) and never names a number or a colour.
+- `client-present` (a separate crate): the wording. Screens take their text from it, so the CLI, the inline TUI and the GUI say the same thing.
+- `gallery/`: `hn-code-gui --gallery` shows every component in every state, in both themes.
+
+Rules, enforced by the `hn-code-conventions` check in hk and `scripts/verify.sh` (`scripts/gui_conventions.py`):
+
+- No numeric literal for a size, gap, padding, radius or `f32` constant in screens and token-only components; use a token. The primitives directly under `ui/` and the `anim` and `dock` engines may name raw sizes. Test code is exempt.
+- Clippy bans the raw iced widgets that have a shared replacement (button, pick list, checkbox, scrollable, tooltip, text input, text editor and numeric input). `clippy.toml` names the replacement in each case. Suppress such a lint only with a scoped `#[expect]` with a reason inside `ui/`.
+
+### Adding a component
+
+1. Create `ui/<name>/mod.rs` and re-export the type from `ui/mod.rs`.
+2. Take colours and sizes from `Ctx` and the tokens. If the component is token-only, add its directory to `GUI_COMPONENT_DIRS` in `scripts/gui_conventions.py` so the literal lint covers it.
+3. Add an example of every state to the page in `gallery/`, in the group that fits (`controls`, `agent`, `surfaces` or `flows`).
+4. Run the render tests (below). Fix anything cut off, overlapping or unreadable at the narrow width and the larger text scale.
+
+### Render tests
+
+The tests draw with the software renderer, so they need no display:
+
+```text
+nix develop --command cargo nextest run -p hn-code-gui every_component_renders_in_both_themes
+nix develop --command cargo nextest run -p hn-code-gui production_render_matrix
+```
+
+The first draws the gallery in both themes at a narrow and a wide width. The second draws every production screen and dialog (Setup, New session, defaults, masters, profiles, panes and more) at each window size in `SIZES` and each text scale in `SCALES`, in both themes, and checks that text fits, nothing overlaps and the expected layers are present. Set `HN_CODE_RENDER_PNG_DIR` to a directory to also write the images and look at them.

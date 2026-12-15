@@ -390,11 +390,11 @@ With `--json`, each finished turn prints a `turn_finished` record with its `outc
 
 A session has a mode; `hn-code send --mode` overrides it for one turn.
 
-| mode    | tools offered to the model                         |
-| ------- | -------------------------------------------------- |
-| `ask`   | read-only tools: `read_file`, `search`             |
-| `plan`  | read-only tools: `read_file`, `search`             |
-| `agent` | all built-in tools, gated by allow-rules/approvals |
+| mode    | tools offered to the model                                                              |
+| ------- | --------------------------------------------------------------------------------------- |
+| `ask`   | read-only tools: `read_file`, `search`                                                  |
+| `plan`  | read-only tools: `read_file`, `search`                                                  |
+| `agent` | all built-in tools; edits and commands gated by the session's allow-rules and approvals |
 
 Built-in workspace tools (`hn-code-tools-workspace`):
 
@@ -404,7 +404,7 @@ Built-in workspace tools (`hn-code-tools-workspace`):
 - `write`: create a file or replace its whole contents (`write_workspace`).
 - `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds (`run_process`, `write_workspace`).
 
-Reads are always allowed. In `agent` mode editing and running commands need a matching session allow-rule or an approval; `ask` and `plan` allow neither. A rule for `run_process` also covers the writes of the same command. **Commands are not sandboxed**: a command can do anything your account can, including outside the project folder. There is no network tool, so there is no network permission. A rule that could never apply (a read rule, or one for an effect no tool declares) is refused instead of stored.
+Reads are always allowed. In `agent` mode editing and running commands need a matching session allow-rule or an approval, unless the [saved defaults](#defaults-for-new-sessions) already allow them for new sessions; `ask` and `plan` allow neither. A rule for `run_process` also covers the writes of the same command. **Commands are not sandboxed**: a command can do anything your account can, including outside the project folder. There is no network tool, so there is no network permission. A rule that could never apply (a read rule, or one for an effect no tool declares) is refused instead of stored.
 
 ## Defaults for new sessions
 
@@ -413,7 +413,7 @@ hn-code defaults show
 hn-code defaults set [--mode ask|plan|agent] [--profile <name|id> | --clear-profile] [--edit ask|allow] [--commands ask|allow]
 ```
 
-The master stores these once, so every device shares them. A new master starts with `agent` mode, editing allowed and commands allowed, which is: read, edit and run commands without asking. `set` replaces the saved values with the current ones plus your flags. A session created without an explicit mode or profile (for example `hn-code sessions new`) takes the defaults in the same operation that creates it, rules included. Existing sessions keep their own policy.
+The master stores these once, so every device shares them. A new master starts with `agent` mode, editing allowed and commands allowed, which is: read, edit and run commands without asking. `show` prints the mode, model, and whether editing and commands ask or are allowed; with `--json` it prints `mode`, `default_profile`, `default_profile_name`, `reads`, `edit`, `run_commands` and `commands_sandboxed` (always `false`). `set` replaces the saved values with the current ones plus your flags and needs at least one. The GUI's defaults screen edits the same values. A session created without an explicit mode or profile (for example `hn-code sessions new`) takes the defaults in the same operation that creates it, rules included. Existing sessions keep their own policy.
 
 ## The project folder
 
@@ -513,4 +513,4 @@ The terminal bell rings when a session awaits approval and when a turn finishes 
 
 ## GUI
 
-`hn-code-gui` is the desktop client; see [Using the hn-code GUI](gui.md). It runs the client runtime over the same config directory and `client.db` as the CLI, so masters paired with `hn-code masters add` appear in its sidebar. A master that cannot be reached but has cached sessions shows `offline · cached`, and its sessions stay listed. `hn-code-gui --demo` shows built-in sample sessions; `--config-dir` sets the config directory. On Linux the Nix dev shell puts the windowing and graphics libraries on `LD_LIBRARY_PATH`, so `cargo run -p hn-code-gui -- --demo` opens a window from it.
+`hn-code-gui` is the desktop client; see [Using the hn-code GUI](gui.md). It runs the client runtime over the same config directory and `client.db` as the CLI, so masters paired with `hn-code masters add` appear in its sidebar. A master that cannot be reached but has cached sessions shows `offline · cached`, and its sessions stay listed. On a computer with no model it opens Setup, which starts the local master and creates a model, project and session in one screen; the CLI equivalent is `hn-code setup`. `hn-code-gui --demo` shows built-in sample sessions, and `--gallery` shows the UI components; `--config-dir` sets the config directory. On Linux the Nix dev shell puts the windowing and graphics libraries on `LD_LIBRARY_PATH`, so `cargo run -p hn-code-gui -- --demo` opens a window from it.
