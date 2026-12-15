@@ -179,7 +179,7 @@ fn approve_and_remember_sends_the_suggested_path_rule() {
     );
     send(&mut app, ApprovalMsg::ApproveRemembered(key));
     let rule = AllowRule {
-        tool: "write_file".into(),
+        tool: "write".into(),
         effect: ToolEffect::WriteWorkspace,
         matcher: RuleMatcher::PathGlob("crates/binaries/gui/src/palette/mod.rs".into()),
     };

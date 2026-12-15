@@ -17,7 +17,7 @@ use client_state::view::{
     BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Q, SessionView, TranscriptEntry,
     TurnView, UserMessageView,
 };
-use iced::widget::{column, container, keyed_column, row};
+use iced::widget::{Space, column, container, keyed_column, row};
 use iced::{Element, Fill};
 
 use crate::app::{Layer, Message, layers::gate};
@@ -26,7 +26,7 @@ use crate::projects::{CatalogMsg, EditDraft};
 use crate::theme;
 use crate::ui::{
     Action, ActionBar, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line,
-    Submit, markdown,
+    Submit, Thought, markdown,
 };
 
 use super::branch;
@@ -143,32 +143,12 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
         .into()
 }
 
-fn thinking<'a>(
-    cx: TranscriptCtx<'a>,
-    b: &'a BlockView,
-    body: &'a str,
-    live: bool,
-) -> Element<'a, Message> {
-    let l = cx.look;
-    let p = l.pal;
+fn thinking<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView, body: &'a str) -> Element<'a, Message> {
     let key = RowKey {
         session: cx.session,
         row: RowId::Block(b.id),
     };
-    let open = cx.toggled.contains(&key);
-    let title = if live { "Thinking…" } else { "Thought" };
-    column![
-        l.label(title, Type::Body, p.muted),
-        crate::ui::Block::new(
-            l,
-            body.to_owned(),
-            open,
-            Message::ToggleRow(key),
-            Message::CopyText(body.to_owned())
-        ),
-    ]
-    .spacing(l.space(Spacing::Xxs))
-    .into()
+    Thought::new(body, cx.toggled.contains(&key), Message::ToggleRow(key)).view(cx.look)
 }
 
 fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
@@ -199,20 +179,18 @@ fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     };
     let mut col = column![].spacing(l.space(Spacing::Sm));
     col = col.push(match b.kind {
-        BlockKind::Thinking => thinking(cx, b, body, live),
+        BlockKind::Thinking => thinking(cx, b, body),
         BlockKind::Text | BlockKind::Unknown(_) => {
-            let copy = super::copy_action(if preview { "Copy preview" } else { "Copy" }, body);
+            let copy = super::copy_action(if preview { "Copy preview" } else { "Copy" }, body)
+                .filter(|_| !live);
             let key = format!("{}:{}", cx.session.id(), b.id);
             column![
                 markdown(l, body, &key, Type::Prose, p.text),
-                copy.map(|action| action.view(l)),
+                copy.map(|action| row![Space::new().width(Fill), action.view(l)]),
             ]
             .into()
         }
     });
-    if live {
-        col = col.push(l.status_dot(p.accent, Control::Dot, true));
-    }
     if let Some(note) = note {
         col = col.push(l.label(note, Type::Caption, p.faint));
     }
@@ -277,7 +255,7 @@ pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a,
         ));
     }
     keyed_column(rows)
-        .spacing(l.space(Spacing::Md))
+        .spacing(l.space(Spacing::Sm))
         .width(Fill)
         .into()
 }

@@ -209,6 +209,20 @@ pub struct ToolCallView {
     pub state: ToolCallState,
 }
 
+impl ToolCallView {
+    /// A string argument of an inline call; `None` for a blob, a missing field or another type.
+    pub fn arg_str(&self, name: &str) -> Option<String> {
+        let ContentView::Inline(text) = &self.args else {
+            return None;
+        };
+        serde_json::from_str::<serde_json::Value>(text)
+            .ok()?
+            .get(name)?
+            .as_str()
+            .map(str::to_owned)
+    }
+}
+
 /// How a workspace action ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceActionResult {

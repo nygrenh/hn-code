@@ -15,6 +15,8 @@ pub(crate) enum RowId {
     Block(BlockId),
     /// A tool call, its output and its approval card.
     Tool(ToolCallId),
+    /// The rest of a tool call's output or diff.
+    ToolMore(ToolCallId),
     /// How a turn ended.
     Ending(TurnId),
     /// The note on a turn's rows this build cannot show.

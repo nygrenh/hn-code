@@ -105,7 +105,7 @@ fn demo_snapshots_use_client_state_view_types() {
         .flat_map(|t| &t.entries)
         .filter(|e| matches!(e, TranscriptEntry::Tool(_)))
         .count();
-    assert_eq!(tools, 3);
+    assert_eq!(tools, 5);
     assert_eq!(model.sessions_in(model.list.projects[0].id).count(), 3);
 }
 

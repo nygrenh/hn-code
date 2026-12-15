@@ -11,11 +11,11 @@ use crate::diff::{DiffKind, DiffLine, stats};
 use crate::icons::Icon;
 use crate::theme::Type;
 use crate::ui::{
-    Action, ActionKind, ActionState, ApprovalCard, Block, CodeBlock, Ctx, DiffView, Spacing,
+    Action, ActionKind, ActionState, ApprovalCard, Chip, CodeBlock, Ctx, DiffView, Spacing,
     Thought, Tone, ToolResult, ToolRow, markdown,
 };
 
-use super::group;
+use super::{group, strip};
 
 fn msg() -> Message {
     Message::Noop
@@ -47,7 +47,9 @@ pub(super) fn view<'a>(ctx: Ctx) -> Element<'a, Message> {
         thoughts(ctx),
         rows(ctx),
         diffs(ctx),
-        approvals(ctx)
+        approvals(ctx),
+        working(ctx),
+        chips(ctx)
     ]
     .spacing(ctx.space(Spacing::Xxl))
     .into()
@@ -155,7 +157,12 @@ fn rows<'a>(ctx: Ctx) -> Element<'a, Message> {
             })
             .disclosure(false, msg())
             .view(ctx),
-            ToolRow::new(Icon::Globe, "Fetching", "no details yet").view(ctx),
+            ToolRow::new(Icon::Terminal, "Running", "cargo test")
+                .result(ToolResult::Running { elapsed: None })
+                .view(ctx),
+            ToolRow::new(Icon::Search, "Searched", "fn discount")
+                .disclosure(false, msg())
+                .view(ctx),
         ],
     )
 }
@@ -196,5 +203,47 @@ fn approvals<'a>(ctx: Ctx) -> Element<'a, Message> {
                 .note(ctx.label("Sending your answer…", Type::Small, ctx.pal.muted))
                 .view(ctx),
         ],
+    )
+}
+
+fn working<'a>(ctx: Ctx) -> Element<'a, Message> {
+    let line = |wording: Wording, waiting| {
+        crate::conversation::ending::working_line(ctx, &wording.headline, waiting)
+    };
+    group(
+        ctx,
+        "Working",
+        [
+            line(client_present::working(None, false), false),
+            line(client_present::working(None, true), true),
+            line(
+                client_present::working(Some(client_state::view::TurnPhase::Stopping), false),
+                false,
+            ),
+        ],
+    )
+}
+
+fn chips<'a>(ctx: Ctx) -> Element<'a, Message> {
+    let chip = |label: &str, icon, open| {
+        Chip::new(label, ActionState::Enabled(msg()))
+            .icon(icon)
+            .menu(open)
+            .view(ctx)
+    };
+    group(
+        ctx,
+        "Composer chips",
+        [strip(
+            ctx,
+            [
+                chip("qwen4-35b-a3b", Icon::Sparkles, false),
+                chip("Do the work", Icon::Pencil, false),
+                chip("Plan first", Icon::Pencil, true),
+                Chip::new("Answer questions", ActionState::Pending)
+                    .icon(Icon::Pencil)
+                    .view(ctx),
+            ],
+        )],
     )
 }

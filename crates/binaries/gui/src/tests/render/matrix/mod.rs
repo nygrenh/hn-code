@@ -476,13 +476,12 @@ fn verify_live(surface: Surface, probe: &Measure, view: Rectangle, case: &str) {
             "Copy message",
         ],
         Surface::Work => &[
-            "Waiting for a shared resource",
-            "Round 3",
+            "Waiting…",
             "served by claude-fallback",
             "Some actions may already have taken effect",
             "Cleanup was incomplete",
         ],
-        Surface::ApprovalEditor => &["Reason for the model", "Deny", "Cancel"],
+        Surface::ApprovalEditor => &["Reason for the model", "Don't allow", "Cancel"],
         _ => return,
     };
     for prefix in prefixes {
@@ -587,7 +586,7 @@ fn live_paint_sample(surface: Surface) -> Option<&'static str> {
     match surface {
         Surface::Activity => Some("Review files"),
         Surface::Delivery => Some("Delivery is unconfirmed"),
-        Surface::Work => Some("Waiting for a shared resource"),
+        Surface::Work => Some("Waiting…"),
         _ => None,
     }
 }

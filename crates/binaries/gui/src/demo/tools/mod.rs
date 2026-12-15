@@ -24,9 +24,9 @@ pub(super) fn live_tools() -> Result<Vec<TranscriptEntry>, Error> {
         id: ToolCallId::from_bytes(id(7, 2)),
         round: 1,
         ordinal: 0,
-        tool: "run".into(),
+        tool: "run_command".into(),
         effects: vec![ToolEffect::RunProcess],
-        args: text(r#"{"argv":["cargo","nextest","run","-p","hn-code-gui"]}"#),
+        args: text(r#"{"command":"cargo nextest run -p hn-code-gui"}"#),
         decision: PolicyDecision::RuleAllowed,
         matched_rule: None,
         requested_at: at(-1)?,
@@ -38,12 +38,12 @@ pub(super) fn live_tools() -> Result<Vec<TranscriptEntry>, Error> {
             output,
         },
     };
-    let args = r#"{"path":"crates/binaries/gui/src/palette/mod.rs"}"#;
+    let args = r#"{"path":"crates/binaries/gui/src/palette/mod.rs","content":"//! Palette.\n"}"#;
     let waiting = ToolCallView {
         id: ToolCallId::from_bytes(id(7, 3)),
         round: 1,
         ordinal: 1,
-        tool: "write_file".into(),
+        tool: "write".into(),
         effects: vec![ToolEffect::WriteWorkspace],
         args: text(args),
         decision: PolicyDecision::NeedsApproval,
@@ -51,7 +51,7 @@ pub(super) fn live_tools() -> Result<Vec<TranscriptEntry>, Error> {
         requested_at: at(-1)?,
         approval: Some(ApprovalView {
             id: ApprovalId::from_bytes(id(9, 1)),
-            tool: "write_file".into(),
+            tool: "write".into(),
             effects: vec![ToolEffect::WriteWorkspace],
             args_preview: args.into(),
             args: None,

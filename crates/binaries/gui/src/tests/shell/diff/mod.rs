@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use crate::diff::DiffKind::{Add, Ctx, Del};
-use crate::diff::{CONTEXT, DiffKind, DiffLine, hunks, locate, pairs, stats};
+use crate::diff::{CONTEXT, DiffKind, DiffLine, between, hunks, locate, pairs, stats};
 
 fn lines(spec: &[(DiffKind, &str)]) -> Vec<DiffLine> {
     spec.iter().map(|(k, t)| (*k, (*t).to_owned())).collect()
@@ -88,4 +88,27 @@ fn locate_finds_the_first_old_line() {
     );
     assert_eq!(locate("one", &lines(&[(Ctx, "three")])), 1);
     assert_eq!(locate("one", &lines(&[(Add, "only")])), 1);
+}
+
+#[test]
+fn between_keeps_two_lines_around_the_change() {
+    let got = between("a\nb\nc\nd\ne\nf\ng", "a\nb\nc\nD\ne\nf\ng");
+    assert_eq!(
+        got,
+        lines(&[
+            (Ctx, "b"),
+            (Ctx, "c"),
+            (Del, "d"),
+            (Add, "D"),
+            (Ctx, "e"),
+            (Ctx, "f")
+        ])
+    );
+}
+
+#[test]
+fn between_handles_new_and_emptied_text() {
+    assert_eq!(between("", "x\ny"), lines(&[(Add, "x"), (Add, "y")]));
+    assert_eq!(between("x", ""), lines(&[(Del, "x")]));
+    assert!(between("same", "same").iter().all(|(kind, _)| *kind == Ctx));
 }

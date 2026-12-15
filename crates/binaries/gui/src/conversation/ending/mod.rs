@@ -78,22 +78,22 @@ fn model_and_duration(turn: &TurnView, active_ms: u64) -> String {
 }
 
 pub(super) fn working(l: Ctx, status: WorkStatus) -> Element<'static, Message> {
-    let observed = l.clock.when(status.since);
-    let wording = client_present::work_status(status, &observed);
+    let waiting = status.waiting_on.is_some();
+    let wording = client_present::working(status.phase, waiting);
+    working_line(l, &wording.headline, waiting)
+}
+
+/// The sparkle and one line under a busy turn; amber while the agent waits for the user.
+pub(crate) fn working_line(l: Ctx, headline: &str, waiting: bool) -> Element<'static, Message> {
+    let p = l.pal;
+    let color = if waiting { p.amber } else { p.accent };
     row![
-        l.status_dot(l.pal.accent, Control::Dot, true),
-        column![
-            Line::new(l, wording.headline.into_owned())
-                .size(Type::Small)
-                .color(l.pal.muted),
-            wording
-                .detail
-                .map(|detail| Line::new(l, detail.into_owned())
-                    .size(Type::Caption)
-                    .color(l.pal.faint)),
-        ],
+        icon(Icon::Sparkles, l.icon_size(IconSize::Sm), color),
+        Line::new(l, headline.to_owned())
+            .size(Type::Small)
+            .color(p.muted),
     ]
-    .spacing(l.space(Spacing::Sm))
+    .spacing(l.space(Spacing::Md))
     .align_y(Center)
     .into()
 }

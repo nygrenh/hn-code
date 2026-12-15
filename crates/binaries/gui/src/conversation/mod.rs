@@ -104,7 +104,8 @@ fn transcript<'a>(
         }))
         .spacing(l.space(Spacing::Xl))
     });
-    let content = column![turns, delivery].spacing(l.space(Spacing::Xl));
+    let content = column![turns, delivery, Space::new().height(l.space(Spacing::Xl))]
+        .spacing(l.space(Spacing::Xl));
     let margin = l.space(gutter(l));
     let list = crate::ui::Scroll::new(
         l,
@@ -156,13 +157,16 @@ fn transcript<'a>(
 
 fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let p = l.pal;
+    let view = app.active.and_then(|id| app.model.transcript(id));
+    let started = view.is_some_and(|view| !view.turns.is_empty());
+    let working = view.and_then(client_state::view::WorkStatus::of).is_some();
     let input = Editor::new(
         l,
         &app.input,
         EditorState::Editable(Box::new(Message::Edit)),
     )
     .id(INPUT_ID)
-    .placeholder("Ask anything, or describe a change…")
+    .placeholder(client_present::composer_hint(started, working))
     .height(EditorHeight::Composer)
     .submit(Submit::Enter, crate::app::CommandId::Send.press());
     let mut toolbar = row![

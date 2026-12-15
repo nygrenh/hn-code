@@ -8,6 +8,7 @@ use crate::theme::{Radius, Type};
 
 use crate::ui::Spacing;
 
+use client_present::ApprovalAnswer;
 use client_state::re_exports::SessionId;
 use client_state::view::{ApprovalView, Q, RuleMatcher, ToolCallView};
 use iced::widget::{column, container, row};
@@ -18,7 +19,7 @@ use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::theme;
 use crate::ui::{
-    Action, ActionBar, ActionKind, ActionState, Ctx, Field, FieldState, Line, SEMIBOLD, Tip,
+    Action, ActionBar, ActionKind, ActionState, ApprovalCard, Ctx, Field, FieldState, Line, Tip,
 };
 
 use super::{ApprovalMsg, Draft, MatcherKind, RuleDraft};
@@ -91,7 +92,11 @@ fn remember_editor<'a>(cx: CardCx<'a>, key: super::Key, d: &'a RuleDraft) -> Ele
         l,
         Line::new(l, ""),
         [
-            Action::new("Approve & remember", ActionKind::Primary, go),
+            Action::new(
+                client_present::approval_answer(client_present::ApprovalAnswer::ThisSession),
+                ActionKind::Primary,
+                go,
+            ),
             Action::new(
                 "Cancel",
                 ActionKind::Secondary,
@@ -118,7 +123,7 @@ fn deny_editor<'a>(cx: CardCx<'a>, key: super::Key, reason: &'a str) -> Element<
             Line::new(l, ""),
             [
                 Action::new(
-                    "Deny",
+                    client_present::approval_answer(client_present::ApprovalAnswer::Deny),
                     ActionKind::Danger,
                     ActionState::Enabled(msg(ApprovalMsg::Deny(key)))
                 ),
@@ -134,7 +139,7 @@ fn deny_editor<'a>(cx: CardCx<'a>, key: super::Key, reason: &'a str) -> Element<
     .into()
 }
 
-/// The card of a pending approval: Approve, Approve & remember, Deny with a reason.
+/// The card of a pending approval: what is asked, then Allow once, Allow for this session, Don't allow.
 pub(crate) fn card<'a>(
     cx: CardCx<'a>,
     call: &'a ToolCallView,
@@ -143,90 +148,80 @@ pub(crate) fn card<'a>(
     let l = cx.look;
     let p = l.pal;
     let key = (cx.session, a.id);
-    let effects = a
-        .effects
-        .iter()
-        .map(|effect| client_present::tool_effect(*effect).headline(client_present::Case::Lower))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut col = column![
-        row![
-            icon(Icon::Alert, l.icon_size(IconSize::Sm), p.amber),
-            l.label(format!("{} needs approval", a.tool), Type::Body, p.text)
-                .font(SEMIBOLD),
-        ]
-        .spacing(l.space(Spacing::Sm))
-        .align_y(Center)
-    ]
-    .spacing(l.space(Spacing::Sm));
-    if !effects.is_empty() {
-        col = col.push(l.label(format!("Effects: {effects}"), Type::Small, p.muted));
-    }
-    if !a.args_preview.is_empty() {
-        col = col.push(crate::conversation::tool::output_block(
-            l,
-            a.args_preview.clone(),
-            p.text,
-        ));
-    }
+    let kind = client_present::tool_kind(&call.tool);
+    let subject = client_present::tool_subject(call);
+    let detail = if subject.is_empty() {
+        a.args_preview.clone()
+    } else {
+        subject
+    };
+    let words = |answer| client_present::approval_answer(answer);
     let target = super::target(key);
+    let mut note = column![].spacing(l.space(Spacing::Sm));
     if let Some(failure) = cx
         .model
         .outcome_for(target)
         .and_then(|outcome| outcome.result.as_ref().err())
     {
-        col = col.push(l.label(crate::errors::human_failure(failure), Type::Small, p.red));
+        note = note.push(l.label(crate::errors::human_failure(failure), Type::Small, p.red));
     }
-    let answer: Element<'a, Message> = if let Some(pending) = cx.model.pending_for(target) {
-        l.label(super::pending_text(&pending.state), Type::Small, p.muted)
-            .into()
+    let quiet = |text: String| l.label(text, Type::Small, p.muted);
+    let (allow, deny) = if let Some(pending) = cx.model.pending_for(target) {
+        note = note.push(quiet(super::pending_text(&pending.state).to_owned()));
+        (Vec::new(), None)
     } else if let Some(answer) = super::answer(cx.model, key) {
-        l.label(super::answer_text(answer), Type::Small, p.muted)
-            .into()
+        note = note.push(quiet(super::answer_text(answer)));
+        (Vec::new(), None)
     } else if !cx.connected {
-        l.label("Connect hn-code to answer", Type::Small, p.faint)
-            .into()
+        note = note.push(l.label("Connect hn-code to answer", Type::Small, p.faint));
+        (Vec::new(), None)
     } else {
         match cx.layers.approval_draft(key) {
-            Some(Draft::Remember(d)) => cx.layers.inline_widget(remember_editor(cx, key, d)),
-            Some(Draft::Deny(reason)) => cx.layers.inline_widget(deny_editor(cx, key, reason)),
+            Some(Draft::Remember(d)) => {
+                note = note.push(cx.layers.inline_widget(remember_editor(cx, key, d)));
+                (Vec::new(), None)
+            }
+            Some(Draft::Deny(reason)) => {
+                note = note.push(cx.layers.inline_widget(deny_editor(cx, key, reason)));
+                (Vec::new(), None)
+            }
             None => {
-                let mut actions = vec![Action::new(
-                    "Approve",
+                let mut allow = vec![Action::new(
+                    words(ApprovalAnswer::Once),
                     ActionKind::Primary,
                     ActionState::Enabled(msg(ApprovalMsg::Approve(key))),
                 )];
-                actions.push(Action::new(
-                    "Deny…",
-                    ActionKind::Danger,
-                    ActionState::Enabled(msg(ApprovalMsg::DenyOpen(key))),
-                ));
                 if let Some(rule) = call.suggested_rule() {
-                    let label = "Approve & remember…";
-                    actions.push(
+                    allow.push(
                         Action::new(
-                            label,
+                            words(ApprovalAnswer::ThisSession),
                             ActionKind::Secondary,
                             ActionState::Enabled(msg(ApprovalMsg::Remember(key))),
                         )
                         .tip(Tip::new(rule_text(&rule.matcher))),
                     );
                 }
-                ActionBar::new(l, Line::new(l, ""), actions).into()
+                let deny = Action::new(
+                    words(ApprovalAnswer::Deny),
+                    ActionKind::Secondary,
+                    ActionState::Enabled(msg(ApprovalMsg::DenyOpen(key))),
+                );
+                (allow, Some(deny))
             }
         }
     };
-    col = col.push(answer);
-    let body = container(col)
-        .width(Fill)
-        .padding([l.space(Spacing::Sm), l.space(Spacing::Md)])
-        .style(theme::bordered(
-            p,
-            theme::alpha(p.amber, 0.10),
-            l.radius(Radius::Lg),
-        ));
+    let mut card = ApprovalCard::new(
+        crate::conversation::tool::icon_of(kind),
+        client_present::approval_question(kind),
+    )
+    .detail(detail)
+    .allow(allow)
+    .note(note);
+    if let Some(deny) = deny {
+        card = card.deny(deny);
+    }
     crate::app::layers::item_gate(
-        body.into(),
+        card.view(l),
         format!(
             "approval:{}:{}:{}",
             cx.session.master(),

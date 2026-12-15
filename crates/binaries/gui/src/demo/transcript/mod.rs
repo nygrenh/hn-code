@@ -26,13 +26,19 @@ fn block(n: u8, kind: BlockKind, ordinal: u32, state: BlockState) -> TranscriptE
     })
 }
 
-fn tool_row(n: u8, tool: &str, args: &str, summary: &str) -> Result<TranscriptEntry, Error> {
+fn tool_row(
+    n: u8,
+    tool: &str,
+    args: &str,
+    summary: &str,
+    output: &str,
+) -> Result<TranscriptEntry, Error> {
     let result = ToolResultView {
         status: ToolStatus::Ok,
         exit_code: None,
         summary: summary.into(),
         output: None,
-        output_preview: String::new(),
+        output_preview: output.into(),
         truncated: false,
         diff: None,
         duration_ms: Some(20),
@@ -120,6 +126,21 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
                 "read_file",
                 r#"{"path":"crates/binaries/gui/src/dock/mod.rs"}"#,
                 "24 lines",
+                "",
+            )?,
+            tool_row(
+                2,
+                "edit",
+                r#"{"path":"crates/binaries/gui/src/dock/mod.rs","old":"let ratio = 0.5;","new":"let ratio = 0.62;"}"#,
+                "edited crates/binaries/gui/src/dock/mod.rs: +1 -1 lines",
+                "",
+            )?,
+            tool_row(
+                3,
+                "run_command",
+                r#"{"command":"cargo nextest run -p hn-code-gui dock"}"#,
+                "exit code 0",
+                "Starting 12 tests\n        PASS dock::tree\nSummary 12 tests run: 12 passed",
             )?,
             block(
                 1,

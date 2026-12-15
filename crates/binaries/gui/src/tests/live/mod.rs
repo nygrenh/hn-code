@@ -25,7 +25,7 @@ mod status;
 
 /// Records intents with ids that never repeat; fails every submit when `fail` is set.
 #[derive(Debug, Default)]
-struct Recorder {
+pub(in crate::tests) struct Recorder {
     intents: Mutex<Vec<(IntentId, Intent)>>,
     next: Mutex<u64>,
     fail: bool,
@@ -75,7 +75,7 @@ fn snapshot() -> Arc<Model> {
 }
 
 /// A live shell after the first snapshot, with that snapshot's intents cleared.
-fn connected() -> (App, Arc<Recorder>) {
+pub(in crate::tests) fn connected() -> (App, Arc<Recorder>) {
     let (mut app, recorder) = live_app(false);
     drop(app.update(Message::Snapshot(snapshot())));
     recorder.take();

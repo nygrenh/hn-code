@@ -1,7 +1,7 @@
 //! Chat wording: tool rows, approval questions, the working line and the composer.
 use crate::prelude::*;
 
-use client_state::view::{ToolStatus, TurnPhase};
+use client_state::view::{ToolCallView, ToolStatus, TurnPhase};
 
 /// What a tool call does, as far as the row's wording is concerned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +47,26 @@ pub const fn tool_verb(kind: ToolKind, done: bool) -> &'static str {
         (ToolKind::Run, false) => "Running",
         (ToolKind::Other, true) => "Used",
         (ToolKind::Other, false) => "Using",
+    }
+}
+
+/// What a call acts on: the command, the path or the search text.
+pub fn tool_subject(call: &ToolCallView) -> String {
+    let field = match tool_kind(&call.tool) {
+        ToolKind::Run => "command",
+        ToolKind::Search => "pattern",
+        ToolKind::Read | ToolKind::Edit | ToolKind::Write => "path",
+        ToolKind::Other => return call.tool.clone(),
+    };
+    call.arg_str(field).unwrap_or_default()
+}
+
+/// The text an edit or a write replaces and the text it leaves.
+pub fn tool_change(call: &ToolCallView) -> Option<(String, String)> {
+    match tool_kind(&call.tool) {
+        ToolKind::Edit => Some((call.arg_str("old")?, call.arg_str("new")?)),
+        ToolKind::Write => Some((String::new(), call.arg_str("content")?)),
+        ToolKind::Read | ToolKind::Search | ToolKind::Run | ToolKind::Other => None,
     }
 }
 
@@ -136,6 +156,37 @@ pub const fn thinking() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn call(tool: &str, args: &str) -> ToolCallView {
+        use client_state::view::{ContentView, PolicyDecision, ToolCallState};
+        ToolCallView {
+            id: client_state::re_exports::ToolCallId::from_bytes([1; 16]),
+            round: 1,
+            ordinal: 0,
+            tool: tool.to_owned(),
+            effects: Vec::new(),
+            args: ContentView::Inline(args.to_owned()),
+            decision: PolicyDecision::AutoAllowed,
+            matched_rule: None,
+            requested_at: time_base::Timestamp::from_unix_millis(0).expect("epoch"),
+            approval: None,
+            state: ToolCallState::Requested,
+        }
+    }
+
+    #[test]
+    fn subjects_and_changes_come_from_the_arguments() {
+        let run = call("run_command", r#"{"command":"cargo test"}"#);
+        assert_eq!(tool_subject(&run), "cargo test");
+        assert_eq!(tool_change(&run), None);
+        let edit = call("edit", r#"{"path":"a.rs","old":"x","new":"y"}"#);
+        assert_eq!(tool_subject(&edit), "a.rs");
+        assert_eq!(tool_change(&edit), Some(("x".into(), "y".into())));
+        let write = call("write", r#"{"path":"b","content":"hi"}"#);
+        assert_eq!(tool_change(&write), Some((String::new(), "hi".into())));
+        assert_eq!(tool_subject(&call("read_file", "{")), "");
+        assert_eq!(tool_subject(&call("mystery", "{}")), "mystery");
+    }
 
     #[test]
     fn rows_read_in_both_tenses() {

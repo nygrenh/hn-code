@@ -38,6 +38,50 @@ pub(crate) fn stats(lines: &[DiffLine]) -> (usize, usize) {
     (n(DiffKind::Add), n(DiffKind::Del))
 }
 
+/// Lines of context kept where `before` and `after` share their ends.
+const SHARED: usize = 2;
+
+/// The lines that turn `before` into `after`: shared ends are trimmed to [`SHARED`] lines of context.
+pub(crate) fn between(before: &str, after: &str) -> Vec<DiffLine> {
+    let (old, new): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
+    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(old.len().saturating_sub(head))
+        .min(new.len().saturating_sub(head));
+    let line = |kind, text: &&str| (kind, (*text).to_owned());
+    let changed = |all: &[&str]| all.len().saturating_sub(head).saturating_sub(tail);
+    let mut lines: Vec<DiffLine> = old
+        .iter()
+        .take(head)
+        .skip(head.saturating_sub(SHARED))
+        .map(|text| line(DiffKind::Ctx, text))
+        .collect();
+    lines.extend(
+        old.iter()
+            .skip(head)
+            .take(changed(&old))
+            .map(|text| line(DiffKind::Del, text)),
+    );
+    lines.extend(
+        new.iter()
+            .skip(head)
+            .take(changed(&new))
+            .map(|text| line(DiffKind::Add, text)),
+    );
+    lines.extend(
+        old.iter()
+            .skip(old.len().saturating_sub(tail))
+            .take(SHARED)
+            .map(|text| line(DiffKind::Ctx, text)),
+    );
+    lines
+}
+
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "used once diffs reach the view types")

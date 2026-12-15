@@ -4,7 +4,8 @@
 
 pub use chat::{
     ApprovalAnswer, ToolKind, approval_answer, approval_question, composer_hint, mode_picker,
-    model_picker, session_model, thinking, tool_kind, tool_result, tool_verb, working,
+    model_picker, session_model, thinking, tool_change, tool_kind, tool_result, tool_subject,
+    tool_verb, working,
 };
 pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
 pub use event::{client_event, notification};

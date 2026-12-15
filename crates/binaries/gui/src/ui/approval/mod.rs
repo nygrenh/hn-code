@@ -93,6 +93,7 @@ impl<'a> ApprovalCard<'a> {
                 .width(Length::Fill),
             );
         }
+        let answered = self.allow.is_empty() && self.deny.is_none();
         let allow = self.allow.into_iter().map(|a| a.view(ctx));
         let deny = self.deny.map(|a| a.view(ctx));
         // Narrow cards wrap; wide ones push refusal to the far side.
@@ -105,7 +106,9 @@ impl<'a> ApprovalCard<'a> {
             }
             answers.into()
         };
-        body = body.push(answers);
+        if !answered {
+            body = body.push(answers);
+        }
         if let Some(note) = self.note {
             body = body.push(note);
         }
