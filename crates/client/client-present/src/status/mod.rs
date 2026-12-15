@@ -19,6 +19,16 @@ pub const fn session_status(status: SessionStatus) -> Wording {
     })
 }
 
+/// The short session-list badge; `None` when the status needs no mention.
+pub const fn session_badge(status: SessionStatus) -> Option<&'static str> {
+    match status {
+        SessionStatus::Running => Some("Working"),
+        SessionStatus::AwaitingApproval => Some("Needs you"),
+        SessionStatus::Error => Some("Failed"),
+        SessionStatus::Idle | SessionStatus::Queued | SessionStatus::Unknown(_) => None,
+    }
+}
+
 /// Status of a queued or completed action.
 pub const fn item_state(state: ItemState) -> Wording {
     Wording::label(match state {

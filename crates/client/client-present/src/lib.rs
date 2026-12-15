@@ -42,8 +42,8 @@ pub use setup::{
 };
 pub use status::{
     approval_outcome, approval_state, attempt_state, block_abort_reason, device_kind,
-    folder_shared, item_state, master_phase, mode, session_status, tool_effect, tool_status,
-    turn_phase, version_mismatch, work_status, workspace_outcome,
+    folder_shared, item_state, master_phase, mode, session_badge, session_status, tool_effect,
+    tool_status, turn_phase, version_mismatch, work_status, workspace_outcome,
 };
 pub use wording::{Case, NextStep, Wording};
 

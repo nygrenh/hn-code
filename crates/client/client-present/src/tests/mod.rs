@@ -479,3 +479,13 @@ fn the_permission_chip_tells_what_the_session_really_allows() {
     assert_eq!(chip(Ask, Ask, true), "Some actions allowed");
     assert_eq!(chip(Ask, Ask, false), "Asks before changes");
 }
+
+#[test]
+fn session_badge_names_only_states_that_matter() {
+    use client_state::view::SessionStatus::*;
+    assert_eq!(crate::session_badge(Running), Some("Working"));
+    assert_eq!(crate::session_badge(AwaitingApproval), Some("Needs you"));
+    assert_eq!(crate::session_badge(Error), Some("Failed"));
+    assert_eq!(crate::session_badge(Idle), None);
+    assert_eq!(crate::session_badge(Queued), None);
+}
