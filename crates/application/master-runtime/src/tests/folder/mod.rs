@@ -35,12 +35,11 @@ async fn delete(runtime: &MasterRuntime, session_id: SessionId) {
 
 async fn turn_to_completion(runtime: &MasterRuntime, env: &Env, session_id: SessionId) {
     let item = enqueue(runtime, session_id, "hello").await;
-    wait_for("the turn to end", || async {
-        env.item(session_id, item)
-            .await
-            .state()
-            .is_terminal()
-            .then_some(())
+    // Delete checks the live actor status, which settles after the item does.
+    wait_for("the turn to end and the actor to idle", || async {
+        let ended = env.item(session_id, item).await.state().is_terminal();
+        let live = runtime.session_status(session_id).await.ok()?.status;
+        (ended && live == session::SessionStatus::Idle).then_some(())
     })
     .await;
 }
