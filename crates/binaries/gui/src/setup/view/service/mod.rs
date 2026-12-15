@@ -64,7 +64,7 @@ pub(super) fn view<'a>(ctx: Ctx, props: &Props<'a>, searched: bool) -> Element<'
     };
     let mut body = column![].spacing(ctx.space(Spacing::Md));
     if searched && matches!(setup.detect, Detect::NotFound) {
-        let none = client_present::no_server_found();
+        let none = client_present::local_server(&client_state::view::LocalServerFinding::NoneFound);
         body = body.push(
             Problem::new(Severity::Warning, none.headline.into_owned())
                 .body(

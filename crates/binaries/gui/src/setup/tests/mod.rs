@@ -22,7 +22,7 @@ fn folder() -> Picked {
 fn found(models: &[(&str, Option<u32>)]) -> Setup {
     Setup {
         detect: Detect::Found {
-            index: 1,
+            url: "http://127.0.0.1:11434/v1".into(),
             state: FoundState::Listed {
                 models: models
                     .iter()
@@ -60,7 +60,7 @@ fn start_says_what_is_missing() {
     assert_eq!(setup.blocked(false), Some(StartBlock::NoMaster));
     assert_eq!(setup.blocked(true), Some(StartBlock::NoModel));
     setup.detect = Detect::Found {
-        index: 0,
+        url: "http://127.0.0.1:30000/v1".into(),
         state: FoundState::NeedsKey(KeyCheck::Idle),
     };
     assert_eq!(setup.blocked(true), Some(StartBlock::NoKey));

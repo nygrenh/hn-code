@@ -92,7 +92,7 @@ impl App {
             };
         }
         if matches!(self.setup.detect, Detect::Idle) {
-            self.setup_probe(0);
+            self.setup_probe();
             if self.master_is_local(master) {
                 self.setup.folder = self.setup.folder.take().or_else(here);
             }
@@ -100,6 +100,27 @@ impl App {
                 ReadRequest::GetSessionDefaults(master),
             ));
         }
+    }
+
+    /// A new computer has no master yet: pairs with the one of this computer, once.
+    pub(crate) fn setup_autopair(&mut self) -> Task<Message> {
+        let c = &self.connection;
+        let ready = matches!(c.local.state, crate::connection::LocalState::Running { .. })
+            && c.local.busy.is_none()
+            && !c.starting_local
+            && c.pairing.is_none()
+            && c.local_data_dir.is_some();
+        if self.setup.paired_here
+            || !ready
+            || !c.masters.is_empty()
+            || self.sink.is_none()
+            || self.layers.add_draft_id().is_some()
+            || !self.setup_needed()
+        {
+            return Task::none();
+        }
+        self.setup.paired_here = true;
+        self.pair_local_here()
     }
 
     pub(crate) fn setup_update(&mut self, message: SetupMsg) -> Task<Message> {
@@ -151,6 +172,7 @@ impl App {
             }
             SetupMsg::Start => self.setup_start(),
             SetupMsg::Retry => self.launch_send(Owner::Setup),
+            SetupMsg::Connect(ConnectMode::Local) => return self.pair_local_here(),
             SetupMsg::Connect(mode) => {
                 self.layers.set_connect_form(Some(AddForm::new(mode)));
             }

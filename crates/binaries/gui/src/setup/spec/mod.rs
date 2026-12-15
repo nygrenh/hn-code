@@ -7,7 +7,7 @@ use client_state::view::ProviderKind;
 
 use crate::launch::NewProfile;
 
-use super::{CANDIDATES, Detect, FoundState, Setup, Source};
+use super::{Detect, FoundState, Setup, Source};
 
 /// A profile name from a model id: its last path segment, within the name bound.
 pub(crate) fn profile_name(model: &str) -> String {
@@ -25,14 +25,14 @@ impl Setup {
     /// The model profile the choices stand for, or why there is none yet.
     pub(crate) fn profile(&self) -> Result<NewProfile, StartBlock> {
         match (self.source, &self.detect) {
-            (Source::Found, Detect::Found { index, state }) => match state {
+            (Source::Found, Detect::Found { url, state }) => match state {
                 FoundState::Listed { models, chosen, .. } => {
                     let model = models.get(*chosen).ok_or(StartBlock::NoModel)?;
                     Ok(NewProfile {
                         name: profile_name(&model.id),
                         kind: ProviderKind::OpenAi,
                         model: model.id.clone(),
-                        base_url: Some(CANDIDATES[*index].url.to_owned()),
+                        base_url: Some(url.clone()),
                         context: model.context_window_tokens,
                         secret: self.key.clone(),
                     })

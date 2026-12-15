@@ -3,81 +3,87 @@
 use crate::prelude::*;
 
 use client_state::view::{
-    ClientEvent, Intent, IntentReply, IntentStatus, LocalModelListStatus, NINFER_LOCAL_BASE_URL,
-    SecretBytes,
+    ClientEvent, Intent, IntentReply, IntentStatus, LOCAL_SERVER_CANDIDATES, LocalModelListStatus,
+    LocalServerFinding, LocalServerScan, ProbedLocalModelsView, SecretBytes,
 };
 
 use crate::app::App;
 
-use super::{Detect, FoundState, KeyCheck, Source};
+use super::{Detect, FoundState, KeyCheck};
 
-/// A server the master can reach on its own computer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Candidate {
-    pub(crate) name: &'static str,
-    pub(crate) url: &'static str,
+/// What a server calls itself, by the port it usually listens on.
+pub(crate) fn server_name(url: &str) -> &'static str {
+    match url
+        .rsplit(':')
+        .next()
+        .and_then(|rest| rest.split('/').next())
+    {
+        Some("30000") => "NInfer",
+        Some("11434") => "Ollama",
+        Some("1234") => "LM Studio",
+        Some("8080") => "llama.cpp",
+        Some("8000") => "vLLM",
+        _ => "Local server",
+    }
 }
 
-/// The servers looked for, in order.
-pub(crate) const CANDIDATES: [Candidate; 4] = [
-    Candidate {
-        name: "NInfer",
-        url: NINFER_LOCAL_BASE_URL,
-    },
-    Candidate {
-        name: "Ollama",
-        url: "http://127.0.0.1:11434/v1",
-    },
-    Candidate {
-        name: "LM Studio",
-        url: "http://127.0.0.1:1234/v1",
-    },
-    Candidate {
-        name: "llama.cpp",
-        url: "http://127.0.0.1:8080/v1",
-    },
-];
+/// The finding a found server stands for, for wording.
+pub(crate) fn finding_of(url: &str, state: &FoundState) -> LocalServerFinding {
+    match state {
+        FoundState::NeedsKey(_) => LocalServerFinding::NeedsKey {
+            base_url: url.to_owned(),
+        },
+        FoundState::Listed { models, .. } => LocalServerFinding::Found {
+            base_url: url.to_owned(),
+            models: models.clone(),
+        },
+    }
+}
 
 impl App {
-    /// Asks the master about candidate `index`, or ends the search past the last one.
-    pub(super) fn setup_probe(&mut self, index: usize) {
+    /// Asks the master about every candidate address.
+    pub(super) fn setup_probe(&mut self) {
         let Some(master) = self.setup.master else {
             return;
         };
-        let Some(candidate) = CANDIDATES.get(index) else {
-            self.setup.detect = Detect::NotFound;
-            return;
-        };
-        let asked = self.submit_id(Intent::ProbeLocalModels {
-            master,
-            base_url: candidate.url.to_owned(),
-            secret: None,
-        });
-        self.setup.detect = match asked {
-            Some(asked) => Detect::Probing { index, asked },
-            None => Detect::NotFound,
+        let mut asked = Vec::new();
+        for url in LOCAL_SERVER_CANDIDATES {
+            let sent = self.submit_id(Intent::ProbeLocalModels {
+                master,
+                base_url: url.to_owned(),
+                secret: None,
+            });
+            asked.extend(sent.map(|id| (url, id)));
+        }
+        self.setup.detect = if asked.is_empty() {
+            Detect::NotFound
+        } else {
+            Detect::Scanning {
+                asked,
+                scan: LocalServerScan::new(),
+            }
         };
     }
 
     /// Checks the typed key against the found server.
     pub(super) fn setup_check_key(&mut self) {
-        let (Some(master), Detect::Found { index, .. }) = (self.setup.master, &self.setup.detect)
+        let (Some(master), Detect::Found { url, .. }) = (self.setup.master, &self.setup.detect)
         else {
             return;
         };
-        let index = *index;
+        let url = url.clone();
         if self.setup.key.is_blank() {
             return;
         }
         let secret = SecretBytes::new(self.setup.key.expose().trim().as_bytes().to_vec());
         let asked = self.submit_id(Intent::ProbeLocalModels {
             master,
-            base_url: CANDIDATES[index].url.to_owned(),
+            base_url: url.clone(),
             secret: Some(secret),
         });
         if let Some(asked) = asked {
             self.setup.detect = Detect::Found {
-                index,
+                url,
                 state: FoundState::NeedsKey(KeyCheck::Checking(asked)),
             };
         }
@@ -88,53 +94,42 @@ impl App {
         let ClientEvent::Intent { id, status, .. } = event else {
             return false;
         };
-        match self.setup.detect.clone() {
-            Detect::Probing { index, asked } if asked == *id => {
-                match listed(status) {
-                    Some((LocalModelListStatus::Listed, models)) if !models.is_empty() => {
-                        self.setup.detect = Detect::Found {
-                            index,
-                            state: FoundState::Listed {
-                                models,
-                                chosen: 0,
-                                open: false,
-                            },
-                        };
-                    }
-                    Some((LocalModelListStatus::AuthenticationFailed, _)) => {
-                        self.setup.detect = Detect::Found {
-                            index,
-                            state: FoundState::NeedsKey(KeyCheck::Idle),
-                        };
-                    }
-                    Some(_) | None if matches!(status, IntentStatus::Queued) => {}
-                    Some(_) | None => self.setup_probe(index + 1),
+        match &mut self.setup.detect {
+            Detect::Scanning { asked, scan } => {
+                let Some((url, _)) = asked.iter().find(|(_, asked)| asked == id).copied() else {
+                    return false;
+                };
+                match status {
+                    IntentStatus::Queued | IntentStatus::Uncertain => return true,
+                    other => scan.record(url, probed(other)),
+                }
+                if scan.complete() {
+                    let finding = scan.finding();
+                    self.setup.detect = found(finding);
                 }
                 true
             }
             Detect::Found {
-                index,
+                url,
                 state: FoundState::NeedsKey(KeyCheck::Checking(asked)),
-            } if asked == *id => {
-                self.setup.detect = Detect::Found {
-                    index,
-                    state: match listed(status) {
-                        Some((LocalModelListStatus::Listed, models)) if !models.is_empty() => {
-                            FoundState::Listed {
-                                models,
-                                chosen: 0,
-                                open: false,
-                            }
+            } if asked == id => {
+                let url = url.clone();
+                let state = match status {
+                    IntentStatus::Queued | IntentStatus::Uncertain => return true,
+                    other => match probed(other) {
+                        Some(view)
+                            if view.status == LocalModelListStatus::Listed
+                                && !view.models.is_empty() =>
+                        {
+                            listed(view.models)
                         }
-                        Some((status, _)) => FoundState::NeedsKey(KeyCheck::Refused(status)),
-                        None if matches!(status, IntentStatus::Queued) => {
-                            FoundState::NeedsKey(KeyCheck::Checking(asked))
-                        }
+                        Some(view) => FoundState::NeedsKey(KeyCheck::Refused(view.status)),
                         None => FoundState::NeedsKey(KeyCheck::Refused(
                             LocalModelListStatus::Unavailable,
                         )),
                     },
                 };
+                self.setup.detect = Detect::Found { url, state };
                 true
             }
             _ => false,
@@ -142,16 +137,31 @@ impl App {
     }
 }
 
-fn listed(
-    status: &IntentStatus,
-) -> Option<(
-    LocalModelListStatus,
-    Vec<client_state::view::LocalModelView>,
-)> {
+fn found(finding: LocalServerFinding) -> Detect {
+    match finding {
+        LocalServerFinding::Found { base_url, models } if !models.is_empty() => Detect::Found {
+            url: base_url,
+            state: listed(models),
+        },
+        LocalServerFinding::NeedsKey { base_url } => Detect::Found {
+            url: base_url,
+            state: FoundState::NeedsKey(KeyCheck::Idle),
+        },
+        LocalServerFinding::Found { .. } | LocalServerFinding::NoneFound => Detect::NotFound,
+    }
+}
+
+fn listed(models: Vec<client_state::view::LocalModelView>) -> FoundState {
+    FoundState::Listed {
+        models,
+        chosen: 0,
+        open: false,
+    }
+}
+
+fn probed(status: &IntentStatus) -> Option<ProbedLocalModelsView> {
     match status {
-        IntentStatus::Completed(IntentReply::ProbedLocalModels(view)) => {
-            Some((view.status, view.models.clone()))
-        }
+        IntentStatus::Completed(IntentReply::ProbedLocalModels(view)) => Some((**view).clone()),
         _ => None,
     }
 }

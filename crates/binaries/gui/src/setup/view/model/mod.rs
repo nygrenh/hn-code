@@ -14,13 +14,14 @@ use crate::ui::{
     Tone, para,
 };
 
-use super::super::{CANDIDATES, Detect, FoundState, KeyCheck, Setup, SetupMsg, Source};
+use super::super::detect::finding_of;
+use super::super::{Detect, FoundState, KeyCheck, Setup, SetupMsg, Source};
 use super::{Props, card, msg};
 
 pub(super) fn view<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
     let setup = props.setup;
     match (&setup.source, &setup.detect) {
-        (Source::Found, Detect::Idle | Detect::Probing { .. }) => card(
+        (Source::Found, Detect::Idle | Detect::Scanning { .. }) => card(
             ctx,
             para(
                 ctx,
@@ -32,9 +33,7 @@ pub(super) fn view<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
                 ctx.pal.muted,
             ),
         ),
-        (Source::Found, Detect::Found { index, state }) => {
-            found(ctx, props, CANDIDATES[*index].name, state)
-        }
+        (Source::Found, Detect::Found { url, state }) => found(ctx, props, url, state),
         (Source::Found, Detect::NotFound) => super::service::view(ctx, props, true),
         (Source::Service(_), detect) => {
             super::service::view(ctx, props, !matches!(detect, Detect::Found { .. }))
@@ -42,18 +41,14 @@ pub(super) fn view<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
     }
 }
 
-fn found<'a>(ctx: Ctx, props: &Props<'a>, name: &str, state: &FoundState) -> Element<'a, Message> {
+fn found<'a>(ctx: Ctx, props: &Props<'a>, url: &str, state: &FoundState) -> Element<'a, Message> {
     let p = ctx.pal;
     let setup = props.setup;
+    let said = client_present::local_server(&finding_of(url, state));
+    let name = super::super::detect::server_name(url);
     let title = row![
         ctx.status_dot(p.green, Control::Dot, false),
-        para(
-            ctx,
-            client_present::server_found(name, props.here).headline(Case::Sentence),
-            Type::Body,
-            p.text
-        )
-        .width(Fill),
+        para(ctx, said.headline.clone().into_owned(), Type::Body, p.text).width(Fill),
         Action::new(
             client_present::use_something_else().headline(Case::Sentence),
             ActionKind::Ghost,
@@ -66,16 +61,18 @@ fn found<'a>(ctx: Ctx, props: &Props<'a>, name: &str, state: &FoundState) -> Ele
     .spacing(ctx.space(Spacing::Sm))
     .align_y(Center);
     let mut body = column![title].spacing(ctx.space(Spacing::Md));
+    if let Some(detail) = said.detail {
+        body = body.push(para(
+            ctx,
+            format!("{name} · {detail}"),
+            Type::Small,
+            p.muted,
+        ));
+    }
     match state {
         FoundState::NeedsKey(check) => {
             let checking = matches!(check, KeyCheck::Checking(_));
             body = body
-                .push(para(
-                    ctx,
-                    client_present::server_needs_key(name).headline(Case::Sentence),
-                    Type::Small,
-                    p.muted,
-                ))
                 .push(super::service::key_row(
                     ctx,
                     setup,

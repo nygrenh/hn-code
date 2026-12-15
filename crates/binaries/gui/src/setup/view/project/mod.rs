@@ -37,8 +37,7 @@ pub(super) fn view<'a>(ctx: Ctx, setup: &Setup) -> Element<'a, Message> {
         .into(),
         None => para(
             ctx,
-            client_present::folder_problem(&client_present::FolderProblem::Empty)
-                .headline(Case::Sentence),
+            client_present::choose_folder().headline(Case::Sentence),
             Type::Body,
             p.muted,
         )

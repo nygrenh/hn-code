@@ -2,7 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_present::{Case, FolderProblem, Wording};
+use client_present::{Case, Wording};
+use client_state::view::FolderProblem;
 use iced::Element;
 use iced::widget::column;
 
@@ -13,7 +14,7 @@ use crate::ui::{
     Modal, ModalSize, Spacing, Tone, para,
 };
 
-use super::{FolderMsg, FolderPicker, Shown};
+use super::{Blocked, FolderMsg, FolderPicker, Shown};
 
 fn msg(message: FolderMsg) -> Message {
     Message::Folder(message)
@@ -25,7 +26,7 @@ fn listing(picker: &FolderPicker) -> FolderListing {
     }
     match &picker.shown {
         Shown::Loading => FolderListing::Loading,
-        Shown::Failed(problem) => FolderListing::Failed(client_present::folder_problem(problem)),
+        Shown::Failed(problem) => FolderListing::Failed(client_present::folder_problem(*problem)),
         Shown::Listed(listing) => FolderListing::Entries(
             listing
                 .entries
@@ -56,10 +57,10 @@ pub(crate) fn body<'a>(ctx: Ctx, picker: &'a FolderPicker) -> Element<'a, Messag
     .view(ctx);
     let mut body = column![browser].spacing(ctx.space(Spacing::Md));
     if picker.selected.is_none()
-        && let Some(FolderProblem::InsideRepository { top }) = picker.blocked()
+        && let Some(Blocked::Problem(FolderProblem::InsideRepository)) = picker.blocked()
+        && let Some(top) = picker.top().map(str::to_owned)
     {
-        let wording =
-            client_present::folder_problem(&FolderProblem::InsideRepository { top: top.clone() });
+        let wording = client_present::folder_problem(FolderProblem::InsideRepository);
         let mut note = Callout::new(Tone::Info, wording.headline.into_owned());
         if let Some(detail) = wording.detail {
             note = note.body(detail.into_owned());
@@ -93,10 +94,13 @@ pub(crate) fn view<'a>(
                 ActionState::Enabled(msg(FolderMsg::Confirm)),
             )
         }
-        Some(problem) => Action::new(
+        Some(blocked) => Action::new(
             "Open",
             ActionKind::Primary,
-            ActionState::Disabled(client_present::folder_problem(&problem)),
+            ActionState::Disabled(match blocked {
+                Blocked::Reading => Wording::label("Reading the folder"),
+                Blocked::Problem(problem) => client_present::folder_problem(problem),
+            }),
         ),
     };
     Modal::new(

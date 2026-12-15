@@ -115,9 +115,13 @@ impl App {
         if !self.close.frozen {
             self.queue_sync();
         }
-        if !frame && !self.close.frozen {
+        let pair = if !frame && !self.close.frozen {
             self.setup_sync();
-        }
+            self.setup_autopair()
+        } else {
+            Task::none()
+        };
+        let task = Task::batch([task, pair]);
         let task = if persist {
             Task::batch([task, self.save()])
         } else {

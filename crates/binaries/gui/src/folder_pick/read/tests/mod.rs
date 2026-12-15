@@ -1,6 +1,6 @@
 use crate::prelude::*;
 
-use client_present::FolderProblem;
+use client_state::view::FolderProblem;
 
 use super::*;
 
@@ -33,7 +33,7 @@ fn a_subfolder_points_at_its_repository() {
     let inner = root.path().join("src");
     std::fs::create_dir(&inner).unwrap();
     let problem = check(inner.to_str().unwrap()).unwrap_err();
-    assert!(matches!(problem, FolderProblem::InsideRepository { .. }));
+    assert!(matches!(problem, FolderProblem::InsideRepository));
     let top = check(root.path().to_str().unwrap()).unwrap();
     assert_eq!(top.head.as_deref(), Some("0123456"));
 }
@@ -44,10 +44,10 @@ fn refuses_what_cannot_be_a_project() {
     let plain = root.path().to_str().unwrap();
     assert_eq!(check(plain), Err(FolderProblem::NotRepository));
     assert_eq!(check(&format!("{plain}/nope")), Err(FolderProblem::Missing));
-    assert_eq!(check("rel/path"), Err(FolderProblem::Relative));
-    assert_eq!(check("  "), Err(FolderProblem::Empty));
+    assert_eq!(check("rel/path"), Err(FolderProblem::Missing));
+    assert_eq!(check("  "), Err(FolderProblem::Missing));
     std::fs::write(root.path().join("f"), "x").unwrap();
-    assert_eq!(check(&format!("{plain}/f")), Err(FolderProblem::NotAFolder));
+    assert_eq!(check(&format!("{plain}/f")), Err(FolderProblem::NotFolder));
 }
 
 #[test]

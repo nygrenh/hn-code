@@ -47,33 +47,9 @@ pub fn looking_for_server(here: bool) -> Wording {
     })
 }
 
-/// A server answered; `here` is whether it runs on this computer.
-pub fn server_found(name: &str, here: bool) -> Wording {
-    owned(format!(
-        "Found {name} running on {}",
-        if here {
-            "this computer"
-        } else {
-            "the master's computer"
-        }
-    ))
-}
-
-/// The found server rejects requests without a key.
-pub fn server_needs_key(name: &str) -> Wording {
-    owned(format!("{name} needs its API key"))
-}
-
 /// The chosen model answered the check.
 pub fn model_connected(model: &str) -> Wording {
     owned(format!("Connected. Using {model}"))
-}
-
-/// No server answered.
-pub fn no_server_found() -> Wording {
-    Wording::label("No model server found").with_detail(
-        "Start your local server and it appears here. You can also use an online service.",
-    )
 }
 
 /// Leaves the found server for another service.

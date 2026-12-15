@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_present::FolderProblem;
+use client_state::view::FolderProblem;
 
 pub(crate) use read::{Entry, Listing, Picked, Repo, basename, check_here, shorten};
 pub(crate) use view::{body, view};
@@ -40,6 +40,13 @@ pub(crate) enum Shown {
     Loading,
     Listed(Listing),
     Failed(FolderProblem),
+}
+
+/// Why nothing can be taken yet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Blocked {
+    Reading,
+    Problem(FolderProblem),
 }
 
 /// The folder dialog and the folder it would take.
@@ -95,18 +102,28 @@ impl FolderPicker {
     }
 
     /// Why nothing can be taken yet.
-    pub(crate) fn blocked(&self) -> Option<FolderProblem> {
+    pub(crate) fn blocked(&self) -> Option<Blocked> {
         if !self.local {
-            return (!read::absolute(&self.path)).then_some(FolderProblem::Relative);
+            return (!read::absolute(&self.path))
+                .then_some(Blocked::Problem(FolderProblem::Missing));
         }
         match &self.shown {
-            Shown::Loading => Some(FolderProblem::Empty),
-            Shown::Failed(problem) => Some(problem.clone()),
+            Shown::Loading => Some(Blocked::Reading),
+            Shown::Failed(problem) => Some(Blocked::Problem(*problem)),
             Shown::Listed(_) if self.chosen().is_some() => None,
-            Shown::Listed(listing) => Some(match &listing.top {
-                Some(top) => FolderProblem::InsideRepository { top: top.clone() },
-                None => FolderProblem::NotRepository,
-            }),
+            Shown::Listed(listing) => Some(Blocked::Problem(if listing.top.is_some() {
+                FolderProblem::InsideRepository
+            } else {
+                FolderProblem::NotRepository
+            })),
+        }
+    }
+
+    /// The top folder of the repository the listed folder is inside of.
+    pub(crate) fn top(&self) -> Option<&str> {
+        match &self.shown {
+            Shown::Listed(listing) => listing.top.as_deref(),
+            _ => None,
         }
     }
 }

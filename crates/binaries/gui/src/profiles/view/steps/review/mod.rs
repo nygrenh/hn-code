@@ -46,23 +46,29 @@ fn or(text: &str, empty: &str) -> String {
     }
 }
 
-/// The model's lines; a context size nobody knows is left out rather than shown as unset.
+fn connection_lines<'a>(form: &ProfileForm, key: String) -> Vec<(&'a str, String)> {
+    let mut lines = vec![("API key", key)];
+    if !form.base_url.trim().is_empty() {
+        lines.push(("Server address", form.base_url.trim().to_owned()));
+    }
+    lines
+}
+
+/// The model's lines; a size nobody set or reported is left out, not shown as unset.
 fn model_lines<'a>(
     form: &ProfileForm,
     params: &crate::profiles::ParamsDraft,
     from: &str,
 ) -> Vec<(&'a str, String)> {
     let mut lines = vec![("Model", form.model.trim().to_owned())];
-    if !params.context_window.trim().is_empty() || form.base_url.trim().is_empty() {
-        lines.push((
-            "Context window",
-            format!("{}{from}", or(&params.context_window, "Provider default")),
-        ));
+    let context = params.context_window.trim();
+    if !context.is_empty() {
+        lines.push(("Context window", format!("{context}{from}")));
     }
-    lines.push((
-        "Longest answer",
-        format!("{}{from}", or(&params.max_output, "Provider default")),
-    ));
+    let output = params.max_output.trim();
+    if !output.is_empty() {
+        lines.push(("Longest answer", format!("{output}{from}")));
+    }
     lines
 }
 
@@ -97,15 +103,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 ("Master", sentence(&app.profile_master_label(master))),
             ],
         ),
-        section(
-            l,
-            form,
-            Step::Connection,
-            &[
-                ("API key", key),
-                ("Server address", or(&form.base_url, "Provider default")),
-            ],
-        ),
+        section(l, form, Step::Connection, &connection_lines(form, key)),
         section(l, form, Step::Model, &model_lines(form, &params, from)),
         section(
             l,

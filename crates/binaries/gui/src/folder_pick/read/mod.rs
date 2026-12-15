@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use std::path::{Path, PathBuf};
 
-use client_present::FolderProblem;
+use client_state::view::FolderProblem;
 
 /// Folders listed at most; a larger folder is cut.
 const MAX_ENTRIES: usize = 500;
@@ -97,8 +97,8 @@ fn top_repo(dir: &Path) -> Option<PathBuf> {
 fn problem_of(error: &std::io::Error) -> FolderProblem {
     match error.kind() {
         std::io::ErrorKind::NotFound => FolderProblem::Missing,
-        std::io::ErrorKind::PermissionDenied => FolderProblem::NoAccess,
-        _ => FolderProblem::Unreadable,
+        std::io::ErrorKind::PermissionDenied => FolderProblem::Denied,
+        _ => FolderProblem::Denied,
     }
 }
 
@@ -107,15 +107,15 @@ fn problem_of(error: &std::io::Error) -> FolderProblem {
 /// Blocks on the filesystem; run it off the UI thread.
 pub(crate) fn list(path: &str) -> Result<Listing, FolderProblem> {
     if path.trim().is_empty() {
-        return Err(FolderProblem::Empty);
+        return Err(FolderProblem::Missing);
     }
     if !absolute(path) {
-        return Err(FolderProblem::Relative);
+        return Err(FolderProblem::Missing);
     }
     let dir = expand(path);
     let meta = std::fs::metadata(&dir).map_err(|error| problem_of(&error))?;
     if !meta.is_dir() {
-        return Err(FolderProblem::NotAFolder);
+        return Err(FolderProblem::NotFolder);
     }
     let mut entries: Vec<Entry> = std::fs::read_dir(&dir)
         .map_err(|error| problem_of(&error))?
@@ -181,15 +181,15 @@ pub(crate) fn basename(path: &str) -> String {
 /// Blocks on the filesystem; run it off the UI thread.
 pub(crate) fn check(path: &str) -> Result<Picked, FolderProblem> {
     if path.trim().is_empty() {
-        return Err(FolderProblem::Empty);
+        return Err(FolderProblem::Missing);
     }
     if !absolute(path) {
-        return Err(FolderProblem::Relative);
+        return Err(FolderProblem::Missing);
     }
     let dir = expand(path);
     let meta = std::fs::metadata(&dir).map_err(|error| problem_of(&error))?;
     if !meta.is_dir() {
-        return Err(FolderProblem::NotAFolder);
+        return Err(FolderProblem::NotFolder);
     }
     match repo_at(&dir) {
         Some(repo) => Ok(Picked {
@@ -198,7 +198,7 @@ pub(crate) fn check(path: &str) -> Result<Picked, FolderProblem> {
             head: repo.head,
         }),
         None => Err(match top_repo(&dir) {
-            Some(top) => FolderProblem::InsideRepository { top: shorten(&top) },
+            Some(_) => FolderProblem::InsideRepository,
             None => FolderProblem::NotRepository,
         }),
     }

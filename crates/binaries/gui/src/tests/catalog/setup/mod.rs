@@ -5,10 +5,10 @@ use crate::prelude::*;
 use super::{demo, read_reply, reply};
 use crate::app::Message;
 use crate::launch::Owner;
-use crate::setup::{CANDIDATES, Detect, FoundState, SetupMsg, Source};
+use crate::setup::{Detect, FoundState, SetupMsg, Source};
 use client_state::view::{
-    Intent, IntentReply, LocalModelListStatus, LocalModelView, Mutation, ProbedLocalModelsView,
-    ReadRequest, Replayed,
+    Intent, IntentReply, LOCAL_SERVER_CANDIDATES, LocalModelListStatus, LocalModelView, Mutation,
+    ProbedLocalModelsView, ReadRequest, Replayed,
 };
 
 fn no_profiles(app: &mut crate::app::App) {
@@ -56,52 +56,42 @@ fn nothing_is_probed_while_the_master_models_are_unknown() {
 }
 
 #[test]
-fn a_ready_master_without_models_starts_the_search_in_order() {
+fn a_ready_master_without_models_asks_every_candidate_at_once() {
     let (mut app, recorder) = demo();
-    app.connection.masters.clear();
     no_profiles(&mut app);
     let sent = probes(recorder.take());
-    assert_eq!(sent.len(), 1, "one candidate at a time");
-    assert_eq!(sent[0].1, CANDIDATES[0].url);
+    let urls: Vec<_> = sent.iter().map(|(_, url)| url.as_str()).collect();
+    assert_eq!(urls, LOCAL_SERVER_CANDIDATES);
     assert!(app.setup_needed());
-    reply(
-        &mut app,
-        sent[0].0,
-        probed(LocalModelListStatus::Unavailable, &[]),
-    );
-    let next = probes(recorder.take());
-    assert_eq!(next[0].1, CANDIDATES[1].url);
+    assert!(matches!(app.setup.detect, Detect::Scanning { .. }));
 }
 
 #[test]
-fn a_listed_server_is_found_and_one_without_models_is_skipped_to_the_end() {
+fn nothing_found_when_no_candidate_lists_models() {
     let (mut app, recorder) = demo();
     no_profiles(&mut app);
-    let mut asked = probes(recorder.take());
-    for _ in 0..CANDIDATES.len() {
-        let (id, _) = asked.pop().expect("a probe in flight");
-        reply(&mut app, id, probed(LocalModelListStatus::Listed, &[]));
-        asked = probes(recorder.take());
+    for (id, _) in probes(recorder.take()) {
+        reply(&mut app, id, probed(LocalModelListStatus::Unavailable, &[]));
     }
     assert!(matches!(app.setup.detect, Detect::NotFound));
 }
 
 #[test]
-fn a_server_that_lists_models_is_found_and_start_creates_the_profile_first() {
+fn the_server_with_models_wins_and_start_creates_the_profile_first() {
     let (mut app, recorder) = demo();
     no_profiles(&mut app);
     let asked = probes(recorder.take());
-    reply(
-        &mut app,
-        asked[0].0,
-        probed(LocalModelListStatus::Listed, &["qwen", "llama"]),
-    );
+    for (index, (id, _)) in asked.iter().enumerate() {
+        let answer = if index == 1 {
+            probed(LocalModelListStatus::Listed, &["qwen", "llama"])
+        } else {
+            probed(LocalModelListStatus::Unavailable, &[])
+        };
+        reply(&mut app, *id, answer);
+    }
     assert!(matches!(
-        app.setup.detect,
-        Detect::Found {
-            state: FoundState::Listed { .. },
-            ..
-        }
+        &app.setup.detect,
+        Detect::Found { url, state: FoundState::Listed { .. } } if url == LOCAL_SERVER_CANDIDATES[1]
     ));
     app.setup_folder(crate::folder_pick::Picked {
         path: "/work/web".into(),
@@ -110,7 +100,7 @@ fn a_server_that_lists_models_is_found_and_start_creates_the_profile_first() {
     });
     drop(app.update(Message::Setup(SetupMsg::Start)));
     let sent = recorder.take();
-    let (id, intent) = sent.last().expect("a request");
+    let (_, intent) = sent.last().expect("a request");
     assert!(matches!(
         intent,
         Intent::MutateKeyed { mutation: Mutation::AddProfile { model, secret: None, .. }, .. } if model == "qwen"
@@ -122,19 +112,20 @@ fn a_server_that_lists_models_is_found_and_start_creates_the_profile_first() {
             .is_some_and(|launch| launch.busy())
     );
     assert!(app.setup_needed());
-    let _ = id;
 }
 
 #[test]
 fn a_server_that_wants_a_key_asks_for_it_and_checks_it_before_use() {
     let (mut app, recorder) = demo();
     no_profiles(&mut app);
-    let asked = probes(recorder.take());
-    reply(
-        &mut app,
-        asked[0].0,
-        probed(LocalModelListStatus::AuthenticationFailed, &[]),
-    );
+    for (index, (id, _)) in probes(recorder.take()).iter().enumerate() {
+        let status = if index == 0 {
+            LocalModelListStatus::AuthenticationFailed
+        } else {
+            LocalModelListStatus::Unavailable
+        };
+        reply(&mut app, *id, probed(status, &[]));
+    }
     assert!(app.setup.profile().is_err());
     drop(app.update(Message::Setup(SetupMsg::CheckKey)));
     assert!(recorder.take().is_empty(), "a blank key is not sent");

@@ -3,13 +3,12 @@
 use crate::prelude::*;
 
 use client_state::re_exports::MasterId;
-use client_state::view::{IntentId, LocalModelView, ProviderKind};
+use client_state::view::{IntentId, LocalModelView, LocalServerScan, ProviderKind};
 
 use crate::connection::SecretText;
 use crate::folder_pick::Picked;
 use crate::launch::Launch;
 
-pub(crate) use detect::{CANDIDATES, Candidate};
 pub(crate) use view::{Props, Stage, body, view};
 
 mod detect;
@@ -64,10 +63,13 @@ pub(crate) enum KeyCheck {
 pub(crate) enum Detect {
     /// Not started.
     Idle,
-    /// Asking candidate `index`.
-    Probing { index: usize, asked: IntentId },
-    /// Candidate `index` answered.
-    Found { index: usize, state: FoundState },
+    /// Asking every candidate address; the scan keeps the answers so far.
+    Scanning {
+        asked: Vec<(&'static str, IntentId)>,
+        scan: LocalServerScan,
+    },
+    /// The server at `url` answered.
+    Found { url: String, state: FoundState },
     /// Nothing answered.
     NotFound,
 }
@@ -96,6 +98,8 @@ pub(crate) enum Source {
 pub(crate) struct Setup {
     /// A session was started; Setup stays away until its master lists a model.
     pub(crate) finished: bool,
+    /// Pairing with the master of this computer was tried.
+    pub(crate) paired_here: bool,
     pub(crate) master: Option<MasterId>,
     pub(crate) detect: Detect,
     pub(crate) source: Source,
@@ -112,6 +116,7 @@ impl Default for Setup {
     fn default() -> Self {
         Self {
             finished: false,
+            paired_here: false,
             master: None,
             detect: Detect::Idle,
             source: Source::Found,

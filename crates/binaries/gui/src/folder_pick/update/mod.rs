@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use client_present::FolderProblem;
+use client_state::view::FolderProblem;
 use iced::Task;
 
 use crate::app::{App, Message};
@@ -82,7 +82,7 @@ impl App {
             move |result| {
                 Message::Folder(FolderMsg::Listed(
                     number,
-                    result.unwrap_or(Err(FolderProblem::Unreadable)),
+                    result.unwrap_or(Err(FolderProblem::Denied)),
                 ))
             },
         )

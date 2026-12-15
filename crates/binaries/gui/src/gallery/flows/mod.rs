@@ -34,7 +34,7 @@ fn folder() -> Picked {
 
 fn listed(models: &[(&str, Option<u32>)]) -> Detect {
     Detect::Found {
-        index: 1,
+        url: "http://127.0.0.1:11434/v1".into(),
         state: FoundState::Listed {
             models: models
                 .iter()
@@ -87,7 +87,7 @@ impl Flows {
     pub(super) fn new() -> Self {
         let key = |text: &str| SecretText::new(text.into());
         let refused = Detect::Found {
-            index: 0,
+            url: "http://127.0.0.1:30000/v1".into(),
             state: FoundState::NeedsKey(KeyCheck::Refused(
                 LocalModelListStatus::AuthenticationFailed,
             )),
