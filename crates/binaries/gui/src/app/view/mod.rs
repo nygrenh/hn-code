@@ -75,11 +75,13 @@ impl App {
                 self.command_action(CommandId::TogglePane(pane), self.vis(pane), Bottom)
             }),
         );
-        container(crate::ui::ActionBar::new(
-            l,
-            crate::ui::Line::new(l, title).font(MEDIUM),
-            actions,
-        ))
+        let bar =
+            crate::ui::ActionBar::new(l, crate::ui::Line::new(l, title).font(MEDIUM), actions);
+        container(
+            row![crate::ui::Wordmark::Dot.view(l), bar]
+                .spacing(l.space(Spacing::Lg))
+                .align_y(Center),
+        )
         .padding(iced::padding::horizontal(l.space(Spacing::Md)))
         .height(l.control(Control::Lg))
         .center_y(l.control(Control::Lg))
