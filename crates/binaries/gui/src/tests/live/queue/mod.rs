@@ -522,7 +522,18 @@ fn queue_actions_without_a_runtime_send_nothing_and_say_why() {
 fn control(session: Q<SessionId>, n: u8, state: ItemState) -> QueueEntry {
     let mut work = item(session, n, state, 1);
     work.lane = LaneKind::Control;
+    work.kind = ItemKind::SetTitle;
     entry(work)
+}
+
+#[test]
+fn finished_policy_changes_in_the_turn_lane_are_hidden() {
+    let (app, _) = with_queue(|session| {
+        let mut work = item(session, 8, ItemState::Succeeded, 1);
+        work.kind = ItemKind::SetPolicy;
+        queue_view(session, vec![entry(work)])
+    });
+    assert!(rows(&app).is_empty());
 }
 
 #[test]

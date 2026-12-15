@@ -118,7 +118,7 @@ pub(crate) fn lanes(view: &QueueView) -> Vec<LaneRows<'_>> {
                     .entries
                     .iter()
                     .filter_map(|entry| row(entry, &queued, &retried))
-                    .filter(|row| !is_routine(lane.kind, row))
+                    .filter(|row| !is_routine(row))
                     .collect(),
             }
         })
@@ -127,12 +127,14 @@ pub(crate) fn lanes(view: &QueueView) -> Vec<LaneRows<'_>> {
 }
 
 /// Finished internal work (session changes, titles) that needs no attention.
-fn is_routine(lane: LaneKind, row: &Row<'_>) -> bool {
-    matches!(lane, LaneKind::Control | LaneKind::Background)
-        && matches!(
-            row.shown,
-            Shown::Item(ItemState::Succeeded | ItemState::Delivered | ItemState::Cancelled)
-        )
+fn is_routine(row: &Row<'_>) -> bool {
+    matches!(
+        row.kind,
+        Some(ItemKind::SetPolicy | ItemKind::SetTitle | ItemKind::GenerateTitle)
+    ) && matches!(
+        row.shown,
+        Shown::Item(ItemState::Succeeded | ItemState::Delivered | ItemState::Cancelled)
+    )
 }
 
 fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) -> Option<Row<'a>> {
