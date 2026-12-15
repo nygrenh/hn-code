@@ -22,9 +22,6 @@ use super::super::edit::EDIT_UNAVAILABLE;
 use super::super::{QueueMsg, Row, Section, Shown, Target};
 use super::msg;
 
-const UNSAVED_TIP: &str =
-    "Held in memory only: lost if hn-code exits before the master confirms it";
-
 pub(super) fn section_view<'a>(
     app: &'a App,
     l: Ctx,
@@ -85,7 +82,7 @@ fn row_view<'a>(app: &'a App, l: Ctx, session: Q<SessionId>, r: Row<'a>) -> Elem
         meta.push(client_present::delivery(Delivery::Steer).headline(client_present::Case::Lower));
     }
     if r.unsaved(&app.model.unsaved) {
-        meta.push(UNSAVED_TIP.into());
+        meta.push(client_present::UNSAVED_ROW.into());
     } else if !r.settled && r.item.is_some() {
         meta.push("Saving…".into());
     }

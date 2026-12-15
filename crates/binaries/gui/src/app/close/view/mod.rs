@@ -41,28 +41,32 @@ pub(crate) fn view(
         )
         .into();
     }
+    let unsaved = |counts: client_runtime::OutboxWriteCounts| client_present::Unsaved {
+        memory_only: counts.memory_only as u64,
+        awaiting_write: counts.awaiting_write as u64,
+        unavailable: counts.unavailable as u64,
+        failed: counts.failed as u64,
+    };
+    let at_risk = "Keep the window open or close with your changes at risk.";
     let detail = match prompt.counts {
         _ if shutdown_failed => {
             "The client did not stop cleanly. Keep the window open or close anyway.".to_owned()
         }
-        Some(counts) if save_failed && counts.unsafe_rows() > 0 => format!(
-            "The window state could not be saved locally. {} unconfirmed changes are also not known to be saved ({} memory only, {} waiting to save, {} unavailable, {} failed). Close anyway or keep the window open.",
-            counts.unsafe_rows(), counts.memory_only, counts.awaiting_write, counts.unavailable, counts.failed
-        ),
-        Some(counts) if prompt.failed && counts.unsafe_rows() > 0 => format!(
-            "The close check could not finish. The last snapshot showed {} unconfirmed changes not known to be saved ({} memory only, {} waiting to save, {} unavailable, {} failed). Newer changes may not be included.",
-            counts.unsafe_rows(), counts.memory_only, counts.awaiting_write, counts.unavailable, counts.failed
-        ),
-        Some(counts) if counts.unsafe_rows() > 0 => format!(
-            "{} unconfirmed changes are not known to be saved ({} memory only, {} waiting to save, {} unavailable, {} failed).",
-            counts.unsafe_rows(), counts.memory_only, counts.awaiting_write, counts.unavailable, counts.failed
-        ),
-        None if save_failed => "The window state could not be saved locally. Keep the window open or close anyway.".to_owned(),
-        Some(_) if save_failed => "The window state could not be saved locally. Keep the window open or close anyway.".to_owned(),
-        Some(_) if prompt.failed => "The latest changes could not be verified. Keep the window open or close with your changes at risk.".to_owned(),
-        Some(_) => "The current snapshot showed no unconfirmed outbox items.".to_owned(),
-        None if prompt.failed => "The latest changes could not be verified. Keep the window open or close with your changes at risk.".to_owned(),
-        None => "The current changes could not be verified. Keep the window open or close with your changes at risk.".to_owned(),
+        Some(counts) if counts.unsafe_rows() > 0 => {
+            let lead = if save_failed {
+                client_present::CloseLead::SaveFailed
+            } else if prompt.failed {
+                client_present::CloseLead::CheckFailed
+            } else {
+                client_present::CloseLead::Plain
+            };
+            client_present::unsaved_changes(unsaved(counts), lead)
+        }
+        _ if save_failed => {
+            "The window layout could not be saved. Keep the window open or close anyway.".to_owned()
+        }
+        Some(_) if !prompt.failed => "Nothing will be lost.".to_owned(),
+        _ => format!("The check for unsaved changes could not finish. {at_risk}"),
     };
     let mut details = iced::widget::column![];
     if prompt.dirty_layers > 0 {

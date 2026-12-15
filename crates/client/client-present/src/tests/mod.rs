@@ -227,3 +227,24 @@ fn durations_keep_subsecond_and_transition_precision() {
     assert_eq!(crate::duration(60_000), "1m00s");
     assert_eq!(crate::duration(3_600_000), "1h00m00s");
 }
+
+#[test]
+fn closing_names_what_would_be_lost_without_internal_words() {
+    use crate::{CloseLead, Unsaved, unsaved_changes};
+    let unsaved = Unsaved {
+        memory_only: 1,
+        awaiting_write: 2,
+        ..Unsaved::default()
+    };
+    let text = unsaved_changes(unsaved, CloseLead::Plain);
+    assert_eq!(
+        text,
+        "3 changes would be lost if you close now: 1 only in this window, 2 still being saved."
+    );
+    for lead in [CloseLead::SaveFailed, CloseLead::CheckFailed] {
+        let text = unsaved_changes(unsaved, lead);
+        for word in ["unconfirmed", "memory only", "outbox"] {
+            assert!(!text.contains(word), "{text}");
+        }
+    }
+}

@@ -7,6 +7,7 @@ pub use chat::{
     model_picker, session_model, thinking, tool_change, tool_kind, tool_result, tool_subject,
     tool_verb, working,
 };
+pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
 pub use event::{client_event, notification};
 pub use failure::{failure, intent_status};
@@ -30,6 +31,7 @@ pub use status::{
 pub use wording::{Case, NextStep, Wording};
 
 mod chat;
+mod close;
 mod ending;
 mod event;
 mod failure;
