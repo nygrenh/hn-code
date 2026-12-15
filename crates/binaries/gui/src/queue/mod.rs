@@ -12,7 +12,7 @@ use crate::model::Model;
 #[cfg(test)]
 pub(crate) use detail::{attempt_line, linked_line};
 pub(crate) use edit::{EDIT_UNAVAILABLE, Editing, focus_editor};
-pub(crate) use rows::{LaneRows, QueueKey, Row, Shown, conflicts, lanes};
+pub(crate) use rows::{LaneRows, QueueKey, Row, Shown, attention, conflicts, lanes};
 pub(crate) use view::view;
 
 mod detail;
@@ -76,6 +76,30 @@ pub(crate) struct QueueUi {
     refused: Option<Q<SessionId>>,
     /// The selected item.
     pub(crate) selected: Option<Q<ItemId>>,
+}
+
+/// The top bar button that opens a closed queue holding failed items.
+pub(crate) fn badge(app: &crate::app::App) -> Option<crate::ui::Action> {
+    use crate::ui::{Action, ActionKind, ActionState, Tip};
+
+    if app.vis(crate::dock::Pane::Queue) {
+        return None;
+    }
+    let view = app.model.queue(app.active?)?;
+    let n = attention(view);
+    if n == 0 {
+        return None;
+    }
+    let command = crate::app::CommandId::FocusPane(crate::dock::Pane::Queue);
+    Some(
+        Action::new(
+            client_present::plural(n as u64, "queue problem", "queue problems"),
+            ActionKind::Ghost,
+            ActionState::Enabled(command.press()),
+        )
+        .icon(crate::icons::Icon::Alert)
+        .tip(Tip::new("Open Queue")),
+    )
 }
 
 impl Model {

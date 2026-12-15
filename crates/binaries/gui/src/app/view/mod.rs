@@ -69,6 +69,7 @@ impl App {
             self.command_action(CommandId::PaneMenu, false, Bottom),
         ]);
         actions.extend(approvals::badge(self));
+        actions.extend(queue::badge(self));
         actions.extend(
             [Pane::Conversation, Pane::Queue, Pane::Activity].map(|pane| {
                 self.command_action(CommandId::TogglePane(pane), self.vis(pane), Bottom)

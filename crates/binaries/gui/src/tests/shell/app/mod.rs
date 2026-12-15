@@ -295,6 +295,7 @@ fn the_last_visible_pane_cannot_be_hidden() {
 #[test]
 fn dock_messages_change_the_tree_and_bump_the_version() {
     let mut app = demo_app();
+    app.shown[Pane::Queue] = true;
     let v = app.layout_version;
     // Conversation | (Queue over Changes): move Conversation right swaps it with Queue.
     drop(app.update(Message::MovePane(Dir::Right)));

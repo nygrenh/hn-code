@@ -88,7 +88,7 @@ fn row_view<'a>(app: &'a App, l: Ctx, session: Q<SessionId>, r: Row<'a>) -> Elem
     }
     let row_action = r.item.map(|item| {
         Action::new(
-            if selected { "Selected" } else { "Open" },
+            if selected { "Hide" } else { "Details" },
             ActionKind::Ghost,
             ActionState::Enabled(msg(QueueMsg::Select(item))),
         )

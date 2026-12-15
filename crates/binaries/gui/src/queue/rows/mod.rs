@@ -113,11 +113,21 @@ pub(crate) fn lanes(view: &QueueView) -> Vec<LaneRows<'_>> {
                     .entries
                     .iter()
                     .filter_map(|entry| row(entry, &queued, &retried))
+                    .filter(|row| !is_routine(lane.kind, row))
                     .collect(),
             }
         })
         .filter(|lane| !lane.rows.is_empty())
         .collect()
+}
+
+/// Finished internal work (session changes, titles) that needs no attention.
+fn is_routine(lane: LaneKind, row: &Row<'_>) -> bool {
+    matches!(lane, LaneKind::Control | LaneKind::Background)
+        && matches!(
+            row.shown,
+            Shown::Item(ItemState::Succeeded | ItemState::Delivered | ItemState::Cancelled)
+        )
 }
 
 fn row<'a>(entry: &'a QueueEntry, queued: &[ItemId], retried: &HashSet<ItemId>) -> Option<Row<'a>> {
@@ -202,4 +212,19 @@ pub(crate) fn conflicts(view: &QueueView) -> Vec<Conflict<'_>> {
         }
     }
     out
+}
+
+/// Items that failed or are held for a conflict, which the closed pane would hide.
+pub(crate) fn attention(view: &QueueView) -> usize {
+    let failed = lanes(view)
+        .iter()
+        .flat_map(|lane| &lane.rows)
+        .filter(|row| {
+            matches!(
+                row.shown,
+                Shown::Item(ItemState::Failed | ItemState::Interrupted)
+            )
+        })
+        .count();
+    failed + conflicts(view).len()
 }

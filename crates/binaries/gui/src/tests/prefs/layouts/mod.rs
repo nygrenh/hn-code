@@ -45,13 +45,10 @@ fn hidden_panes_are_still_in_the_tree() {
 }
 
 #[test]
-fn default_layout_shows_conversation_and_queue() {
+fn default_layout_shows_only_the_conversation() {
     let l = default_layout();
     assert!(l.is_valid());
-    assert_eq!(
-        l.shown.set().collect::<Vec<_>>(),
-        vec![Pane::Conversation, Pane::Queue]
-    );
+    assert_eq!(l.shown.set().collect::<Vec<_>>(), vec![Pane::Conversation]);
 }
 
 #[test]

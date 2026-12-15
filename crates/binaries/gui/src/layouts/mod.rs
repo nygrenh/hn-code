@@ -94,7 +94,8 @@ pub(crate) fn default_layout() -> Layout {
     use Pane::{Changes, Conversation, Queue};
     let p = Spec::Pane;
     let mut layout = row(0.68, p(Conversation), col(0.6, p(Queue), p(Changes))).layout("Default");
-    // Changes starts hidden in its slot.
+    // Queue and Changes start hidden in their slots.
+    layout.shown[Queue] = false;
     layout.shown[Changes] = false;
     layout
 }

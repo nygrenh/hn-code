@@ -518,3 +518,39 @@ fn queue_actions_without_a_runtime_send_nothing_and_say_why() {
     assert!(!app.notices.is_empty());
     drop(app.view());
 }
+
+fn control(session: Q<SessionId>, n: u8, state: ItemState) -> QueueEntry {
+    let mut work = item(session, n, state, 1);
+    work.lane = LaneKind::Control;
+    entry(work)
+}
+
+#[test]
+fn finished_session_changes_are_hidden_but_failed_ones_stay() {
+    let (app, _) = with_queue(|session| {
+        let mut view = three(session);
+        view.lanes.push(QueueLane {
+            kind: LaneKind::Control,
+            key: None,
+            entries: vec![
+                control(session, 8, ItemState::Succeeded),
+                control(session, 9, ItemState::Failed),
+            ],
+        });
+        view
+    });
+    let shown: Vec<_> = rows(&app).into_iter().filter_map(|r| r.item).collect();
+    assert!(shown.iter().all(|id| *id.id() != item_id(8)));
+    assert!(shown.iter().any(|id| *id.id() == item_id(9)));
+}
+
+#[test]
+fn a_closed_queue_with_a_failed_item_shows_a_top_bar_badge() {
+    let (mut app, _) = with_queue(|session| {
+        queue_view(session, vec![entry(item(session, 1, ItemState::Failed, 1))])
+    });
+    app.shown[crate::dock::Pane::Queue] = false;
+    assert!(queue::badge(&app).is_some());
+    app.shown[crate::dock::Pane::Queue] = true;
+    assert!(queue::badge(&app).is_none());
+}
