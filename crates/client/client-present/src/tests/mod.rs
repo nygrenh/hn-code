@@ -249,6 +249,7 @@ fn closing_names_what_would_be_lost_without_internal_words() {
     }
 }
 
+#[test]
 fn permission_wording_says_commands_are_not_sandboxed_and_never_mentions_the_web() {
     use client_state::view::{Mode, Permission, SessionDefaults};
 

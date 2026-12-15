@@ -87,17 +87,14 @@ fn shell_syntax_or_a_leading_assignment_suggests_any() {
 
 #[test]
 fn path_tools_suggest_their_path_as_glob_only_when_it_is_plain() {
-    for (tool, effect, args) in [(
-        "edit",
-        ToolEffect::WriteWorkspace,
-        r#"{"path":"src/lib.rs","old":"a","new":"b"}"#,
-    )] {
-        assert_eq!(
-            suggested(tool, effect, args),
-            RuleMatcher::PathGlob(String::from("src/lib.rs")),
-            "{tool}"
-        );
-    }
+    assert_eq!(
+        suggested(
+            "edit",
+            ToolEffect::WriteWorkspace,
+            r#"{"path":"src/lib.rs","old":"a","new":"b"}"#
+        ),
+        RuleMatcher::PathGlob(String::from("src/lib.rs"))
+    );
     for path in [
         "",
         "/etc/passwd",
