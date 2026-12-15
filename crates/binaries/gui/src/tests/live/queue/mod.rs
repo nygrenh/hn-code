@@ -554,3 +554,25 @@ fn a_closed_queue_with_a_failed_item_shows_a_top_bar_badge() {
     app.shown[crate::dock::Pane::Queue] = true;
     assert!(queue::badge(&app).is_none());
 }
+
+#[test]
+fn rows_group_into_now_next_and_done() {
+    use client_present::QueuePhase::{Done, Next, Now};
+    let (app, _) = with_queue(|session| {
+        queue_view(
+            session,
+            vec![
+                entry(item(session, 1, ItemState::Succeeded, 1)),
+                entry(item(session, 2, ItemState::Queued, 1)),
+                entry(item(session, 3, ItemState::Running, 1)),
+                entry(item(session, 4, ItemState::Failed, 1)),
+            ],
+        )
+    });
+    let view = app.model.queue(app.active.unwrap()).unwrap();
+    let sections = queue::sections(view);
+    let phases: Vec<_> = sections.iter().map(|s| s.phase).collect();
+    assert_eq!(phases, [Now, Next, Done]);
+    assert_eq!(sections[2].rows.len(), 2);
+    assert_eq!(sections[0].title(), "Now");
+}

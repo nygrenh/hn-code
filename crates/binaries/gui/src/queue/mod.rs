@@ -12,7 +12,9 @@ use crate::model::Model;
 #[cfg(test)]
 pub(crate) use detail::{attempt_line, linked_line};
 pub(crate) use edit::{EDIT_UNAVAILABLE, Editing, focus_editor};
-pub(crate) use rows::{LaneRows, QueueKey, Row, Shown, attention, conflicts, lanes};
+pub(crate) use rows::{
+    LaneRows, QueueKey, Row, Section, Shown, attention, conflicts, lanes, sections,
+};
 pub(crate) use view::view;
 
 mod detail;

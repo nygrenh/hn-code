@@ -1,7 +1,7 @@
 //! Wording and preview fallbacks for queued actions.
 use crate::prelude::*;
 
-use client_state::view::{Delivery, ItemKind, LaneKind, OutboxState, QueueEntry};
+use client_state::view::{Delivery, ItemKind, ItemState, LaneKind, OutboxState, QueueEntry};
 
 /// The action represented by a work item.
 pub const fn item_kind(kind: ItemKind) -> Wording {
@@ -29,6 +29,35 @@ pub const fn lane_kind(kind: LaneKind) -> Wording {
         LaneKind::Subagent => "Assistant tasks",
         LaneKind::Unknown(_) => "Other actions",
     })
+}
+
+/// The heading for a group of queue items by progress.
+pub const fn queue_phase(phase: QueuePhase) -> Wording {
+    Wording::label(match phase {
+        QueuePhase::Now => "Now",
+        QueuePhase::Next => "Next",
+        QueuePhase::Done => "Done",
+    })
+}
+
+/// Where a queue item is in its life: running, waiting or finished.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum QueuePhase {
+    /// Being worked on.
+    Now,
+    /// Waiting, or not yet confirmed by the master.
+    Next,
+    /// Finished, failed or stopped.
+    Done,
+}
+
+/// The phase of an item in `state`.
+pub const fn item_phase(state: ItemState) -> QueuePhase {
+    match state {
+        ItemState::Running | ItemState::Stopping => QueuePhase::Now,
+        ItemState::Queued => QueuePhase::Next,
+        _ => QueuePhase::Done,
+    }
 }
 
 /// When a queued message should be delivered.

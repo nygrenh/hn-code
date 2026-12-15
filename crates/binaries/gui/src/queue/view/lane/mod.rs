@@ -19,22 +19,25 @@ use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Line, ListRow, 
 
 use super::super::detail::editor;
 use super::super::edit::EDIT_UNAVAILABLE;
-use super::super::{LaneRows, QueueMsg, Row, Shown, Target};
+use super::super::{QueueMsg, Row, Section, Shown, Target};
 use super::msg;
 
 const UNSAVED_TIP: &str =
     "Held in memory only: lost if hn-code exits before the master confirms it";
 
-pub(super) fn lane_view<'a>(
+pub(super) fn section_view<'a>(
     app: &'a App,
     l: Ctx,
     session: Q<SessionId>,
-    lane: LaneRows<'a>,
+    section: Section<'a>,
 ) -> Element<'a, Message> {
     let p = l.pal;
-    let title = l.label(lane.title(), Type::Caption, p.muted).font(MEDIUM);
+    let title = l
+        .label(section.title(), Type::Caption, p.muted)
+        .font(MEDIUM);
     let rows = keyed_column(
-        lane.rows
+        section
+            .rows
             .into_iter()
             .map(|r| (r.key, row_view(app, l, session, r))),
     )
@@ -100,7 +103,8 @@ fn row_view<'a>(app: &'a App, l: Ctx, session: Q<SessionId>, r: Row<'a>) -> Elem
     let ordinary_input = app.layers.inline().is_none();
     let mut out = column![crate::app::layers::gate(summary.into(), ordinary_input)]
         .spacing(l.space(Spacing::Xxs));
-    if let (true, Some(item)) = (selected, r.item) {
+    let has_actions = r.can_edit || r.can_cancel || r.can_retry || r.can_steer;
+    if let (true, Some(item)) = (selected || has_actions, r.item) {
         let t = Target {
             session,
             item: *item.id(),

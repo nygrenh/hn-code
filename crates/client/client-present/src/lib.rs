@@ -18,7 +18,10 @@ pub use labels::{
 pub use provider::{
     local_model_list_status, provider_kind, quantization, reasoning_level, sort_by, sort_partition,
 };
-pub use queue::{delivery, item_kind, lane_kind, outbox_state, queue_preview, queue_row_text};
+pub use queue::{
+    QueuePhase, delivery, item_kind, item_phase, lane_kind, outbox_state, queue_phase,
+    queue_preview, queue_row_text,
+};
 pub use status::{
     approval_outcome, approval_state, attempt_state, block_abort_reason, device_kind,
     folder_shared, item_state, master_phase, mode, session_status, tool_effect, tool_status,

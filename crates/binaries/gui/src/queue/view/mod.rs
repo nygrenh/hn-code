@@ -13,7 +13,7 @@ use iced::{Element, Fill};
 use crate::app::{App, Message};
 use crate::ui::{Action, ActionKind, ActionState, Ctx, EmptyState, Scroll};
 
-use super::{QueueMsg, lanes};
+use super::{QueueMsg, sections};
 
 mod banner;
 mod lane;
@@ -43,13 +43,13 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let content = view.and_then(|view| {
         let banner = banner::banner(app, l, view)
             .map(|banner| crate::app::layers::gate(banner, ordinary_input));
-        let shown = lanes(view);
+        let shown = sections(view);
         if banner.is_none() && shown.is_empty() {
             return None;
         }
         let rows = shown
             .into_iter()
-            .map(|lane| lane::lane_view(app, l, session, lane));
+            .map(|section| lane::section_view(app, l, session, section));
         Some(
             column![banner]
                 .extend(rows)

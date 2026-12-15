@@ -72,14 +72,19 @@ impl Row<'_> {
     }
 }
 
-impl LaneRows<'_> {
-    /// The lane heading.
+/// The rows of one phase, across lanes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Section<'a> {
+    pub(crate) phase: client_present::QueuePhase,
+    pub(crate) rows: Vec<Row<'a>>,
+}
+
+impl Section<'_> {
+    /// The heading.
     pub(crate) fn title(&self) -> String {
-        let heading = client_present::lane_kind(self.kind).headline;
-        match self.key {
-            Some(key) => format!("{heading} · {key}"),
-            None => heading.into_owned(),
-        }
+        client_present::queue_phase(self.phase)
+            .headline
+            .into_owned()
     }
 }
 
@@ -227,4 +232,29 @@ pub(crate) fn attention(view: &QueueView) -> usize {
         })
         .count();
     failed + conflicts(view).len()
+}
+
+/// The rows of `view` as Now, Next and Done, skipping empty ones.
+pub(crate) fn sections(view: &QueueView) -> Vec<Section<'_>> {
+    use client_present::QueuePhase;
+    let rows: Vec<Row<'_>> = lanes(view).into_iter().flat_map(|lane| lane.rows).collect();
+    [QueuePhase::Now, QueuePhase::Next, QueuePhase::Done]
+        .into_iter()
+        .map(|phase| Section {
+            phase,
+            rows: rows
+                .iter()
+                .filter(|row| phase_of(row.shown) == phase)
+                .cloned()
+                .collect(),
+        })
+        .filter(|section| !section.rows.is_empty())
+        .collect()
+}
+
+fn phase_of(shown: Shown) -> client_present::QueuePhase {
+    match shown {
+        Shown::Item(state) => client_present::item_phase(state),
+        Shown::Sending(_) => client_present::QueuePhase::Next,
+    }
 }
