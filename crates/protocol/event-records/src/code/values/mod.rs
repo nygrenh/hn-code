@@ -111,10 +111,6 @@ open_code!(
     FileChange { Added = 1, Modified = 2, Deleted = 3, Renamed = 4 }
 );
 open_code!(
-    /// A direct workspace action.
-    WorkspaceAction { Execute = 1, Commit = 2, Apply = 3 }
-);
-open_code!(
     /// Outcome of a workspace action.
     WorkspaceOutcome { Succeeded = 1, Failed = 2, Stopped = 3, Interrupted = 4 }
 );

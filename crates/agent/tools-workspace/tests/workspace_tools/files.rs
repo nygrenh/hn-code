@@ -2,8 +2,8 @@
 use std::{fs, time::Duration};
 
 use agent::{FileChange, LineOp, MAX_TOOL_SUMMARY_BYTES, ToolArgs, ToolRegistry, ToolStatus};
+use folder::FileLimits;
 use runtime_base::CancellationToken;
-use worktree::FileLimits;
 
 use crate::fixtures::{Fixture, error_message, pool, symlink};
 

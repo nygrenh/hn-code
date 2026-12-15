@@ -1,6 +1,6 @@
 # hn-code
 
-hn-code is a coding-agent system. A master process on your machine runs agent sessions against your git repositories, each in its own worktree and branch. Clients connect to one or more masters over an end-to-end encrypted protocol: `hn-code`, a command-line client with an inline terminal UI, and `hn-code-gui`, a desktop app. Any paired client can follow a session, queue work, answer approvals and stop turns, and sees cached sessions while a master is offline.
+hn-code is a coding-agent system. A master process on your machine runs agent sessions against your git repositories, working directly in their folders. Clients connect to one or more masters over an end-to-end encrypted protocol: `hn-code`, a command-line client with an inline terminal UI, and `hn-code-gui`, a desktop app. Any paired client can follow a session, queue work, answer approvals and stop turns, and sees cached sessions while a master is offline.
 
 - [docs/architecture.md](docs/architecture.md): crates, the session actor, storage, protocol, clients and security.
 - [docs/cli.md](docs/cli.md): the `hn-code` CLI and inline TUI.
@@ -72,7 +72,7 @@ With a model, a project and a session in place, `hn-code` opens the chat on the 
 
 ## Everyday use
 
-Modes: `ask` and `plan` give the model read-only tools; `agent` also lets it edit files and run commands, each gated by session allow-rules or your approval. The session works in its own worktree under the master's data directory on branch `hn-code/<project-slug>/<session-id>`; `hn-code commit` and `hn-code apply` bring the work back into the repository. Finished turns report token usage and, where the provider bills it, cost.
+Modes: `ask` and `plan` give the model read-only tools; `agent` also lets it edit files and run commands, each gated by session allow-rules or your approval. The session works directly in the project folder and records which files each turn changed; committing is up to you. Finished turns report token usage and, where the provider bills it, cost.
 
 ```text
 hn-code sessions ls                                # every master, grouped by master and project

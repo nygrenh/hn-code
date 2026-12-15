@@ -19,9 +19,7 @@ CREATE TABLE master_metadata (
 CREATE TABLE projects (
   project_id          BLOB PRIMARY KEY CHECK (length(project_id) = 16),
   name                TEXT NOT NULL UNIQUE CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 128),
-  slug                TEXT NOT NULL UNIQUE CHECK (length(slug) BETWEEN 1 AND 48 AND slug NOT GLOB '*[^a-z0-9-]*'),
   repo_path           TEXT NOT NULL UNIQUE CHECK (length(CAST(repo_path AS BLOB)) BETWEEN 2 AND 4096 AND substr(repo_path,1,1) = '/'),
-  default_branch      TEXT NOT NULL CHECK (length(CAST(default_branch AS BLOB)) BETWEEN 1 AND 255),
   created_by_kind     TEXT NOT NULL CHECK (created_by_kind IN ('master','device')),
   created_by_device   BLOB NULL CHECK (created_by_device IS NULL OR length(created_by_device) = 32) REFERENCES devices(device_id),
   created_at          INTEGER NOT NULL CHECK (created_at >= 0),

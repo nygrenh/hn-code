@@ -27,7 +27,7 @@ pub use codes::{
     NotFoundEntity, OutputStream, PageReset, ParameterPolicy, PolicyDecision, ProviderKind,
     Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
     ReasoningVisibility, Retention, RpcCode, SessionStatus, SortBy, SortPartition, TitleSource,
-    ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, WorkspaceAction, WorkspaceOutcome,
+    ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket,
@@ -38,7 +38,7 @@ pub use event::{
     ProtocolViolation, SessionChange,
 };
 pub use intent::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalFilter, ApprovalTimeoutChange, BaseUrlChange,
+    AllowRule, ApprovalDecision, ApprovalFilter, ApprovalTimeoutChange, BaseUrlChange,
     ConflictPolicy, ConflictResolution, Delivery, DeltaPreference, FollowMode, IncludeArchived,
     Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MAX_AUTO_REBASES, Mutation,
     MutationKind, OutboxPersistence, OutboxRow, OutboxState, PageCursor, PreconditionView,
@@ -67,7 +67,7 @@ pub use session::{
 pub use tool::{
     ApprovalCardState, ApprovalResolution, ApprovalView, DiffFileView, DiffSummaryView, LiveOutput,
     OutputTail, ToolCallState, ToolCallView, ToolResultView, WorkspaceActionResult,
-    WorkspaceActionState, WorkspaceActionView, WorkspaceView,
+    WorkspaceActionState, WorkspaceActionView,
 };
 
 pub use work::{AttentionSummary, WorkStatus};

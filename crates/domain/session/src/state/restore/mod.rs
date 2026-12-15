@@ -70,13 +70,11 @@ impl SessionState {
             tree,
             running,
             approvals,
-            workspace: snapshot.workspace.clone(),
             open_actions: snapshot
                 .open_actions
                 .iter()
                 .map(|action| {
                     let open = OpenAction {
-                        action: action.action,
                         attempt: action.attempt_id,
                     };
                     (action.item_id, open)

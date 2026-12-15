@@ -99,7 +99,7 @@ pub trait MasterStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// `Conflict` on `repo_path`, `slug` or `name`; `IdempotencyConflict` when the key
+    /// `Conflict` on `repo_path` or `name`; `IdempotencyConflict` when the key
     /// exists.
     fn register_project(
         &self,

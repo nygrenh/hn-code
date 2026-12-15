@@ -6,7 +6,7 @@ use time_base::Timestamp;
 
 use super::codes::{
     ApprovalOutcome, Effects, FailureClass, FileChange, OutputStream, PolicyDecision, ToolEffect,
-    ToolStatus, WorkspaceAction, WorkspaceOutcome,
+    ToolStatus, WorkspaceOutcome,
 };
 use super::session::{Actor, BlobRefView, ContentView, StreamState};
 
@@ -209,19 +209,6 @@ pub struct ToolCallView {
     pub state: ToolCallState,
 }
 
-/// The session worktree.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WorkspaceView {
-    /// The project.
-    pub project: ProjectId,
-    /// Session branch.
-    pub branch: String,
-    /// Revision the branch started from.
-    pub base_revision: String,
-    /// When it was prepared.
-    pub prepared_at: Timestamp,
-}
-
 /// How a workspace action ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceActionResult {
@@ -231,16 +218,10 @@ pub struct WorkspaceActionResult {
     pub failure_class: Option<FailureClass>,
     /// Process exit code.
     pub exit_code: Option<i32>,
-    /// Revision before.
-    pub revision_before: Option<String>,
-    /// Revision after.
-    pub revision_after: Option<String>,
     /// Full output blob.
     pub output: Option<BlobRefView>,
     /// Output preview.
     pub output_preview: String,
-    /// Diff of the change.
-    pub diff: Option<DiffSummaryView>,
     /// Run time in milliseconds.
     pub duration_ms: u64,
     /// For an interruption: whether effects may have happened.
@@ -258,13 +239,11 @@ pub enum WorkspaceActionState {
     Finished(WorkspaceActionResult),
 }
 
-/// An Execute, Commit or Apply item of the workspace lane.
+/// An Execute item of the workspace lane.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceActionView {
     /// The work item.
     pub item: ItemId,
-    /// Which action.
-    pub action: WorkspaceAction,
     /// The execution attempt.
     pub attempt: AttemptId,
     /// What runs, for display.

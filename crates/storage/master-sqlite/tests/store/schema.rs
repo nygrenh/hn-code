@@ -46,9 +46,7 @@ struct MasterRow {
 struct ProjectRow {
     id: Vec<u8>,
     name: String,
-    slug: String,
     repo_path: String,
-    branch: String,
     created_kind: String,
     created_device: Option<Vec<u8>>,
     created_at: i64,
@@ -222,9 +220,7 @@ impl ProjectRow {
         Self {
             id: vec![1; 16],
             name: "name".to_owned(),
-            slug: "slug".to_owned(),
             repo_path: "/repo".to_owned(),
-            branch: "main".to_owned(),
             created_kind: "master".to_owned(),
             created_device: None,
             created_at: 0,
@@ -239,15 +235,13 @@ impl ProjectRow {
 
     async fn insert(&self, conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
         sqlx::query!(
-            "INSERT INTO projects (project_id, name, slug, repo_path, default_branch,
-                created_by_kind, created_by_device, created_at, updated_at, revision, archived_at,
-                archived_by_kind, archived_by_device, change_seq)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO projects (project_id, name, repo_path, created_by_kind, created_by_device,
+                created_at, updated_at, revision, archived_at, archived_by_kind,
+                archived_by_device, change_seq)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             self.id,
             self.name,
-            self.slug,
             self.repo_path,
-            self.branch,
             self.created_kind,
             self.created_device,
             self.created_at,
@@ -623,14 +617,9 @@ async fn project_checks_refuse_each_violation() {
         "id length" => |row| row.id = vec![1; 15],
         "empty name" => |row| row.name = String::new(),
         "long name" => |row| row.name = "x".repeat(129),
-        "empty slug" => |row| row.slug = String::new(),
-        "long slug" => |row| row.slug = "x".repeat(49),
-        "slug characters" => |row| row.slug = "Bad Slug".to_owned(),
         "short path" => |row| row.repo_path = "/".to_owned(),
         "long path" => |row| row.repo_path = format!("/{}", "x".repeat(4096)),
         "relative path" => |row| row.repo_path = "repo/x".to_owned(),
-        "empty branch" => |row| row.branch = String::new(),
-        "long branch" => |row| row.branch = "x".repeat(256),
         "created kind" => |row| row.created_kind = "robot".to_owned(),
         "created device length" => |row| {
             row.created_kind = "device".to_owned();
@@ -1025,7 +1014,6 @@ async fn unique_columns_refuse_a_second_row() {
     first.insert(&mut conn).await.expect("project");
     let mut same_seq = first.clone();
     same_seq.id = vec![2; 16];
-    same_seq.slug = "other".to_owned();
     same_seq.name = "other".to_owned();
     same_seq.repo_path = "/other".to_owned();
     assert_code(

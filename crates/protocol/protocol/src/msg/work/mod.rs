@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::types::{Replayed, TurnOverrides};
 
 pub use item::{
-    ApplyItem, ApplyTarget, CommitItem, EditAndResendItem, ExecuteItem, MAX_APPROVAL_TIMEOUT_S,
-    MIN_APPROVAL_TIMEOUT_S, ProfileChoice, RegenerateItem, SetActiveBranchItem, SetPolicyItem,
-    SetTitleItem, StopItem, StopScope, TimeoutChoice, TurnItem,
+    EditAndResendItem, ExecuteItem, MAX_APPROVAL_TIMEOUT_S, MIN_APPROVAL_TIMEOUT_S, ProfileChoice,
+    RegenerateItem, SetActiveBranchItem, SetPolicyItem, SetTitleItem, StopItem, StopScope,
+    TimeoutChoice, TurnItem,
 };
 pub use summary::{LaneW, WorkItemPayload, WorkItemSummary};
 
@@ -53,12 +53,8 @@ enqueue! {
     EnqueueSetActiveBranch(SetActiveBranchItem) => ENQUEUE_SET_ACTIVE_BRANCH;
     /// Edits the session policy in the turn lane (0x040B).
     EnqueueSetPolicy(SetPolicyItem) => ENQUEUE_SET_POLICY;
-    /// Runs a command in the worktree (0x040D).
+    /// Runs a command in the project folder (0x040D).
     EnqueueExecute(ExecuteItem) => ENQUEUE_EXECUTE;
-    /// Commits the worktree (0x040F).
-    EnqueueCommit(CommitItem) => ENQUEUE_COMMIT;
-    /// Applies the session branch (0x0411).
-    EnqueueApply(ApplyItem) => ENQUEUE_APPLY;
 }
 
 /// Retries a failed, interrupted or stopped item as a new linked item (0x0407).

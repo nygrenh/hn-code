@@ -246,8 +246,6 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Approve(args)) => approvals::approve(settings, wanted, args, json).await,
         Some(Command::Deny(args)) => approvals::deny(settings, wanted, args, json).await,
         Some(Command::Exec(args)) => workspace::exec(settings, wanted, args, json).await,
-        Some(Command::Commit(args)) => workspace::commit(settings, wanted, args, json).await,
-        Some(Command::Apply(args)) => workspace::apply(settings, wanted, args, json).await,
     }
 }
 

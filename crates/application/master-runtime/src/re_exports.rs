@@ -14,6 +14,7 @@ pub use catalog::{
 };
 pub use crypto::NoiseKeyPair;
 pub use exec::CommandExecutor;
+pub use folder::{ChangeTracker, FileLimits};
 pub use id_base::{
     DeviceId, IdempotencyKey, InviteId, ItemId, MasterId, ProfileId, ProjectId, SessionId,
 };
@@ -28,4 +29,3 @@ pub use session_runtime::{
 };
 pub use time_base::Timestamp;
 pub use work_queue::{Mode, Title, WorkItem};
-pub use worktree::{FileLimits, Workspace};

@@ -36,7 +36,6 @@ pub(crate) async fn add(
             master,
             name: args.name,
             repo_path,
-            default_branch: args.branch,
         })
     })
     .await?;
@@ -97,7 +96,6 @@ pub(crate) async fn rename(
                 project: Q::new(master, args.project),
                 expected_revision,
                 name: Some(args.name),
-                default_branch: None,
             };
             client.request(Intent::Mutate(update)).await
         }

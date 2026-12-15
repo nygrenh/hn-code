@@ -5,15 +5,12 @@ use id_base::{IdempotencyKey, ProfileId, ProjectId, SessionId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::SessionSummary;
-use crate::types::{
-    AllowRuleW, Archived, MAX_BRANCH, MAX_TITLE, Mode, PageToken, Replayed, WireEventHash,
-};
+use crate::types::{AllowRuleW, Archived, MAX_TITLE, Mode, PageToken, Replayed, WireEventHash};
 use crate::validate::{list, range, text};
 
 const MAX_SESSION_PAGE: u16 = 200;
 const MAX_SEARCH_LIMIT: u16 = 100;
 const MAX_ALLOW_RULES: usize = 128;
-const MAX_REVISION_TEXT: usize = 64;
 
 /// Answer to session mutations (0x020A).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -164,28 +161,6 @@ session_read!(
     GetSessionPolicy
 );
 
-/// A session's worktree.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorktreeInfoW {
-    /// Branch, at most 255 bytes.
-    pub branch: String,
-    /// Base revision, at most 64 bytes.
-    pub base_revision: String,
-}
-
-impl Validate for WorktreeInfoW {
-    fn validate(&self) -> Result<(), Error> {
-        text("worktree.branch", &self.branch, 0, MAX_BRANCH)?;
-        text(
-            "worktree.base_revision",
-            &self.base_revision,
-            0,
-            MAX_REVISION_TEXT,
-        )
-    }
-}
-
 /// A session policy as of an event sequence.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -220,15 +195,12 @@ pub struct SessionDetail {
     pub active_leaf: Option<TurnId>,
     /// Policy.
     pub policy: SessionPolicyW,
-    /// Worktree, once created.
-    pub worktree: Option<WorktreeInfoW>,
 }
 
 impl Validate for SessionDetail {
     fn validate(&self) -> Result<(), Error> {
         self.session.validate()?;
-        self.policy.validate()?;
-        self.worktree.validate()
+        self.policy.validate()
     }
 }
 

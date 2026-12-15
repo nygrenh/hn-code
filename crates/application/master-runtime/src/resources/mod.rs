@@ -1,6 +1,5 @@
-//! Master resources (S3-1 §2.4): counted `session-active` and `model(profile)` permits and
-//! exclusive `repo(project)` locks, all FIFO-fair. Processes are bounded by the executor's
-//! own slots alone (decision E-P4-1).
+//! Master resources (S3-1 §2.4): counted `session-active` and `model(profile)` permits,
+//! FIFO-fair. Processes are bounded by the executor's own slots alone (decision E-P4-1).
 use crate::prelude::*;
 
 use std::{
@@ -10,7 +9,7 @@ use std::{
 };
 
 use base::BoxFuture;
-use id_base::{ProfileId, ProjectId};
+use id_base::ProfileId;
 use session_runtime::{MasterResources, ResourcePermit};
 use tokio::sync::Semaphore;
 use work_queue::{Resource, ResourceRequest};
@@ -20,7 +19,6 @@ pub(crate) struct Resources {
     session_active: Arc<Semaphore>,
     per_profile: usize,
     models: Mutex<HashMap<ProfileId, Arc<Semaphore>>>,
-    repos: Mutex<HashMap<ProjectId, Arc<Semaphore>>>,
 }
 
 impl fmt::Debug for Resources {
@@ -39,7 +37,6 @@ impl Resources {
             session_active: Arc::new(Semaphore::new(executing_sessions)),
             per_profile,
             models: Mutex::new(HashMap::new()),
-            repos: Mutex::new(HashMap::new()),
         }
     }
 
@@ -49,21 +46,6 @@ impl Resources {
         for semaphore in lock(&self.models).values() {
             semaphore.close();
         }
-        for semaphore in lock(&self.repos).values() {
-            semaphore.close();
-        }
-    }
-
-    /// Takes `repo(project)` for master-side git work such as a session delete.
-    pub(crate) async fn repo(
-        &self,
-        project: ProjectId,
-    ) -> Result<tokio::sync::OwnedSemaphorePermit, Error> {
-        let semaphore = keyed(&self.repos, project, 1, || self.session_active.is_closed());
-        semaphore
-            .acquire_owned()
-            .await
-            .map_err(|_closed| Error::shutting_down())
     }
 
     fn semaphore(&self, resource: &Resource) -> Result<Arc<Semaphore>, session_runtime::Error> {
@@ -72,12 +54,9 @@ impl Resources {
             Resource::Model(profile) => Ok(keyed(&self.models, *profile, self.per_profile, || {
                 self.session_active.is_closed()
             })),
-            Resource::Repo(project) => Ok(keyed(&self.repos, *project, 1, || {
-                self.session_active.is_closed()
-            })),
-            Resource::Worktree => Err(port_error(master_runtime_err!(
+            Resource::Folder => Err(port_error(master_runtime_err!(
                 Internal,
-                "the worktree is a session resource"
+                "the folder is a session resource"
             ))),
             Resource::Process => Err(port_error(master_runtime_err!(
                 Internal,

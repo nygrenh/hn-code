@@ -274,8 +274,6 @@ pub enum SessionChange {
         /// How.
         outcome: ApprovalOutcome,
     },
-    /// The session worktree was prepared.
-    WorkspacePrepared,
     /// A workspace action started.
     WorkspaceActionStarted(ItemId),
     /// A workspace action finished.

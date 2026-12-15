@@ -103,19 +103,6 @@ pub(super) fn form<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Messa
     }
     col.push(folder_field(app, l, w))
         .push(name_field(app, l, w))
-        .push(field(
-            l,
-            "Default Git branch (optional)",
-            Some("Leave it empty to use the repository’s current Git branch."),
-            w.field_issue(Field::Branch),
-            input(
-                l,
-                Some(Field::Branch),
-                "main",
-                &w.inputs().branch,
-                WizardMsg::Branch,
-            ),
-        ))
         .into()
 }
 

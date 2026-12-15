@@ -5,7 +5,7 @@ shared provider SSE framing, OpenAI response parsing, OpenRouter stream and
 model-catalogue parsing, local OpenAI-compatible `/v1/models` list parsing,
 money/price decimal parsing, the postcard wire
 codec, stored event records, secure-channel handshake framing and decryption,
-key-store record parsing, worktree branch-name validation, and ID parsing.
+key-store record parsing, and ID parsing.
 
 This directory is nightly-only and is **not** part of the stable workspace build or `./scripts/verify.sh` — the
 root `Cargo.toml` excludes it, and `fuzz/Cargo.toml` declares its own empty

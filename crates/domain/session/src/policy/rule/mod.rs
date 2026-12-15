@@ -117,7 +117,7 @@ pub struct ToolArgs<'a> {
     /// The exact argv; `None` when the call has none, or a shell line cannot be split
     /// safely. `ArgvPrefix` never matches `None`.
     pub argv: Option<&'a [String]>,
-    /// The worktree-relative paths the call touches. `PathGlob` needs every one to match.
+    /// The folder-relative paths the call touches. `PathGlob` needs every one to match.
     pub paths: &'a [String],
 }
 

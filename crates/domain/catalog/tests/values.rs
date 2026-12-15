@@ -2,13 +2,13 @@
 use std::time::Duration;
 
 use hn_code_catalog::{
-    AttentionDetail, AvailabilityReason, BaseUrl, BootEpoch, BranchName, ChangeSeq, CommandKind,
+    AttentionDetail, AvailabilityReason, BaseUrl, BootEpoch, ChangeSeq, CommandKind,
     ContextWindowTokens, CredentialRef, DeviceName, ErrorKind, FeedCursor, HeadSeq,
     IdempotencyOutcome, InviteAttempts, InviteLabel, InviteTtl, LatencyMillis, MasterDisplayName,
-    MaxOutputTokens, ModelName, PageLimit, ProfileName, ProjectName, ProjectSlug, ProviderKind,
-    ProviderSlug, Quantization, QueuedCount, ReasoningBudgetTokens, ReasoningEffort, RepoPath,
-    Revision, SessionTitle, SortBy, SortPartition, SummaryVersion, TemperatureMilli,
-    TitleSearchQuery, TokensPerSecond, TombstoneFloor, re_exports::ProfileId,
+    MaxOutputTokens, ModelName, PageLimit, ProfileName, ProjectName, ProviderKind, ProviderSlug,
+    Quantization, QueuedCount, ReasoningBudgetTokens, ReasoningEffort, RepoPath, Revision,
+    SessionTitle, SortBy, SortPartition, SummaryVersion, TemperatureMilli, TitleSearchQuery,
+    TokensPerSecond, TombstoneFloor, re_exports::ProfileId,
 };
 
 fn long(bytes: usize) -> String {
@@ -42,13 +42,6 @@ text_bounds!(
     "a",
     128
 );
-text_bounds!(
-    project_slug_upper_bound,
-    ProjectSlug,
-    "project_slug",
-    "a",
-    48
-);
 text_bounds!(device_name_upper_bound, DeviceName, "device_name", "a", 64);
 text_bounds!(
     invite_label_upper_bound,
@@ -81,13 +74,6 @@ text_bounds!(
     256
 );
 text_bounds!(
-    branch_name_upper_bound,
-    BranchName,
-    "default_branch",
-    "a",
-    255
-);
-text_bounds!(
     command_kind_upper_bound,
     CommandKind,
     "command_kind",
@@ -112,9 +98,7 @@ text_bounds!(
 #[test]
 fn required_text_rejects_empty() {
     assert_invalid!(ProjectName, "", "project_name");
-    assert_invalid!(ProjectSlug, "", "project_slug");
     assert_invalid!(RepoPath, "", "repo_path");
-    assert_invalid!(BranchName, "", "default_branch");
     assert_invalid!(DeviceName, "", "device_name");
     assert_invalid!(ProfileName, "", "profile_name");
     assert_invalid!(ProviderKind, "", "provider_kind");
@@ -134,42 +118,12 @@ fn byte_bounds_count_utf8_bytes_not_characters() {
 }
 
 #[test]
-fn project_slug_rejects_characters_outside_its_alphabet() {
-    for slug in ["Upper", "under_score", "sp ace", "ümlaut", "a/b"] {
-        assert_invalid!(ProjectSlug, slug, "project_slug");
-    }
-    ProjectSlug::try_from("a-1").expect("valid slug");
-}
-
-#[test]
-fn project_slug_derivation_always_yields_a_valid_slug() {
-    let cases = [
-        ("My Cool  Project!", "my-cool-project"),
-        ("---x", "x"),
-        ("日本語", "project"),
-    ];
-    for (name, expected) in cases {
-        let name = ProjectName::try_from(name).expect("name");
-        assert_eq!(ProjectSlug::from_name(&name).as_str(), expected);
-    }
-    let long_name = ProjectName::try_from(format!("{}-tail", long(47))).expect("name");
-    let derived = ProjectSlug::from_name(&long_name);
-    ProjectSlug::try_from(derived.as_str()).expect("derived slug revalidates");
-    assert_eq!(derived.as_str(), long(47));
-}
-
-#[test]
 fn repo_path_must_be_absolute_and_in_bounds() {
     assert_invalid!(RepoPath, "relative/path", "repo_path");
     assert_invalid!(RepoPath, "/", "repo_path");
     assert_invalid!(RepoPath, "/a\0b", "repo_path");
     assert_invalid!(RepoPath, format!("/{}", long(4096)).as_str(), "repo_path");
     RepoPath::try_from(format!("/{}", long(4095))).expect("path at the upper bound");
-}
-
-#[test]
-fn branch_name_rejects_nul() {
-    assert_invalid!(BranchName, "ma\0in", "default_branch");
 }
 
 #[test]

@@ -43,7 +43,7 @@ CREATE TABLE work_items (
   CHECK (lane_kind || ':' || kind IN (
     'control:stop','control:set_title',
     'turn:turn','turn:regenerate','turn:edit_and_resend','turn:set_policy','turn:set_active_branch',
-    'workspace:execute','workspace:commit','workspace:apply',
+    'workspace:execute',
     'background:generate_title')),
   CHECK (lane_kind <> 'control' OR state = 'succeeded'),
   CHECK (steer = 0 OR kind = 'turn'),
@@ -132,15 +132,6 @@ CREATE TABLE payload_execute (
   cwd        TEXT NOT NULL CHECK (length(CAST(cwd AS BLOB)) <= 1024),
   timeout_ms INTEGER NOT NULL CHECK (timeout_ms BETWEEN 1000 AND 1800000)
 ) STRICT;
-CREATE TABLE payload_commit (
-  item_id BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
-  message TEXT NOT NULL CHECK (length(CAST(message AS BLOB)) BETWEEN 1 AND 4096)
-) STRICT;
-CREATE TABLE payload_apply (
-  item_id       BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
-  target_branch TEXT NULL CHECK (length(CAST(target_branch AS BLOB)) <= 255),
-  strategy      TEXT NOT NULL CHECK (strategy IN ('fast_forward'))
-) STRICT;
 CREATE TABLE payload_generate_title (
   item_id      BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
   from_turn_id BLOB NOT NULL REFERENCES turns(turn_id)
@@ -165,7 +156,7 @@ CREATE TABLE stop_targets (
 
 CREATE TABLE work_item_resources (
   item_id      BLOB NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
-  resource     TEXT NOT NULL CHECK (resource IN ('worktree','repo','process','model','session_active')),
+  resource     TEXT NOT NULL CHECK (resource IN ('folder','process','model','session_active')),
   resource_key TEXT NOT NULL CHECK (length(resource_key) <= 64),
   mode         TEXT NOT NULL CHECK (mode IN ('shared','exclusive','counted')),
   PRIMARY KEY (item_id, resource, resource_key)
@@ -186,7 +177,7 @@ CREATE TABLE execution_attempts (
   attempt_id   BLOB PRIMARY KEY NOT NULL CHECK (length(attempt_id) = 16),
   item_id      BLOB NOT NULL REFERENCES work_items(item_id),
   tool_call_id BLOB NULL UNIQUE REFERENCES tool_calls(tool_call_id),
-  action       TEXT NOT NULL CHECK (action IN ('tool','workspace_action','workspace_prepare')),
+  action       TEXT NOT NULL CHECK (action IN ('tool','workspace_action')),
   state        TEXT NOT NULL CHECK (state IN ('started','finished')),
   started_at   INTEGER NOT NULL CHECK (started_at >= 0),
   finished_at  INTEGER NULL CHECK (finished_at >= 0),

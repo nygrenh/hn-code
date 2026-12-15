@@ -1,12 +1,10 @@
 //! Workspace item claim and finish (S3-3 §3.5).
 use crate::prelude::*;
 
-use event_records::{BoundedText, StopResult, WorkspaceAction};
+use event_records::{BoundedText, StopResult};
 use id_base::{AttemptId, ItemId};
 use time_base::Timestamp;
-use work_queue::{
-    Actor, Attribution, EndedBy, FinishOutcome, ItemPayload, StateKind, WorkspacePayload,
-};
+use work_queue::{Actor, Attribution, EndedBy, FinishOutcome, ItemPayload, StateKind};
 
 use crate::{
     IdSource, PlannedCommit, Session, StopApplied, StopOrigin, WorkspaceActionEnd,
@@ -38,16 +36,11 @@ impl Session {
         ids: &mut dyn IdSource,
     ) -> Result<PlannedCommit, Error> {
         let row = self.live_item(item)?;
-        let ItemPayload::Workspace(payload) = row.payload() else {
+        let ItemPayload::Workspace(_) = row.payload() else {
             return Err(session_err!(
                 InvalidValue { field: "item_kind" },
                 "this item is not a workspace action"
             ));
-        };
-        let action = match payload {
-            WorkspacePayload::Execute(_) => WorkspaceAction::Execute,
-            WorkspacePayload::Commit { .. } => WorkspaceAction::Commit,
-            WorkspacePayload::Apply { .. } => WorkspaceAction::Apply,
         };
         let by = Attribution {
             by: Actor::Master,
@@ -59,7 +52,6 @@ impl Session {
             row.submitted().by,
             WorkspaceActionStarted {
                 item_id: item,
-                action,
                 attempt_id,
                 summary,
             },

@@ -176,10 +176,9 @@ impl MasterRuntime {
     }
 
     /// Deletes a session (S3-3 §8.3): catalog tx1 marks it `deleting` (hidden from
-    /// feeds), its actor is stopped and retired, the worktree and branch are removed
-    /// under `repo(project)` (missing ones are fine), `sessions/<id>` moves to `trash/`,
-    /// and catalog tx2 removes the row and writes a tombstone. The janitor purges the
-    /// trash. Queued items are discarded with the database.
+    /// feeds), its actor is stopped and retired, `sessions/<id>` moves to `trash/`, and
+    /// catalog tx2 removes the row and writes a tombstone. The janitor purges the trash.
+    /// Queued items are discarded with the database. The project folder is not touched.
     ///
     /// # Errors
     ///
@@ -187,7 +186,7 @@ impl MasterRuntime {
     ///   stopping, or an approval is pending.
     /// - `Catalog` with `NotFound{Session}` or `IdempotencyConflict`.
     /// - `Busy` while the same session's delete is running.
-    /// - `Workspace`, `Io`, `Timeout`, `ShuttingDown` for a failed step after tx1; the
+    /// - `Io`, `Timeout`, `ShuttingDown` for a failed step after tx1; the
     ///   session stays hidden and a retry with the same key, or the next start, resumes.
     ///
     /// # Atomicity and cancellation
@@ -207,7 +206,6 @@ impl MasterRuntime {
     ) -> Result<CommandOutcome<SessionId>, Error> {
         let context = DeleteContext {
             shared: &self.shared,
-            resources: &self.resources,
             supervisor: Some(&self.supervisor),
             catalog: Some(&self.catalog),
             deletions: &self.deletions,

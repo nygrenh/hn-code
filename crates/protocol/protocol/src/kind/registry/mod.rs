@@ -116,8 +116,6 @@ kinds! {
     ENQUEUE_SET_ACTIVE_BRANCH = 0x0409, "EnqueueSetActiveBranch", ClientToServer, REQ, Some(Kind::ENQUEUED), Bounded;
     ENQUEUE_SET_POLICY = 0x040B, "EnqueueSetPolicy", ClientToServer, REQ, Some(Kind::ENQUEUED), Bounded;
     ENQUEUE_EXECUTE = 0x040D, "EnqueueExecute", ClientToServer, REQ, Some(Kind::ENQUEUED), Encoded;
-    ENQUEUE_COMMIT = 0x040F, "EnqueueCommit", ClientToServer, REQ, Some(Kind::ENQUEUED), Bounded;
-    ENQUEUE_APPLY = 0x0411, "EnqueueApply", ClientToServer, REQ, Some(Kind::ENQUEUED), Bounded;
     ENQUEUE_GENERATE_TITLE = 0x0413, "EnqueueGenerateTitle", ClientToServer, REQ, Some(Kind::ENQUEUED), Bounded;
     MOVE_QUEUE_ITEM = 0x0421, "MoveQueueItem", ClientToServer, REQ, Some(Kind::QUEUE_ITEM_EDITED), Bounded;
     QUEUE_ITEM_EDITED = 0x0422, "QueueItemEdited", ServerToClient, RESP, None, Bounded;

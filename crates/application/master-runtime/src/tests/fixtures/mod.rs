@@ -34,7 +34,7 @@ use crate::{
 
 pub(crate) use provider::{FakeFactory, Step, hanging_round, text_round};
 pub(crate) use tool::{ProcessTool, tool_round};
-pub(crate) use workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory};
+pub(crate) use workspace::{FakeExecutor, FakeTracker, FsSpoolsFactory};
 
 pub(crate) mod folder;
 mod provider;
@@ -50,7 +50,6 @@ pub(crate) struct Env {
     pub(crate) data: PathBuf,
     pub(crate) repo: PathBuf,
     pub(crate) factory: Arc<FakeFactory>,
-    pub(crate) workspace: Arc<FakeWorkspace>,
     pub(crate) executor: Arc<FakeExecutor>,
     pub(crate) pool: BlockingPool,
     /// The tools offered to models; empty unless a test adds one.
@@ -65,13 +64,11 @@ impl Env {
         let data = root.path().join("data");
         let repo = root.path().join("repo");
         std::fs::create_dir_all(repo.join(".git")).expect("repo");
-        std::fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/trunk\n").expect("head");
         Self {
             _root: root,
             data,
             repo,
             factory: Arc::new(FakeFactory::new(scripts)),
-            workspace: Arc::new(FakeWorkspace::default()),
             executor: Arc::new(FakeExecutor::default()),
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
             tools: Arc::new(StaticToolRegistry::empty()),
@@ -125,7 +122,7 @@ impl Env {
             providers: Arc::clone(&self.factory) as Arc<dyn ModelProviderFactory>,
             catalogs: self.catalogs.clone(),
             tools: Arc::clone(&self.tools) as Arc<dyn agent::ToolRegistry>,
-            workspace: Arc::clone(&self.workspace) as Arc<dyn worktree::Workspace>,
+            tracker: Arc::new(FakeTracker),
             executor: Arc::clone(&self.executor) as Arc<dyn exec::CommandExecutor>,
             spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool,

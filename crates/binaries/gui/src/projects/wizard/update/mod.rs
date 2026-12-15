@@ -146,7 +146,6 @@ impl App {
                 w.folder_error = None;
             }
             WizardMsg::Name(text) if w.kind == Kind::Project => w.inputs_mut().name = Some(text),
-            WizardMsg::Branch(text) => w.inputs_mut().branch = text,
             WizardMsg::Profile(choice) if w.created.is_none() => {
                 w.inputs_mut().profile = Some(choice)
             }

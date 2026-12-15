@@ -29,7 +29,6 @@ secure-channel = { path = "../crates/security/secure-channel", package = "hn-cod
 key-store = { path = "../crates/platform/key-store", package = "hn-code-key-store", features = [
   "fuzzing",
 ] }
-worktree = { path = "../crates/workspace/worktree", package = "hn-code-worktree" }
 id-base = { path = "../crates/foundation/base/id-base", package = "hn-code-id-base" }
 
 [[bin]]
@@ -70,13 +69,6 @@ bench = false
 [[bin]]
 name = "keystore_record"
 path = "fuzz_targets/keystore_record.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "worktree_branch_name"
-path = "fuzz_targets/worktree_branch_name.rs"
 test = false
 doc = false
 bench = false

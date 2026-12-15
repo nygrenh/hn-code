@@ -6,9 +6,8 @@ use id_base::{IdempotencyKey, MasterId};
 use protocol::{AllowRuleSpecW, ClientBody, Decision, MessageContent, MoveTo, ProfileChoice};
 
 use crate::view::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, Delivery, Mode, Mutation,
-    ProfileChange, QueueMove, RuleMatcher, SessionPolicyChoice, StopRequest, ToolEffect,
-    TurnOverrides,
+    AllowRule, ApprovalDecision, ApprovalTimeoutChange, Delivery, Mode, Mutation, ProfileChange,
+    QueueMove, RuleMatcher, SessionPolicyChoice, StopRequest, ToolEffect, TurnOverrides,
 };
 
 fn mode(mode: protocol::Mode) -> Mode {
@@ -63,7 +62,6 @@ pub(crate) fn stored_mutation(
                 master,
                 name: body.name,
                 repo_path: body.repo_path,
-                default_branch: body.default_branch,
             },
             body.idempotency_key,
         ),
@@ -72,7 +70,6 @@ pub(crate) fn stored_mutation(
                 project: Q::new(master, body.project_id),
                 expected_revision: body.expected_revision,
                 name: body.name,
-                default_branch: body.default_branch,
             },
             body.idempotency_key,
         ),
@@ -301,23 +298,6 @@ fn stored_work(master: MasterId, body: ClientBody) -> Option<(Mutation, Idempote
                 argv: body.item.argv,
                 cwd: body.item.cwd,
                 timeout_s: body.item.timeout_s,
-            },
-            body.idempotency_key,
-        ),
-        ClientBody::EnqueueCommit(body) => (
-            Mutation::Commit {
-                session: session(body.session_id),
-                message: body.item.message,
-            },
-            body.idempotency_key,
-        ),
-        ClientBody::EnqueueApply(body) => (
-            Mutation::Apply {
-                session: session(body.session_id),
-                target: match body.item.target {
-                    protocol::ApplyTarget::DefaultBranch => ApplyTarget::DefaultBranch,
-                    protocol::ApplyTarget::Branch(branch) => ApplyTarget::Branch(branch),
-                },
             },
             body.idempotency_key,
         ),

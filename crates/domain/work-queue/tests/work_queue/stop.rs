@@ -6,7 +6,7 @@ use hn_code_work_queue::{
 };
 
 use crate::fixtures::{
-    add, claim, device, empty_queue, enqueue_commit, enqueue_turn, expect_err, item, lane_order,
+    add, claim, device, empty_queue, enqueue_command, enqueue_turn, expect_err, item, lane_order,
     master, queue_of,
 };
 
@@ -97,7 +97,7 @@ fn item_scope_cancels_a_queued_target_attributed_to_the_stop() {
 #[test]
 fn item_scope_reaches_other_lanes() {
     let mut queue = running_and_queued();
-    add(&mut queue, 3, &enqueue_commit());
+    add(&mut queue, 3, &enqueue_command());
     claim(&mut queue, 3);
     let plan = queue
         .plan_stop(stop_id(), StopScope::Item(item(3)), device())
@@ -111,8 +111,8 @@ fn item_scope_reaches_other_lanes() {
 #[test]
 fn everything_scope_stops_running_items_in_all_lanes_and_cancels_all_queued() {
     let mut queue = running_and_queued();
-    add(&mut queue, 3, &enqueue_commit());
-    add(&mut queue, 4, &enqueue_commit());
+    add(&mut queue, 3, &enqueue_command());
+    add(&mut queue, 4, &enqueue_command());
     claim(&mut queue, 3);
     let plan = queue
         .plan_stop(stop_id(), StopScope::Everything, device())

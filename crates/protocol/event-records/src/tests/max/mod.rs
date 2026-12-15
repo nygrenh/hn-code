@@ -19,7 +19,7 @@ use crate::{
     DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FinishReason, GitRev,
     InterruptReason, ItemState, MAX_BLOB_BYTES, Matcher, MediaType, Mode, ModelCallStatus,
     PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, StopResult, StopScope, StopTarget,
-    TitleSource, ToolStatus, TurnOrigin, TurnOutcome, Usage, WorkspaceAction, WorkspaceOutcome,
+    TitleSource, ToolStatus, TurnOrigin, TurnOutcome, Usage, WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -141,7 +141,6 @@ max_code!(
     ToolStatus,
     TurnOrigin,
     TurnOutcome,
-    WorkspaceAction,
     WorkspaceOutcome,
 );
 

@@ -1,4 +1,4 @@
-//! The worktree lock table (reads shared, writes and processes exclusive) and the wait
+//! The folder lock table (reads shared, writes and processes exclusive) and the wait
 //! phases a turn reports while a tool or round waits.
 #![expect(
     unused_imports,
@@ -6,19 +6,12 @@
 )]
 use crate::prelude::*;
 
-use std::{
-    sync::{Arc, atomic::AtomicBool},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use agent::{Effect as ToolEffect, EffectSet as ToolEffects};
 use event_records::Effect;
-use runtime_base::CancellationToken;
-use session::re_exports::{EffectSet, ItemId};
-use tokio::{
-    sync::{RwLock, mpsc},
-    time::timeout,
-};
+use session::re_exports::EffectSet;
+use tokio::time::timeout;
 use turn_engine::TurnPhase;
 use work_queue::{ItemState, StateKind, StopScope};
 
@@ -32,7 +25,7 @@ use super::{
 use crate::{
     DeltaMode, ErrorKind, StopRequest, Subscription, SubscriptionItem,
     port::lock_mode,
-    workspace::{LockMode, WorkspaceCtx},
+    project_folder::{FolderLock, LockMode},
 };
 
 fn effects(list: &[Effect]) -> EffectSet {
@@ -41,7 +34,7 @@ fn effects(list: &[Effect]) -> EffectSet {
 }
 
 #[test]
-fn reads_take_the_worktree_shared_and_writes_or_processes_exclusive() {
+fn reads_take_the_folder_shared_and_writes_or_processes_exclusive() {
     let table = [
         (vec![], None),
         (vec![Effect::Network], None),
@@ -62,49 +55,31 @@ fn reads_take_the_worktree_shared_and_writes_or_processes_exclusive() {
     }
 }
 
-fn ctx(harness: &Harness) -> WorkspaceCtx {
-    let (requests, _) = mpsc::channel(1);
-    WorkspaceCtx {
-        workspace: Arc::clone(&harness.workspace) as _,
-        resources: Arc::clone(&harness.resources) as _,
-        project: harness.ports().project,
-        lock: Arc::new(RwLock::new(())),
-        requests,
-        // Prepared, so no acquire needs the actor.
-        prepared: Arc::new(AtomicBool::new(true)),
-        resource_wait: Duration::from_millis(100),
-        op_deadline: WAIT,
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn shared_guards_coexist_and_exclude_a_writer_until_released() {
-    let harness = Harness::new(Vec::new(), config(|_| {})).await;
-    let ctx = ctx(&harness);
-    let item = ItemId::from_bytes([5; 16]);
-    let cancel = CancellationToken::new();
-    let first = ctx.acquire(LockMode::Shared, item, &cancel).await;
-    let second = ctx.acquire(LockMode::Shared, item, &cancel).await;
+    let lock = FolderLock::new(Duration::from_millis(100));
+    let first = lock.acquire(LockMode::Shared).await;
+    let second = lock.acquire(LockMode::Shared).await;
     assert!(first.is_ok() && second.is_ok(), "two readers at once");
-    let writer = ctx
-        .acquire(LockMode::Exclusive, item, &cancel)
+    let writer = lock
+        .acquire(LockMode::Exclusive)
         .await
         .expect_err("a writer waits for readers");
     assert_eq!(writer.kind(), ErrorKind::WorkspaceBusy);
     drop((first, second));
-    let exclusive = ctx
-        .acquire(LockMode::Exclusive, item, &cancel)
+    let exclusive = lock
+        .acquire(LockMode::Exclusive)
         .await
         .expect("free once readers left");
     for mode in [LockMode::Shared, LockMode::Exclusive] {
-        let blocked = ctx.acquire(mode, item, &cancel).await;
+        let blocked = lock.acquire(mode).await;
         assert!(
             matches!(&blocked, Err(error) if error.kind() == ErrorKind::WorkspaceBusy),
             "{mode:?} waits for the writer"
         );
     }
     drop(exclusive);
-    ctx.acquire(LockMode::Shared, item, &cancel)
+    lock.acquire(LockMode::Shared)
         .await
         .expect("free once the writer left");
 }
@@ -121,7 +96,7 @@ async fn phases(subscription: &mut Subscription) -> Vec<TurnPhase> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_tool_waiting_for_the_worktree_reports_waiting_for_workspace() {
+async fn a_tool_waiting_for_the_folder_reports_waiting_for_workspace() {
     let scripts = vec![tool_round("c1", "read", "{}"), text_round("done")];
     let mut harness = Harness::new(
         scripts,

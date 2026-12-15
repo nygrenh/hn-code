@@ -118,8 +118,6 @@ open_code!(
         SET_POLICY = 5 => "set_policy",
         SET_ACTIVE_BRANCH = 6 => "set_active_branch",
         EXECUTE = 7 => "execute",
-        COMMIT = 8 => "commit",
-        APPLY = 9 => "apply",
         GENERATE_TITLE = 10 => "generate_title",
         STOP = 11 => "stop",
         SET_TITLE = 12 => "set_title",

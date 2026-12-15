@@ -120,11 +120,12 @@ impl Session {
                     false,
                     0,
                     0,
+                    None,
                     Actor::Master,
                     ids,
                 )?;
             }
-            if let Some(open) = self.state.open_action(recovered.item) {
+            if self.state.open_action(recovered.item).is_some() {
                 let spool = input
                     .spools
                     .iter()
@@ -134,15 +135,11 @@ impl Session {
                     Actor::Master,
                     WorkspaceActionFinished {
                         item_id: recovered.item,
-                        action: open.action,
                         end: WorkspaceActionEnd::Interrupted { effects },
                         exit_code: None,
-                        revision_before: None,
-                        revision_after: None,
                         output: spool.map(|spool| spool.output.clone()),
                         output_preview: spool
                             .map_or_else(BoundedText::default, |spool| spool.preview.clone()),
-                        diff: None,
                         duration_ms: 0,
                     },
                 )?;

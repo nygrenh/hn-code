@@ -15,11 +15,11 @@
 //! use hn_code_work_queue::{
 //!     Actor, Attribution, Delivery, EnqueueCommand, ItemPayload, Lane, LaneLimits, MessageContent,
 //!     QueueConfig, QueueLimits, ResourceCapacity, ResourceTable, TurnMessage, TurnOverrides,
-//!     TurnPayload, WorkQueue, re_exports::{ItemId, ProjectId, Timestamp},
+//!     TurnPayload, WorkQueue, re_exports::{ItemId, Timestamp},
 //! };
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let config = QueueConfig { project: ProjectId::from_bytes([1; 16]), limits: QueueLimits::default() };
+//! let config = QueueConfig { limits: QueueLimits::default() };
 //! let mut queue = WorkQueue::restore(config, Vec::new())?;
 //! let by = Attribution { by: Actor::Master, at: Timestamp::from_unix_millis(0)? };
 //!
@@ -70,11 +70,10 @@ pub use item::{
 };
 pub use lane::{Lane, LaneKey, LaneKind};
 pub use payload::{
-    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApplyStrategy, ApplyTarget, ApprovalTimeout, Argv,
-    Attachment, AttachmentName, BackgroundPayload, BranchName, CommitMessage, ContentPreview,
-    ControlPayload, Effect, ExecuteCommand, ExecuteTimeout, InlineText, ItemFamily, ItemKind,
-    ItemPayload, MessageContent, PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy,
-    StopScope, TimeoutChoice, Title, TurnMessage, TurnPayload, WorkingDir, WorkspacePayload,
+    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
+    BackgroundPayload, ContentPreview, ControlPayload, Effect, ExecuteCommand, ExecuteTimeout,
+    InlineText, ItemFamily, ItemKind, ItemPayload, MessageContent, PolicyRuleChange, ProfileChoice,
+    RulePattern, SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage, TurnPayload, WorkingDir,
 };
 pub use queue::{
     FinishOutcome, QueueChangeKind, QueueConfig, QueueLimitKind, QueueLimits, QueueMutation,

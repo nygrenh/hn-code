@@ -2,6 +2,7 @@
 //! master and project. An unreachable master lists its offline cache.
 use crate::prelude::*;
 
+use client_present::Case;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::ProjectId;
 use client_state::view::{
@@ -213,13 +214,28 @@ fn print_one(label: &str, rows: Rows, json: bool) -> Result<Exit, Error> {
         if rows.source == ViewSource::Cache {
             eprintln!("hn-code: {label} is offline; showing cached sessions");
         }
-        let lines: Vec<_> = rows.sessions.iter().map(output::session_text).collect();
+        let lines: Vec<_> = rows
+            .sessions
+            .iter()
+            .map(|row| session_line(&rows.sessions, row))
+            .collect();
         output::lines_or_note(
             &lines,
             "No sessions yet. Create one with `hn-code sessions new` or `hn-code setup`.",
         )?;
     }
     Ok(Exit::Success)
+}
+
+/// A session's text row, marked when another session is at work in its folder.
+fn session_line(rows: &[SessionRow], row: &SessionRow) -> String {
+    let line = output::session_text(row);
+    if rows.iter().any(|other| other.works_beside(row)) {
+        let note = client_present::folder_shared().headline(Case::Lower);
+        format!("{line}  ({note})")
+    } else {
+        line
+    }
 }
 
 /// Sessions grouped by project, projects by name; unknown projects by id.
@@ -290,7 +306,7 @@ pub(crate) fn listing_text(listing: &Listing) -> Vec<String> {
         lines.extend(
             sessions
                 .into_iter()
-                .map(|row| format!("    {}", output::session_text(row))),
+                .map(|row| format!("    {}", session_line(&rows.sessions, row))),
         );
     }
     if rows.more {

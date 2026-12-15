@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO workspace_actions (item_id, attempt_id, started_seq)\n         VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "6d1950dd07e3f43890193a3ce5a0ec4e00db697fb1cf479a88f4b7df860e742a"
+}

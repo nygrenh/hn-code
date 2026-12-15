@@ -89,8 +89,6 @@ pub(crate) fn failure_title(kind: MutationKind) -> Option<&'static str> {
         | MutationKind::UpdateProfile
         | MutationKind::SetProfileSecret
         | MutationKind::Execute
-        | MutationKind::Commit
-        | MutationKind::Apply
         | MutationKind::CreateInvite
         | MutationKind::RevokeInvite
         | MutationKind::RenameDevice

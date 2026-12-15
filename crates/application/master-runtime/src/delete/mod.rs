@@ -1,13 +1,12 @@
 //! Resumable session delete (S3-3 §8.3): catalog tx1 marks the row `deleting`, then the
-//! actor is retired, the worktree and branch are removed under `repo(project)`, the
-//! session directory moves to `trash/`, and catalog tx2 removes the row. Each step is
-//! idempotent, so a crash after any of them resumes at startup.
+//! actor is retired, the session directory moves to `trash/`, and catalog tx2 removes the
+//! row. Each step is idempotent, so a crash after any of them resumes at startup. The
+//! project folder is never touched.
 use crate::prelude::*;
 
 use std::{
     collections::HashSet,
     sync::{Mutex, PoisonError},
-    time::Duration,
 };
 
 use catalog::{
@@ -16,16 +15,13 @@ use catalog::{
 };
 use id_base::{IdempotencyKey, SessionId};
 use observe_base::tracing::{info, warn};
-use runtime_base::CancellationToken;
 use tokio::time::timeout;
-use worktree::{BranchName, OperationControl, RemoveRequest, RepositoryPath, WorktreePath};
 
 use crate::{
     CommandOutcome,
     catalog_actor::CatalogHandle,
     data_dir::rename_synced,
     digest::{CommandIdentity, reference},
-    resources::Resources,
     shared::Shared,
     startup::now,
     supervisor::{CloseMode, Supervisor},
@@ -39,7 +35,6 @@ const KIND: &str = "delete_session";
 pub(crate) enum DeleteFault {
     Begun,
     Retired,
-    WorkspaceRemoved,
     Trashed,
 }
 
@@ -79,7 +74,6 @@ impl Drop for InFlight<'_> {
 /// What the delete steps use.
 pub(crate) struct DeleteContext<'a> {
     pub(crate) shared: &'a Shared,
-    pub(crate) resources: &'a Resources,
     /// `None` during startup reconcile, when no actor is open.
     pub(crate) supervisor: Option<&'a Supervisor>,
     /// `None` during startup reconcile, before the catalog actor runs.
@@ -204,11 +198,6 @@ async fn finish(context: &DeleteContext<'_>, session_id: SessionId) -> Result<()
     if context.fault == Some(DeleteFault::Retired) {
         return Err(crash());
     }
-    remove_workspace(context, session_id, entry.parts().project_id).await?;
-    #[cfg(test)]
-    if context.fault == Some(DeleteFault::WorkspaceRemoved) {
-        return Err(crash());
-    }
     trash(shared, session_id).await?;
     #[cfg(test)]
     if context.fault == Some(DeleteFault::Trashed) {
@@ -236,54 +225,6 @@ async fn finish(context: &DeleteContext<'_>, session_id: SessionId) -> Result<()
     }
     info!(session = %session_id, "session deleted");
     Ok(())
-}
-
-/// `git worktree remove` and the branch delete under `repo(project)`; both may be gone.
-async fn remove_workspace(
-    context: &DeleteContext<'_>,
-    session_id: SessionId,
-    project_id: id_base::ProjectId,
-) -> Result<(), Error> {
-    let shared = context.shared;
-    let project = shared
-        .call(
-            shared.store().get_project(project_id),
-            "project read failed",
-        )
-        .await?;
-    let invalid = |source: worktree::Error| {
-        master_runtime_err!(
-            Invalid { field: "project" },
-            "project worktree is invalid",
-            source
-        )
-    };
-    let request = RemoveRequest::new(
-        RepositoryPath::new(project.repo_path.as_str()).map_err(invalid)?,
-        WorktreePath::in_session_dir(&shared.dir.session_dir(session_id)).map_err(invalid)?,
-        BranchName::for_session(project.slug.as_str(), session_id).map_err(invalid)?,
-    );
-    let limit: Duration = shared.config.parts().workspace_remove_deadline;
-    let _repo = timeout(limit, context.resources.repo(project_id))
-        .await
-        .map_err(|_elapsed| master_runtime_err!(Timeout, "repository lock not granted"))??;
-    let control =
-        OperationControl::with_timeout(limit, CancellationToken::new()).map_err(|source| {
-            master_runtime_err!(Workspace, "workspace deadline is invalid", source)
-        })?;
-    match shared.ports.workspace.remove(&request, &control).await {
-        Ok(_) => Ok(()),
-        // A repository that is gone holds no worktree or branch of ours.
-        Err(error) if error.kind() == worktree::ErrorKind::NotARepository => {
-            warn!(session = %session_id, error = %error, "repository missing; worktree not removed");
-            Ok(())
-        }
-        Err(error) => Err(master_runtime_err!(
-            Workspace,
-            "session worktree not removed",
-            error
-        )),
-    }
 }
 
 /// Moves `sessions/<id>` to `trash/<id>.<ms>`; a missing directory was moved already.

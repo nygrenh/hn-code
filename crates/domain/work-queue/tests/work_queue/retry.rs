@@ -6,7 +6,7 @@ use hn_code_work_queue::{
 };
 
 use crate::fixtures::{
-    at, commit_payload, device, empty_queue, enqueue_turn, expect_err, item, lane_order, parts,
+    at, command_payload, device, empty_queue, enqueue_turn, expect_err, item, lane_order, parts,
     queue_of, turn, turn_payload,
 };
 
@@ -146,7 +146,7 @@ fn retry_copies_overrides_unless_new_ones_are_given() {
 #[test]
 fn retry_rejects_overrides_on_a_workspace_item_and_a_command_naming_another_item() {
     let queue = empty_queue();
-    let original = with_state(parts(1, Lane::Workspace, commit_payload(), 1), failed());
+    let original = with_state(parts(1, Lane::Workspace, command_payload(), 1), failed());
     let overrides = TurnOverrides {
         profile: None,
         mode: Some(Mode::Agent),

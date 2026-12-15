@@ -11,6 +11,7 @@ use agent::{
     re_exports::{BlockingPool, BoxFuture, CommandExecutor, OutputSpool},
 };
 use exec::{BlobDigest, CommandRequest, CommandResult, ExecutionIo, SpooledOutput};
+use folder::{FileLimits, LocalWorkspaceHandle};
 use runtime_base::BlockingPoolLimits;
 use session::{
     IdSource, Policy, Session, SessionKey, SessionSeed,
@@ -21,7 +22,6 @@ use session::{
     },
 };
 use work_queue::{PolicyRuleChange, ProfileChoice, TimeoutChoice};
-use worktree::{FileLimits, LocalWorkspaceHandle};
 
 use crate::fixtures::SESSION;
 

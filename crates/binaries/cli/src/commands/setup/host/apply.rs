@@ -170,7 +170,7 @@ impl<O: Ops> SetupHost<O> {
                 let raw = answers.text("project_path").unwrap_or_default().trim();
                 let path = check_path(raw, local).map_err(|message| cli_err!(Usage, message))?;
                 let name = answers.text("project_name").unwrap_or_default().trim();
-                self.created.project = Some(self.ops.register_project(name, &path, None).await?);
+                self.created.project = Some(self.ops.register_project(name, &path).await?);
             }
             ApplyPhase::Session if self.created.session.is_none() => {
                 let session = self.new_session(answers)?;

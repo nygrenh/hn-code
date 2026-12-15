@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects SET repo_path = '/bad' || char(0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "8286b8d706a51c7e45d085fa8801e4f7b06b45f0a77a259c3d0076b0fe27d791"
+}

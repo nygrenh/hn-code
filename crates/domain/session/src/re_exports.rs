@@ -7,10 +7,9 @@ pub use event_log::ChainHead;
 pub use event_records::{
     ApprovalOutcome, ArgsContent, AttachmentName, AttachmentRef, BlobRef, BlockAbortReason,
     BlockKind, BoundedText, BoundedVec, BranchCause, Content, DiffFile, DiffSummary, EffectSet,
-    EncodedRecord, EventHash, EventKind, EventRecord, EventSeq, FinishReason, GitRev, MediaType,
+    EncodedRecord, EventHash, EventKind, EventRecord, EventSeq, FinishReason, MediaType,
     ModelCallStatus, REPLAY_MEDIA_TYPE, RecoveryReason, ReplayBody, ReplayContent, StopResult,
-    StopScope as StoredStopScope, StopTarget, ToolStatus, Usage, WorkspaceAction,
-    re_exports::PicoUsd,
+    StopScope as StoredStopScope, StopTarget, ToolStatus, Usage, re_exports::PicoUsd,
 };
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, DeviceId, EventId, IdempotencyKey, ItemId, MasterId, MessageId,

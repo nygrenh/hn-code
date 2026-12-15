@@ -3,8 +3,8 @@ use crate::prelude::*;
 
 use id_base::ItemId;
 use work_queue::{
-    ApplyTarget, BackgroundPayload, ControlPayload, ItemPayload, MessageContent, PolicyRuleChange,
-    ProfileChoice, SetPolicy, StopScope, TimeoutChoice, TurnMessage, TurnPayload, WorkspacePayload,
+    BackgroundPayload, ControlPayload, ExecuteCommand, ItemPayload, MessageContent,
+    PolicyRuleChange, ProfileChoice, SetPolicy, StopScope, TimeoutChoice, TurnMessage, TurnPayload,
 };
 
 use crate::{
@@ -104,7 +104,7 @@ pub(super) async fn insert_payload(
             .sql(ENTITY)?;
             Ok(())
         }
-        ItemPayload::Workspace(payload) => insert_workspace(conn, &id, payload).await,
+        ItemPayload::Workspace(command) => insert_execute(conn, &id, command).await,
         ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
             let turn = blob(from_turn);
             sqlx::query!(
@@ -270,56 +270,25 @@ async fn insert_policy(
     Ok(())
 }
 
-async fn insert_workspace(
+async fn insert_execute(
     conn: &mut SqliteConnection,
     id: &[u8],
-    payload: &WorkspacePayload,
+    command: &ExecuteCommand,
 ) -> StoreResult<()> {
-    match payload {
-        WorkspacePayload::Execute(command) => {
-            let argv = serde_base::encode(&command.argv.as_slice().to_vec())
-                .map_err(|_encode| invalid("argv"))?;
-            let cwd = command.cwd.as_str();
-            let timeout = i64::from(command.timeout.as_millis());
-            sqlx::query!(
-                "INSERT INTO payload_execute (item_id, argv, cwd, timeout_ms) VALUES (?1, ?2, ?3, ?4)",
-                id,
-                argv,
-                cwd,
-                timeout,
-            )
-            .execute(&mut *conn)
-            .await
-            .sql(ENTITY)?;
-        }
-        WorkspacePayload::Commit { message } => {
-            let message = message.as_str();
-            sqlx::query!(
-                "INSERT INTO payload_commit (item_id, message) VALUES (?1, ?2)",
-                id,
-                message,
-            )
-            .execute(&mut *conn)
-            .await
-            .sql(ENTITY)?;
-        }
-        WorkspacePayload::Apply { target, strategy } => {
-            let target = match target {
-                ApplyTarget::DefaultBranch => None,
-                ApplyTarget::Branch(branch) => Some(branch.as_str()),
-            };
-            let strategy = strategy.as_str();
-            sqlx::query!(
-                "INSERT INTO payload_apply (item_id, target_branch, strategy) VALUES (?1, ?2, ?3)",
-                id,
-                target,
-                strategy,
-            )
-            .execute(&mut *conn)
-            .await
-            .sql(ENTITY)?;
-        }
-    }
+    let argv =
+        serde_base::encode(&command.argv.as_slice().to_vec()).map_err(|_encode| invalid("argv"))?;
+    let cwd = command.cwd.as_str();
+    let timeout = i64::from(command.timeout.as_millis());
+    sqlx::query!(
+        "INSERT INTO payload_execute (item_id, argv, cwd, timeout_ms) VALUES (?1, ?2, ?3, ?4)",
+        id,
+        argv,
+        cwd,
+        timeout,
+    )
+    .execute(&mut *conn)
+    .await
+    .sql(ENTITY)?;
     Ok(())
 }
 
@@ -355,14 +324,6 @@ pub(super) async fn delete_payload(conn: &mut SqliteConnection, item: ItemId) ->
     .await
     .sql(ENTITY)?;
     sqlx::query!("DELETE FROM payload_execute WHERE item_id = ?1", id)
-        .execute(&mut *conn)
-        .await
-        .sql(ENTITY)?;
-    sqlx::query!("DELETE FROM payload_commit WHERE item_id = ?1", id)
-        .execute(&mut *conn)
-        .await
-        .sql(ENTITY)?;
-    sqlx::query!("DELETE FROM payload_apply WHERE item_id = ?1", id)
         .execute(&mut *conn)
         .await
         .sql(ENTITY)?;

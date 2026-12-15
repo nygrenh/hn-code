@@ -3,11 +3,10 @@ use crate::prelude::*;
 
 use id_base::ItemId;
 use work_queue::{
-    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApplyStrategy, ApplyTarget, ApprovalTimeout, Argv,
-    Attachment, AttachmentName, BackgroundPayload, BranchName, CommitMessage, ContentPreview,
-    ControlPayload, ExecuteCommand, ExecuteTimeout, ItemKind, ItemPayload, MessageContent, Mode,
-    PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy, StopScope, TimeoutChoice, Title,
-    TurnMessage, TurnPayload, WorkingDir, WorkspacePayload,
+    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
+    BackgroundPayload, ContentPreview, ControlPayload, ExecuteCommand, ExecuteTimeout, ItemKind,
+    ItemPayload, MessageContent, Mode, PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy,
+    StopScope, TimeoutChoice, Title, TurnMessage, TurnPayload, WorkingDir,
 };
 
 use crate::{
@@ -57,18 +56,6 @@ pub(in crate::queue) async fn read_payload(
             })
         }
         ItemKind::Execute => ItemPayload::Workspace(read_execute(conn, &id).await?),
-        ItemKind::Commit => {
-            let message =
-                sqlx::query_scalar!("SELECT message FROM payload_commit WHERE item_id = ?1", id)
-                    .fetch_optional(&mut *conn)
-                    .await
-                    .sql(ENTITY)?
-                    .ok_or_else(missing)?;
-            ItemPayload::Workspace(WorkspacePayload::Commit {
-                message: CommitMessage::new(message).stored(ENTITY, "commit_message")?,
-            })
-        }
-        ItemKind::Apply => ItemPayload::Workspace(read_apply(conn, &id).await?),
         ItemKind::GenerateTitle => {
             let turn = sqlx::query_scalar!(
                 "SELECT from_turn_id FROM payload_generate_title WHERE item_id = ?1",
@@ -258,7 +245,7 @@ fn matcher_from(matcher: &str, pattern: String) -> StoreResult<AllowMatcher> {
     }
 }
 
-async fn read_execute(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<WorkspacePayload> {
+async fn read_execute(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<ExecuteCommand> {
     let row = sqlx::query!(
         "SELECT argv, cwd, timeout_ms FROM payload_execute WHERE item_id = ?1",
         id
@@ -268,31 +255,12 @@ async fn read_execute(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<Wor
     .sql(ENTITY)?
     .ok_or_else(missing)?;
     let args: Vec<String> = serde_base::decode_strict(&row.argv).stored(ENTITY, "argv")?;
-    Ok(WorkspacePayload::Execute(ExecuteCommand {
+    Ok(ExecuteCommand {
         argv: Argv::new(args).stored(ENTITY, "argv")?,
         cwd: WorkingDir::new(row.cwd).stored(ENTITY, "cwd")?,
         timeout: ExecuteTimeout::from_millis(int_from(row.timeout_ms, ENTITY, "timeout_ms")?)
             .stored(ENTITY, "timeout_ms")?,
-    }))
-}
-
-async fn read_apply(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<WorkspacePayload> {
-    let row = sqlx::query!(
-        "SELECT target_branch, strategy FROM payload_apply WHERE item_id = ?1",
-        id
-    )
-    .fetch_optional(&mut *conn)
-    .await
-    .sql(ENTITY)?
-    .ok_or_else(missing)?;
-    let target = match row.target_branch {
-        None => ApplyTarget::DefaultBranch,
-        Some(branch) => {
-            ApplyTarget::Branch(BranchName::new(branch).stored(ENTITY, "target_branch")?)
-        }
-    };
-    let strategy: ApplyStrategy = text_from(&row.strategy, ENTITY, "strategy")?;
-    Ok(WorkspacePayload::Apply { target, strategy })
+    })
 }
 
 async fn read_stop(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<StopScope> {

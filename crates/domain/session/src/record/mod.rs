@@ -6,8 +6,7 @@ use crate::prelude::*;
 
 use event_records::{
     ArgsContent, AttachmentRef, BlobRef, BlockKind, BoundedText, Content, DiffSummary, EffectSet,
-    EventSeq, FinishReason, GitRev, ModelCallStatus, ReplayContent, ToolStatus, Usage,
-    WorkspaceAction,
+    EventSeq, FinishReason, ModelCallStatus, ReplayContent, ToolStatus, Usage,
 };
 use id_base::{ApprovalId, AttemptId, BlockId, ItemId, MessageId, ProfileId, ToolCallId, TurnId};
 use time_base::Timestamp;
@@ -296,42 +295,21 @@ pub struct ApprovalRecord {
 }
 debug_fields!(ApprovalRecord: approval_id, item_id, turn_id, tool_call_id, tool_name, resolution, resolved_by);
 
-/// The `workspace` row of a prepared worktree; absent is `None`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WorkspaceRecord {
-    /// The worktree branch.
-    pub branch: BoundedText<255>,
-    /// The base revision.
-    pub base_revision: GitRev,
-    /// The head revision workspace actions moved it to.
-    pub head_revision: Option<GitRev>,
-    /// The `WorkspacePrepared` event.
-    pub prepared_seq: EventSeq,
-}
-
 /// One `workspace_actions` row.
 #[derive(Clone, Eq, PartialEq)]
 pub struct WorkspaceActionRecord {
     /// The item.
     pub item_id: ItemId,
-    /// The action.
-    pub action: WorkspaceAction,
     /// Its attempt.
     pub attempt_id: AttemptId,
     /// How it ended.
     pub end: Option<WorkspaceActionEnd>,
     /// The exit code.
     pub exit_code: Option<i32>,
-    /// The revision before.
-    pub revision_before: Option<GitRev>,
-    /// The revision after.
-    pub revision_after: Option<GitRev>,
     /// The output blob.
     pub output: Option<BlobRef>,
     /// The output preview.
     pub output_preview: Option<BoundedText<4096>>,
-    /// The diff.
-    pub diff: Option<DiffSummary>,
     /// The duration.
     pub duration_ms: Option<u64>,
     /// The `WorkspaceActionStarted` event.
@@ -339,4 +317,4 @@ pub struct WorkspaceActionRecord {
     /// The `WorkspaceActionFinished` event.
     pub finished_seq: Option<EventSeq>,
 }
-debug_fields!(WorkspaceActionRecord: item_id, action, attempt_id, end, exit_code);
+debug_fields!(WorkspaceActionRecord: item_id, attempt_id, end, exit_code);

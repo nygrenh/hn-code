@@ -1,10 +1,10 @@
 //! Feed floor semantics, tombstone retention and view filtering.
 use hn_code_catalog::{
-    Actor, Archival, ArchivedFilter, BranchName, CatalogChange, ChangeSeq, FeedChange, FeedCursor,
-    FeedPosition, FeedResume, Project, ProjectName, ProjectSlug, RepoPath, Revision,
-    SessionAvailability, SessionFilter, SessionIndexEntry, SessionIndexParts, SessionLifecycle,
-    SessionMode, SessionSummary, SessionTitle, TOMBSTONE_KEEP_AGE, TOMBSTONE_KEEP_NEWEST,
-    TitleSource, TombstoneFloor, TombstoneRetention,
+    Actor, Archival, ArchivedFilter, CatalogChange, ChangeSeq, FeedChange, FeedCursor,
+    FeedPosition, FeedResume, Project, ProjectName, RepoPath, Revision, SessionAvailability,
+    SessionFilter, SessionIndexEntry, SessionIndexParts, SessionLifecycle, SessionMode,
+    SessionSummary, SessionTitle, TOMBSTONE_KEEP_AGE, TOMBSTONE_KEEP_NEWEST, TitleSource,
+    TombstoneFloor, TombstoneRetention,
     re_exports::{ProjectId, SessionId, Timestamp},
 };
 
@@ -38,9 +38,7 @@ fn project(id: ProjectId) -> FeedChange {
         change: CatalogChange::ProjectUpsert(Project {
             project_id: id,
             name: ProjectName::try_from("p").expect("name"),
-            slug: ProjectSlug::try_from("p").expect("slug"),
             repo_path: RepoPath::try_from("/repo").expect("path"),
-            default_branch: BranchName::try_from("main").expect("branch"),
             created_by: Actor::Master,
             created_at: at(1),
             updated_at: at(1),

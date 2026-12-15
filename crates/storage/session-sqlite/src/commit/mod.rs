@@ -17,7 +17,7 @@ use crate::{
     lease::{check_fence, insert_lease},
     log::{append_event, last_event},
     meta::insert_meta,
-    projection::{apply_change, insert_absent_workspace},
+    projection::apply_change,
     queue::{apply_writes, insert_queue_meta},
     state::write_summary,
 };
@@ -33,7 +33,6 @@ impl SqliteSessionDb {
         insert_meta(&mut tx, &meta).await?;
         insert_lease(&mut tx).await?;
         insert_queue_meta(&mut tx).await?;
-        insert_absent_workspace(&mut tx).await?;
         apply_commit(&mut tx, &genesis).await?;
         tx.commit().await.sql(SessionEntity::Session)?;
         Ok(())
@@ -155,7 +154,7 @@ async fn apply_attempt(conn: &mut SqliteConnection, change: &AttemptChange) -> S
             .await
             .sql(ENTITY)?
             .rows_affected();
-            // An event naming an unknown attempt, such as `WorkspacePrepared`, ends here.
+            // An event naming an unknown attempt ends here.
             if changed == 1 {
                 Ok(())
             } else {
@@ -175,7 +174,6 @@ async fn insert_attempt(
     let (action, tool) = match attempt.action {
         AttemptAction::Tool(call) => ("tool", Some(blob(&call))),
         AttemptAction::WorkspaceAction => ("workspace_action", None),
-        AttemptAction::WorkspacePrepare => ("workspace_prepare", None),
     };
     let state = attempt.state.as_str();
     let at = at.unix_millis();
@@ -213,7 +211,6 @@ impl TryFrom<AttemptRow> for ExecutionAttempt {
         let action = match (row.action.as_str(), row.tool_call_id.as_deref()) {
             ("tool", Some(call)) => AttemptAction::Tool(bytes_from(call, ENTITY, "tool_call_id")?),
             ("workspace_action", None) => AttemptAction::WorkspaceAction,
-            ("workspace_prepare", None) => AttemptAction::WorkspacePrepare,
             _ => return Err(corrupt(ENTITY, "action")),
         };
         Ok(Self {

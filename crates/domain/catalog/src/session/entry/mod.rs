@@ -215,7 +215,7 @@ impl SessionIndexEntry {
             SessionLifecycle::Creating => return None,
             SessionLifecycle::Deleting(_) => CatalogChange::SessionRemoved(self.parts.session_id),
             SessionLifecycle::Active | SessionLifecycle::Archived(_) => {
-                CatalogChange::SessionUpsert(self.clone())
+                CatalogChange::SessionUpsert(Box::new(self.clone()))
             }
         };
         Some(FeedChange {

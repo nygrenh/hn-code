@@ -72,7 +72,6 @@ impl SessionModel {
                 active_path: Vec::new(),
                 turns: Vec::new(),
                 kept_records: Vec::new(),
-                workspace: None,
                 workspace_actions: Vec::new(),
             },
             verifier: Verifier::new(session, UnknownKinds::Keep),

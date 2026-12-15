@@ -7,6 +7,7 @@ use agent::{ModelProvider, ToolRegistry};
 use base::BoxFuture;
 use blobs::{BlobEntry, GcReport, GcRequest};
 use exec::CommandExecutor;
+use folder::ChangeTracker;
 use runtime_base::BlockingPool;
 use session::{
     ModelChoice, SessionStore,
@@ -14,7 +15,6 @@ use session::{
 };
 use turn_engine::ContextBudget;
 use work_queue::ResourceRequest;
-use worktree::Workspace;
 
 pub use project::ProjectWorkspace;
 pub use spool::{SessionSpool, SessionSpools, SpoolKey};
@@ -48,11 +48,10 @@ impl fmt::Debug for ResourcePermit {
     }
 }
 
-/// Master-level resources: `session-active`, `model(profile)`, `repo(project)`.
+/// Master-level resources: `session-active` and `model(profile)`.
 ///
 /// An open, object-safe port owned by master-runtime (S3-1 §2.2, §2.4). The actor never
 /// asks for `process`: the executor's own slots bound processes (decision E-P4-1).
-/// `repo(project)` is held around a worktree prepare and an `Apply` only.
 ///
 /// # Deadlines and cancellation
 ///
@@ -200,15 +199,15 @@ pub struct SessionPorts {
     pub blobs: Arc<dyn SessionBlobs>,
     /// The tools offered to the model.
     pub tools: Arc<dyn ToolRegistry>,
-    /// Git worktrees: prepare, commit, apply.
-    pub workspace: Arc<dyn Workspace>,
+    /// Records which files of the project folder a turn changed.
+    pub tracker: Arc<dyn ChangeTracker>,
     /// Runs `run_command` and `Execute` processes; its slots bound processes.
     pub executor: Arc<dyn CommandExecutor>,
     /// Output spools of running processes.
     pub spools: Arc<dyn SessionSpools>,
     /// Where blocking file work runs.
     pub blocking: BlockingPool,
-    /// The project repository and the session's worktree location.
+    /// The project folder.
     pub project: ProjectWorkspace,
 }
 

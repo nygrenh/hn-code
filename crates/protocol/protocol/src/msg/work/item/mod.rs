@@ -6,14 +6,13 @@ use id_base::{ProfileId, RuleId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    AllowRuleSpecW, AttachmentRefW, Delivery, MAX_ATTACHMENTS, MAX_BRANCH, MAX_PATH, MAX_TITLE,
-    MessageContent, Mode, TurnOverrides,
+    AllowRuleSpecW, AttachmentRefW, Delivery, MAX_ATTACHMENTS, MAX_PATH, MAX_TITLE, MessageContent,
+    Mode, TurnOverrides,
 };
 use crate::validate::{BoundReason, bound, count, list, range, text, text_list};
 
 const MAX_RULE_EDITS: usize = 16;
 const MAX_ARGV: usize = 64;
-const MAX_COMMIT_MESSAGE: usize = 4_096;
 const MAX_EXECUTE_TIMEOUT_S: u32 = 1_800;
 /// Shortest approval timeout in seconds.
 pub const MIN_APPROVAL_TIMEOUT_S: u32 = 30;
@@ -134,13 +133,13 @@ impl Validate for SetPolicyItem {
     }
 }
 
-/// Runs a command in the worktree (workspace lane; attributed, not mode-gated).
+/// Runs a command in the project folder (workspace lane; attributed, not mode-gated).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecuteItem {
     /// Command and arguments, 1..64 entries of at most 4096 bytes.
     pub argv: Vec<String>,
-    /// Working directory relative to the worktree root.
+    /// Working directory relative to the project folder.
     pub cwd: String,
     /// Timeout, 1..1800 s.
     pub timeout_s: u32,
@@ -154,46 +153,6 @@ impl Validate for ExecuteItem {
             return Err(bound("cwd", BoundReason::Malformed));
         }
         range("timeout_s", self.timeout_s, 1, MAX_EXECUTE_TIMEOUT_S)
-    }
-}
-
-/// Commits the worktree.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommitItem {
-    /// Commit message, 1..4096 bytes.
-    pub message: String,
-}
-
-impl Validate for CommitItem {
-    fn validate(&self) -> Result<(), Error> {
-        text("message", &self.message, 1, MAX_COMMIT_MESSAGE)
-    }
-}
-
-/// Where `EnqueueApply` merges to. Variant order is append-only.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum ApplyTarget {
-    /// The project's default branch.
-    DefaultBranch,
-    /// A named branch, at most 255 bytes.
-    Branch(String),
-}
-
-/// Applies the session branch to the repo.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ApplyItem {
-    /// Target branch.
-    pub target: ApplyTarget,
-}
-
-impl Validate for ApplyItem {
-    fn validate(&self) -> Result<(), Error> {
-        match &self.target {
-            ApplyTarget::DefaultBranch => Ok(()),
-            ApplyTarget::Branch(branch) => text("target", branch, 1, MAX_BRANCH),
-        }
     }
 }
 

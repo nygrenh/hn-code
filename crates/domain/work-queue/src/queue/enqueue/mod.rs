@@ -124,7 +124,7 @@ impl WorkQueue {
             overrides,
             retry_of,
             revision: ItemRevision::INITIAL,
-            resources: admission_resources(payload, self.config.project),
+            resources: admission_resources(payload),
             submitted: by,
             edited: None,
             claimed_at: None,

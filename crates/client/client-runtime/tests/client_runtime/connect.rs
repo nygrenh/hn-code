@@ -208,7 +208,6 @@ async fn oversize_frame_reports_encode_failed_and_is_never_sent() {
                 master: fake.id(),
                 name: String::from("big"),
                 repo_path: format!("/{}", "a".repeat(2000)),
-                default_branch: None,
             }))
             .unwrap();
         let status = wait_event(&mut events, |event| match event {

@@ -20,10 +20,10 @@ use session_runtime::{
     EnqueueRequest, EventCursor, RespondApprovalRequest, StopRequest, SubscribeRequest,
 };
 use work_queue::{
-    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApplyStrategy, ApplyTarget, Argv, Attachment,
-    AttachmentName, BranchName, CommitMessage, ContentPreview, Delivery, Effect, EnqueueCommand,
-    ExecuteCommand, ExecuteTimeout, ItemPayload, Lane, MessageContent, Mode, RulePattern,
-    StopScope, Title, TurnMessage, TurnOverrides, TurnPayload, WorkingDir, WorkspacePayload,
+    AllowMatcher, AllowRuleSpec, AllowRuleTool, Argv, Attachment, AttachmentName, ContentPreview,
+    Delivery, Effect, EnqueueCommand, ExecuteCommand, ExecuteTimeout, ItemPayload, Lane,
+    MessageContent, Mode, RulePattern, StopScope, Title, TurnMessage, TurnOverrides, TurnPayload,
+    WorkingDir,
 };
 
 use crate::wire::errors::malformed_request;
@@ -74,11 +74,6 @@ pub(crate) fn update_project(body: &protocol::UpdateProject) -> Result<UpdatePro
             .name
             .as_deref()
             .map(|name| check("name", ProjectName::try_from(name)))
-            .transpose()?,
-        default_branch: body
-            .default_branch
-            .as_deref()
-            .map(|branch| check("default_branch", catalog::BranchName::try_from(branch)))
             .transpose()?,
     })
 }
@@ -218,29 +213,6 @@ pub(crate) fn turn_request(
     })
 }
 
-/// Queues `payload` in the workspace lane.
-fn workspace_request(
-    payload: WorkspacePayload,
-    by: work_queue::Actor,
-    key: id_base::IdempotencyKey,
-) -> Result<EnqueueRequest, WireError> {
-    let command = check(
-        "item",
-        EnqueueCommand::new(
-            Lane::Workspace,
-            ItemPayload::Workspace(payload),
-            TurnOverrides::default(),
-            Delivery::NextTurn,
-        ),
-    )?;
-    Ok(EnqueueRequest {
-        command,
-        by,
-        key,
-        uploads: Vec::new(),
-    })
-}
-
 pub(crate) fn enqueue_execute(
     body: &protocol::EnqueueExecute,
     by: work_queue::Actor,
@@ -254,39 +226,21 @@ pub(crate) fn enqueue_execute(
             ExecuteTimeout::from_millis(item.timeout_s.saturating_mul(1_000)),
         )?,
     };
-    workspace_request(WorkspacePayload::Execute(command), by, body.idempotency_key)
-}
-
-pub(crate) fn enqueue_commit(
-    body: &protocol::EnqueueCommit,
-    by: work_queue::Actor,
-) -> Result<EnqueueRequest, WireError> {
-    let message = check("message", CommitMessage::new(body.item.message.as_str()))?;
-    workspace_request(
-        WorkspacePayload::Commit { message },
+    let command = check(
+        "item",
+        EnqueueCommand::new(
+            Lane::Workspace,
+            ItemPayload::Workspace(command),
+            TurnOverrides::default(),
+            Delivery::NextTurn,
+        ),
+    )?;
+    Ok(EnqueueRequest {
+        command,
         by,
-        body.idempotency_key,
-    )
-}
-
-pub(crate) fn enqueue_apply(
-    body: &protocol::EnqueueApply,
-    by: work_queue::Actor,
-) -> Result<EnqueueRequest, WireError> {
-    let target = match &body.item.target {
-        protocol::ApplyTarget::DefaultBranch => ApplyTarget::DefaultBranch,
-        protocol::ApplyTarget::Branch(branch) => {
-            ApplyTarget::Branch(check("target", BranchName::new(branch.as_str()))?)
-        }
-    };
-    workspace_request(
-        WorkspacePayload::Apply {
-            target,
-            strategy: ApplyStrategy::FastForward,
-        },
-        by,
-        body.idempotency_key,
-    )
+        key: body.idempotency_key,
+        uploads: Vec::new(),
+    })
 }
 
 /// An approval answer; the acting party comes from the connection.

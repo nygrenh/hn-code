@@ -6,12 +6,12 @@ use agent::{
     ToolContext, ToolDescriptor, ToolOutcome, ToolStatus,
 };
 use base::BoxFuture;
+use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
 use serde::Deserialize;
 use std::{fmt, time::Duration};
-use worktree::{ReadWindow, WorkspaceHandle, WorkspacePath};
 
 use crate::{
-    args::{from_worktree, parse, slash_path, workspace_path},
+    args::{from_folder, parse, slash_path, workspace_path},
     bounded::blocking,
     diff::file_diff,
     registry::{describe, path_subject},
@@ -130,7 +130,7 @@ pub(crate) fn read_text(
 ) -> Result<String, Error> {
     let read = workspace
         .read(path, ReadWindow::head(workspace.limits().max_read_bytes()))
-        .map_err(from_worktree)?;
+        .map_err(from_folder)?;
     if read.is_truncated() {
         return Err(tools_workspace_err!(
             TooLarge,
@@ -161,7 +161,7 @@ fn replace(
     let after = before.replacen(old, new, 1);
     workspace
         .write(path, after.as_bytes())
-        .map_err(from_worktree)?;
+        .map_err(from_folder)?;
     Ok(file_diff(
         slash_path(path),
         FileChange::Modified,

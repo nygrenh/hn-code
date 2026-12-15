@@ -1,10 +1,10 @@
-//! Fakes for the workspace port, the executor and tools; the real blobs-fs spool adapter.
+//! Fakes for the change tracker, the executor and tools; the real blobs-fs spool adapter.
 use crate::prelude::*;
 
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -19,129 +19,50 @@ use exec::{
     CommandExecutor, CommandOutput, CommandRequest, CommandResult, CommandStatus, ExecutionIo,
     SpooledOutput, Termination,
 };
+use folder::{ChangeTracker, Changes, OperationControl, Snapshot, TrackRequest};
 use session::re_exports::ToolCallId;
 use tokio::sync::Semaphore;
-use worktree::{
-    ApplyOutcome, ApplyRequest, CommitMessage, CommitOutcome, InspectRequest, Inspection,
-    OperationControl, OutputSink, PrepareOutcome, PrepareRequest, PreparedWorkspace, RemoveOutcome,
-    RemoveRequest, RepositoryInfo, RepositoryPath, Revision, RevisionTarget, Workspace,
-    WorktreePath,
-};
 
 use crate::{SessionSpool, SessionSpools, SpoolKey};
 
-pub(crate) const BASE: &str = "1111111111111111111111111111111111111111";
-pub(crate) const HEAD: &str = "2222222222222222222222222222222222222222";
-
-fn unsupported() -> worktree::Error {
-    worktree::Error::new(worktree::ErrorKind::Internal, "not faked")
-}
-
-/// Records calls; `prepare` creates the worktree directory.
+/// Reports the changes a test sets; fails every call once `failing` is set.
 #[derive(Default)]
-pub(crate) struct FakeWorkspace {
-    pub(crate) prepares: AtomicUsize,
-    pub(crate) commits: AtomicUsize,
-    pub(crate) applies: AtomicUsize,
-    /// When set, `prepare` waits for a permit first.
-    pub(crate) gate: Mutex<Option<Arc<Semaphore>>>,
+pub(crate) struct FakeTracker {
+    pub(crate) snapshots: AtomicUsize,
+    pub(crate) comparisons: AtomicUsize,
+    pub(crate) changes: Mutex<Changes>,
+    pub(crate) failing: AtomicBool,
 }
 
-impl FakeWorkspace {
-    pub(crate) fn prepares(&self) -> usize {
-        self.prepares.load(Ordering::SeqCst)
+impl FakeTracker {
+    fn answer<T: Send>(&self, value: T) -> Result<T, folder::Error> {
+        if self.failing.load(Ordering::SeqCst) {
+            return Err(folder::Error::new(folder::ErrorKind::Git, "git failed"));
+        }
+        Ok(value)
     }
 }
 
-impl Workspace for FakeWorkspace {
-    fn probe<'a>(
+impl ChangeTracker for FakeTracker {
+    fn snapshot<'a>(
         &'a self,
-        _path: &'a RepositoryPath,
+        _request: &'a TrackRequest,
         _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<RepositoryInfo, worktree::Error>> {
-        Box::pin(async { Err(unsupported()) })
+    ) -> BoxFuture<'a, Result<Snapshot, folder::Error>> {
+        self.snapshots.fetch_add(1, Ordering::SeqCst);
+        let answer = self.answer(Snapshot::new("before"));
+        Box::pin(async { answer })
     }
 
-    fn prepare<'a>(
+    fn changes<'a>(
         &'a self,
-        request: &'a PrepareRequest,
+        _request: &'a TrackRequest,
+        _before: &'a Snapshot,
         _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<PreparedWorkspace, worktree::Error>> {
-        Box::pin(async move {
-            let gate = self.gate.lock().expect("lock").clone();
-            if let Some(gate) = gate {
-                let _permit = gate.acquire().await.expect("gate open");
-            }
-            self.prepares.fetch_add(1, Ordering::SeqCst);
-            let existed = request.worktree().as_path().exists();
-            std::fs::create_dir_all(request.worktree().as_path()).expect("worktree dir");
-            Ok(PreparedWorkspace::new(
-                request.worktree().clone(),
-                request.branch().clone(),
-                request.base().clone(),
-                request.base().clone(),
-                if existed {
-                    PrepareOutcome::Existing
-                } else {
-                    PrepareOutcome::Created
-                },
-            ))
-        })
-    }
-
-    fn inspect<'a>(
-        &'a self,
-        _request: &'a InspectRequest,
-        _sink: &'a mut dyn OutputSink,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<Inspection, worktree::Error>> {
-        Box::pin(async { Err(unsupported()) })
-    }
-
-    fn commit<'a>(
-        &'a self,
-        _worktree: &'a WorktreePath,
-        _message: &'a CommitMessage,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<CommitOutcome, worktree::Error>> {
-        Box::pin(async move {
-            self.commits.fetch_add(1, Ordering::SeqCst);
-            Ok(CommitOutcome::Committed(Revision::new(HEAD).expect("rev")))
-        })
-    }
-
-    fn apply<'a>(
-        &'a self,
-        _request: &'a ApplyRequest,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<ApplyOutcome, worktree::Error>> {
-        Box::pin(async move {
-            self.applies.fetch_add(1, Ordering::SeqCst);
-            Ok(ApplyOutcome::FastForwarded {
-                from: Revision::new(BASE).expect("rev"),
-                to: Revision::new(HEAD).expect("rev"),
-            })
-        })
-    }
-
-    fn revision<'a>(
-        &'a self,
-        target: &'a RevisionTarget,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<Revision, worktree::Error>> {
-        let revision = match target {
-            RevisionTarget::Branch { .. } => BASE,
-            RevisionTarget::WorktreeHead(_) => HEAD,
-        };
-        Box::pin(async move { Ok(Revision::new(revision).expect("rev")) })
-    }
-
-    fn remove<'a>(
-        &'a self,
-        _request: &'a RemoveRequest,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<RemoveOutcome, worktree::Error>> {
-        Box::pin(async { Ok(RemoveOutcome::default()) })
+    ) -> BoxFuture<'a, Result<Changes, folder::Error>> {
+        self.comparisons.fetch_add(1, Ordering::SeqCst);
+        let answer = self.answer(self.changes.lock().expect("lock").clone());
+        Box::pin(async { answer })
     }
 }
 

@@ -244,6 +244,7 @@ fn apply_step(harness: &mut Harness, step: Step) {
                 open_blocks: Vec::new(),
                 active_ms: 0,
                 wall_ms: 0,
+                changes: None,
                 at: harness.now(),
             };
             let plan = harness

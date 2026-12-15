@@ -67,9 +67,6 @@ pub(crate) struct SetupArgs {
     /// Project name; defaults to the folder name.
     #[arg(long, requires = "non_interactive")]
     pub(crate) project_name: Option<String>,
-    /// Default branch of the project; detected when omitted.
-    #[arg(long, requires = "non_interactive")]
-    pub(crate) branch: Option<String>,
     /// Title of the first session; an existing session of that title is reused.
     #[arg(long, requires = "non_interactive")]
     pub(crate) session_title: Option<String>,

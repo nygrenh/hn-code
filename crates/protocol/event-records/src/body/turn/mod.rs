@@ -4,9 +4,9 @@ use crate::prelude::*;
 use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
 
 use crate::{
-    AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content, Effects,
-    FailureClass, FinishReason, InterruptReason, Mode, ModelCallStatus, ReplayContent, TurnOrigin,
-    TurnOutcome, Usage,
+    AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content, DiffSummary,
+    Effects, FailureClass, FinishReason, InterruptReason, Mode, ModelCallStatus, ReplayContent,
+    TurnOrigin, TurnOutcome, Usage,
 };
 
 event_body!(
@@ -64,6 +64,8 @@ event_body!(
         usage: Usage,
         active_ms: u64,
         wall_ms: u64,
+        /// Files of the project folder that differ from before the turn's first write.
+        changes: Option<DiffSummary>,
     }
 );
 

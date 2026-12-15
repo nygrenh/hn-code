@@ -109,7 +109,6 @@ pub fn client_bodies() -> Vec<ClientBody> {
         RegisterProject {
             name: s(MAX_PROJECT_NAME),
             repo_path: s(MAX_PATH),
-            default_branch: Some(s(MAX_BRANCH)),
             idempotency_key: key(),
         }
         .into(),
@@ -117,7 +116,6 @@ pub fn client_bodies() -> Vec<ClientBody> {
             project_id: pid(),
             expected_revision: u32::MAX,
             name: Some(s(MAX_PROJECT_NAME)),
-            default_branch: Some(s(MAX_BRANCH)),
             idempotency_key: key(),
         }
         .into(),
@@ -289,20 +287,6 @@ pub fn client_bodies() -> Vec<ClientBody> {
                 argv: vec![s(MAX_PATH)],
                 cwd: s(MAX_PATH),
                 timeout_s: 1_800,
-            },
-        }
-        .into(),
-        EnqueueCommit {
-            session_id: sid(),
-            idempotency_key: key(),
-            item: CommitItem { message: s(4_096) },
-        }
-        .into(),
-        EnqueueApply {
-            session_id: sid(),
-            idempotency_key: key(),
-            item: ApplyItem {
-                target: ApplyTarget::Branch(s(MAX_BRANCH)),
             },
         }
         .into(),

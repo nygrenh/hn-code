@@ -92,14 +92,13 @@ impl App {
         let status = transcript.map_or_else(String::new, |v| {
             client_present::session_status(v.status).headline(client_present::Case::Lower)
         });
-        let branch = transcript
-            .and_then(|v| v.workspace.as_ref())
-            .map_or_else(String::new, |w| w.branch.clone());
         let mut bar = row![].spacing(l.space(Spacing::Md)).align_y(Center);
-        if !branch.is_empty() {
-            bar = bar
-                .push(icon(Icon::Branch, l.icon_size(IconSize::Xs), p.muted))
-                .push(l.mono(branch, Type::Caption, p.muted));
+        if self
+            .active
+            .is_some_and(|id| self.model.list.folder_shared(&id))
+        {
+            let note = client_present::folder_shared().headline(client_present::Case::Sentence);
+            bar = bar.push(l.mono(note, Type::Caption, p.amber));
         }
         bar = bar
             .push(Space::new().width(Fill))

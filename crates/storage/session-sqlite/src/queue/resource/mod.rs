@@ -14,9 +14,8 @@ const ENTITY: SessionEntity = SessionEntity::WorkItem;
 /// Returns `resource_key`: the id's hex for a keyed resource, else empty.
 fn key_text(resource: &Resource) -> String {
     match resource {
-        Resource::Repo(project) => serde_base::hex::encode(project.as_bytes()),
         Resource::Model(profile) => serde_base::hex::encode(profile.as_bytes()),
-        Resource::Worktree | Resource::Process | Resource::SessionActive => String::new(),
+        Resource::Folder | Resource::Process | Resource::SessionActive => String::new(),
     }
 }
 
@@ -28,10 +27,9 @@ fn key_from<T: From<[u8; 16]>>(key: &str) -> StoreResult<T> {
 
 fn resource_from(kind: ResourceKind, key: &str) -> StoreResult<Resource> {
     match (kind, key) {
-        (ResourceKind::Worktree, "") => Ok(Resource::Worktree),
+        (ResourceKind::Folder, "") => Ok(Resource::Folder),
         (ResourceKind::Process, "") => Ok(Resource::Process),
         (ResourceKind::SessionActive, "") => Ok(Resource::SessionActive),
-        (ResourceKind::Repo, key) => Ok(Resource::Repo(key_from(key)?)),
         (ResourceKind::Model, key) => Ok(Resource::Model(key_from(key)?)),
         _ => Err(corrupt(ENTITY, "resource_key")),
     }

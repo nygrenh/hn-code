@@ -237,19 +237,13 @@ impl Ops for ClientOps {
         })
     }
 
-    async fn register_project(
-        &mut self,
-        name: &str,
-        path: &str,
-        branch: Option<&str>,
-    ) -> Result<ProjectRow, Error> {
+    async fn register_project(&mut self, name: &str, path: &str) -> Result<ProjectRow, Error> {
         let (client, master) = self.client()?;
         let reply = client
             .request(Intent::Mutate(Mutation::RegisterProject {
                 master,
                 name: name.to_owned(),
                 repo_path: path.to_owned(),
-                default_branch: branch.map(str::to_owned),
             }))
             .await?;
         let IntentReply::Project(view, _) = reply else {

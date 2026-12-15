@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use event_log::ChainHead;
-use event_records::{Criticality, EncodedRecord, EventRecord, EventSeq, GitRev, KindClass, Usage};
+use event_records::{Criticality, EncodedRecord, EventRecord, EventSeq, KindClass, Usage};
 use id_base::{BlockId, RuleId, TurnId};
 use time_base::Timestamp;
 use work_queue::{Actor, ApprovalTimeout, Effects, FailureClass, Mode, Title};
@@ -11,8 +11,8 @@ use crate::{
     AllowRuleRecord, ApprovalRecord, ApprovalResolved, BlockRecord, BlockState, MessageRecord,
     ModelCallCompleted, ModelCallRecord, SessionCreated, SessionKey, SessionState, TitleSource,
     ToolCallCompleted, ToolCallRecord, TurnEnd, TurnFinished, TurnRecord, TurnState,
-    WorkspaceActionFinished, WorkspaceActionRecord, WorkspaceRecord, convert::actor_from_record,
-    failure::violated, state::turn_end_state,
+    WorkspaceActionFinished, WorkspaceActionRecord, convert::actor_from_record, failure::violated,
+    state::turn_end_state,
 };
 
 mod changes;
@@ -136,13 +136,6 @@ pub enum ProjectionChange {
         resolved_at: Timestamp,
         /// Who.
         resolved_by: Actor,
-    },
-    /// Sets `workspace` to prepared.
-    WorkspacePrepared(Box<WorkspaceRecord>),
-    /// Sets `workspace.head_revision`.
-    WorkspaceHeadChanged {
-        /// The revision.
-        head_revision: GitRev,
     },
     /// Inserts `workspace_actions`.
     WorkspaceActionInserted(Box<WorkspaceActionRecord>),

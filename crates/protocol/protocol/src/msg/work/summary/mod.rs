@@ -5,8 +5,8 @@ use id_base::{ItemId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::item::{
-    ApplyItem, CommitItem, EditAndResendItem, ExecuteItem, RegenerateItem, SetActiveBranchItem,
-    SetPolicyItem, SetTitleItem, StopItem, TurnItem,
+    EditAndResendItem, ExecuteItem, RegenerateItem, SetActiveBranchItem, SetPolicyItem,
+    SetTitleItem, StopItem, TurnItem,
 };
 use crate::types::{
     Delivery, Ext, ItemKind, ItemStateW, LaneKind, MAX_NAME, OpenEnum, TurnOverrides, UnixMillis,
@@ -96,10 +96,6 @@ pub enum WorkItemPayload {
     SetActiveBranch(SetActiveBranchItem),
     /// `execute`.
     Execute(ExecuteItem),
-    /// `commit`.
-    Commit(CommitItem),
-    /// `apply`.
-    Apply(ApplyItem),
     /// `generate_title` (no payload).
     GenerateTitle,
     /// `stop`.
@@ -117,8 +113,6 @@ impl Validate for WorkItemPayload {
             Self::SetPolicy(item) => item.validate(),
             Self::SetActiveBranch(item) => item.validate(),
             Self::Execute(item) => item.validate(),
-            Self::Commit(item) => item.validate(),
-            Self::Apply(item) => item.validate(),
             Self::GenerateTitle => Ok(()),
             Self::Stop(item) => item.validate(),
             Self::SetTitle(item) => item.validate(),
@@ -136,8 +130,6 @@ impl WorkItemPayload {
             Self::SetPolicy(_) => ItemKind::SET_POLICY,
             Self::SetActiveBranch(_) => ItemKind::SET_ACTIVE_BRANCH,
             Self::Execute(_) => ItemKind::EXECUTE,
-            Self::Commit(_) => ItemKind::COMMIT,
-            Self::Apply(_) => ItemKind::APPLY,
             Self::GenerateTitle => ItemKind::GENERATE_TITLE,
             Self::Stop(_) => ItemKind::STOP,
             Self::SetTitle(_) => ItemKind::SET_TITLE,
@@ -158,8 +150,6 @@ impl WorkItemPayload {
             Self::SetPolicy(item) => OpenEnum::pack(tag, item),
             Self::SetActiveBranch(item) => OpenEnum::pack(tag, item),
             Self::Execute(item) => OpenEnum::pack(tag, item),
-            Self::Commit(item) => OpenEnum::pack(tag, item),
-            Self::Apply(item) => OpenEnum::pack(tag, item),
             Self::GenerateTitle => OpenEnum::pack(tag, &()),
             Self::Stop(item) => OpenEnum::pack(tag, item),
             Self::SetTitle(item) => OpenEnum::pack(tag, item),
@@ -179,8 +169,6 @@ impl WorkItemPayload {
             ItemKind::SET_POLICY => Self::SetPolicy(open.unpack()?),
             ItemKind::SET_ACTIVE_BRANCH => Self::SetActiveBranch(open.unpack()?),
             ItemKind::EXECUTE => Self::Execute(open.unpack()?),
-            ItemKind::COMMIT => Self::Commit(open.unpack()?),
-            ItemKind::APPLY => Self::Apply(open.unpack()?),
             ItemKind::GENERATE_TITLE => {
                 open.unpack::<()>()?;
                 Self::GenerateTitle

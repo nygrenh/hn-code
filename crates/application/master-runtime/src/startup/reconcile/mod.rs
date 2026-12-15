@@ -19,7 +19,6 @@ use crate::{
     data_dir::{list_create_dirs, list_session_dirs, remove_tree, rename_synced, session_db},
     delete::{self, DeleteContext, Deletions},
     error::session_call,
-    resources::Resources,
     shared::Shared,
 };
 
@@ -32,11 +31,7 @@ const PAGE: u16 = 256;
 ///
 /// Catalog and filesystem errors stop startup; reconcile is idempotent, so the next
 /// start resumes it.
-pub(crate) async fn reconcile(
-    shared: &Shared,
-    resources: &Resources,
-    deletions: &Deletions,
-) -> Result<Reconciled, Error> {
+pub(crate) async fn reconcile(shared: &Shared, deletions: &Deletions) -> Result<Reconciled, Error> {
     let mut entries = scan(shared).await?;
     let pending = pending_by_session(shared).await?;
     let mut linked = HashSet::new();
@@ -56,7 +51,6 @@ pub(crate) async fn reconcile(
     }
     let context = DeleteContext {
         shared,
-        resources,
         supervisor: None,
         catalog: None,
         deletions,

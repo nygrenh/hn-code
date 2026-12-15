@@ -6,7 +6,7 @@ use hn_code_work_queue::{
 };
 
 use crate::fixtures::{
-    at, commit_payload, config, expect_err, item, parts, queued_row, running_row, title_payload,
+    at, command_payload, config, expect_err, item, parts, queued_row, running_row, title_payload,
     turn, turn_payload,
 };
 
@@ -33,7 +33,7 @@ fn lane_and_kind_must_match() {
     let mut row = turn_row();
     row.lane = Lane::Workspace;
     row.resources = ResourceSet::new([
-        ResourceRequest::worktree_exclusive(),
+        ResourceRequest::folder_exclusive(),
         ResourceRequest::session_active(),
     ]);
     invalid(row, "lane");
@@ -66,7 +66,7 @@ fn steer_is_only_valid_on_the_turn_kind() {
     );
     row.delivery = Delivery::Steer;
     invalid(row, "delivery");
-    let mut row = parts(1, Lane::Workspace, commit_payload(), 1);
+    let mut row = parts(1, Lane::Workspace, command_payload(), 1);
     row.delivery = Delivery::Steer;
     invalid(row, "delivery");
 }
@@ -85,7 +85,7 @@ fn overrides_are_only_valid_on_turn_family_kinds() {
         profile: None,
         mode: Some(Mode::Ask),
     };
-    let mut row = parts(1, Lane::Workspace, commit_payload(), 1);
+    let mut row = parts(1, Lane::Workspace, command_payload(), 1);
     row.overrides = overrides;
     invalid(row, "overrides");
     let mut row = parts(1, background_lane(), title_payload(), 1);
@@ -134,9 +134,9 @@ fn declared_resources_must_include_the_required_admission_resources() {
     let mut row = turn_row();
     row.resources = ResourceSet::default();
     invalid(row, "resources");
-    let mut row = parts(1, Lane::Workspace, commit_payload(), 1);
+    let mut row = parts(1, Lane::Workspace, command_payload(), 1);
     row.resources = ResourceSet::new([
-        ResourceRequest::worktree_shared(),
+        ResourceRequest::folder_shared(),
         ResourceRequest::session_active(),
     ]);
     invalid(row, "resources");

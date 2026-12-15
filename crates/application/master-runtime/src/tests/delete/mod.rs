@@ -44,7 +44,7 @@ async fn removed_since(runtime: &MasterRuntime, cursor: FeedCursor, session_id: 
     }
 }
 
-/// Asserts the row, the directory and the worktree of `session_id` are gone.
+/// Asserts the row and the directory of `session_id` are gone.
 async fn assert_deleted(runtime: &MasterRuntime, env: &Env, session_id: SessionId) {
     let error = runtime
         .get_session(session_id)
@@ -55,17 +55,10 @@ async fn assert_deleted(runtime: &MasterRuntime, env: &Env, session_id: SessionI
         !env.session_dir(session_id).exists(),
         "directory moved away"
     );
-    assert!(
-        env.workspace
-            .removed_branches()
-            .iter()
-            .any(|branch| branch.ends_with(&session_id.to_string())),
-        "worktree and branch removal requested"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn delete_removes_worktree_directory_and_row_and_replays() {
+async fn delete_removes_directory_and_row_and_replays() {
     let env = Env::new(Vec::new());
     let runtime = env.start().await;
     let project = register(&runtime, &env).await;
@@ -138,56 +131,8 @@ async fn crash_after_actor_retired_resumes_at_startup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn crash_after_worktree_removed_resumes_at_startup() {
-    crash_and_resume(DeleteFault::WorkspaceRemoved).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn crash_after_trash_rename_resumes_at_startup() {
     crash_and_resume(DeleteFault::Trashed).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn failed_git_removal_leaves_the_session_hidden_and_a_retry_finishes() {
-    let env = Env::new(Vec::new());
-    let runtime = env.start().await;
-    let project = register(&runtime, &env).await;
-    let session_id = create(&runtime, &project, None).await.parts().session_id;
-    env.workspace.fail_removes(Some(worktree::ErrorKind::Git));
-    let key = key();
-    let error = runtime
-        .delete_session(session_id, device(), key)
-        .await
-        .expect_err("git failed");
-    assert_eq!(error.kind(), ErrorKind::Workspace);
-    assert!(env.session_dir(session_id).exists(), "nothing trashed yet");
-    assert!(is_gone(
-        &runtime.get_session(session_id).await.expect_err("hidden")
-    ));
-    env.workspace.fail_removes(None);
-    let resumed = runtime
-        .delete_session(session_id, device(), key)
-        .await
-        .expect("retry resumes");
-    assert!(resumed.replayed);
-    assert_deleted(&runtime, &env, session_id).await;
-    shutdown(runtime).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_missing_repository_does_not_block_the_delete() {
-    let env = Env::new(Vec::new());
-    let runtime = env.start().await;
-    let project = register(&runtime, &env).await;
-    let session_id = create(&runtime, &project, None).await.parts().session_id;
-    env.workspace
-        .fail_removes(Some(worktree::ErrorKind::NotARepository));
-    runtime
-        .delete_session(session_id, device(), key())
-        .await
-        .expect("delete");
-    assert_deleted(&runtime, &env, session_id).await;
-    shutdown(runtime).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -222,7 +167,6 @@ async fn delete_with_a_running_item_fails_session_busy_and_changes_nothing() {
         "{error}"
     );
     runtime.get_session(session_id).await.expect("row kept");
-    assert!(env.workspace.removed_branches().is_empty());
     shutdown(runtime).await;
 }
 

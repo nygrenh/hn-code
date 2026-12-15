@@ -7,7 +7,7 @@ use hn_code_work_queue::{
 };
 
 use crate::fixtures::{
-    add, claim, device, enqueue_commit, enqueue_steer, enqueue_turn, item, lane_order, master,
+    add, claim, device, enqueue_command, enqueue_steer, enqueue_turn, item, lane_order, master,
     queue_of, table, turn,
 };
 
@@ -182,7 +182,7 @@ fn recovery_reverts_undelivered_steer_in_place() {
 #[test]
 fn workspace_completion_does_not_revert_steer() {
     let mut queue = running_with_pending_steer();
-    add(&mut queue, 4, &enqueue_commit());
+    add(&mut queue, 4, &enqueue_command());
     claim(&mut queue, 4);
     let mutations = queue
         .finish(item(4), FinishOutcome::Succeeded, master())

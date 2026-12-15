@@ -310,7 +310,6 @@ fn every_storable_change_round_trips_through_its_stored_form() {
             project: hn_code_client_state::view::Q::new(master(), crate::common::PROJECT),
             expected_revision: 3,
             name: Some(String::from("renamed")),
-            default_branch: None,
         },
         Mutation::ArchiveProject {
             project: hn_code_client_state::view::Q::new(master(), crate::common::PROJECT),

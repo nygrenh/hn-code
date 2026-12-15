@@ -4,18 +4,18 @@ use crate::prelude::*;
 use std::{convert::Infallible, sync::Arc};
 
 use agent::ToolPorts;
+use folder::WorkspaceHandle;
 use session::RunningTurn;
 use tokio::{sync::oneshot, time::Instant};
 use turn_engine::{TurnPorts, TurnSpec, run_turn};
-use worktree::WorkspaceHandle;
 
 use crate::{
     ResolvedModel,
     port::{ActorTurnPort, TurnPortParts},
-    workspace::{LazyHandle, SessionBlobSink},
+    project_folder::{ChangeRecorder, LazyHandle, SessionBlobSink},
 };
 
-use super::{SessionActor, TurnChild};
+use super::{ChildReport, SessionActor, TurnChild};
 
 impl SessionActor {
     /// Spawns the engine for a claimed turn; nothing is detached.
@@ -25,6 +25,12 @@ impl SessionActor {
         model: ResolvedModel,
     ) -> Result<(), Error> {
         let parts = *self.config.parts();
+        let changes = Arc::new(ChangeRecorder::new(
+            Arc::clone(&self.ports.tracker),
+            &self.ports.project,
+            self.ports.blocking.clone(),
+            parts.workspace_op_deadline,
+        ));
         let spec = TurnSpec {
             session_id: self.key.session_id,
             turn_id: running.turn_id(),
@@ -41,7 +47,8 @@ impl SessionActor {
             item: running.item_id(),
             profile: model.choice.profile_id,
             resources: Arc::clone(&self.ports.resources),
-            workspace: self.workspace.clone(),
+            folder: self.folder.clone(),
+            changes: Arc::clone(&changes),
             spools: Arc::clone(&self.ports.spools),
             blobs: Arc::clone(&self.ports.blobs),
             store_deadline: parts.store_op_deadline,
@@ -54,8 +61,9 @@ impl SessionActor {
         let sink = SessionBlobSink(Arc::clone(&self.ports.blobs));
         let project = &self.ports.project;
         let handle: Arc<dyn WorkspaceHandle> = Arc::new(LazyHandle::new(
-            project.worktree.as_path().to_path_buf(),
+            project.folder.as_path().to_path_buf(),
             project.file_limits,
+            project.data_dir.clone(),
         ));
         #[cfg(test)]
         let hang = self.faults.hang_after_turn;
@@ -80,8 +88,12 @@ impl SessionActor {
                 if hang {
                     std::future::pending::<()>().await;
                 }
+                let changes = changes.finish().await;
                 // The actor may already have given up on this turn.
-                let _gone = report_tx.send(report);
+                let _gone = report_tx.send(ChildReport {
+                    turn: report,
+                    changes,
+                });
                 Ok::<(), Infallible>(())
             })
             .map_err(|source| session_runtime_err!(Internal, "turn task not started", source))?;

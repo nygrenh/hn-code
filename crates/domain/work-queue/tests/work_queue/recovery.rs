@@ -8,8 +8,9 @@ use hn_code_work_queue::{
 };
 
 use crate::fixtures::{
-    background, claim, commit_payload, config, device, enqueue_commit, enqueue_title, enqueue_turn,
-    expect_err, item, master, queue_of, queued_row, running_row, title_payload, turn_payload,
+    background, claim, command_payload, config, device, enqueue_command, enqueue_title,
+    enqueue_turn, expect_err, item, master, queue_of, queued_row, running_row, title_payload,
+    turn_payload,
 };
 
 fn attempt(id: u8, owner: u8, state: AttemptState) -> ExecutionAttempt {
@@ -54,7 +55,7 @@ fn another_items_started_attempt_does_not_count() {
 
 #[test]
 fn workspace_item_effects_follow_its_attempt() {
-    let row = running_row(1, Lane::Workspace, commit_payload(), 1);
+    let row = running_row(1, Lane::Workspace, command_payload(), 1);
     assert_eq!(effects(&row, &[]), Effects::None);
     let prepare = ExecutionAttempt {
         action: AttemptAction::WorkspaceAction,
@@ -79,7 +80,7 @@ fn only_auto_title_may_be_requeued_by_policy() {
         Requeue::Never,
         "effects none still never re-runs"
     );
-    let workspace = running_row(1, Lane::Workspace, commit_payload(), 1);
+    let workspace = running_row(1, Lane::Workspace, command_payload(), 1);
     assert_eq!(
         classify_interruption(&workspace, &[]).unwrap().requeue,
         Requeue::Never
@@ -100,7 +101,7 @@ fn classification_rejects_an_item_that_is_not_executing() {
 
 #[test]
 fn recovery_interrupts_running_and_stopping_items_and_keeps_queued_items() {
-    let mut queue = queue_of(&[enqueue_turn("a"), enqueue_commit(), enqueue_turn("b")]);
+    let mut queue = queue_of(&[enqueue_turn("a"), enqueue_command(), enqueue_turn("b")]);
     claim(&mut queue, 1);
     claim(&mut queue, 2);
     let stop = queue

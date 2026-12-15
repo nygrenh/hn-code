@@ -165,6 +165,7 @@ fn failed(class: FailureClass, message: Option<&str>, detail: Option<&str>) -> T
         rounds: 1,
         active_ms: 0,
         wall_ms: 0,
+        changes: None,
         at: Timestamp::from_unix_millis(0).unwrap(),
     }
 }

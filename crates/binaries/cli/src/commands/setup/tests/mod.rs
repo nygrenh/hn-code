@@ -213,12 +213,7 @@ impl Ops for FakeOps {
         })
     }
 
-    async fn register_project(
-        &mut self,
-        name: &str,
-        path: &str,
-        _branch: Option<&str>,
-    ) -> Result<ProjectRow, Error> {
+    async fn register_project(&mut self, name: &str, path: &str) -> Result<ProjectRow, Error> {
         self.note(format!("register_project {name} {path}"));
         if self.fail_project > 0 {
             self.fail_project -= 1;

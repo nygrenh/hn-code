@@ -170,8 +170,6 @@ impl App {
                 | MutationKind::SetProfileSecret
                 | MutationKind::RespondApproval
                 | MutationKind::Execute
-                | MutationKind::Commit
-                | MutationKind::Apply
                 | MutationKind::CreateInvite
                 | MutationKind::RenameDevice
                 | MutationKind::RevokeDevice

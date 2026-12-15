@@ -9,7 +9,7 @@ use work_queue::{Actor, ApprovalTimeout, ExecutionAttempt, Mode, Title, WorkItem
 
 use crate::{
     AllowRuleRecord, ApprovalRecord, BlockRecord, ModelCallRecord, SessionKey, SessionStatus,
-    ToolCallRecord, TurnRecord, WorkspaceActionRecord, WorkspaceRecord,
+    ToolCallRecord, TurnRecord, WorkspaceActionRecord,
 };
 
 text_enum!(
@@ -192,8 +192,6 @@ pub struct SessionSnapshot {
     pub running: Option<RunningRows>,
     /// Every `approvals` row.
     pub approvals: Vec<ApprovalRecord>,
-    /// `workspace`, when prepared.
-    pub workspace: Option<WorkspaceRecord>,
     /// `workspace_actions` rows not finished.
     pub open_actions: Vec<WorkspaceActionRecord>,
     /// Non-terminal `work_items` with payloads and resources.

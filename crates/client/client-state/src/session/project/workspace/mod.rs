@@ -1,40 +1,19 @@
-//! The session worktree and workspace-lane actions (kinds 0x0300-0x03FF).
+//! Workspace-lane actions (kinds 0x0300-0x03FF).
 use crate::prelude::*;
 
 use std::sync::Arc;
 
 use event_log::EncodedRecord;
-use event_records::{WorkspaceActionFinished, WorkspaceActionStarted, WorkspacePrepared};
+use event_records::{WorkspaceActionFinished, WorkspaceActionStarted};
 
 use super::super::SessionModel;
 use crate::view::{
-    Effects, FailureClass, IntegrityFailure, LiveOutput, SessionChange, WorkspaceAction,
-    WorkspaceActionResult, WorkspaceActionState, WorkspaceActionView, WorkspaceOutcome,
-    WorkspaceView,
+    Effects, FailureClass, IntegrityFailure, LiveOutput, SessionChange, WorkspaceActionResult,
+    WorkspaceActionState, WorkspaceActionView, WorkspaceOutcome,
 };
-use crate::wire::events::{actor_view, blob_view, diff_view};
+use crate::wire::events::{actor_view, blob_view};
 
 impl SessionModel {
-    pub(super) fn workspace_prepared(
-        &mut self,
-        record: &EncodedRecord,
-        body: WorkspacePrepared,
-        changes: &mut Vec<SessionChange>,
-    ) -> Result<(), IntegrityFailure> {
-        let header = record.record();
-        if self.view.workspace.is_some() || self.view.project != Some(body.project_id) {
-            return Err(Self::invalid(header.seq().get()));
-        }
-        self.view.workspace = Some(WorkspaceView {
-            project: body.project_id,
-            branch: body.branch.into_string(),
-            base_revision: body.base_revision.as_str().to_owned(),
-            prepared_at: header.occurred_at(),
-        });
-        changes.push(SessionChange::WorkspacePrepared);
-        Ok(())
-    }
-
     pub(super) fn workspace_action_started(
         &mut self,
         record: &EncodedRecord,
@@ -51,7 +30,6 @@ impl SessionModel {
             .workspace_actions
             .push(Arc::new(WorkspaceActionView {
                 item: body.item_id,
-                action: WorkspaceAction::from_code(body.action.code()),
                 attempt: body.attempt_id,
                 summary: body.summary.into_string(),
                 started_by: actor_view(header.actor()),
@@ -77,9 +55,7 @@ impl SessionModel {
             .and_then(|index| self.view.workspace_actions.get_mut(*index))
             .map(Arc::make_mut)
             .ok_or_else(|| Self::invalid(seq))?;
-        if action.action.code() != body.action.code()
-            || !matches!(action.state, WorkspaceActionState::Running(_))
-        {
+        if !matches!(action.state, WorkspaceActionState::Running(_)) {
             return Err(Self::invalid(seq));
         }
         action.state = WorkspaceActionState::Finished(WorkspaceActionResult {
@@ -88,11 +64,8 @@ impl SessionModel {
                 .failure_class
                 .map(|class| FailureClass::from_code(class.code())),
             exit_code: body.exit_code,
-            revision_before: body.revision_before.map(|rev| rev.as_str().to_owned()),
-            revision_after: body.revision_after.map(|rev| rev.as_str().to_owned()),
             output: body.output.map(blob_view),
             output_preview: body.output_preview.into_string(),
-            diff: body.diff.map(diff_view),
             duration_ms: body.duration_ms,
             effects: body
                 .effects

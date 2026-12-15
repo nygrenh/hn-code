@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use catalog::{
-    Archival, ArchiveProject, ArchivedFilter, BranchName, IdempotentWrite, PageLimit, Project,
-    ProjectName, ProjectSlug, RegisterProject, RepoPath, Revision, UnarchiveProject, UpdateProject,
+    Archival, ArchiveProject, ArchivedFilter, IdempotentWrite, PageLimit, Project, ProjectName,
+    RegisterProject, RepoPath, Revision, UnarchiveProject, UpdateProject,
 };
 use id_base::ProjectId;
 
@@ -25,8 +25,7 @@ macro_rules! select_projects {
     ($tail:literal $(, $arg:expr)* $(,)?) => {
         sqlx::query_as!(
             ProjectRow,
-            r#"SELECT project_id AS "project_id!", name, slug, repo_path, default_branch,
-                created_by_kind, created_by_device, created_at, updated_at, revision, archived_at,
+            r#"SELECT project_id AS "project_id!", name, repo_path, created_by_kind, created_by_device, created_at, updated_at, revision, archived_at,
                 archived_by_kind, archived_by_device, change_seq
                FROM projects "# + $tail
             $(, $arg)*
@@ -42,12 +41,10 @@ struct ProjectRow {
     created_at: i64,
     created_by_device: Option<Vec<u8>>,
     created_by_kind: String,
-    default_branch: String,
     name: String,
     project_id: Vec<u8>,
     repo_path: String,
     revision: i64,
-    slug: String,
     updated_at: i64,
 }
 
@@ -70,10 +67,7 @@ impl TryFrom<ProjectRow> for Project {
         Ok(Self {
             project_id: ProjectId::from_bytes(bytes_from(row.project_id, ENTITY, "project_id")?),
             name: ProjectName::try_from(row.name).stored(ENTITY, "name")?,
-            slug: ProjectSlug::try_from(row.slug).stored(ENTITY, "slug")?,
             repo_path: RepoPath::try_from(row.repo_path).stored(ENTITY, "repo_path")?,
-            default_branch: BranchName::try_from(row.default_branch)
-                .stored(ENTITY, "default_branch")?,
             created_by: actor_from(
                 &row.created_by_kind,
                 row.created_by_device,
@@ -166,18 +160,14 @@ impl SqliteMasterStore {
         let at = command.at.unix_millis();
         let project_id_arg = command.project_id.as_bytes().as_slice();
         let name_arg = command.name.as_str();
-        let slug_arg = command.slug.as_str();
         let repo_path_arg = command.repo_path.as_str();
-        let default_branch_arg = command.default_branch.as_str();
         sqlx::query!(
-            "INSERT INTO projects (project_id, name, slug, repo_path, default_branch,
-                created_by_kind, created_by_device, created_at, updated_at, revision, change_seq)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 1, ?9)",
+            "INSERT INTO projects (project_id, name, repo_path, created_by_kind,
+                created_by_device, created_at, updated_at, revision, change_seq)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 1, ?7)",
             project_id_arg,
             name_arg,
-            slug_arg,
             repo_path_arg,
-            default_branch_arg,
             created_by.kind,
             created_by.device,
             at,
@@ -189,7 +179,6 @@ impl SqliteMasterStore {
             ENTITY,
             &[
                 ("projects.repo_path", "repo_path"),
-                ("projects.slug", "slug"),
                 ("projects.name", "name"),
                 ("projects.project_id", "project_id"),
             ],
@@ -288,14 +277,12 @@ async fn store_changes(conn: &mut SqliteConnection, project: &Project) -> StoreR
     let change_seq = project.change_seq.get();
     let project_id_arg = project.project_id.as_bytes().as_slice();
     let name_arg = project.name.as_str();
-    let default_branch_arg = project.default_branch.as_str();
     sqlx::query!(
-        "UPDATE projects SET name = ?2, default_branch = ?3, updated_at = ?4, revision = ?5,
-            archived_at = ?6, archived_by_kind = ?7, archived_by_device = ?8, change_seq = ?9
+        "UPDATE projects SET name = ?2, updated_at = ?3, revision = ?4, archived_at = ?5,
+            archived_by_kind = ?6, archived_by_device = ?7, change_seq = ?8
          WHERE project_id = ?1",
         project_id_arg,
         name_arg,
-        default_branch_arg,
         updated_at,
         revision,
         archived_at,

@@ -28,8 +28,8 @@ session = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 turn-engine = { workspace = true }
 work-queue = { workspace = true }
-# The workspace port, confined file handle and worktree naming.
-worktree = { workspace = true }
+# Change tracking and the confined file handle.
+folder = { workspace = true }
 
 [dev-dependencies]
 blobs-fs = { workspace = true }

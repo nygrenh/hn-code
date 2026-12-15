@@ -76,9 +76,7 @@ impl Target {
                 session,
                 request: StopRequest::RunningTurn | StopRequest::Everything,
             }
-            | Mutation::Execute { session, .. }
-            | Mutation::Commit { session, .. }
-            | Mutation::Apply { session, .. } => Self::Session(*session),
+            | Mutation::Execute { session, .. } => Self::Session(*session),
         }
     }
 }

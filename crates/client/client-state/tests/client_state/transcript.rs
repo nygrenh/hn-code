@@ -93,6 +93,7 @@ fn turn_finished(turn: TurnId, outcome: TurnOutcome) -> event_records::EventBody
         },
         active_ms: 7,
         wall_ms: 9,
+        changes: None,
         ext: ExtList::empty(),
     }
     .into()
@@ -666,4 +667,36 @@ fn work_status_keeps_the_phase_timestamp_until_the_phase_or_round_changes() {
         unknown.phase,
         Some(hn_code_client_state::view::TurnPhase::Unknown(99))
     );
+}
+
+#[test]
+fn a_finished_turn_shows_the_files_it_changed() {
+    let (mut harness, sub, mut chain) = streaming();
+    let path = "src/main.rs".try_into().unwrap();
+    let mut body = turn_finished(TURN, TurnOutcome::Completed);
+    let event_records::EventBody::TurnFinished(finished) = &mut body else {
+        panic!("turn finished");
+    };
+    finished.changes = Some(event_records::DiffSummary {
+        blob: crate::tool_events::blob(8),
+        files: vec![event_records::DiffFile {
+            path,
+            change: event_records::FileChange::Modified,
+            insertions: 2,
+            deletions: 1,
+        }]
+        .try_into()
+        .unwrap(),
+        files_total: 1,
+        insertions: 2,
+        deletions: 1,
+    });
+    feed(&mut harness, sub, vec![chain.event(body)]);
+    let view = harness.session_view();
+    let TurnState::Finished(finish) = &view.turn(TURN).unwrap().state else {
+        panic!("finished");
+    };
+    let changes = finish.changes.as_ref().unwrap();
+    assert_eq!((changes.files_total, changes.insertions), (1, 2));
+    assert_eq!(changes.files.first().unwrap().path, "src/main.rs");
 }

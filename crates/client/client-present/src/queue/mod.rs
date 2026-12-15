@@ -12,8 +12,6 @@ pub const fn item_kind(kind: ItemKind) -> Wording {
         ItemKind::SetPolicy => "Change session settings",
         ItemKind::SetActiveBranch => "Switch conversation path",
         ItemKind::Execute => "Run command",
-        ItemKind::Commit => "Commit",
-        ItemKind::Apply => "Apply changes",
         ItemKind::GenerateTitle => "Generate title",
         ItemKind::Stop => "Stop work",
         ItemKind::SetTitle => "Rename session",

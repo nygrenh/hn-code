@@ -1,4 +1,4 @@
-//! Turn tool calls: worktree locks, resource waits, spools across crashes, deltas.
+//! Turn tool calls: folder locks, resource waits, spools across crashes, deltas.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -133,7 +133,7 @@ async fn workspace_item_waiting_past_resource_wait_max_fails_workspace_busy() {
     .await;
     harness.with_tools(vec![reader(Act::SpoolAndHang(b"x".to_vec()))]);
     let (handle, _exit) = harness.start().await;
-    let turn = enqueue(&handle, "hold the worktree").await;
+    let turn = enqueue(&handle, "hold the folder").await;
     wait_events(&handle, |events| {
         events
             .iter()

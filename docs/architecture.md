@@ -8,20 +8,20 @@ Usage is in [cli.md](cli.md) and [gui.md](gui.md); conventions are in `AGENTS.md
 
 Crates live at `crates/<category>/<crate>` with package names `hn-code-<crate>`. A category's `base/` directory holds its lowest-level crates.
 
-| layer              | crates                                                                                                                                                             | role                                                                                                                      |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| foundation         | `base`, `error-base`, `id-base`, `time-base`, `integrity-base`, `money-base`, `observe-base`, `runtime-base`, `process-tree-base`                                  | ids, timestamps, SHA-256 digests, money, the error macro, logging facade, task owners, blocking pool, Windows job objects |
-| serialization      | `serde-base`, `json-base`                                                                                                                                          | the pinned canonical postcard encoding, a narrow JSON surface                                                             |
-| security           | `crypto-base`, `crypto`, `secure-channel`                                                                                                                          | Noise keys and fingerprints; the transport-agnostic Noise XX channel                                                      |
-| platform           | `key-store`                                                                                                                                                        | secrets on disk: master identity, device keys, provider API keys                                                          |
-| transport          | `transport-base`, `transport-server`, `transport-client`                                                                                                           | bounded raw WebSocket I/O of opaque binary messages                                                                       |
-| protocol           | `protocol`, `codec-postcard`, `codec-json`, `event-records`                                                                                                        | wire DTOs, the kind registry and frame header; the two body codecs; the canonical durable event format                    |
-| domain             | `event-log`, `session`, `work-queue`, `catalog`                                                                                                                    | pure logic: chain verification, the session aggregate, lanes and scheduling, the master catalog                           |
-| ports and adapters | `agent` ◄ `agent-openai`, `agent-openrouter` (over `agent-http-base`), `tools-workspace`; `exec` ◄ `exec-local`; `worktree` ◄ `worktree-git`; `blobs` ◄ `blobs-fs` | model providers and catalogues, tools, command execution, git worktrees, blob storage                                     |
-| storage            | `storage-base`, `master-sqlite`, `session-sqlite`, `client-cache-sqlite`                                                                                           | the one SQLite open path and the three schema crates                                                                      |
-| application        | `turn-engine`, `session-runtime`, `master-runtime`, `master-endpoint`                                                                                              | the turn loop, the session actor, the master runtime and its protocol server                                              |
-| client             | `client-state`, `client-runtime`, `tui-inline`                                                                                                                     | sans-I/O client core, its async driver, the inline terminal renderer                                                      |
-| binaries           | `process-base`, `master`, `cli`, `gui`                                                                                                                             | `hn-code-master`, `hn-code`, `hn-code-gui`                                                                                |
+| layer              | crates                                                                                                                                                         | role                                                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| foundation         | `base`, `error-base`, `id-base`, `time-base`, `integrity-base`, `money-base`, `observe-base`, `runtime-base`, `process-tree-base`                              | ids, timestamps, SHA-256 digests, money, the error macro, logging facade, task owners, blocking pool, Windows job objects |
+| serialization      | `serde-base`, `json-base`                                                                                                                                      | the pinned canonical postcard encoding, a narrow JSON surface                                                             |
+| security           | `crypto-base`, `crypto`, `secure-channel`                                                                                                                      | Noise keys and fingerprints; the transport-agnostic Noise XX channel                                                      |
+| platform           | `key-store`                                                                                                                                                    | secrets on disk: master identity, device keys, provider API keys                                                          |
+| transport          | `transport-base`, `transport-server`, `transport-client`                                                                                                       | bounded raw WebSocket I/O of opaque binary messages                                                                       |
+| protocol           | `protocol`, `codec-postcard`, `codec-json`, `event-records`                                                                                                    | wire DTOs, the kind registry and frame header; the two body codecs; the canonical durable event format                    |
+| domain             | `event-log`, `session`, `work-queue`, `catalog`                                                                                                                | pure logic: chain verification, the session aggregate, lanes and scheduling, the master catalog                           |
+| ports and adapters | `agent` ◄ `agent-openai`, `agent-openrouter` (over `agent-http-base`), `tools-workspace`; `exec` ◄ `exec-local`; `folder` ◄ `folder-git`; `blobs` ◄ `blobs-fs` | model providers and catalogues, tools, command execution, change tracking, blob storage                                   |
+| storage            | `storage-base`, `master-sqlite`, `session-sqlite`, `client-cache-sqlite`                                                                                       | the one SQLite open path and the three schema crates                                                                      |
+| application        | `turn-engine`, `session-runtime`, `master-runtime`, `master-endpoint`                                                                                          | the turn loop, the session actor, the master runtime and its protocol server                                              |
+| client             | `client-state`, `client-runtime`, `tui-inline`                                                                                                                 | sans-I/O client core, its async driver, the inline terminal renderer                                                      |
+| binaries           | `process-base`, `master`, `cli`, `gui`                                                                                                                         | `hn-code-master`, `hn-code`, `hn-code-gui`                                                                                |
 
 Dependency direction runs downward. The rules below are enforced by `scripts/check_crate_graph.py`, which `scripts/verify.sh` runs:
 
@@ -41,7 +41,7 @@ Dev-dependencies are exempt, so tests may use concrete adapters.
 `hn-code-master` only composes. It resolves its settings (flags, then `HN_CODE_*` variables, then `master.toml` in the data directory), then:
 
 1. opens and locks the data directory (`DataDir::open`);
-2. opens the file key store and `master.db`, builds the adapters (`SqliteSessionStore`, the blob factory over `blobs-fs`, `GitWorkspace`, `LocalExecutor`, `WorkspaceTools`, the provider factory that builds each profile's provider with its kind's adapter, and the `ModelCatalogs` catalogue sources) and passes them as `MasterPorts` to `MasterRuntime::start`;
+2. opens the file key store and `master.db`, builds the adapters (`SqliteSessionStore`, the blob factory over `blobs-fs`, `GitChangeTracker`, `LocalExecutor`, `WorkspaceTools`, the provider factory that builds each profile's provider with its kind's adapter, and the `ModelCatalogs` catalogue sources) and passes them as `MasterPorts` to `MasterRuntime::start`;
 3. starts `Endpoint` on the WebSocket listener, and `AdminSocket` on `admin.sock` (a local named pipe on Windows).
 
 On SIGINT or SIGTERM (Ctrl-C, console close or shutdown on Windows) it stops the endpoint and admin socket, then calls `MasterRuntime::shutdown`, which drains every actor and joins every task.
@@ -52,7 +52,7 @@ On SIGINT or SIGTERM (Ctrl-C, console close or shutdown on Windows) it stops the
 
 `master.toml` holds `listen`, `endpoints` and `name`, and two optional tables over the compiled defaults of `RuntimeConfigParts::new` and `EndpointConfigParts::new`. Durations are whole seconds in keys ending in `_s`; every other key is a count, bytes or descriptors. Unknown keys, wrong types, values the `try_new` validation refuses (zero bounds or deadlines, `min_idle_ms` outside the protocol range), values beyond the binary's range caps, and inconsistent pairs stop startup with a `config` error naming `[table] key`.
 
-- `[runtime]`: `max_open_sessions`, `nofile_per_session`, `nofile_reserved`, `max_executing_sessions` (at most `max_open_sessions`), `model_calls_per_profile`, `process_slots`, `actor_idle_close_s`, `idle_sweep_s`, `restart_backoff_s` (three waits), `restart_window_s`, `actor_shutdown_deadline_s`, `store_op_deadline_s`, `janitor_interval_s`, `trash_purge_per_tick`, `blob_gc_interval_s`, `blob_gc_grace_s`, `blob_gc_sessions_per_pass`, `blob_gc_lookups_per_pass`, `blob_gc_open_deadline_s`, `workspace_remove_deadline_s`, `catalog_ttl_s` (how long a fetched model catalogue is fresh), `catalog_fetch_timeout_s` (one catalogue fetch), `catalog_min_refresh_s` (the least time between fetches of one catalogue, refreshes and retries included), `provider_cache`, `blob_max_bytes`.
+- `[runtime]`: `max_open_sessions`, `nofile_per_session`, `nofile_reserved`, `max_executing_sessions` (at most `max_open_sessions`), `model_calls_per_profile`, `process_slots`, `actor_idle_close_s`, `idle_sweep_s`, `restart_backoff_s` (three waits), `restart_window_s`, `actor_shutdown_deadline_s`, `store_op_deadline_s`, `janitor_interval_s`, `trash_purge_per_tick`, `blob_gc_interval_s`, `blob_gc_grace_s`, `blob_gc_sessions_per_pass`, `blob_gc_lookups_per_pass`, `blob_gc_open_deadline_s`, `catalog_ttl_s` (how long a fetched model catalogue is fresh), `catalog_fetch_timeout_s` (one catalogue fetch), `catalog_min_refresh_s` (the least time between fetches of one catalogue, refreshes and retries included), `provider_cache`, `blob_max_bytes`.
 - `[endpoint]`: `max_connections`, `max_unpaired`, `max_connections_per_device` (at most `max_connections`), `handshake_deadline_s`, `min_idle_ms`, `hello_deadline_s`, `unpaired_deadline_s`, `request_deadline_s`, `write_deadline_s`, `drain_deadline_s`, `max_inflight`, `max_subscriptions`, `outbound_frames`, `outbound_bytes`, `sub_backlog_frames`, `pairing_attempts`, `pairing_window_s`, `invalid_frame_limit`, `invalid_frame_window_s`, `max_staged_uploads`, `max_staged_per_device` (at most `max_staged_uploads`), `upload_ttl_s`, `upload_sweep_period_s`.
 
 The session actor's `ActorConfig` and the tools' `FileLimits` keep their compiled defaults. The endpoint's shutdown deadline is its `drain_deadline_s` plus a fixed margin.
@@ -77,7 +77,7 @@ Each session is one supervised `SessionActor` (`hn-code-session-runtime`), the o
 
 - **Open:** take the fenced `actor_lease`, verify the whole event chain, load the projections, and recover items that were running (below).
 - **Loop:** `select! biased` over shutdown, the control inbox, child results and commit requests, timers, then the work inbox. Every step ends in at most one store transaction, followed by notifications. In-memory state is adopted only after the commit.
-- **Children:** a turn runs `hn-code-turn-engine` as a child task; workspace and background items run as their own child tasks. A child sends records to the actor to commit and must hold the commit ack before any external effect (provider call, tool execution, git mutation). Live deltas bypass the store.
+- **Children:** a turn runs `hn-code-turn-engine` as a child task; workspace and background items run as their own child tasks. A child sends records to the actor to commit and must hold the commit ack before any external effect (provider call, tool execution). Live deltas bypass the store.
 - **Publication:** a durable change notifier for subscribers, an ephemeral delta broadcast, and a status watch for the supervisor's session index.
 - Inboxes are bounded; a full one answers `busy` rather than waiting.
 
@@ -89,7 +89,7 @@ The pure logic lives in domain crates. `hn-code-session` plans each change again
 | --------------- | -------------------------------- | ---------------------------------------------------------------------------------- |
 | control         | applied on receipt, never queued | Stop, rename                                                                       |
 | turn            | one                              | turns, regenerate, edit-and-resend, policy changes, active-branch switches         |
-| workspace       | one                              | `Execute`, `Commit`, `Apply`; not mode-gated                                       |
+| workspace       | one                              | `Execute`; not mode-gated                                                          |
 | background(key) | one per key                      | `GenerateTitle` (auto-queued after the first finished turn of an untitled session) |
 | subagent(id)    | reserved                         | refused as unsupported                                                             |
 
@@ -101,13 +101,12 @@ Item states: `Queued`, `Running`, `Stopping`, then one of `Succeeded`, `Failed`,
 
 | resource         | scope                                           | taken by                                                                                                              |
 | ---------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `worktree`       | session; shared or exclusive, writer-preferring | each tool call by effect (reads shared, writes and processes exclusive); workspace items exclusive for the whole item |
-| `repo(project)`  | master, exclusive                               | worktree creation and removal, branch deletion, `Apply`                                                               |
+| `folder`         | session; shared or exclusive, writer-preferring | each tool call by effect (reads shared, writes and processes exclusive); workspace items exclusive for the whole item |
 | `process`        | master, counted                                 | `run_command`, `Execute`                                                                                              |
 | `model(profile)` | master, counted                                 | one provider round, not the whole turn                                                                                |
 | `session-active` | master, counted                                 | held while the session has a running item                                                                             |
 
-Acquisition is all-or-nothing in that fixed order, so there is no hold-and-wait deadlock. Turns admit without `worktree` and take it per tool call, so workspace items run between tool calls. Approval waits hold nothing.
+Acquisition is all-or-nothing in that fixed order, so there is no hold-and-wait deadlock. Turns admit without `folder` and take it per tool call, so workspace items run between tool calls. Approval waits hold nothing.
 
 ### Turns, tools and approvals
 
@@ -139,7 +138,9 @@ A session's history is one linear hash chain (commit order). The turn tree lives
 
 On open, an item found running is closed as `Interrupted`: open blocks are aborted, a running tool call and a pending approval are closed as interrupted, and `effects` is `possible` exactly when an execution attempt had started. Nothing is re-run automatically. A claim (`Queued → Running` with its start record) and a completion (final events with the item's terminal state) are each one transaction.
 
-Each session works in its own git worktree, `sessions/<id>/worktree`, on branch `hn-code/<project-slug>/<session-id>`, prepared lazily under `repo(project)`. The project repository is untouched until `Apply`.
+Sessions work directly in the project folder, the user's own checkout. Nothing is copied, branched or committed, and no delete, recovery or cleanup path touches the folder. Sessions of one project are not isolated from each other: the `folder` lock is per session, and clients say when another session is at work in the same folder.
+
+Before a turn's first write or process, `hn-code-folder-git` snapshots the folder into a private index and object directory under `sessions/<id>/changes`; at the end of the turn the difference is recorded on `TurnFinished`. The user's index, refs and stash are never written. The record covers everything that changed during the turn, edits made by others included; ignored files are left out, and an interrupted turn records nothing. A project must be a git repository outside the master's data directory, and the file tools cannot reach a data directory that lies inside the project.
 
 ## Storage
 
@@ -158,10 +159,10 @@ Every SQLite database is opened through `hn-code-storage-base::open_sqlite`, whi
 | `keys/`                                     | `hn-code-key-store` file backend: the master's Noise identity and provider API keys                                                                                 |
 | `sessions/<id>/session.db`                  | `hn-code-session-sqlite`: session metadata, the actor lease, the event chain, projections, the work queue, execution attempts, blob references, idempotency records |
 | `sessions/<id>/blobs/`, `uploads/`, `logs/` | `hn-code-blobs-fs`: content-addressed blobs, staged uploads, process output spools                                                                                  |
-| `sessions/<id>/worktree`                    | the session's git worktree                                                                                                                                          |
+| `sessions/<id>/changes`                     | scratch for the running turn's change record                                                                                                                        |
 | `tmp/`, `trash/`, `quarantine/`             | sessions being created, deleted session directories the janitor purges, orphan directories startup could not adopt                                                  |
 
-One session database represents one session; global indexes belong to `master.db`. Session rows in `master.db` are an index the actors keep up to date, and startup reconciles it against `sessions/*`. Deleting a session is resumable: the worktree and branch are removed, the directory moves to `trash/`, and the index row goes last.
+One session database represents one session; global indexes belong to `master.db`. Session rows in `master.db` are an index the actors keep up to date, and startup reconciles it against `sessions/*`. Deleting a session is resumable: the directory moves to `trash/`, and the index row goes last.
 
 ### Events and blobs
 

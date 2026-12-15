@@ -1,12 +1,9 @@
-//! A fake workspace and executor, and the blobs-fs spool adapter the binary composes.
+//! A fake change tracker and executor, and the blobs-fs spool adapter the binary composes.
 use crate::prelude::*;
 
 use std::{
-    path::Path,
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
-    },
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -16,216 +13,63 @@ use exec::{
     CommandExecutor, CommandOutput, CommandRequest, CommandResult, CommandStatus, ExecutionIo,
     OutputStream, SpooledOutput,
 };
+use folder::{ChangeTracker, Changes, OperationControl, Snapshot, TrackRequest};
 use id_base::ToolCallId;
 use runtime_base::BlockingPool;
 use session_runtime::{SessionSpool, SessionSpools, SpoolKey};
-use worktree::{
-    ApplyOutcome, ApplyRequest, CommitMessage, CommitOutcome, InspectRequest, Inspection,
-    OperationControl, OutputSink, PrepareOutcome, PrepareRequest, PreparedWorkspace, RemoveOutcome,
-    RemoveRequest, RepositoryInfo, RepositoryPath, Revision, RevisionTarget, Workspace,
-    WorktreePath,
-};
 
 use crate::SessionSpoolsFactory;
 
-const BASE: &str = "1111111111111111111111111111111111111111";
-const HEAD: &str = "2222222222222222222222222222222222222222";
+/// Sees no changes in any folder.
+#[derive(Debug, Default)]
+pub(crate) struct FakeTracker;
 
-fn not_faked() -> worktree::Error {
-    worktree::Error::new(worktree::ErrorKind::Internal, "not faked")
-}
-
-fn revision(text: &str) -> Result<Revision, worktree::Error> {
-    Revision::new(text)
-}
-
-/// Records prepares; each one takes `prepare_delay` and counts its overlap with others.
-#[derive(Default)]
-pub(crate) struct FakeWorkspace {
-    prepares: AtomicUsize,
-    running: AtomicUsize,
-    max_running: AtomicUsize,
-    prepare_delay: Mutex<Duration>,
-    repositories: Mutex<Vec<String>>,
-    removed_branches: Mutex<Vec<String>>,
-    remove_failure: Mutex<Option<worktree::ErrorKind>>,
-}
-
-impl FakeWorkspace {
-    pub(crate) fn prepares(&self) -> usize {
-        self.prepares.load(Ordering::SeqCst)
-    }
-
-    /// The most prepares that ran at once.
-    pub(crate) fn max_concurrent(&self) -> usize {
-        self.max_running.load(Ordering::SeqCst)
-    }
-
-    pub(crate) fn set_prepare_delay(&self, delay: Duration) {
-        *self
-            .prepare_delay
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = delay;
-    }
-
-    /// The branches removes were asked for, in order.
-    pub(crate) fn removed_branches(&self) -> Vec<String> {
-        self.removed_branches
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Makes every later remove fail with `kind`; `None` lets them succeed.
-    pub(crate) fn fail_removes(&self, kind: Option<worktree::ErrorKind>) {
-        *self
-            .remove_failure
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = kind;
-    }
-
-    /// The repositories prepares were asked for, in order.
-    pub(crate) fn repositories(&self) -> Vec<String> {
-        self.repositories
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-impl Workspace for FakeWorkspace {
-    fn probe<'a>(
+impl ChangeTracker for FakeTracker {
+    fn snapshot<'a>(
         &'a self,
-        _path: &'a RepositoryPath,
+        _request: &'a TrackRequest,
         _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<RepositoryInfo, worktree::Error>> {
-        Box::pin(async { Err(not_faked()) })
+    ) -> BoxFuture<'a, Result<Snapshot, folder::Error>> {
+        Box::pin(async { Ok(Snapshot::new("before")) })
     }
 
-    fn prepare<'a>(
+    fn changes<'a>(
         &'a self,
-        request: &'a PrepareRequest,
+        _request: &'a TrackRequest,
+        _before: &'a Snapshot,
         _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<PreparedWorkspace, worktree::Error>> {
-        Box::pin(async move {
-            let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
-            self.max_running.fetch_max(running, Ordering::SeqCst);
-            self.repositories
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(request.repository().as_path().display().to_string());
-            let delay = *self
-                .prepare_delay
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            tokio::time::sleep(delay).await;
-            let created = std::fs::create_dir_all(request.worktree().as_path());
-            self.running.fetch_sub(1, Ordering::SeqCst);
-            self.prepares.fetch_add(1, Ordering::SeqCst);
-            created.map_err(|source| {
-                worktree::Error::new_with_source(
-                    worktree::ErrorKind::Io,
-                    "worktree not created",
-                    Some(Box::new(source)),
-                )
-            })?;
-            Ok(PreparedWorkspace::new(
-                request.worktree().clone(),
-                request.branch().clone(),
-                request.base().clone(),
-                request.base().clone(),
-                PrepareOutcome::Created,
-            ))
-        })
-    }
-
-    fn inspect<'a>(
-        &'a self,
-        _request: &'a InspectRequest,
-        _sink: &'a mut dyn OutputSink,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<Inspection, worktree::Error>> {
-        Box::pin(async { Err(not_faked()) })
-    }
-
-    fn commit<'a>(
-        &'a self,
-        _worktree: &'a WorktreePath,
-        _message: &'a CommitMessage,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<CommitOutcome, worktree::Error>> {
-        Box::pin(async { Ok(CommitOutcome::Committed(revision(HEAD)?)) })
-    }
-
-    fn apply<'a>(
-        &'a self,
-        _request: &'a ApplyRequest,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<ApplyOutcome, worktree::Error>> {
-        Box::pin(async {
-            Ok(ApplyOutcome::FastForwarded {
-                from: revision(BASE)?,
-                to: revision(HEAD)?,
-            })
-        })
-    }
-
-    fn revision<'a>(
-        &'a self,
-        target: &'a RevisionTarget,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<Revision, worktree::Error>> {
-        let text = match target {
-            RevisionTarget::Branch { .. } => BASE,
-            RevisionTarget::WorktreeHead(_) => HEAD,
-        };
-        Box::pin(async move { revision(text) })
-    }
-
-    fn remove<'a>(
-        &'a self,
-        request: &'a RemoveRequest,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<RemoveOutcome, worktree::Error>> {
-        Box::pin(async move {
-            self.removed_branches
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(request.branch().as_str().to_owned());
-            let failure = self
-                .remove_failure
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            match failure {
-                Some(kind) => Err(worktree::Error::new(kind, "injected remove failure")),
-                // Neither a worktree nor a branch existed: still a success.
-                None => Ok(RemoveOutcome::default()),
-            }
-        })
+    ) -> BoxFuture<'a, Result<Changes, folder::Error>> {
+        Box::pin(async { Ok(Changes::default()) })
     }
 }
 
 /// Writes `ok\n` to the spool and progress and exits 0.
 #[derive(Default)]
 pub(crate) struct FakeExecutor {
-    calls: AtomicUsize,
+    roots: Mutex<Vec<PathBuf>>,
 }
 
 impl FakeExecutor {
-    pub(crate) fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
+    /// The directory each command ran in, in order.
+    pub(crate) fn roots(&self) -> Vec<PathBuf> {
+        self.roots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
 impl CommandExecutor for FakeExecutor {
     fn execute<'a>(
         &'a self,
-        _root: &'a Path,
+        root: &'a Path,
         _request: CommandRequest,
         io: ExecutionIo<'a>,
     ) -> BoxFuture<'a, Result<CommandResult, exec::Error>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.roots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(root.to_path_buf());
         Box::pin(async move {
             let bytes = b"ok\n".to_vec();
             io.spool().append(bytes.clone()).await?;

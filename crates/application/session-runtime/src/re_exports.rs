@@ -4,6 +4,7 @@ pub use agent::{ModelProvider, ToolRegistry};
 pub use base::BoxFuture;
 pub use blobs::BlobStore;
 pub use exec::{CommandExecutor, OutputSpool, OutputStream, SpooledOutput};
+pub use folder::{ChangeTracker, FileLimits, RepositoryPath};
 pub use runtime_base::{BlockingPool, CancellationToken};
 pub use session::{
     ApprovalDecision, ApprovalRecord, ModelChoice, SessionKey, SessionStatus, SessionStore,
@@ -18,4 +19,3 @@ pub use turn_engine::{ContextBudget, TurnConfig, TurnPhase};
 pub use work_queue::{
     Actor, EnqueueCommand, QueueLimits, ResourceRequest, StateKind, StopScope, Title, WorkItem,
 };
-pub use worktree::{BranchName, FileLimits, RepositoryPath, Workspace, WorktreePath};

@@ -5,7 +5,7 @@
 pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
 pub use event::{client_event, notification};
 pub use failure::{failure, intent_status};
-pub use format::{absolute, ago, bytes, chars, duration, expires, plural, when};
+pub use format::{absolute, ago, bytes, chars, duration, expires, files_changed, plural, when};
 pub use labels::{
     SessionLabelScope, device_name, master_name, profile_name, project_name, session_labels,
     session_name,
@@ -15,9 +15,9 @@ pub use provider::{
 };
 pub use queue::{delivery, item_kind, lane_kind, outbox_state, queue_preview, queue_row_text};
 pub use status::{
-    approval_outcome, approval_state, attempt_state, block_abort_reason, device_kind, item_state,
-    master_phase, mode, session_status, tool_effect, tool_status, turn_phase, work_status,
-    workspace_action, workspace_outcome,
+    approval_outcome, approval_state, attempt_state, block_abort_reason, device_kind,
+    folder_shared, item_state, master_phase, mode, session_status, tool_effect, tool_status,
+    turn_phase, work_status, workspace_outcome,
 };
 pub use wording::{Case, NextStep, Wording};
 

@@ -13,13 +13,11 @@ use super::{Kind, Page, Wizard, folder};
 
 const MAX_TEXT: usize = 120;
 const MAX_FOLDER: usize = 4096;
-const MAX_BRANCH: usize = 255;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Field {
     Folder,
     Name,
-    Branch,
     Wait,
     Title,
 }
@@ -31,7 +29,6 @@ pub(crate) enum Issue {
     TextLimit,
     WaitRange,
     FolderLimit,
-    BranchLimit,
 }
 
 impl Field {
@@ -39,7 +36,6 @@ impl Field {
         match self {
             Self::Folder => "project-folder",
             Self::Name => "project-name",
-            Self::Branch => "project-branch",
             Self::Wait => "session-approval-wait",
             Self::Title => "session-title",
         }
@@ -56,7 +52,6 @@ impl Issue {
             }
             Self::TextLimit => format!("A name is at most {MAX_TEXT} UTF-8 bytes"),
             Self::FolderLimit => format!("A repository path is at most {MAX_FOLDER} UTF-8 bytes"),
-            Self::BranchLimit => format!("A Git branch is at most {MAX_BRANCH} UTF-8 bytes"),
             Self::WaitRange => "Enter a wait between 30 and 86400 seconds".into(),
         }
     }
@@ -90,12 +85,6 @@ impl Validate for Wizard {
                 issues.push(FieldIssue {
                     field: Field::Name,
                     issue: Issue::TextLimit,
-                });
-            }
-            if self.inputs().branch.trim().len() > MAX_BRANCH {
-                issues.push(FieldIssue {
-                    field: Field::Branch,
-                    issue: Issue::BranchLimit,
                 });
             }
         }
@@ -306,7 +295,6 @@ impl App {
             Kind::Project => self
                 .wizard_folder_issue(w)
                 .or_else(|| self.wizard_name_issue(w))
-                .or_else(|| w.field_issue(Field::Branch))
                 .or_else(|| self.wizard_master_issue(w)),
             Kind::Settings(session) => {
                 if w.existing.is_none() {

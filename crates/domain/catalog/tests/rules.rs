@@ -1,10 +1,10 @@
 //! Project and profile rules, idempotency replay, and the actor scope.
 use hn_code_catalog::{
-    Actor, ActorKey, Archival, BaseUrl, BranchName, CatalogEntity, ChangeSeq, CommandDigest,
-    CommandKind, CredentialRef, ErrorKind, IdempotencyClaim, IdempotencyOutcome, IdempotencyRecord,
+    Actor, ActorKey, Archival, BaseUrl, CatalogEntity, ChangeSeq, CommandDigest, CommandKind,
+    CredentialRef, ErrorKind, IdempotencyClaim, IdempotencyOutcome, IdempotencyRecord,
     IdempotencyRef, IdempotencyState, ModelName, ModelProfile, ModelProfileParts, Precondition,
-    ProfileName, ProfileParams, ProfileUsage, Project, ProjectName, ProjectSlug, ProviderSettings,
-    RepoPath, Revision, SecretState, UnarchiveProject, UpdateProject,
+    ProfileName, ProfileParams, ProfileUsage, Project, ProjectName, ProviderSettings, RepoPath,
+    Revision, SecretState, UnarchiveProject, UpdateProject,
     re_exports::{DeviceId, IdempotencyKey, MasterId, ProfileId, ProjectId, Timestamp},
 };
 
@@ -16,9 +16,7 @@ fn project() -> Project {
     Project {
         project_id: ProjectId::from_bytes([1; 16]),
         name: ProjectName::try_from("p").expect("name"),
-        slug: ProjectSlug::try_from("p").expect("slug"),
         repo_path: RepoPath::try_from("/repo").expect("path"),
-        default_branch: BranchName::try_from("main").expect("branch"),
         created_by: Actor::Master,
         created_at: at(1),
         updated_at: at(1),
@@ -127,12 +125,11 @@ fn stale_project_revision_conflicts() {
     );
 }
 
-fn rename(name: Option<&str>, branch: Option<&str>) -> UpdateProject {
+fn rename(name: Option<&str>) -> UpdateProject {
     UpdateProject {
         project_id: project().project_id,
         expected_revision: Revision::MIN,
         name: name.map(|name| ProjectName::try_from(name).expect("name")),
-        default_branch: branch.map(|branch| BranchName::try_from(branch).expect("branch")),
         at: at(5),
     }
 }
@@ -140,14 +137,10 @@ fn rename(name: Option<&str>, branch: Option<&str>) -> UpdateProject {
 #[test]
 fn project_update_applies_changes_and_bumps_the_revision() {
     let mut updated = project();
-    updated
-        .apply_update(rename(Some("q"), None))
-        .expect("rename");
+    updated.apply_update(rename(Some("q"))).expect("rename");
     assert_eq!(updated.name.as_str(), "q");
-    assert_eq!(updated.default_branch.as_str(), "main");
     assert_eq!(updated.revision, Revision::MIN.next().expect("next"));
     assert_eq!(updated.updated_at, at(5));
-    assert_eq!(updated.slug, project().slug, "the slug is immutable");
 }
 
 #[test]
@@ -155,7 +148,7 @@ fn empty_project_update_is_invalid_and_changes_nothing() {
     let mut unchanged = project();
     assert_eq!(
         unchanged
-            .apply_update(rename(None, None))
+            .apply_update(rename(None))
             .expect_err("empty")
             .kind(),
         ErrorKind::Invalid { field: "update" }
@@ -175,7 +168,7 @@ fn archived_project_refuses_updates() {
     let mut target = archived.clone();
     assert_eq!(
         target
-            .apply_update(rename(Some("q"), Some("trunk")))
+            .apply_update(rename(Some("q")))
             .expect_err("archived")
             .kind(),
         ErrorKind::PreconditionFailed {
@@ -188,7 +181,7 @@ fn archived_project_refuses_updates() {
 #[test]
 fn stale_project_update_conflicts_on_revision() {
     let mut target = project();
-    let mut stale = rename(Some("q"), None);
+    let mut stale = rename(Some("q"));
     stale.expected_revision = Revision::MIN.next().expect("next");
     assert_eq!(
         target.apply_update(stale).expect_err("stale").kind(),

@@ -192,7 +192,6 @@ fn classify(
         | RuntimeKind::KeyStore { .. }
         | RuntimeKind::MissingActiveSecret
         | RuntimeKind::Provider
-        | RuntimeKind::Workspace
         | RuntimeKind::Internal => internal_detail(),
     }
 }
@@ -472,9 +471,10 @@ fn session_entity(entity: SessionEntity) -> NotFoundEntity {
         SessionEntity::Session => NotFoundEntity::SESSION,
         SessionEntity::Turn | SessionEntity::Message | SessionEntity::Block => NotFoundEntity::TURN,
         SessionEntity::Approval => NotFoundEntity::APPROVAL,
-        SessionEntity::WorkItem | SessionEntity::Attempt => NotFoundEntity::ITEM,
+        SessionEntity::WorkItem | SessionEntity::Attempt | SessionEntity::Workspace => {
+            NotFoundEntity::ITEM
+        }
         SessionEntity::Blob => NotFoundEntity::BLOB,
-        SessionEntity::Workspace => NotFoundEntity::WORKTREE,
         _ => NotFoundEntity::new(0),
     }
 }

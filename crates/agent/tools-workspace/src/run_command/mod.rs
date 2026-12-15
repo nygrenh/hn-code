@@ -1,4 +1,4 @@
-//! `run_command{command, timeout?}`: a platform shell line in the worktree.
+//! `run_command{command, timeout?}`: a platform shell line in the project folder.
 use crate::prelude::*;
 
 use agent::{

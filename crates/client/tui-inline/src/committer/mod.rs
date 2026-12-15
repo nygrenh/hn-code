@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::collections::{HashMap, HashSet};
 
-use client_present::{Case, block_abort_reason, bytes, provider_quote, turn_ending};
+use client_present::{Case, block_abort_reason, bytes, files_changed, provider_quote, turn_ending};
 use client_state::re_exports::{
     BlockId, ItemId, MessageId, ProfileId, SessionId, ToolCallId, TurnId,
 };
@@ -418,6 +418,10 @@ fn footer_rows(
     let mut rows = Vec::new();
     if let Some(line) = outcome.next() {
         rows.extend(wrap_rows(&format!("─ {line}"), width, RowStyle::Dim));
+    }
+    if let Some(changes) = &finish.changes {
+        let line = files_changed(changes.files_total, changes.insertions, changes.deletions);
+        rows.extend(wrap_rows(&line, width, RowStyle::Dim));
     }
     for wording in [
         ending.failure,

@@ -6,12 +6,12 @@ use agent::{
     ToolDescriptor, ToolOutcome,
 };
 use base::BoxFuture;
+use folder::{EntryKind, ReadWindow, WorkspaceHandle, WorkspacePath};
 use serde::Deserialize;
 use std::{fmt, time::Duration};
-use worktree::{EntryKind, ReadWindow, WorkspaceHandle, WorkspacePath};
 
 use crate::{
-    args::{from_worktree, parse, slash_path, workspace_path},
+    args::{from_folder, parse, slash_path, workspace_path},
     bounded::blocking,
     diff::file_diff,
     edit::diff_outcome,
@@ -105,13 +105,13 @@ fn overwrite(
     path: &WorkspacePath,
     content: &str,
 ) -> Result<(&'static str, StructuredDiff), Error> {
-    let existing = workspace.stat(path).map_err(from_worktree)?;
+    let existing = workspace.stat(path).map_err(from_folder)?;
     let (verb, change, before) = match existing.map(|entry| entry.kind()) {
         None => ("created", FileChange::Added, String::new()),
         Some(EntryKind::File | EntryKind::Symlink) => {
             let read = workspace
                 .read(path, ReadWindow::head(workspace.limits().max_read_bytes()))
-                .map_err(from_worktree)?;
+                .map_err(from_folder)?;
             if read.is_truncated() {
                 return Err(tools_workspace_err!(
                     TooLarge,
@@ -130,6 +130,6 @@ fn overwrite(
     };
     workspace
         .write(path, content.as_bytes())
-        .map_err(from_worktree)?;
+        .map_err(from_folder)?;
     Ok((verb, file_diff(slash_path(path), change, &before, content)))
 }

@@ -5,7 +5,7 @@ use std::fmt;
 
 use event_records::{
     self as records, AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content,
-    FinishReason, ModelCallStatus, ReplayContent, Usage,
+    DiffSummary, FinishReason, ModelCallStatus, ReplayContent, Usage,
 };
 use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
 use work_queue::{Effects, FailureClass, InterruptReason, Mode};
@@ -213,6 +213,8 @@ pub struct TurnFinished {
     pub active_ms: u64,
     /// Wall time.
     pub wall_ms: u64,
+    /// Files changed in the project folder; `None` when the turn wrote nothing.
+    pub changes: Option<DiffSummary>,
 }
 
 impl TryFrom<records::TurnFinished> for TurnFinished {
@@ -228,6 +230,7 @@ impl TryFrom<records::TurnFinished> for TurnFinished {
             usage: body.usage,
             active_ms: body.active_ms,
             wall_ms: body.wall_ms,
+            changes: body.changes,
         })
     }
 }
@@ -298,6 +301,7 @@ impl TryFrom<TurnFinished> for records::TurnFinished {
             usage: event.usage,
             active_ms: event.active_ms,
             wall_ms: event.wall_ms,
+            changes: event.changes,
             ext: empty_ext(),
         };
         match event.end {

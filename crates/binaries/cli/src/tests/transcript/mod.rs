@@ -53,6 +53,7 @@ pub(crate) fn finished(outcome: TurnOutcome) -> TurnState {
         rounds: 1,
         active_ms: 1,
         wall_ms: 1,
+        changes: None,
         at: epoch(),
     })
 }
@@ -122,7 +123,6 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
         active_path: vec![TURN],
         turns: vec![Arc::new(turn)],
         kept_records: Vec::new(),
-        workspace: None,
         workspace_actions: Vec::new(),
     }
 }

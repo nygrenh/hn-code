@@ -13,9 +13,9 @@ const APPROVAL_TIMEOUT_MILLIS: std::ops::RangeInclusive<u64> = 30_000..=86_400_0
 text_enum!(
     /// The effects a tool can declare.
     Effect, "effect" {
-        /// Reads the worktree.
+        /// Reads the project folder.
         ReadWorkspace = "read_workspace",
-        /// Writes the worktree.
+        /// Writes the project folder.
         WriteWorkspace = "write_workspace",
         /// Runs a process.
         RunProcess = "run_process",

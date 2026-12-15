@@ -51,12 +51,7 @@ pub(in crate::commands::setup) trait Ops {
     async fn verify_local_profile(&mut self, profile: &ProfileRow) -> Result<bool, Error>;
     async fn rename_device(&mut self, name: &str) -> Result<(), Error>;
     async fn add_profile(&mut self, profile: &NewProfile) -> Result<ProfileRow, Error>;
-    async fn register_project(
-        &mut self,
-        name: &str,
-        path: &str,
-        branch: Option<&str>,
-    ) -> Result<ProjectRow, Error>;
+    async fn register_project(&mut self, name: &str, path: &str) -> Result<ProjectRow, Error>;
     async fn create_session(&mut self, session: &NewSession) -> Result<SessionLite, Error>;
     async fn create_invite(&mut self, label: &str, ttl_s: u32) -> Result<Zeroizing<String>, Error>;
     async fn policy_facts(&mut self, session: &SessionLite) -> Result<PolicyFacts, Error>;

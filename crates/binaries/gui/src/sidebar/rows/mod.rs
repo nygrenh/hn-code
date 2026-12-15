@@ -87,7 +87,7 @@ fn confirm<'a>(
     name: &str,
     indent: f32,
 ) -> Element<'a, Message> {
-    let ask = format!("Delete {name} with its worktree and history?");
+    let ask = format!("Delete {name} and its history? Project files stay.");
     container(column![
         crate::ui::para(ctx, ask, Type::Small, ctx.pal.text),
         ActionBar::new(

@@ -9,8 +9,8 @@ use crate::prelude::*;
 use std::{fmt, path::PathBuf};
 
 use catalog::{
-    BaseUrl, BranchName, Device, Invite, InviteCode, InviteLabel, InviteRejection, InviteTtl,
-    ModelName, NewDevice, ProfileName, ProfileParams, ProjectName, ProviderSettings, Revision,
+    BaseUrl, Device, Invite, InviteCode, InviteLabel, InviteRejection, InviteTtl, ModelName,
+    NewDevice, ProfileName, ProfileParams, ProjectName, ProviderSettings, Revision,
 };
 use id_base::{InviteId, MasterId, ProfileId, ProjectId};
 use key_store::WriteOnlySecret;
@@ -25,7 +25,7 @@ pub struct CommandOutcome<T> {
     pub replayed: bool,
 }
 
-/// `CreateSession`: a catalog row and a session database, without a worktree.
+/// `CreateSession`: a catalog row and a session database.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateSession {
     /// The owning project.
@@ -48,8 +48,8 @@ pub struct RegisterProject {
     pub name: Option<ProjectName>,
 }
 
-/// `UpdateProject`: renames a project or changes its default branch. At least one field
-/// must change, the project must not be archived and a new name must be free.
+/// `UpdateProject`: renames a project. The name must change and be free, and the project
+/// must not be archived.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateProject {
     /// The project.
@@ -58,8 +58,6 @@ pub struct UpdateProject {
     pub expected_revision: Revision,
     /// A new name; `None` keeps it.
     pub name: Option<ProjectName>,
-    /// A new default branch; `None` keeps it.
-    pub default_branch: Option<BranchName>,
 }
 
 /// `AddProfile`. `Debug` redacts the secret.

@@ -69,7 +69,6 @@ pub(crate) async fn session_in(
         .request(ClientBody::RegisterProject(RegisterProject {
             name: String::from("repo"),
             repo_path: master.repo.to_string_lossy().into_owned(),
-            default_branch: None,
             idempotency_key: key(),
         }))
         .await

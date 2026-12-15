@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::ToolContext;
+use folder::WorkspaceHandle;
 use std::{future::Future, sync::Arc};
-use worktree::WorkspaceHandle;
 
 /// How a bounded wait ended.
 pub(crate) enum Step<T> {

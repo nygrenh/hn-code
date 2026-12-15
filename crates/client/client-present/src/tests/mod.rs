@@ -56,6 +56,7 @@ fn reply_completion_keeps_side_effects_and_cleanup() {
         rounds: 1,
         active_ms: 0,
         wall_ms: 0,
+        changes: None,
         at: Timestamp::from_unix_millis(0).expect("the epoch"),
     };
     let ending = turn_ending(&finish, None);

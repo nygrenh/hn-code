@@ -212,39 +212,19 @@ CREATE TABLE approvals (
 ) STRICT;
 CREATE UNIQUE INDEX approvals_one_pending ON approvals(item_id) WHERE state = 'pending';
 
-CREATE TABLE workspace (
-  singleton      INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
-  state          TEXT NOT NULL CHECK (state IN ('absent','prepared')),
-  branch         TEXT NULL CHECK (length(CAST(branch AS BLOB)) <= 255),
-  base_revision  TEXT NULL CHECK (base_revision IS NULL OR (length(base_revision) IN (40,64) AND base_revision NOT GLOB '*[^0-9a-f]*')),
-  head_revision  TEXT NULL CHECK (head_revision IS NULL OR (length(head_revision) IN (40,64) AND head_revision NOT GLOB '*[^0-9a-f]*')),
-  prepared_seq   INTEGER NULL REFERENCES events(seq),
-  CHECK ((state = 'prepared') = (branch IS NOT NULL AND base_revision IS NOT NULL AND prepared_seq IS NOT NULL))
-) STRICT;
-
 CREATE TABLE workspace_actions (
   item_id             BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id),
-  action              TEXT NOT NULL CHECK (action IN ('execute','commit','apply')),
   attempt_id          BLOB NOT NULL UNIQUE REFERENCES execution_attempts(attempt_id),
   outcome             TEXT NULL CHECK (outcome IN ('succeeded','failed','stopped','interrupted')),
   failure_class       TEXT NULL,
   interrupted_effects TEXT NULL CHECK (interrupted_effects IN ('none','possible')),
   exit_code           INTEGER NULL,
-  revision_before     TEXT NULL CHECK (revision_before IS NULL OR (length(revision_before) IN (40,64) AND revision_before NOT GLOB '*[^0-9a-f]*')),
-  revision_after      TEXT NULL CHECK (revision_after IS NULL OR (length(revision_after) IN (40,64) AND revision_after NOT GLOB '*[^0-9a-f]*')),
   output_blob         BLOB NULL REFERENCES blobs(digest),
   output_preview      TEXT NULL CHECK (length(CAST(output_preview AS BLOB)) <= 4096),
-  diff_blob           BLOB NULL REFERENCES blobs(digest),
-  diff_files          INTEGER NULL CHECK (diff_files >= 0),
-  diff_insertions     INTEGER NULL CHECK (diff_insertions >= 0),
-  diff_deletions      INTEGER NULL CHECK (diff_deletions >= 0),
   duration_ms         INTEGER NULL CHECK (duration_ms >= 0),
   started_seq         INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   finished_seq        INTEGER NULL UNIQUE REFERENCES events(seq),
   CHECK ((finished_seq IS NULL) = (outcome IS NULL)),
   CHECK ((outcome IS 'failed') = (failure_class IS NOT NULL)),
-  CHECK ((outcome IS 'interrupted') = (interrupted_effects IS NOT NULL)),
-  CHECK ((diff_blob IS NULL) = (diff_files IS NULL)),
-  CHECK ((diff_blob IS NULL) = (diff_insertions IS NULL)),
-  CHECK ((diff_blob IS NULL) = (diff_deletions IS NULL))
+  CHECK ((outcome IS 'interrupted') = (interrupted_effects IS NOT NULL))
 ) STRICT;

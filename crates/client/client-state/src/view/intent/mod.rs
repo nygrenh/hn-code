@@ -10,7 +10,7 @@ use super::connection::PairingTicket;
 use super::models::ModelsQuery;
 
 pub use mutation::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, BaseUrlChange, ConflictPolicy,
+    AllowRule, ApprovalDecision, ApprovalTimeoutChange, BaseUrlChange, ConflictPolicy,
     ConflictResolution, Delivery, MAX_AUTO_REBASES, Mutation, MutationKind, ProfileChange,
     QueueMove, RuleMatcher, SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
 };

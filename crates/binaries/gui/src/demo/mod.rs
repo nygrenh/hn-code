@@ -47,7 +47,6 @@ pub(crate) fn model() -> Result<Model, Error> {
             id: Q::new(master, ProjectId::from_bytes(id(1, n))),
             name: name.into(),
             repo_path: repo.into(),
-            default_branch: "main".into(),
             archived: false,
             created_by: Actor::Master,
             created_at: at(-10_000)?,

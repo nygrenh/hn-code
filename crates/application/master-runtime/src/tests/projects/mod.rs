@@ -5,8 +5,8 @@ use crate::prelude::*;
 use std::fs;
 
 use catalog::{
-    ArchivedFilter, BranchName, CatalogChange, CatalogEntity, FeedRead, PageLimit, Precondition,
-    Project, ProjectName, Revision,
+    ArchivedFilter, CatalogChange, CatalogEntity, FeedRead, PageLimit, Precondition, Project,
+    ProjectName, Revision,
 };
 use id_base::ProjectId;
 use tempfile::TempDir;
@@ -15,11 +15,10 @@ use super::fixtures::{Env, create, device, key, register, shutdown};
 use crate::{MasterRuntime, RegisterProject, UpdateProject};
 
 #[tokio::test(flavor = "multi_thread")]
-async fn registering_reads_the_branch_and_lists_the_project() {
+async fn registering_names_and_lists_the_project() {
     let env = Env::new(Vec::new());
     let runtime = env.start().await;
     let project = register(&runtime, &env).await;
-    assert_eq!(project.default_branch.as_str(), "trunk");
     assert_eq!(project.name.as_str(), "repo");
     let canonical = fs::canonicalize(&env.repo).expect("canonical");
     assert_eq!(
@@ -96,12 +95,30 @@ async fn a_duplicate_path_is_refused_and_the_same_key_replays() {
     shutdown(runtime).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_inside_the_data_directory_is_refused() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    for inside in [env.data.clone(), env.data.join("sessions").join("repo")] {
+        fs::create_dir_all(inside.join(".git")).expect("repo");
+        let command = RegisterProject {
+            repo_path: inside,
+            name: None,
+        };
+        let error = runtime
+            .register_project(command, device(), key())
+            .await
+            .expect_err("inside the data directory");
+        assert_eq!(error.kind(), ErrorKind::Invalid { field: "repo_path" });
+    }
+    shutdown(runtime).await;
+}
+
 fn rename(project: &Project, revision: Revision, name: &str) -> UpdateProject {
     UpdateProject {
         project_id: project.project_id,
         expected_revision: revision,
         name: Some(ProjectName::try_from(name).expect("name")),
-        default_branch: None,
     }
 }
 
@@ -139,16 +156,13 @@ async fn an_update_renames_bumps_the_revision_feeds_and_replays() {
     let project = register(&runtime, &env).await;
     let cursor = runtime.feed_position().await.expect("position").head();
     let key = key();
-    let mut command = rename(&project, project.revision, "renamed");
-    command.default_branch = Some(BranchName::try_from("dev").expect("branch"));
+    let command = rename(&project, project.revision, "renamed");
     let updated = runtime
         .update_project(command.clone(), device(), key)
         .await
         .expect("update");
     assert!(!updated.replayed);
     assert_eq!(updated.value.name.as_str(), "renamed");
-    assert_eq!(updated.value.default_branch.as_str(), "dev");
-    assert_eq!(updated.value.slug, project.slug, "the slug stays");
     assert_eq!(
         updated.value.revision,
         project.revision.next().expect("next")

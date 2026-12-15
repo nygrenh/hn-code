@@ -1,9 +1,9 @@
 //! The all-or-nothing resource table.
 use crate::prelude::*;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use id_base::{ProfileId, ProjectId};
+use id_base::ProfileId;
 
 use crate::{Resource, ResourceMode, ResourceRequest};
 
@@ -19,7 +19,7 @@ pub struct ResourceCapacity {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum WorktreeHold {
+enum FolderHold {
     Free,
     Shared(u32),
     Exclusive,
@@ -44,8 +44,7 @@ impl Holding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceTable {
     capacity: ResourceCapacity,
-    worktree: WorktreeHold,
-    repos: BTreeSet<ProjectId>,
+    folder: FolderHold,
     processes: u32,
     models: BTreeMap<ProfileId, u32>,
     session_holders: u32,
@@ -56,8 +55,7 @@ impl ResourceTable {
     pub fn new(capacity: ResourceCapacity) -> Self {
         Self {
             capacity,
-            worktree: WorktreeHold::Free,
-            repos: BTreeSet::new(),
+            folder: FolderHold::Free,
             processes: 0,
             models: BTreeMap::new(),
             session_holders: 0,
@@ -107,11 +105,10 @@ impl ResourceTable {
 
     fn is_free(&self, request: &ResourceRequest) -> bool {
         match request.resource() {
-            Resource::Worktree => match request.mode() {
-                ResourceMode::Shared => self.worktree != WorktreeHold::Exclusive,
-                _ => self.worktree == WorktreeHold::Free,
+            Resource::Folder => match request.mode() {
+                ResourceMode::Shared => self.folder != FolderHold::Exclusive,
+                _ => self.folder == FolderHold::Free,
             },
-            Resource::Repo(project) => !self.repos.contains(project),
             Resource::Process => self.processes < self.capacity.max_processes,
             Resource::Model(profile) => {
                 self.models.get(profile).copied().unwrap_or(0) < self.capacity.max_model_per_profile
@@ -122,17 +119,14 @@ impl ResourceTable {
 
     fn take(&mut self, request: &ResourceRequest) {
         match request.resource() {
-            Resource::Worktree => {
-                self.worktree = match (self.worktree, request.mode()) {
-                    (WorktreeHold::Shared(count), ResourceMode::Shared) => {
-                        WorktreeHold::Shared(count.saturating_add(1))
+            Resource::Folder => {
+                self.folder = match (self.folder, request.mode()) {
+                    (FolderHold::Shared(count), ResourceMode::Shared) => {
+                        FolderHold::Shared(count.saturating_add(1))
                     }
-                    (_, ResourceMode::Shared) => WorktreeHold::Shared(1),
-                    _ => WorktreeHold::Exclusive,
+                    (_, ResourceMode::Shared) => FolderHold::Shared(1),
+                    _ => FolderHold::Exclusive,
                 };
-            }
-            Resource::Repo(project) => {
-                self.repos.insert(*project);
             }
             Resource::Process => self.processes = self.processes.saturating_add(1),
             Resource::Model(profile) => {
@@ -147,14 +141,11 @@ impl ResourceTable {
 
     fn give_back(&mut self, request: &ResourceRequest) {
         match request.resource() {
-            Resource::Worktree => {
-                self.worktree = match self.worktree {
-                    WorktreeHold::Shared(count) if count > 1 => WorktreeHold::Shared(count - 1),
-                    _ => WorktreeHold::Free,
+            Resource::Folder => {
+                self.folder = match self.folder {
+                    FolderHold::Shared(count) if count > 1 => FolderHold::Shared(count - 1),
+                    _ => FolderHold::Free,
                 };
-            }
-            Resource::Repo(project) => {
-                self.repos.remove(project);
             }
             Resource::Process => self.processes = self.processes.saturating_sub(1),
             Resource::Model(profile) => {

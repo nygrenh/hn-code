@@ -118,7 +118,6 @@ pub fn project() -> ProjectInfo {
         project_id: ProjectId::from_bytes(id16()),
         name: s(MAX_PROJECT_NAME),
         repo_path: s(MAX_PATH),
-        default_branch: s(MAX_BRANCH),
         archived: Archived::Yes,
         created_by: actor(),
         created_at_ms: ms(),

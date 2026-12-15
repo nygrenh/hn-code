@@ -84,8 +84,8 @@ class CrateGraphTests(unittest.TestCase):
         self.assertEqual(len(check(protocol, bad)), 1)
 
     def test_application_depending_on_adapter_is_rejected(self) -> None:
-        adapter = package("hn-code-worktree-git", "crates/workspace/worktree-git")
-        app = package("hn-code-session-runtime", "crates/application/session-runtime", "hn-code-worktree-git")
+        adapter = package("hn-code-folder-git", "crates/workspace/folder-git")
+        app = package("hn-code-session-runtime", "crates/application/session-runtime", "hn-code-folder-git")
         self.assertEqual(len(check(adapter, app)), 1)
 
     def test_client_state_depending_on_tokio_is_rejected(self) -> None:

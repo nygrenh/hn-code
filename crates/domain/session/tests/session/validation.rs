@@ -2,7 +2,7 @@
 
 use event_records::{
     BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, Content, EffectSet,
-    FinishReason, GitRev, ItemState, StopResult, StopTarget, ToolStatus, Usage, WorkspaceAction,
+    FinishReason, ItemState, StopResult, StopTarget, ToolStatus, Usage,
 };
 use hn_code_session::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, BlockAborted, BlockStarted, ErrorKind,
@@ -10,10 +10,10 @@ use hn_code_session::{
     SessionEvent, SessionLimit, SteerDelivered, StopApplied, StopRequested, TitleSet, TitleSource,
     ToolCallStarted, ToolDecision, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage,
     ValidationRule as Rule, WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted,
-    WorkspacePrepared, project,
+    project,
     re_exports::{
-        Actor, ApprovalId, AttemptId, BlockId, EventId, ItemId, MasterId, MessageId, Mode,
-        ProjectId, RuleId, Title, ToolCallId, TurnId,
+        Actor, ApprovalId, AttemptId, BlockId, EventId, ItemId, MasterId, MessageId, Mode, RuleId,
+        Title, ToolCallId, TurnId,
     },
 };
 use work_queue::{ItemPayload, TurnPayload};
@@ -66,6 +66,7 @@ fn finished(turn: TurnId, rounds: u32) -> TurnFinished {
         usage: Usage::default(),
         active_ms: 0,
         wall_ms: 0,
+        changes: None,
     }
 }
 
@@ -789,51 +790,14 @@ fn ids_event(ids: &mut crate::fixtures::Ids) -> EventId {
 }
 
 #[test]
-fn workspace_rows_enforce_project_once_and_a_started_action() {
-    let mut harness = Harness::new();
-    let rev = GitRev::new("a".repeat(40)).unwrap();
-    let prepared = |project: ProjectId| WorkspacePrepared {
-        project_id: project,
-        branch: BoundedText::new("b").unwrap(),
-        base_revision: rev.clone(),
-        attempt_id: AttemptId::from_bytes([1; 16]),
-    };
-    let foreign = prepared(ProjectId::from_bytes([9; 16]));
-    assert_eq!(rule_of(try_event(&harness, foreign)), Rule::ForeignProject);
-    let item = harness.enqueue(turn_payload());
-    let attempt = work_queue::ExecutionAttempt {
-        id: AttemptId::from_bytes([1; 16]),
-        item,
-        action: work_queue::AttemptAction::WorkspacePrepare,
-        state: work_queue::AttemptState::Started,
-    };
-    let plan = harness
-        .build(|builder, _| {
-            builder.attempt_started(attempt);
-            Ok(())
-        })
-        .unwrap();
-    harness.commit(plan);
-    harness.event(prepared(project_id()));
-    assert_eq!(
-        harness.rows.attempts[&attempt.id].state,
-        work_queue::AttemptState::Finished,
-        "the event closes its prepare attempt"
-    );
-    assert_eq!(
-        rule_of(try_event(&harness, prepared(project_id()))),
-        Rule::WorkspaceAlreadyPrepared
-    );
+fn a_finish_needs_a_started_action() {
+    let harness = Harness::new();
     let finished = WorkspaceActionFinished {
         item_id: ItemId::from_bytes([9; 16]),
-        action: WorkspaceAction::Commit,
         end: WorkspaceActionEnd::Succeeded,
         exit_code: None,
-        revision_before: None,
-        revision_after: None,
         output: None,
         output_preview: BoundedText::default(),
-        diff: None,
         duration_ms: 0,
     };
     assert_eq!(
@@ -847,7 +811,6 @@ fn a_workspace_action_needs_a_claimed_item() {
     let mut harness = Harness::new();
     let event = WorkspaceActionStarted {
         item_id: ItemId::from_bytes([9; 16]),
-        action: WorkspaceAction::Commit,
         attempt_id: AttemptId::from_bytes([1; 16]),
         summary: BoundedText::default(),
     };
@@ -1026,7 +989,7 @@ fn terminal_parts(harness: &mut Harness, item: ItemId) -> work_queue::WorkItemPa
         overrides: work_queue::TurnOverrides::default(),
         retry_of: None,
         revision: work_queue::ItemRevision::INITIAL,
-        resources: work_queue::admission_resources(&turn_payload(), project_id()),
+        resources: work_queue::admission_resources(&turn_payload()),
         submitted: by,
         edited: None,
         claimed_at: Some(by.at),

@@ -1,12 +1,12 @@
 //! Shared fixtures.
 
 use hn_code_work_queue::{
-    Actor, Attribution, BackgroundPayload, CommitMessage, Delivery, EnqueueCommand, Error,
-    ErrorKind, ItemPayload, ItemRevision, ItemState, Lane, LaneKey, LanePosition, MessageContent,
-    QueueConfig, QueueLimits, ResourceCapacity, ResourceSet, ResourceTable, TurnMessage,
-    TurnOverrides, TurnPayload, WorkItem, WorkItemParts, WorkQueue, WorkspacePayload,
-    admission_resources,
-    re_exports::{DeviceId, ItemId, ProjectId, Timestamp, TurnId},
+    Actor, Argv, Attribution, BackgroundPayload, Delivery, EnqueueCommand, Error, ErrorKind,
+    ExecuteCommand, ExecuteTimeout, ItemPayload, ItemRevision, ItemState, Lane, LaneKey,
+    LanePosition, MessageContent, QueueConfig, QueueLimits, ResourceCapacity, ResourceSet,
+    ResourceTable, TurnMessage, TurnOverrides, TurnPayload, WorkItem, WorkItemParts, WorkQueue,
+    WorkingDir, admission_resources,
+    re_exports::{DeviceId, ItemId, Timestamp, TurnId},
 };
 
 pub fn item(n: u8) -> ItemId {
@@ -15,10 +15,6 @@ pub fn item(n: u8) -> ItemId {
 
 pub fn turn(n: u8) -> TurnId {
     TurnId::from_bytes([n; 16])
-}
-
-pub fn project() -> ProjectId {
-    ProjectId::from_bytes([0xaa; 16])
 }
 
 pub fn at(millis: i64) -> Timestamp {
@@ -47,9 +43,11 @@ pub fn turn_payload(text: &str) -> ItemPayload {
     ItemPayload::Turn(TurnPayload::Turn(message(text)))
 }
 
-pub fn commit_payload() -> ItemPayload {
-    ItemPayload::Workspace(WorkspacePayload::Commit {
-        message: CommitMessage::new("save").unwrap(),
+pub fn command_payload() -> ItemPayload {
+    ItemPayload::Workspace(ExecuteCommand {
+        argv: Argv::new(vec!["true".to_owned()]).unwrap(),
+        cwd: WorkingDir::new("").unwrap(),
+        timeout: ExecuteTimeout::from_millis(1000).unwrap(),
     })
 }
 
@@ -81,10 +79,10 @@ pub fn enqueue_steer(text: &str) -> EnqueueCommand {
     .unwrap()
 }
 
-pub fn enqueue_commit() -> EnqueueCommand {
+pub fn enqueue_command() -> EnqueueCommand {
     EnqueueCommand::new(
         Lane::Workspace,
-        commit_payload(),
+        command_payload(),
         TurnOverrides::default(),
         Delivery::NextTurn,
     )
@@ -103,16 +101,12 @@ pub fn enqueue_title(key: &str) -> EnqueueCommand {
 
 pub fn config() -> QueueConfig {
     QueueConfig {
-        project: project(),
         limits: QueueLimits::default(),
     }
 }
 
 pub fn limited_queue(limits: QueueLimits) -> WorkQueue {
-    let config = QueueConfig {
-        project: project(),
-        limits,
-    };
+    let config = QueueConfig { limits };
     WorkQueue::restore(config, Vec::new()).unwrap()
 }
 
@@ -157,7 +151,7 @@ pub fn table_with(
 
 /// Parts of a valid queued item, for tests that restore rows.
 pub fn parts(id: u8, lane: Lane, payload: ItemPayload, position: i64) -> WorkItemParts {
-    let resources = admission_resources(&payload, project());
+    let resources = admission_resources(&payload);
     parts_with(id, lane, payload, position, resources)
 }
 

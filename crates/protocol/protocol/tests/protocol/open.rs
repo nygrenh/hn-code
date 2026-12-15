@@ -34,7 +34,7 @@ fn every_error_detail() -> Vec<ErrorDetail> {
             reason: UnauthorizedReason::PAIRING_REJECTED,
         },
         ErrorDetail::NotFound {
-            entity: NotFoundEntity::WORKTREE,
+            entity: NotFoundEntity::SUBSCRIPTION,
         },
         ErrorDetail::PreconditionFailed { current },
         ErrorDetail::IdempotencyConflict {
@@ -258,8 +258,8 @@ fn attention_state_round_trips_and_keeps_unknown_tags() {
 #[test]
 fn work_item_payload_tag_is_the_item_kind() {
     let payloads = vec![
-        WorkItemPayload::Commit(CommitItem {
-            message: "m".to_owned(),
+        WorkItemPayload::SetActiveBranch(SetActiveBranchItem {
+            leaf_turn_id: TurnId::from_bytes([1; 16]),
         }),
         WorkItemPayload::GenerateTitle,
         WorkItemPayload::Stop(StopItem {

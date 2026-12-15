@@ -131,26 +131,20 @@ pub(crate) fn mutation_body(
             idempotency_key: key,
         }),
         Mutation::RegisterProject {
-            name,
-            repo_path,
-            default_branch,
-            ..
+            name, repo_path, ..
         } => ClientBody::RegisterProject(RegisterProject {
             name: name.clone(),
             repo_path: repo_path.clone(),
-            default_branch: default_branch.clone(),
             idempotency_key: key,
         }),
         Mutation::UpdateProject {
             project,
             expected_revision,
             name,
-            default_branch,
         } => ClientBody::UpdateProject(UpdateProject {
             project_id: *project.id(),
             expected_revision: *expected_revision,
             name: name.clone(),
-            default_branch: default_branch.clone(),
             idempotency_key: key,
         }),
         Mutation::ArchiveProject { project } => ClientBody::ArchiveProject(ArchiveProject {
@@ -270,9 +264,7 @@ pub(crate) fn mutation_body(
         | Mutation::SetQueueItemOptions { .. }
         | Mutation::CancelQueueItem { .. }
         | Mutation::Stop { .. }
-        | Mutation::Execute { .. }
-        | Mutation::Commit { .. }
-        | Mutation::Apply { .. } => {
+        | Mutation::Execute { .. } => {
             return Err(IntentFailure::InvalidRequest {
                 field: String::from("mutation"),
             });

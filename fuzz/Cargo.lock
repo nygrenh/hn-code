@@ -485,12 +485,12 @@ dependencies = [
  "hn-code-base",
  "hn-code-error-base",
  "hn-code-exec",
+ "hn-code-folder",
  "hn-code-id-base",
  "hn-code-integrity-base",
  "hn-code-money-base",
  "hn-code-runtime-base",
  "hn-code-time-base",
- "hn-code-worktree",
 ]
 
 [[package]]
@@ -609,6 +609,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hn-code-folder"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-runtime-base",
+]
+
+[[package]]
 name = "hn-code-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -624,7 +634,6 @@ dependencies = [
  "hn-code-money-base",
  "hn-code-protocol",
  "hn-code-secure-channel",
- "hn-code-worktree",
  "libfuzzer-sys",
 ]
 
@@ -725,16 +734,6 @@ name = "hn-code-time-base"
 version = "0.1.0"
 dependencies = [
  "hn-code-error-base",
-]
-
-[[package]]
-name = "hn-code-worktree"
-version = "0.1.0"
-dependencies = [
- "hn-code-base",
- "hn-code-error-base",
- "hn-code-id-base",
- "hn-code-runtime-base",
 ]
 
 [[package]]

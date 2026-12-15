@@ -98,7 +98,7 @@ impl fmt::Debug for ExecutionIo<'_> {
 /// Runs bounded commands. Open and object-safe (`&dyn CommandExecutor`).
 pub trait CommandExecutor: Send + Sync {
     /// Runs `request` in its directory below `root`, which must be an existing absolute
-    /// directory, typically the session worktree.
+    /// directory, typically the project folder.
     ///
     /// Every byte of output goes to the spool and the progress receiver. When the output
     /// exceeds the request's preview limit the spool is published and the result carries

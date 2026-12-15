@@ -7,17 +7,16 @@ use crate::prelude::*;
 
 use id_base::IdempotencyKey;
 use protocol::{
-    ApplyItem, BlobRefW, CancelQueueItem, ClientBody, CommitItem, EditAndResendItem, EnqueueApply,
-    EnqueueCommit, EnqueueEditAndResend, EnqueueExecute, EnqueueGenerateTitle, EnqueueRegenerate,
-    EnqueueRetry, EnqueueSetActiveBranch, EnqueueSetPolicy, EnqueueTurn, ExecuteItem,
-    MoveQueueItem, MoveTo, ProfileChoice, RegenerateItem, ReplaceQueueItem, SetActiveBranchItem,
-    SetPolicyItem, SetQueueItemOptions, Stop, TimeoutChoice, TurnItem,
+    BlobRefW, CancelQueueItem, ClientBody, EditAndResendItem, EnqueueEditAndResend, EnqueueExecute,
+    EnqueueGenerateTitle, EnqueueRegenerate, EnqueueRetry, EnqueueSetActiveBranch,
+    EnqueueSetPolicy, EnqueueTurn, ExecuteItem, MoveQueueItem, MoveTo, ProfileChoice,
+    RegenerateItem, ReplaceQueueItem, SetActiveBranchItem, SetPolicyItem, SetQueueItemOptions,
+    Stop, TimeoutChoice, TurnItem,
 };
 
 use super::{content, wire_delivery, wire_mode, wire_overrides, wire_rule};
 use crate::view::{
-    ApplyTarget, ApprovalTimeoutChange, IntentFailure, Mutation, ProfileChange, QueueMove,
-    StopRequest,
+    ApprovalTimeoutChange, IntentFailure, Mutation, ProfileChange, QueueMove, StopRequest,
 };
 
 /// The body of a session work or queue mutation; `None` for other mutations.
@@ -198,23 +197,6 @@ pub(super) fn work_body(
                 argv: argv.clone(),
                 cwd: cwd.clone(),
                 timeout_s: *timeout_s,
-            },
-        }),
-        Mutation::Commit { session, message } => ClientBody::EnqueueCommit(EnqueueCommit {
-            session_id: *session.id(),
-            idempotency_key: key,
-            item: CommitItem {
-                message: message.clone(),
-            },
-        }),
-        Mutation::Apply { session, target } => ClientBody::EnqueueApply(EnqueueApply {
-            session_id: *session.id(),
-            idempotency_key: key,
-            item: ApplyItem {
-                target: match target {
-                    ApplyTarget::DefaultBranch => protocol::ApplyTarget::DefaultBranch,
-                    ApplyTarget::Branch(branch) => protocol::ApplyTarget::Branch(branch.clone()),
-                },
             },
         }),
         Mutation::RegisterProject { .. }

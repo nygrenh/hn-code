@@ -146,10 +146,6 @@ text_enum!(
         RuleNotLive = "rule_not_live",
         /// `AllowRuleAdded` matches no approved remember.
         UnrememberedRule = "unremembered_rule",
-        /// The worktree is already prepared.
-        WorkspaceAlreadyPrepared = "workspace_already_prepared",
-        /// The event names another project.
-        ForeignProject = "foreign_project",
         /// The action started before.
         DuplicateWorkspaceAction = "duplicate_workspace_action",
         /// `WorkspaceActionFinished` matches no started action.

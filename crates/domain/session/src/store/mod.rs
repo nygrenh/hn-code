@@ -31,7 +31,7 @@ mod values;
 /// under its final name, because the caller creates it in a temporary directory (§8.1).
 pub trait SessionStore: Send + Sync {
     /// Creates the database with `session_meta`, a fence-0 clean `actor_lease`,
-    /// `queue_meta`, an absent `workspace`, then writes `genesis`.
+    /// `queue_meta`, then writes `genesis`.
     ///
     /// # Errors
     ///

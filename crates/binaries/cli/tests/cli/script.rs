@@ -7,7 +7,7 @@ use client_state::re_exports::{
 use event_records::{
     Actor, BlockCompleted, BlockKind, BlockStarted, ChainLink, Content, EncodedRecord, EventBody,
     EventRecord, ExtList, Mode as RecordMode, ModelCallCompleted, ModelCallStatus, RecordMeta,
-    SessionCreated, TurnFinished, TurnOrigin, TurnStarted, Usage, UserMessage, WorkspaceAction,
+    SessionCreated, TurnFinished, TurnOrigin, TurnStarted, Usage, UserMessage,
     WorkspaceActionFinished, WorkspaceActionStarted, WorkspaceOutcome,
     re_exports::{EventId, PicoUsd, Timestamp},
 };
@@ -22,7 +22,7 @@ use protocol::{
     WireBytes, WireError, WireEvent, WireEventHash, WorkItemSummary,
 };
 
-use crate::fake::{Commit, Reply, Shared, WorkspaceRequest, granted};
+use crate::fake::{Commit, Reply, Shared, granted};
 
 pub(crate) const PROJECT: ProjectId = ProjectId::from_bytes([3; 16]);
 /// A project with no active session: archiving it succeeds. `PROJECT` has one.
@@ -32,7 +32,7 @@ pub(crate) const ARCHIVED_PROJECT: ProjectId = ProjectId::from_bytes([6; 16]);
 pub(crate) const SESSION: SessionId = SessionId::from_bytes([1; 16]);
 pub(crate) const ITEM: ItemId = ItemId::from_bytes([21; 16]);
 pub(crate) const STOP_ITEM: ItemId = ItemId::from_bytes([22; 16]);
-/// The workspace item every Execute, Commit and Apply enqueues; the chain
+/// The workspace item every Execute enqueues; the chain
 /// records it as a finished Execute.
 pub(crate) const EXEC_ITEM: ItemId = ItemId::from_bytes([25; 16]);
 /// What the scripted Execute printed.
@@ -242,27 +242,11 @@ pub(crate) fn respond(
                 },
             }))
         }
-        ClientBody::EnqueueExecute(_)
-        | ClientBody::EnqueueCommit(_)
-        | ClientBody::EnqueueApply(_) => {
-            let (kind, request) = match body {
-                ClientBody::EnqueueExecute(execute) => (
-                    ItemKind::EXECUTE,
-                    WorkspaceRequest::Execute(execute.item.clone()),
-                ),
-                ClientBody::EnqueueCommit(commit) => (
-                    ItemKind::COMMIT,
-                    WorkspaceRequest::Commit(commit.item.clone()),
-                ),
-                ClientBody::EnqueueApply(apply) => {
-                    (ItemKind::APPLY, WorkspaceRequest::Apply(apply.item.clone()))
-                }
-                _ => return Vec::new(),
-            };
-            shared.workspace.lock().unwrap().push(request);
+        ClientBody::EnqueueExecute(execute) => {
+            shared.workspace.lock().unwrap().push(execute.item.clone());
             let mut item = item();
             item.item_id = EXEC_ITEM;
-            item.kind = kind;
+            item.kind = ItemKind::EXECUTE;
             item.lane.kind = LaneKind::WORKSPACE;
             reply(ServerBody::Enqueued(Enqueued {
                 item,
@@ -370,7 +354,6 @@ pub(crate) fn project() -> ProjectInfo {
         project_id: PROJECT,
         name: String::from("hn-code"),
         repo_path: String::from("/srv/hn-code"),
-        default_branch: String::from("main"),
         archived: Archived::No,
         created_by: WireActor::Master,
         created_at_ms: UnixMillis(1_000),
@@ -490,7 +473,6 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
         .into(),
         WorkspaceActionStarted {
             item_id: EXEC_ITEM,
-            action: WorkspaceAction::Execute,
             attempt_id: AttemptId::from_bytes([26; 16]),
             summary: "cargo test".try_into().unwrap(),
             ext: ExtList::empty(),
@@ -498,15 +480,11 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
         .into(),
         WorkspaceActionFinished {
             item_id: EXEC_ITEM,
-            action: WorkspaceAction::Execute,
             outcome: WorkspaceOutcome::Succeeded,
             failure_class: None,
             exit_code: Some(0),
-            revision_before: None,
-            revision_after: None,
             output: None,
             output_preview: EXEC_OUTPUT.try_into().unwrap(),
-            diff: None,
             duration_ms: 12,
             effects: None,
             ext: ExtList::empty(),
@@ -541,6 +519,7 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
             usage: usage(),
             active_ms: 7,
             wall_ms: 9,
+            changes: None,
             ext: ExtList::empty(),
         }
         .into(),

@@ -31,7 +31,7 @@ pub(crate) use queue::{
     QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer,
 };
 pub(crate) use setup::SetupArgs;
-pub(crate) use work::{ApplyArgs, ApprovalsArgs, ApproveArgs, CommitArgs, DenyArgs, ExecArgs};
+pub(crate) use work::{ApprovalsArgs, ApproveArgs, DenyArgs, ExecArgs};
 
 mod history;
 mod master;
@@ -81,12 +81,8 @@ pub(crate) enum Command {
     Approve(ApproveArgs),
     /// Deny a tool call; the first answer wins.
     Deny(DenyArgs),
-    /// Run a command in a session's worktree (not mode-gated).
+    /// Run a command in a session's project folder (not mode-gated).
     Exec(ExecArgs),
-    /// Commit a session's worktree.
-    Commit(CommitArgs),
-    /// Merge a session's branch into the repository.
-    Apply(ApplyArgs),
     /// A session's queue: list or follow it, or edit a queued item.
     Queue(QueueArgs),
     /// Run a turn again as a new branch with the same message.
@@ -142,8 +138,6 @@ impl Command {
             | Self::Approve(_)
             | Self::Deny(_)
             | Self::Exec(_)
-            | Self::Commit(_)
-            | Self::Apply(_)
             | Self::Regenerate(_)
             | Self::EditResend(_)
             | Self::Retry(_)
@@ -168,7 +162,7 @@ pub(crate) enum SessionsCommand {
     Archive(SessionArg),
     /// Unarchive a session.
     Unarchive(SessionArg),
-    /// Delete a session with its worktree, branch and history.
+    /// Delete a session and its history; the project folder stays.
     Delete(SessionsDelete),
     /// Search session titles.
     Search(SessionsSearch),
@@ -257,9 +251,6 @@ pub(crate) struct ProjectsAdd {
     pub(crate) name: String,
     /// Repository path; relative and `~` paths are resolved for a local master.
     pub(crate) path: String,
-    /// Default branch; detected when omitted.
-    #[arg(long)]
-    pub(crate) branch: Option<String>,
 }
 
 #[derive(Debug, Args)]

@@ -1,10 +1,12 @@
 //! Commit preconditions (fence first, then `expected_head`) and attempt history reads.
-use event_records::{BoundedText, EventSeq, GitRev};
+use crate::support::read_effects;
+use event_records::EventSeq;
 use hn_code_session_sqlite::SqliteSessionStore;
-use session::{ErrorKind, SessionDb, SessionEntity, SessionStore, WorkspacePrepared};
-use work_queue::{AttemptAction, AttemptState, ExecutionAttempt};
+use session::{ErrorKind, SessionDb, SessionStore};
+use session::{SessionEntity, ToolDecision};
+use work_queue::AttemptState;
 
-use crate::support::{Fixture, assert_corrupt, at, instance, kind_of, project_id, turn_payload};
+use crate::support::{Fixture, at, instance, kind_of, turn_payload};
 
 #[tokio::test]
 async fn the_older_of_two_instances_loses_its_fence_and_changes_nothing() {
@@ -135,82 +137,16 @@ async fn a_queue_only_commit_appends_no_event_and_keeps_the_head() {
 }
 
 #[tokio::test]
-async fn workspace_prepared_naming_an_unknown_attempt_is_corrupt_and_writes_nothing() {
-    let mut fixture = Fixture::new().await;
-    let before = fixture.db.load().await.expect("load");
-    let plan = fixture
-        .build(|builder, ids| {
-            use session::IdSource;
-            builder.event(
-                ids.event_id()?,
-                session::re_exports::Actor::Master,
-                WorkspacePrepared {
-                    project_id: project_id(),
-                    branch: BoundedText::new("hn-code/x").unwrap(),
-                    base_revision: GitRev::new("a".repeat(40)).unwrap(),
-                    attempt_id: session::re_exports::AttemptId::from_bytes([77; 16]),
-                },
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    let (commit, _) = plan.into_parts();
-    assert_corrupt(
-        fixture.db.commit(&fixture.lease, commit).await,
-        SessionEntity::Attempt,
-    );
-    assert_eq!(fixture.db.load().await.expect("load"), before);
-}
-
-#[tokio::test]
-async fn workspace_prepare_finishes_its_started_attempt() {
-    let mut fixture = Fixture::new().await;
-    let item = fixture.enqueue(turn_payload()).await;
-    let attempt = session::re_exports::AttemptId::from_bytes([78; 16]);
-    let plan = fixture
-        .build(|builder, _| {
-            builder.attempt_started(ExecutionAttempt {
-                id: attempt,
-                item,
-                action: AttemptAction::WorkspacePrepare,
-                state: AttemptState::Started,
-            });
-            Ok(())
-        })
-        .unwrap();
-    fixture.commit(plan).await;
-    assert_eq!(fixture.db.load().await.unwrap().attempts.len(), 1);
-    fixture
-        .event(WorkspacePrepared {
-            project_id: project_id(),
-            branch: BoundedText::new("hn-code/x").unwrap(),
-            base_revision: GitRev::new("a".repeat(40)).unwrap(),
-            attempt_id: attempt,
-        })
-        .await;
-    let snapshot = fixture.db.load().await.unwrap();
-    assert!(snapshot.attempts.is_empty());
-    assert_eq!(snapshot.workspace.unwrap().branch.as_str(), "hn-code/x");
-    fixture.assert_reloads().await;
-}
-
-#[tokio::test]
 async fn item_history_keeps_the_newest_attempts_in_start_order() {
     let mut fixture = Fixture::new().await;
     let item = fixture.enqueue(turn_payload()).await;
+    let turn = fixture.claim(item).await;
+    let round = fixture.open_round(turn).await;
     for byte in [81_u8, 82, 83] {
-        let plan = fixture
-            .build(|builder, _| {
-                builder.attempt_started(ExecutionAttempt {
-                    id: session::re_exports::AttemptId::from_bytes([byte; 16]),
-                    item,
-                    action: AttemptAction::WorkspacePrepare,
-                    state: AttemptState::Started,
-                });
-                Ok(())
-            })
-            .unwrap();
-        fixture.commit(plan).await;
+        let call = fixture
+            .request_tool(turn, round, byte, read_effects(), ToolDecision::AutoAllowed)
+            .await;
+        fixture.start_tool(turn, call, byte).await;
     }
     let history = fixture.db.item_history(item, 2).await.expect("history");
     let numbers: Vec<u32> = history

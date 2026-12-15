@@ -2,7 +2,8 @@
 use crate::prelude::*;
 
 use event_records::{
-    BlockAbortReason, BoundedText, Content, ModelCallStatus, StopResult, ToolStatus, Usage,
+    BlockAbortReason, BoundedText, Content, DiffSummary, ModelCallStatus, StopResult, ToolStatus,
+    Usage,
 };
 use id_base::{BlockId, ItemId, ToolCallId};
 use time_base::Timestamp;
@@ -71,6 +72,8 @@ pub struct Completion {
     pub active_ms: u64,
     /// Wall time.
     pub wall_ms: u64,
+    /// Files changed in the project folder.
+    pub changes: Option<DiffSummary>,
     /// When.
     pub at: Timestamp,
 }
@@ -221,6 +224,7 @@ impl Session {
             open_blocks,
             active_ms,
             wall_ms,
+            changes,
             at,
         } = completion;
         let turn_id = self
@@ -311,6 +315,7 @@ impl Session {
             cleanup_incomplete,
             active_ms,
             wall_ms,
+            changes,
             stopper,
             ids,
         )?;
@@ -345,6 +350,7 @@ pub(super) fn finish_event(
     cleanup_incomplete: bool,
     active_ms: u64,
     wall_ms: u64,
+    changes: Option<DiffSummary>,
     actor: Actor,
     ids: &mut dyn IdSource,
 ) -> Result<(), Error> {
@@ -370,6 +376,7 @@ pub(super) fn finish_event(
             usage,
             active_ms,
             wall_ms,
+            changes,
         },
     )?;
     Ok(())

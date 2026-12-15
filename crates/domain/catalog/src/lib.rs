@@ -74,7 +74,7 @@ pub use profile::{
     ReasoningConfig, ReasoningEffort, ReasoningVisibility, RetentionPolicy, RoutingSort,
     SecretState, SortBy, SortPartition, TemperatureMilli, TokensPerSecond,
 };
-pub use project::{BranchName, Project, ProjectName, ProjectSlug, RepoPath};
+pub use project::{Project, ProjectName, RepoPath};
 pub use query::{
     ArchivedFilter, Page, PageLimit, SessionFilter, SessionPageCursor, TitleSearchQuery,
 };

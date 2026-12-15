@@ -94,11 +94,11 @@ When a master no longer knows this device, the GUI says so and asks you to pair 
 
 ## Projects and sessions
 
-**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine and an optional default branch (empty means detect). Each project can be renamed, or archived once all its sessions are archived or deleted: while it has live sessions, **Archive** is disabled and says why. An archived project shows **Unarchive**, sent against the revision shown; if another client changed the project first, the dialog says so and you can try again once the list refreshes. A rename is refused when another client changed the project first.
+**Manage projects** in the sidebar opens the projects dialog: the registered projects of every master, and a form to register a repository with a master, a name, its absolute path on the master's machine. Each project can be renamed, or archived once all its sessions are archived or deleted: while it has live sessions, **Archive** is disabled and says why. An archived project shows **Unarchive**, sent against the revision shown; if another client changed the project first, the dialog says so and you can try again once the list refreshes. A rename is refused when another client changed the project first.
 
 **Project and first session** in the sidebar or command palette is a
 step-by-step wizard: master, repository folder (checked for being a Git
-repository), name and optional default branch, a model and mode, permissions
+repository), name, a model and mode, permissions
 for Agent mode, then a review. The repository path belongs to the master's
 machine. Every step keeps what you typed when a check fails. If the project is
 registered but session creation fails, the project stays and the wizard retries
@@ -113,8 +113,8 @@ opens its conversation without sending a message to the model. When no model
 exists the wizard offers to add one first and returns with the draft intact.
 
 Each session row has a menu to rename, archive, unarchive or delete it;
-deleting asks for confirmation and also removes the session's worktree, branch,
-log and blobs on the master. **Show archived** lists archived sessions. The search
+deleting asks for confirmation and removes the session's log and blobs on the
+master; the project folder stays. **Show archived** lists archived sessions. The search
 field filters the loaded sessions as you type; `Enter` searches every
 connected master.
 

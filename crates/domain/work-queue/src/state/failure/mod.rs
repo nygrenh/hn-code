@@ -35,7 +35,7 @@ text_enum!(
         TurnBudgetExceeded = "turn_budget_exceeded",
         /// A workspace operation failed.
         WorkspaceError = "workspace_error",
-        /// The worktree stayed busy past `resource_wait_max`.
+        /// The project folder stayed busy past `resource_wait_max`.
         WorkspaceBusy = "workspace_busy",
         /// Another resource stayed busy past `resource_wait_max`.
         ResourceBusy = "resource_busy",

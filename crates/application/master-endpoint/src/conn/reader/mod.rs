@@ -487,8 +487,6 @@ fn session_of(body: &ClientBody) -> Option<SessionId> {
         ClientBody::Stop(body) => Some(body.session_id),
         ClientBody::RenameSession(body) => Some(body.session_id),
         ClientBody::EnqueueExecute(body) => Some(body.session_id),
-        ClientBody::EnqueueCommit(body) => Some(body.session_id),
-        ClientBody::EnqueueApply(body) => Some(body.session_id),
         ClientBody::RespondApproval(body) => Some(body.session_id),
         ClientBody::EnqueueRegenerate(body) => Some(body.session_id),
         ClientBody::EnqueueEditAndResend(body) => Some(body.session_id),

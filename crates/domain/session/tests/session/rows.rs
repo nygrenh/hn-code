@@ -7,7 +7,7 @@ use hn_code_session::{
     AllowRuleRecord, ApprovalRecord, AttemptChange, BlockRecord, MessageRecord, ModelCallRecord,
     ProjectionChange as Change, ProjectionDelta, QueueMeta, RunningRows, Session, SessionCommit,
     SessionMeta, SessionSnapshot, TitleSource, ToolCallRecord, ToolCallState, TurnRecord,
-    TurnState, WorkspaceActionRecord, WorkspaceRecord,
+    TurnState, WorkspaceActionRecord,
     re_exports::{
         ApprovalId, AttemptId, BlockId, ExecutionAttempt, ItemId, MessageId, RuleId, ToolCallId,
         TurnId,
@@ -24,7 +24,6 @@ pub struct Rows {
     pub model_calls: BTreeMap<(TurnId, u32), ModelCallRecord>,
     pub tool_calls: BTreeMap<ToolCallId, ToolCallRecord>,
     pub approvals: BTreeMap<ApprovalId, ApprovalRecord>,
-    pub workspace: Option<WorkspaceRecord>,
     pub actions: BTreeMap<ItemId, WorkspaceActionRecord>,
     pub attempts: BTreeMap<AttemptId, ExecutionAttempt>,
     pub title: Option<(String, TitleSource)>,
@@ -43,7 +42,6 @@ impl Rows {
             model_calls: BTreeMap::new(),
             tool_calls: BTreeMap::new(),
             approvals: BTreeMap::new(),
-            workspace: None,
             actions: BTreeMap::new(),
             attempts: BTreeMap::new(),
             title: None,
@@ -200,10 +198,6 @@ impl Rows {
                 approval.resolved_by = Some(*resolved_by);
                 approval.deny_reason.clone_from(&event.reason);
             }
-            Change::WorkspacePrepared(record) => self.workspace = Some((**record).clone()),
-            Change::WorkspaceHeadChanged { head_revision } => {
-                self.workspace.as_mut().unwrap().head_revision = Some(head_revision.clone());
-            }
             Change::WorkspaceActionInserted(action) => {
                 self.actions.insert(action.item_id, (**action).clone());
             }
@@ -252,7 +246,6 @@ impl Rows {
             turns: self.turns.values().cloned().collect(),
             running,
             approvals: self.approvals.values().cloned().collect(),
-            workspace: self.workspace.clone(),
             open_actions: self
                 .actions
                 .values()

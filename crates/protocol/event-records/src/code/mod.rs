@@ -11,7 +11,7 @@ pub use values::{
     ApprovalOutcome, BlockAbortReason, BlockKind, BranchCause, Effect, Effects, FailureClass,
     FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode, ModelCallStatus,
     PolicyDecision, RecoveryReason, StopResult, StopScope, TitleSource, ToolStatus, TurnOrigin,
-    TurnOutcome, WorkspaceAction, WorkspaceOutcome,
+    TurnOutcome, WorkspaceOutcome,
 };
 
 /// Defines an open code enum: registered variants plus `Unknown(u16)`.

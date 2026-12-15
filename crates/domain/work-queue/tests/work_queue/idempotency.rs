@@ -3,17 +3,16 @@
 use std::collections::HashMap;
 
 use hn_code_work_queue::{
-    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApplyStrategy, ApplyTarget, ApprovalTimeout, Argv,
-    Attachment, AttachmentName, BackgroundPayload, BranchName, CommandDigest, CommandDigestBuilder,
-    CommandKind, ContentPreview, Delivery, EditCommand, Effect, EnqueueCommand, ExecuteCommand,
-    ExecuteTimeout, ItemPayload, ItemRevision, Lane, MessageContent, Mode, MoveTo,
-    PolicyRuleChange, ProfileChoice, RetryCommand, RulePattern, SetPolicy, StopScope,
-    TimeoutChoice, Title, TurnMessage, TurnOverrides, TurnPayload, WorkCommand, WorkingDir,
-    WorkspacePayload,
+    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
+    BackgroundPayload, CommandDigest, CommandDigestBuilder, CommandKind, ContentPreview, Delivery,
+    EditCommand, Effect, EnqueueCommand, ExecuteCommand, ExecuteTimeout, ItemPayload, ItemRevision,
+    Lane, MessageContent, Mode, MoveTo, PolicyRuleChange, ProfileChoice, RetryCommand, RulePattern,
+    SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage, TurnOverrides, TurnPayload,
+    WorkCommand, WorkingDir,
     re_exports::{BlobDigest, ProfileId, RuleId},
 };
 
-use crate::fixtures::{background, commit_payload, item, message, turn, turn_payload};
+use crate::fixtures::{background, command_payload, item, message, turn, turn_payload};
 
 fn enqueue(lane: Lane, payload: ItemPayload) -> WorkCommand {
     WorkCommand::Enqueue(
@@ -41,20 +40,10 @@ fn execute(args: &[&str], cwd: &str, timeout: u32) -> WorkCommand {
     let argv = args.iter().map(|arg| (*arg).to_owned()).collect();
     enqueue(
         Lane::Workspace,
-        ItemPayload::Workspace(WorkspacePayload::Execute(ExecuteCommand {
+        ItemPayload::Workspace(ExecuteCommand {
             argv: Argv::new(argv).unwrap(),
             cwd: WorkingDir::new(cwd).unwrap(),
             timeout: ExecuteTimeout::from_millis(timeout).unwrap(),
-        })),
-    )
-}
-
-fn apply(target: ApplyTarget) -> WorkCommand {
-    enqueue(
-        Lane::Workspace,
-        ItemPayload::Workspace(WorkspacePayload::Apply {
-            target,
-            strategy: ApplyStrategy::FastForward,
         }),
     )
 }
@@ -215,9 +204,7 @@ fn distinct_commands() -> Vec<WorkCommand> {
         // Same bytes, different argument split.
         execute(&["ls", "ab"], "", 1000),
         execute(&["ls", "a", "b"], "", 1000),
-        enqueue(Lane::Workspace, commit_payload()),
-        apply(ApplyTarget::DefaultBranch),
-        apply(ApplyTarget::Branch(BranchName::new("main").unwrap())),
+        enqueue(Lane::Workspace, command_payload()),
         enqueue(
             background("title"),
             ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn: turn(1) }),

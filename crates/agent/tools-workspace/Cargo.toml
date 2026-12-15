@@ -22,7 +22,7 @@ serde = { workspace = true }
 # edit/write: line diffs with a time bound.
 similar = { workspace = true }
 tokio = { workspace = true, features = ["macros", "time"] }
-worktree = { workspace = true }
+folder = { workspace = true }
 
 [dev-dependencies]
 exec-local = { workspace = true }

@@ -9,7 +9,7 @@ use crate::{
     Mode, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, ReplayBody, SessionCreated,
     SteerDelivered, StopApplied, StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested,
     ToolCallStarted, TurnFinished, TurnStarted, UserMessage, WorkspaceActionFinished,
-    WorkspaceActionStarted, WorkspacePrepared, body::REGISTRY, record::RecordWire,
+    WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
 };
 
 pub(crate) use max::MaxInstance;
@@ -93,7 +93,6 @@ fn max_bodies() -> Vec<EventBody> {
         ToolCallCompleted::max_instance().into(),
         ApprovalRequested::max_instance().into(),
         ApprovalResolved::max_instance().into(),
-        WorkspacePrepared::max_instance().into(),
         WorkspaceActionStarted::max_instance().into(),
         WorkspaceActionFinished::max_instance().into(),
         StopRequested::max_instance().into(),

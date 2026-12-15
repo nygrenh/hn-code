@@ -4,8 +4,8 @@ use crate::prelude::*;
 use std::time::Duration;
 
 use catalog::{KeyStoreBackend, MasterDisplayName};
+use folder::FileLimits;
 use session_runtime::{ActorConfig, ActorConfigParts};
-use worktree::FileLimits;
 
 use crate::catalogue::CatalogTiming;
 
@@ -79,8 +79,6 @@ pub struct RuntimeConfigParts {
     pub blob_gc_lookups_per_pass: usize,
     /// The whole blob collection when an actor opens; the rest waits for a later one.
     pub blob_gc_open_deadline: Duration,
-    /// One `git worktree remove` and branch delete of a session delete.
-    pub workspace_remove_deadline: Duration,
     /// Providers kept built, one per profile.
     pub provider_cache: usize,
     /// A fetched model catalogue is fresh for this long.
@@ -91,7 +89,7 @@ pub struct RuntimeConfigParts {
     pub catalog_min_refresh: Duration,
     /// Largest blob a session writes.
     pub blob_max_bytes: u64,
-    /// Read and write bounds of the tools' worktree file access.
+    /// Read and write bounds of the tools' file access.
     pub file_limits: FileLimits,
     /// Display name written at first start.
     pub display_name: MasterDisplayName,
@@ -127,7 +125,6 @@ impl RuntimeConfigParts {
             blob_gc_sessions_per_pass: 16,
             blob_gc_lookups_per_pass: 4096,
             blob_gc_open_deadline: Duration::from_secs(2),
-            workspace_remove_deadline: Duration::from_secs(120),
             provider_cache: 32,
             catalog_ttl: Duration::from_secs(3600),
             catalog_fetch_timeout: Duration::from_secs(30),
@@ -178,7 +175,6 @@ impl RuntimeConfig {
             ("blob_gc_interval", parts.blob_gc_interval),
             ("blob_gc_grace", parts.blob_gc_grace),
             ("blob_gc_open_deadline", parts.blob_gc_open_deadline),
-            ("workspace_remove_deadline", parts.workspace_remove_deadline),
             ("catalog_ttl", parts.catalog_ttl),
             ("catalog_fetch_timeout", parts.catalog_fetch_timeout),
             ("catalog_min_refresh", parts.catalog_min_refresh),

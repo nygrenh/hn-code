@@ -52,7 +52,6 @@ enum Change {
         master: MasterId,
         name: String,
         repo_path: String,
-        default_branch: Option<String>,
     },
     Create {
         project: Q<ProjectId>,
@@ -76,12 +75,10 @@ impl FrozenRequest {
                 master,
                 name,
                 repo_path,
-                default_branch,
             } => Mutation::RegisterProject {
                 master: *master,
                 name: name.clone(),
                 repo_path: repo_path.clone(),
-                default_branch: default_branch.clone(),
             },
             Change::Create {
                 project,
@@ -225,8 +222,6 @@ impl Wizard {
                 master,
                 name: self.name_shown().trim().into(),
                 repo_path: inputs.folder.trim().into(),
-                default_branch: (!inputs.branch.trim().is_empty())
-                    .then(|| inputs.branch.trim().into()),
             },
             Job::Create => Change::Create {
                 project: inputs.project.ok_or(PhaseFailure::SubmissionUnavailable)?,

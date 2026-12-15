@@ -1,45 +1,41 @@
-//! The workspace lane: Execute, Commit, Apply, lazy preparation, crashes and Stop.
+//! The workspace lane: Execute items, crashes and Stop.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
 )]
 use crate::prelude::*;
 
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::atomic::Ordering;
 
 use session::{
     SessionEvent, WorkspaceActionEnd,
     re_exports::{Effects, ItemId},
 };
-use tokio::{sync::Semaphore, time::timeout};
+use tokio::time::timeout;
 use work_queue::{
-    ApplyStrategy, ApplyTarget, Argv, CommitMessage, Delivery, EnqueueCommand, ExecuteCommand,
-    ExecuteTimeout, ItemPayload, ItemState, Lane, StateKind, StopScope, TurnOverrides, WorkingDir,
-    WorkspacePayload,
+    Argv, Delivery, EnqueueCommand, ExecuteCommand, ExecuteTimeout, ItemPayload, ItemState, Lane,
+    StateKind, StopScope, TurnOverrides, WorkingDir,
 };
 
 use super::fixtures::{
-    HEAD, Harness, Run, WAIT, config, decode, device, events, idempotency_key, next, subscribe,
+    Harness, Run, WAIT, config, decode, device, events, idempotency_key, next, subscribe,
     wait_events,
 };
 use crate::{DeltaMode, EnqueueRequest, SessionHandle, SpoolKey, StopRequest, SubscriptionItem};
 
-pub(crate) fn workspace_command(payload: WorkspacePayload) -> EnqueueCommand {
+pub(crate) fn execute() -> EnqueueCommand {
+    let command = ExecuteCommand {
+        argv: Argv::new(vec!["make".to_owned(), "test".to_owned()]).expect("argv"),
+        cwd: WorkingDir::new("").expect("cwd"),
+        timeout: ExecuteTimeout::from_millis(60_000).expect("timeout"),
+    };
     EnqueueCommand::new(
         Lane::Workspace,
-        ItemPayload::Workspace(payload),
+        ItemPayload::Workspace(command),
         TurnOverrides::default(),
         Delivery::NextTurn,
     )
     .expect("workspace command")
-}
-
-pub(crate) fn execute() -> EnqueueCommand {
-    workspace_command(WorkspacePayload::Execute(ExecuteCommand {
-        argv: Argv::new(vec!["make".to_owned(), "test".to_owned()]).expect("argv"),
-        cwd: WorkingDir::new("").expect("cwd"),
-        timeout: ExecuteTimeout::from_millis(60_000).expect("timeout"),
-    }))
 }
 
 pub(crate) async fn submit(handle: &SessionHandle, command: EnqueueCommand) -> ItemId {
@@ -69,15 +65,8 @@ fn finished_ends(events: &[SessionEvent]) -> Vec<WorkspaceActionEnd> {
         .collect()
 }
 
-fn prepared_count(events: &[SessionEvent]) -> usize {
-    events
-        .iter()
-        .filter(|event| matches!(event, SessionEvent::WorkspacePrepared(_)))
-        .count()
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn execute_prepares_the_worktree_streams_output_and_succeeds() {
+async fn execute_streams_output_and_succeeds() {
     let mut harness = Harness::new(Vec::new(), config(|_| {})).await;
     *harness.executor.run.lock().expect("lock") = Run::Exit(b"built\n".to_vec(), 0);
     let (handle, _exit) = harness.start().await;
@@ -107,9 +96,7 @@ async fn execute_prepares_the_worktree_streams_output_and_succeeds() {
         .wait_item(item, |state| state == &ItemState::Succeeded)
         .await;
     let events = events(&handle).await;
-    assert_eq!(prepared_count(&events), 1);
     assert_eq!(finished_ends(&events), vec![WorkspaceActionEnd::Succeeded]);
-    assert!(harness.worktree().is_dir());
     assert!(harness.resources.all_released());
     let spools = harness.blob_store().spool_keys().await.expect("spools");
     assert!(spools.is_empty(), "spool unlinked after the commit");
@@ -131,86 +118,6 @@ async fn failing_execute_records_its_exit_code_as_a_workspace_failure() {
         _ => None,
     });
     assert_eq!(exit, Some(Some(2)));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn commit_and_apply_record_revisions_and_release_the_repo_lock() {
-    let mut harness = Harness::new(Vec::new(), config(|_| {})).await;
-    let (handle, _exit) = harness.start().await;
-    let commit = submit(
-        &handle,
-        workspace_command(WorkspacePayload::Commit {
-            message: CommitMessage::new("save").expect("message"),
-        }),
-    )
-    .await;
-    let apply = submit(
-        &handle,
-        workspace_command(WorkspacePayload::Apply {
-            target: ApplyTarget::DefaultBranch,
-            strategy: ApplyStrategy::FastForward,
-        }),
-    )
-    .await;
-    harness
-        .wait_item(commit, |state| state == &ItemState::Succeeded)
-        .await;
-    harness
-        .wait_item(apply, |state| state == &ItemState::Succeeded)
-        .await;
-    assert_eq!(harness.workspace.commits.load(Ordering::SeqCst), 1);
-    assert_eq!(harness.workspace.applies.load(Ordering::SeqCst), 1);
-    let events = events(&handle).await;
-    let after = events.iter().find_map(|event| match event {
-        SessionEvent::WorkspaceActionFinished(finished) => finished.revision_after.clone(),
-        _ => None,
-    });
-    assert_eq!(after.as_ref().map(|rev| rev.as_str()), Some(HEAD));
-    assert!(harness.resources.all_released());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn workspace_prepared_is_idempotent_across_restart() {
-    let mut harness = Harness::new(Vec::new(), config(|_| {})).await;
-    let (handle, _exit) = harness.start().await;
-    let first = submit(&handle, execute()).await;
-    harness
-        .wait_item(first, |state| state == &ItemState::Succeeded)
-        .await;
-    handle.shutdown().await.expect("shutdown");
-    let (handle, _exit) = harness.start().await;
-    let second = submit(&handle, execute()).await;
-    harness
-        .wait_item(second, |state| state == &ItemState::Succeeded)
-        .await;
-    assert_eq!(harness.workspace.prepares(), 1);
-    assert_eq!(prepared_count(&events(&handle).await), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn crash_during_prepare_interrupts_the_item_and_the_next_prepare_reattaches() {
-    let mut harness = Harness::new(Vec::new(), config(|_| {})).await;
-    let gate = Arc::new(Semaphore::new(0));
-    *harness.workspace.gate.lock().expect("lock") = Some(Arc::clone(&gate));
-    let (handle, _exit) = harness.start().await;
-    let first = submit(&handle, execute()).await;
-    harness
-        .wait_item(first, |state| state == &ItemState::Running)
-        .await;
-    harness.crash().await;
-    std::fs::create_dir_all(harness.worktree()).expect("half-made worktree");
-    *harness.workspace.gate.lock().expect("lock") = None;
-    let (handle, _exit) = harness.start().await;
-    assert_eq!(
-        harness.item(first).await.state().kind(),
-        StateKind::Interrupted
-    );
-    let second = submit(&handle, execute()).await;
-    harness
-        .wait_item(second, |state| state == &ItemState::Succeeded)
-        .await;
-    assert_eq!(prepared_count(&events(&handle).await), 1);
-    gate.close();
 }
 
 #[tokio::test(flavor = "multi_thread")]

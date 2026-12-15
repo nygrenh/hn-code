@@ -14,6 +14,12 @@ pub fn plural(count: u64, singular: &str, plural: &str) -> String {
     format!("{count} {noun}")
 }
 
+/// What a turn changed in the project folder.
+pub fn files_changed(files: u32, insertions: u32, deletions: u32) -> String {
+    let files = plural(u64::from(files), "file", "files");
+    format!("{files} changed, +{insertions} -{deletions}")
+}
+
 /// Formats a byte count using binary units.
 pub fn bytes(count: u64) -> String {
     const UNITS: [&str; 6] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];

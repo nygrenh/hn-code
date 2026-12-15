@@ -34,7 +34,7 @@ fn put(repo: &Path, path: &str, text: &str) {
 /// Turns `repo` into a repository with committed, stashed, staged, modified,
 /// untracked and ignored work.
 pub(crate) fn seed(repo: &Path) {
-    let _ = fs::remove_dir_all(repo.join(".git"));
+    fs::remove_dir_all(repo.join(".git")).expect("placeholder repository");
     git(repo, &["init", "-q", "-b", "trunk"]);
     put(repo, ".gitignore", "ignored/\n");
     put(repo, "tracked.txt", "committed\n");

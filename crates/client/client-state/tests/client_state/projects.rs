@@ -19,7 +19,6 @@ fn project(name: &str, revision: u32, archived: Archived) -> ProjectInfo {
         project_id: PROJECT,
         name: name.to_owned(),
         repo_path: String::from("/repo"),
-        default_branch: String::from("main"),
         archived,
         created_by: WireActor::Master,
         created_at_ms: UnixMillis(1),
@@ -52,7 +51,6 @@ fn rename(name: &str, revision: u32) -> Mutation {
         project: Q::new(master(), PROJECT),
         expected_revision: revision,
         name: Some(name.to_owned()),
-        default_branch: None,
     }
 }
 
@@ -105,7 +103,6 @@ fn rename_sends_update_project_with_the_seen_revision() {
     assert_eq!(update.project_id, PROJECT);
     assert_eq!(update.expected_revision, 4);
     assert_eq!(update.name.as_deref(), Some("core"));
-    assert_eq!(update.default_branch, None);
 }
 
 #[test]

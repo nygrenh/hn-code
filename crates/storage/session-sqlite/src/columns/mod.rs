@@ -5,8 +5,8 @@ use std::str::FromStr;
 
 use error_base::HnCodeError;
 use event_records::{
-    self as records, BlockKind, BoundedText, FinishReason, GitRev, ModelCallStatus, ToolStatus,
-    Usage, WorkspaceAction, re_exports::PicoUsd,
+    self as records, BlockKind, BoundedText, FinishReason, ModelCallStatus, ToolStatus, Usage,
+    re_exports::PicoUsd,
 };
 use id_base::DeviceId;
 use records::EventSeq;
@@ -73,11 +73,7 @@ code_text!(tool_status_text, tool_status_from, ToolStatus, SessionEntity::ToolCa
     ToolStatus::WorkspaceBusy => "workspace_busy",
     ToolStatus::ResourceBusy => "resource_busy",
 });
-code_text!(action_text, action_from, WorkspaceAction, SessionEntity::Workspace, "action", {
-    WorkspaceAction::Execute => "execute",
-    WorkspaceAction::Commit => "commit",
-    WorkspaceAction::Apply => "apply",
-});
+
 /// Reads a `stop_targets` state as its stored code.
 #[track_caller]
 pub(crate) fn stored_state_from(text: &str) -> StoreResult<records::ItemState> {
@@ -360,17 +356,6 @@ pub(crate) fn optional_bounded<const N: usize>(
     detail: &'static str,
 ) -> StoreResult<Option<BoundedText<N>>> {
     text.map(|text| bounded(text, entity, detail)).transpose()
-}
-
-/// Reads an optional revision column.
-#[track_caller]
-pub(crate) fn optional_rev(
-    text: Option<String>,
-    entity: SessionEntity,
-    detail: &'static str,
-) -> StoreResult<Option<GitRev>> {
-    text.map(|text| GitRev::new(text).stored(entity, detail))
-        .transpose()
 }
 
 /// The `usage_*` columns.

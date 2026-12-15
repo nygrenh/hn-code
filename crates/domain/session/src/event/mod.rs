@@ -16,9 +16,7 @@ pub use turn::{
     BlockAborted, BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted,
     SteerDelivered, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage,
 };
-pub use workspace::{
-    WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted, WorkspacePrepared,
-};
+pub use workspace::{WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted};
 
 /// Defines a domain event whose fields equal its body's, and both conversions.
 ///
@@ -154,7 +152,6 @@ session_events!(
     ToolCallCompleted,
     ApprovalRequested,
     ApprovalResolved,
-    WorkspacePrepared,
     WorkspaceActionStarted,
     WorkspaceActionFinished,
     StopRequested,

@@ -380,13 +380,6 @@ fn catalog_kinds_reject_values_past_their_bounds() {
         "title",
         TooLong,
     );
-    let register = RegisterProject {
-        name: s(1),
-        repo_path: s(1),
-        default_branch: Some(s(MAX_BRANCH + 1)),
-        idempotency_key: key(),
-    };
-    rejects(&register, "default_branch", TooLong);
     let create = CreateSession {
         project_id: ProjectId::from_bytes(K),
         title: Some(String::new()),
@@ -451,11 +444,6 @@ fn catalog_kinds_reject_values_past_their_bounds() {
         "limit",
         OutOfRange,
     );
-    let worktree = WorktreeInfoW {
-        branch: s(1),
-        base_revision: s(65),
-    };
-    rejects(&worktree, "worktree.base_revision", TooLong);
     let mut policy = policy();
     policy.allow_rules = vec![policy.allow_rules[0].clone(); 129];
     rejects(&SessionPolicyInfo { policy }, "allow_rules", TooMany);
@@ -563,21 +551,6 @@ fn work_item_payloads_reject_values_past_their_bounds() {
             OutOfRange,
         );
     }
-    rejects(
-        &CommitItem {
-            message: String::new(),
-        },
-        "message",
-        TooShort,
-    );
-    rejects(&CommitItem { message: s(4_097) }, "message", TooLong);
-    rejects(
-        &ApplyItem {
-            target: ApplyTarget::Branch(String::new()),
-        },
-        "target",
-        TooShort,
-    );
     rejects(
         &SetTitleItem {
             title: s(MAX_TITLE + 1),

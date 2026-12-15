@@ -154,10 +154,6 @@ pub fn server_bodies() -> Vec<ServerBody> {
             head_hash: Some(hash()),
             active_leaf: Some(TurnId::from_bytes(ID)),
             policy: policy(),
-            worktree: Some(WorktreeInfoW {
-                branch: s(MAX_BRANCH),
-                base_revision: s(64),
-            }),
         }
         .into(),
         SessionPolicyInfo { policy: policy() }.into(),

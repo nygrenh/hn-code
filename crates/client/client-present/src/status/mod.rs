@@ -4,7 +4,7 @@ use crate::prelude::*;
 use client_state::re_exports::MasterId;
 use client_state::view::{
     ApprovalOutcome, ApprovalState, DeviceKind, ItemState, MasterPhase, Mode, SessionStatus,
-    ToolEffect, ToolStatus, TurnPhase, WorkStatus, WorkspaceAction, WorkspaceOutcome,
+    ToolEffect, ToolStatus, TurnPhase, WorkStatus, WorkspaceOutcome,
 };
 
 /// Conversation status in session lists.
@@ -170,14 +170,9 @@ pub const fn tool_status(status: ToolStatus) -> Wording {
     })
 }
 
-/// The requested operation in a workspace.
-pub const fn workspace_action(action: WorkspaceAction) -> Wording {
-    Wording::label(match action {
-        WorkspaceAction::Execute => "Run command",
-        WorkspaceAction::Commit => "Commit",
-        WorkspaceAction::Apply => "Apply changes",
-        WorkspaceAction::Unknown(_) => "Unknown workspace action",
-    })
+/// Another running session works in the same project folder.
+pub const fn folder_shared() -> Wording {
+    Wording::label("Another session is working in this folder")
 }
 
 /// The result of a workspace operation.

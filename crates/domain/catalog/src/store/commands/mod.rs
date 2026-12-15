@@ -6,11 +6,10 @@ use crate::prelude::*;
 use id_base::InviteId;
 
 use crate::{
-    BaseUrl, BranchName, CommandDigest, CredentialRef, Device, DeviceName, IdempotencyClaim,
+    BaseUrl, CommandDigest, CredentialRef, Device, DeviceName, IdempotencyClaim,
     IdempotencyCompletion, IdempotencyOutcome, IdempotencyRef, InviteCodeHash, InviteRejection,
-    ModelName, NewDevice, PageLimit, ProfileName, ProfileParams, ProjectName, ProjectSlug,
-    ProviderSettings, RepoPath, Revision, RevokeOrigin, SecretState, SessionFilter, SessionSummary,
-    TitleSearchQuery,
+    ModelName, NewDevice, PageLimit, ProfileName, ProfileParams, ProjectName, ProviderSettings,
+    RepoPath, Revision, RevokeOrigin, SecretState, SessionFilter, SessionSummary, TitleSearchQuery,
 };
 
 /// `RegisterProject`.
@@ -20,12 +19,8 @@ pub struct RegisterProject {
     pub project_id: ProjectId,
     /// Display name.
     pub name: ProjectName,
-    /// Slug, unique per master.
-    pub slug: ProjectSlug,
     /// Canonical repository path, unique per master.
     pub repo_path: RepoPath,
-    /// Default branch.
-    pub default_branch: BranchName,
     /// Who registers it.
     pub by: Actor,
     /// When.
@@ -41,8 +36,6 @@ pub struct UpdateProject {
     pub expected_revision: Revision,
     /// New name.
     pub name: Option<ProjectName>,
-    /// New default branch.
-    pub default_branch: Option<BranchName>,
     /// When.
     pub at: Timestamp,
 }

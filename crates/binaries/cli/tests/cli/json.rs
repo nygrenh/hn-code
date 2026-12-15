@@ -106,14 +106,7 @@ async fn projects_add_and_ls_print_projects() {
     let listed = env.run(&["--json", "projects", "ls"], "").await.json();
     let project = &listed["projects"][0];
     assert_eq!(project["id"], PROJECT.to_string());
-    for field in [
-        "name",
-        "repo_path",
-        "default_branch",
-        "archived",
-        "created_at",
-        "revision",
-    ] {
+    for field in ["name", "repo_path", "archived", "created_at", "revision"] {
         assert!(!project[field].is_null(), "{field} in {project}");
     }
 }
@@ -229,6 +222,7 @@ async fn follow_replay_prints_each_unit_once() {
         finished,
         &serde_json::json!({
             "type": "turn_finished",
+            "changes": null,
             "turn": records[4]["turn"],
             "outcome": "completed",
             "failure_class": null,

@@ -18,8 +18,8 @@ use crate::{
     ids::OsIds,
     live::Live,
     port::ChildMessage,
+    project_folder::FolderLock,
     publish::Publisher,
-    workspace::WorkspaceCtx,
 };
 
 use approval::Waiter;
@@ -35,7 +35,6 @@ mod collect;
 mod control;
 mod facts;
 mod open;
-mod prepare;
 mod queue;
 mod run;
 mod spill;
@@ -69,7 +68,7 @@ pub struct SessionActor {
     child_tx: mpsc::Sender<ChildMessage>,
     child_rx: mpsc::Receiver<ChildMessage>,
     token: CancellationToken,
-    workspace: WorkspaceCtx,
+    folder: FolderLock,
     turn: Option<TurnChild>,
     job: Option<WorkspaceJob>,
     background: Option<BackgroundJob>,
@@ -133,11 +132,6 @@ impl SessionActor {
         self.session = next;
         if let Some(change_seq) = receipt.change_seqs.iter().max() {
             self.publisher.queue_changed(*change_seq);
-        }
-        if self.session.state().workspace().is_some() {
-            self.workspace
-                .prepared
-                .store(true, std::sync::atomic::Ordering::Release);
         }
         let tree = self.session.state().tree();
         let last = decoded.ends.into_iter().rev().find_map(|(turn_id, end)| {

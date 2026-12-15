@@ -3,9 +3,9 @@
 use event_records::{
     self as records, ArgsContent, BlobRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec,
     BranchCause, ChainLink, Content, DiffSummary, EffectSet, EncodedRecord, EventBody, EventRecord,
-    ExtList, FinishReason, GitRev, ItemState, MediaType, ModelCallStatus, REPLAY_MEDIA_TYPE,
-    RecordMeta, RecoveryReason, ReplayBody, ReplayContent, StopResult, StopTarget, ToolStatus,
-    Usage, WorkspaceAction, re_exports::PicoUsd,
+    ExtList, FinishReason, ItemState, MediaType, ModelCallStatus, REPLAY_MEDIA_TYPE, RecordMeta,
+    RecoveryReason, ReplayBody, ReplayContent, StopResult, StopTarget, ToolStatus, Usage,
+    re_exports::PicoUsd,
 };
 use hn_code_session::{
     ActiveBranchSet, AllowRule, AllowRuleAdded, ApprovalRequested, ApprovalResolution,
@@ -13,7 +13,7 @@ use hn_code_session::{
     ModelCallStarted, PolicySet, Recovered, SessionCreated, SessionEvent, SteerDelivered,
     StopApplied, StopRequested, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested,
     ToolCallStarted, ToolDecision, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage,
-    WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted, WorkspacePrepared,
+    WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted,
     re_exports::{
         AllowMatcher, AllowRuleTool, ApprovalId, ApprovalTimeout, AttemptId, BlobDigest, BlockId,
         Effect, Effects, EventId, FailureClass, InterruptReason, ItemId, MessageId, Mode, RuleId,
@@ -60,10 +60,6 @@ fn diff() -> DiffSummary {
     }
 }
 
-fn rev() -> GitRev {
-    GitRev::new("a".repeat(40)).unwrap()
-}
-
 fn rules() -> Vec<AllowRule> {
     let tool = AllowRuleTool::new("run").unwrap();
     let pattern = RulePattern::new("cargo test").unwrap();
@@ -106,6 +102,7 @@ fn turn_finished(end: TurnEnd) -> TurnFinished {
         },
         active_ms: 6,
         wall_ms: 7,
+        changes: Some(diff()),
     }
 }
 
@@ -125,14 +122,10 @@ fn turn_started(lineage: TurnLineage) -> TurnStarted {
 fn workspace_finished(end: WorkspaceActionEnd) -> WorkspaceActionFinished {
     WorkspaceActionFinished {
         item_id: item(1),
-        action: WorkspaceAction::Commit,
         end,
         exit_code: Some(-1),
-        revision_before: Some(rev()),
-        revision_after: None,
         output: Some(blob()),
         output_preview: text("out"),
-        diff: Some(diff()),
         duration_ms: 3,
     }
 }
@@ -349,16 +342,8 @@ fn every_event() -> Vec<SessionEvent> {
         resolved(ApprovalResolution::TimedOut, None).into(),
         resolved(ApprovalResolution::CancelledByStop, None).into(),
         resolved(ApprovalResolution::Interrupted, None).into(),
-        WorkspacePrepared {
-            project_id: project_id(),
-            branch: text("hn-code/p/s"),
-            base_revision: rev(),
-            attempt_id: AttemptId::from_bytes([1; 16]),
-        }
-        .into(),
         WorkspaceActionStarted {
             item_id: item(1),
-            action: WorkspaceAction::Apply,
             attempt_id: AttemptId::from_bytes([1; 16]),
             summary: text("s"),
         }
@@ -405,7 +390,7 @@ fn every_event() -> Vec<SessionEvent> {
 fn every_kind_round_trips_through_canonical_bytes() {
     let events = every_event();
     let kinds: std::collections::BTreeSet<_> = events.iter().map(|event| event.kind()).collect();
-    assert_eq!(kinds.len(), 25, "every registered kind is covered");
+    assert_eq!(kinds.len(), 24, "every registered kind is covered");
     for event in events {
         let body = EventBody::try_from(event.clone()).unwrap();
         let meta = RecordMeta {

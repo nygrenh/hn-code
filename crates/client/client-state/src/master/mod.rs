@@ -182,19 +182,11 @@ impl MasterState {
                 continue;
             }
             match &entry.mutation {
-                Mutation::UpdateProject {
-                    project,
-                    name,
-                    default_branch,
-                    ..
-                } => {
-                    if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project) {
-                        if let Some(name) = name {
-                            row.name.clone_from(name);
-                        }
-                        if let Some(branch) = default_branch {
-                            row.default_branch.clone_from(branch);
-                        }
+                Mutation::UpdateProject { project, name, .. } => {
+                    if let Some(row) = view.projects.iter_mut().find(|row| row.id == *project)
+                        && let Some(name) = name
+                    {
+                        row.name.clone_from(name);
                     }
                     continue;
                 }
@@ -233,8 +225,6 @@ impl MasterState {
                 | Mutation::SetProfileSecret { .. }
                 | Mutation::RespondApproval { .. }
                 | Mutation::Execute { .. }
-                | Mutation::Commit { .. }
-                | Mutation::Apply { .. }
                 | Mutation::CreateInvite { .. }
                 | Mutation::RevokeInvite { .. }
                 | Mutation::RenameDevice { .. }
@@ -285,8 +275,6 @@ impl MasterState {
                 | (Mutation::SetProfileSecret { .. }, _)
                 | (Mutation::RespondApproval { .. }, _)
                 | (Mutation::Execute { .. }, _)
-                | (Mutation::Commit { .. }, _)
-                | (Mutation::Apply { .. }, _)
                 | (Mutation::CreateInvite { .. }, _)
                 | (Mutation::RevokeInvite { .. }, _)
                 | (Mutation::RenameDevice { .. }, _)

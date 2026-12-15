@@ -30,7 +30,6 @@ pub(super) struct Request {
     pub(super) fallbacks: Vec<String>,
     pub(super) project_path: Option<String>,
     pub(super) project_name: Option<String>,
-    pub(super) branch: Option<String>,
     pub(super) session_title: Option<String>,
     pub(super) mode: Option<ModeArg>,
 }
@@ -446,9 +445,7 @@ async fn project<O: Ops>(
         .project_name
         .clone()
         .unwrap_or_else(|| name_from_path(&path));
-    let row = ops
-        .register_project(&name, &path, request.branch.as_deref())
-        .await?;
+    let row = ops.register_project(&name, &path).await?;
     report.project = Some(Item {
         id: row.id.to_string(),
         name,

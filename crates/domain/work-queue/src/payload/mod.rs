@@ -10,10 +10,7 @@ pub use policy::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Effect, PolicyRuleChange,
     ProfileChoice, RulePattern, SetPolicy, TimeoutChoice,
 };
-pub use workspace::{
-    ApplyStrategy, ApplyTarget, Argv, BranchName, CommitMessage, ExecuteCommand, ExecuteTimeout,
-    WorkingDir,
-};
+pub use workspace::{Argv, ExecuteCommand, ExecuteTimeout, WorkingDir};
 
 mod content;
 mod policy;
@@ -32,12 +29,8 @@ text_enum!(
         SetPolicy = "set_policy",
         /// Switches the active branch.
         SetActiveBranch = "set_active_branch",
-        /// Runs a command in the worktree.
+        /// Runs a command in the project folder.
         Execute = "execute",
-        /// Commits the worktree.
-        Commit = "commit",
-        /// Applies the worktree to the project repository.
-        Apply = "apply",
         /// Generates the session title.
         GenerateTitle = "generate_title",
         /// The durable record of a Stop.
@@ -65,7 +58,7 @@ impl ItemKind {
             | Self::EditAndResend
             | Self::SetPolicy
             | Self::SetActiveBranch => LaneKind::Turn,
-            Self::Execute | Self::Commit | Self::Apply => LaneKind::Workspace,
+            Self::Execute => LaneKind::Workspace,
             Self::GenerateTitle => LaneKind::Background,
             Self::Stop | Self::SetTitle => LaneKind::Control,
         }
@@ -132,25 +125,6 @@ pub enum TurnPayload {
     },
 }
 
-/// A workspace-lane payload.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum WorkspacePayload {
-    /// Runs a command.
-    Execute(ExecuteCommand),
-    /// Commits the worktree.
-    Commit {
-        /// The commit message.
-        message: CommitMessage,
-    },
-    /// Applies the worktree to the project repository.
-    Apply {
-        /// The branch to apply to.
-        target: ApplyTarget,
-        /// How to apply.
-        strategy: ApplyStrategy,
-    },
-}
-
 /// A background-lane payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BackgroundPayload {
@@ -176,7 +150,7 @@ pub enum ItemPayload {
     /// Turn lane.
     Turn(TurnPayload),
     /// Workspace lane.
-    Workspace(WorkspacePayload),
+    Workspace(ExecuteCommand),
     /// Background lane.
     Background(BackgroundPayload),
     /// Control lane.
@@ -192,9 +166,7 @@ impl ItemPayload {
             Self::Turn(TurnPayload::EditAndResend { .. }) => ItemKind::EditAndResend,
             Self::Turn(TurnPayload::SetPolicy(_)) => ItemKind::SetPolicy,
             Self::Turn(TurnPayload::SetActiveBranch { .. }) => ItemKind::SetActiveBranch,
-            Self::Workspace(WorkspacePayload::Execute(_)) => ItemKind::Execute,
-            Self::Workspace(WorkspacePayload::Commit { .. }) => ItemKind::Commit,
-            Self::Workspace(WorkspacePayload::Apply { .. }) => ItemKind::Apply,
+            Self::Workspace(_) => ItemKind::Execute,
             Self::Background(BackgroundPayload::GenerateTitle { .. }) => ItemKind::GenerateTitle,
             Self::Control(ControlPayload::Stop(_)) => ItemKind::Stop,
             Self::Control(ControlPayload::SetTitle(_)) => ItemKind::SetTitle,
@@ -210,9 +182,7 @@ impl ItemPayload {
             Self::Turn(TurnPayload::Turn(message))
             | Self::Turn(TurnPayload::EditAndResend { message, .. }) => message.text_bytes(),
             Self::Turn(TurnPayload::SetPolicy(policy)) => policy.text_bytes(),
-            Self::Workspace(WorkspacePayload::Execute(command)) => command.text_bytes(),
-            Self::Workspace(WorkspacePayload::Commit { message }) => message.as_str().len(),
-            Self::Workspace(WorkspacePayload::Apply { target, .. }) => target.text_bytes(),
+            Self::Workspace(command) => command.text_bytes(),
             Self::Control(ControlPayload::SetTitle(title)) => title.as_str().len(),
             Self::Turn(TurnPayload::Regenerate { .. } | TurnPayload::SetActiveBranch { .. })
             | Self::Background(_)

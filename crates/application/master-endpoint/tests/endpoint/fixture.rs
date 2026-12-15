@@ -38,7 +38,7 @@ use tokio::sync::{Semaphore, watch};
 use crate::{
     models::FakeCatalog,
     stall::GatedSessions,
-    workspace::{FakeExecutor, FakeWorkspace, FsSpoolsFactory, ProcessTool},
+    workspace::{FakeExecutor, FakeTracker, FsSpoolsFactory, ProcessTool},
 };
 
 /// Every wait in these tests is bounded by this.
@@ -351,7 +351,6 @@ pub(crate) struct Master {
     pub(crate) factory: Arc<FakeFactory>,
     /// The OpenRouter catalogue source.
     pub(crate) catalog: Arc<FakeCatalog>,
-    pub(crate) workspace: Arc<FakeWorkspace>,
     pub(crate) tool: Arc<ProcessTool>,
     pub(crate) gate: WriteGate,
     /// Holds back blob reads while closed.
@@ -448,7 +447,6 @@ impl Master {
                 Arc::clone(&catalog) as Arc<dyn agent::ModelCatalogSource>,
             )
             .expect("catalogue source");
-        let workspace = Arc::new(FakeWorkspace::default());
         let executor = Arc::new(FakeExecutor);
         let tool = Arc::new(ProcessTool::new());
         let tools = StaticToolRegistry::try_new(vec![Arc::clone(&tool) as Arc<dyn agent::Tool>])
@@ -472,7 +470,7 @@ impl Master {
             providers: Arc::clone(&factory) as Arc<dyn ModelProviderFactory>,
             catalogs,
             tools: Arc::new(tools),
-            workspace: Arc::clone(&workspace) as Arc<dyn worktree::Workspace>,
+            tracker: Arc::new(FakeTracker),
             executor: Arc::clone(&executor) as Arc<dyn exec::CommandExecutor>,
             spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool: pool.clone(),
@@ -528,7 +526,6 @@ impl Master {
             url,
             factory,
             catalog,
-            workspace,
             tool,
             gate,
             blob_gate,

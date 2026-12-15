@@ -108,17 +108,17 @@ fn validate(parts: &WorkItemParts) -> Result<(), Error> {
     }
 }
 
-/// Everything queued holds `session-active`, workspace items hold the worktree exclusively.
+/// Everything queued holds `session-active`, workspace items hold the folder exclusively.
 fn declares_required_resources(parts: &WorkItemParts, control: bool) -> bool {
     if control {
         return parts.resources.is_empty();
     }
     let session = parts.resources.contains(&ResourceRequest::session_active());
-    let worktree = parts.lane != Lane::Workspace
+    let folder = parts.lane != Lane::Workspace
         || parts
             .resources
-            .contains(&ResourceRequest::worktree_exclusive());
-    session && worktree
+            .contains(&ResourceRequest::folder_exclusive());
+    session && folder
 }
 
 impl WorkItem {

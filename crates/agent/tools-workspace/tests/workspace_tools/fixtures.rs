@@ -1,4 +1,4 @@
-//! A temporary worktree, in-memory spool and blob ports, and a call runner.
+//! A temporary folder, in-memory spool and blob ports, and a call runner.
 use std::{
     fs,
     num::NonZeroUsize,
@@ -16,10 +16,10 @@ use agent::{
 };
 use exec::{BlobDigest, SpooledOutput};
 use exec_local::{LocalExecutor, LocalExecutorConfig};
+use folder::{FileLimits, LocalWorkspaceHandle};
 use hn_code_tools_workspace::WorkspaceTools;
 use id_base::SessionId;
 use runtime_base::{BlockingPool, BlockingPoolLimits, CancellationToken};
-use worktree::{FileLimits, LocalWorkspaceHandle};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 

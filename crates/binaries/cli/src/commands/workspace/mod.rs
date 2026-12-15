@@ -1,4 +1,4 @@
-//! `hn-code exec`, `hn-code commit`, `hn-code apply`: workspace-lane items.
+//! `hn-code exec`: workspace-lane items.
 use crate::prelude::*;
 
 use std::path::{Component, Path};
@@ -6,22 +6,22 @@ use std::path::{Component, Path};
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::SessionId;
 use client_state::view::{
-    ApplyTarget, DeltaPreference, FollowMode, Intent, IntentReply, Mutation, Q,
-    WorkspaceActionResult, WorkspaceActionState,
+    DeltaPreference, FollowMode, Intent, IntentReply, Mutation, Q, WorkspaceActionResult,
+    WorkspaceActionState,
 };
 use serde_json::json;
 
 use super::{connect, unexpected};
-use crate::args::{ApplyArgs, CommitArgs, ExecArgs};
+use crate::args::ExecArgs;
 use crate::client::Client;
 use crate::config::Settings;
 use crate::output;
 
-/// Queues a command in the session worktree.
+/// Queues a command in the project folder.
 ///
 /// # Errors
 ///
-/// [`ErrorKind::Usage`] for a working directory outside the worktree, before
+/// [`ErrorKind::Usage`] for a working directory outside the folder, before
 /// connecting; connection and request failures.
 pub(crate) async fn exec(
     settings: &Settings,
@@ -42,54 +42,7 @@ pub(crate) async fn exec(
     result
 }
 
-/// Queues a commit of the session worktree.
-///
-/// # Errors
-///
-/// [`ErrorKind::Usage`] for an empty message; connection and request failures.
-pub(crate) async fn commit(
-    settings: &Settings,
-    wanted: Option<&str>,
-    args: CommitArgs,
-    json: bool,
-) -> Result<Exit, Error> {
-    if args.message.trim().is_empty() {
-        return Err(cli_err!(Usage, "the commit message is empty"));
-    }
-    let (mut client, master) = connect(settings, wanted).await?;
-    let commit = Mutation::Commit {
-        session: Q::new(master, args.session),
-        message: args.message,
-    };
-    let result = enqueue(&mut client, master, args.session, commit, args.wait, json).await;
-    client.shutdown().await;
-    result
-}
-
-/// Queues merging the session branch into the repository.
-///
-/// # Errors
-///
-/// Connection and request failures.
-pub(crate) async fn apply(
-    settings: &Settings,
-    wanted: Option<&str>,
-    args: ApplyArgs,
-    json: bool,
-) -> Result<Exit, Error> {
-    let (mut client, master) = connect(settings, wanted).await?;
-    let apply = Mutation::Apply {
-        session: Q::new(master, args.session),
-        target: args
-            .target
-            .map_or(ApplyTarget::DefaultBranch, ApplyTarget::Branch),
-    };
-    let result = enqueue(&mut client, master, args.session, apply, args.wait, json).await;
-    client.shutdown().await;
-    result
-}
-
-/// Refuses a working directory that is absolute or leaves the worktree.
+/// Refuses a working directory that is absolute or leaves the folder.
 ///
 /// # Errors
 ///
@@ -104,17 +57,14 @@ pub(crate) fn check_cwd(cwd: &str) -> Result<(), Error> {
     if absolute {
         return Err(cli_err!(
             Usage,
-            "--cwd must be relative to the session worktree"
+            "--cwd must be relative to the project folder"
         ));
     }
     if path
         .components()
         .any(|component| matches!(component, Component::ParentDir))
     {
-        return Err(cli_err!(
-            Usage,
-            "--cwd must stay inside the session worktree"
-        ));
+        return Err(cli_err!(Usage, "--cwd must stay inside the project folder"));
     }
     if cwd.contains('\0') {
         return Err(cli_err!(Usage, "--cwd contains a NUL byte"));
@@ -184,9 +134,6 @@ fn print_result(result: &WorkspaceActionResult) -> Result<(), Error> {
     ];
     if let Some(code) = result.exit_code {
         parts.push(format!("exit {code}"));
-    }
-    if let Some(after) = &result.revision_after {
-        parts.push(format!("revision {after}"));
     }
     output::line(&format!("─ {}", parts.join(" · ")))
 }

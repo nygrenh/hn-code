@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use agent::{Effect, OutputKind, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome};
 use base::BoxFuture;
+use folder::{EntryKind, ReadWindow, WalkLimits, WorkspaceHandle, WorkspacePath};
 use regex::{Regex, RegexBuilder};
 use runtime_base::CancellationToken;
 use serde::Deserialize;
@@ -10,10 +11,9 @@ use std::{
     fmt,
     time::{Duration, Instant},
 };
-use worktree::{EntryKind, ReadWindow, WalkLimits, WorkspaceHandle, WorkspacePath};
 
 use crate::{
-    args::{from_worktree, parse, slash_path},
+    args::{from_folder, parse, slash_path},
     bounded::blocking,
     glob,
     registry::describe,
@@ -202,7 +202,7 @@ fn scan(
     let limits = WalkLimits::new(MAX_WALK_ENTRIES, MAX_WALK_DEPTH);
     let listing = workspace
         .walk(&WorkspacePath::root(), limits)
-        .map_err(from_worktree)?;
+        .map_err(from_folder)?;
     let max_bytes = MAX_FILE_BYTES.min(workspace.limits().max_read_bytes());
     let mut found = Found {
         walk_bound: listing.is_truncated(),

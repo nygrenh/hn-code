@@ -1,4 +1,8 @@
 //! The actor side of `hn_code_turn_engine::TurnPort`, run inside the turn's child task.
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
 use crate::prelude::*;
 
 use std::{
@@ -26,7 +30,7 @@ use work_queue::ResourceRequest;
 use crate::{
     MasterResources, ResourcePermit, SessionBlobs, SessionSpool, SessionSpools, SpoolKey,
     live::Live,
-    workspace::{LockMode, PrepareStep, WorkspaceCtx, WorktreeGuard},
+    project_folder::{ChangeRecorder, FolderGuard, FolderLock, LockMode},
 };
 
 pub(crate) use spool::SpoolHandle;
@@ -61,19 +65,18 @@ impl fmt::Debug for ChildRequest {
     }
 }
 
-/// A child's message: a turn request tagged with its turn, so a finished turn's
-/// leftovers are dropped, or a worktree prepare step of any child.
+/// A turn request tagged with its turn, so a finished turn's leftovers are dropped.
 #[derive(Debug)]
-pub(crate) enum ChildMessage {
-    Turn(TurnId, ChildRequest),
-    Prepare(PrepareStep, oneshot::Sender<Result<bool, Error>>),
+pub(crate) struct ChildMessage {
+    pub(crate) turn: TurnId,
+    pub(crate) request: ChildRequest,
 }
 
-/// The current tool call's worktree lock, effects and spool.
+/// The current tool call's folder lock, effects and spool.
 #[derive(Default)]
 struct ToolSlot {
     effects: Option<(ToolCallId, EffectSet)>,
-    guard: Option<WorktreeGuard>,
+    guard: Option<FolderGuard>,
     spool: Option<(ToolCallId, Arc<dyn SessionSpool>)>,
 }
 
@@ -86,7 +89,8 @@ pub(crate) struct ActorTurnPort {
     pub(crate) item: ItemId,
     pub(crate) profile: ProfileId,
     pub(crate) resources: Arc<dyn MasterResources>,
-    pub(crate) workspace: WorkspaceCtx,
+    pub(crate) folder: FolderLock,
+    pub(crate) changes: Arc<ChangeRecorder>,
     pub(crate) spools: Arc<dyn SessionSpools>,
     pub(crate) blobs: Arc<dyn SessionBlobs>,
     pub(crate) cancel: CancellationToken,
@@ -108,7 +112,8 @@ pub(crate) struct TurnPortParts {
     pub(crate) item: ItemId,
     pub(crate) profile: ProfileId,
     pub(crate) resources: Arc<dyn MasterResources>,
-    pub(crate) workspace: WorkspaceCtx,
+    pub(crate) folder: FolderLock,
+    pub(crate) changes: Arc<ChangeRecorder>,
     pub(crate) spools: Arc<dyn SessionSpools>,
     pub(crate) blobs: Arc<dyn SessionBlobs>,
     pub(crate) store_deadline: Duration,
@@ -125,7 +130,8 @@ impl ActorTurnPort {
             item: parts.item,
             profile: parts.profile,
             resources: parts.resources,
-            workspace: parts.workspace,
+            folder: parts.folder,
+            changes: parts.changes,
             spools: parts.spools,
             blobs: parts.blobs,
             cancel,
@@ -143,7 +149,10 @@ impl ActorTurnPort {
     ) -> Result<T, turn_engine::Error> {
         let (reply, answer) = oneshot::channel();
         self.requests
-            .send(ChildMessage::Turn(self.turn, request(reply)))
+            .send(ChildMessage {
+                turn: self.turn,
+                request: request(reply),
+            })
             .await
             .map_err(|_closed| port_error("session actor stopped"))?;
         answer
@@ -179,7 +188,7 @@ impl ActorTurnPort {
         self.tool.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes the worktree for `tool_call` by its effects, then commits `ToolCallStarted`.
+    /// Takes the folder for `tool_call` by its effects, then commits `ToolCallStarted`.
     async fn start_tool(
         &self,
         tool_call: ToolCallId,
@@ -190,20 +199,18 @@ impl ActorTurnPort {
             .effects
             .filter(|(call, _)| *call == tool_call)
             .map(|(_, effects)| effects);
-        let guard = match effects.and_then(lock_mode) {
+        let mode = effects.and_then(lock_mode);
+        let guard = match mode {
             Some(mode) => Some(
-                self.report_wait(
-                    self.workspace.acquire(mode, self.item, &self.cancel),
-                    TurnPhase::WaitingForWorkspace,
-                )
-                .await
-                .map_err(|error| match error.kind() {
-                    ErrorKind::WorkspaceBusy => turn_engine::Error::workspace_busy(),
-                    _ => turn_engine::Error::port("workspace preparation failed", error),
-                })?,
+                self.report_wait(self.folder.acquire(mode), TurnPhase::WaitingForWorkspace)
+                    .await
+                    .map_err(|_busy| turn_engine::Error::workspace_busy())?,
             ),
             None => None,
         };
+        if mode == Some(LockMode::Exclusive) {
+            self.changes.before_write(&self.cancel).await;
+        }
         self.ask(|reply| ChildRequest::Commit(Box::new(fact), reply))
             .await?;
         self.slot().guard = guard;
@@ -383,7 +390,7 @@ impl TurnPort for ActorTurnPort {
     }
 }
 
-/// The worktree mode a tool needs by its effects; `None` when it does not touch it.
+/// The folder mode a tool needs by its effects; `None` when it does not touch it.
 pub(crate) fn lock_mode(effects: EffectSet) -> Option<LockMode> {
     if effects.contains(Effect::WriteWorkspace) || effects.contains(Effect::RunProcess) {
         Some(LockMode::Exclusive)

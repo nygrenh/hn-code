@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
+use folder::Changes;
 use observe_base::tracing::warn;
 use session::{
     Completion, CompletionPath, OpenBlockEnd, RecoveryInput, ToolPhase,
@@ -14,14 +15,17 @@ use tokio::time::Instant;
 use turn_engine::{Outcome, PartialBlock, TurnReport};
 use work_queue::{AttemptAction, AttemptState, FailureClass, FailureMessage};
 
-use super::{SessionActor, TurnChild};
+use super::{ChildReport, SessionActor, TurnChild};
+
 use crate::actor::{millis, now};
+
+mod changes;
 
 impl SessionActor {
     /// The child returned: join it and commit its outcome.
     pub(in crate::actor) async fn on_turn_report(
         &mut self,
-        report: Option<TurnReport>,
+        report: Option<ChildReport>,
     ) -> Result<(), Error> {
         let Some(mut child) = self.turn.take() else {
             return Ok(());
@@ -30,7 +34,7 @@ impl SessionActor {
         // The report is sent last, so the task is ending; a panic surfaces as no report.
         let _joined = child.owner.shutdown(deadline.into_std()).await;
         let path = match report {
-            Some(report) => self.path_of(&child, report),
+            Some(report) => self.ended_of(&child, report),
             None => Ended::failed(
                 FailureClass::Internal,
                 "turn task ended without a report",
@@ -53,6 +57,7 @@ impl SessionActor {
             partial: Vec::new(),
             active: child.started.elapsed(),
             wall: child.started.elapsed(),
+            changes: None,
         };
         self.complete(&child, path).await
     }
@@ -104,7 +109,15 @@ impl SessionActor {
         Ok(())
     }
 
-    pub(in crate::actor) fn path_of(&self, child: &TurnChild, report: TurnReport) -> Ended {
+    /// How a child's report ends its turn.
+    pub(in crate::actor) fn ended_of(&self, child: &TurnChild, report: ChildReport) -> Ended {
+        Ended {
+            changes: report.changes,
+            ..self.path_of(child, report.turn)
+        }
+    }
+
+    fn path_of(&self, child: &TurnChild, report: TurnReport) -> Ended {
         let (path, partial) = match report.outcome {
             Outcome::Completed { .. } => (CompletionPath::Completed, Vec::new()),
             Outcome::Stopped {
@@ -148,6 +161,7 @@ impl SessionActor {
             partial,
             active: report.active,
             wall: report.wall,
+            changes: None,
         }
     }
 
@@ -174,6 +188,10 @@ impl SessionActor {
                 content,
             });
         }
+        let changes = match ended.changes {
+            Some(changes) => self.diff_summary(changes).await,
+            None => None,
+        };
         let completion = Completion {
             item: child.item,
             path: ended.path,
@@ -181,6 +199,7 @@ impl SessionActor {
             open_blocks,
             active_ms: millis(ended.active),
             wall_ms: millis(ended.wall),
+            changes,
             at: now()?,
         };
         let planned = self
@@ -225,6 +244,7 @@ pub(in crate::actor) struct Ended {
     partial: Vec<PartialBlock>,
     active: Duration,
     wall: Duration,
+    changes: Option<Changes>,
 }
 
 impl Ended {
@@ -238,6 +258,7 @@ impl Ended {
             partial: Vec::new(),
             active: child.started.elapsed(),
             wall: child.started.elapsed(),
+            changes: None,
         }
     }
 }

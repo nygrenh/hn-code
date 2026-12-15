@@ -3,9 +3,9 @@ use crate::prelude::*;
 
 use std::collections::BTreeMap;
 
-use id_base::{ProfileId, ProjectId};
+use id_base::ProfileId;
 
-use crate::{TurnPayload, WorkspacePayload, text::invalid_value};
+use crate::{TurnPayload, text::invalid_value};
 
 pub use table::{Holding, ResourceCapacity, ResourceTable};
 
@@ -14,10 +14,8 @@ mod table;
 text_enum!(
     /// The resource kinds, in the fixed acquisition order.
     ResourceKind, "resource" {
-        /// The session worktree.
-        Worktree = "worktree",
-        /// A project repository.
-        Repo = "repo",
+        /// The project folder, as this session uses it.
+        Folder = "folder",
         /// A process slot.
         Process = "process",
         /// A model call slot.
@@ -30,7 +28,7 @@ text_enum!(
 text_enum!(
     /// How a resource is held.
     ResourceMode, "mode" {
-        /// Read access to the worktree.
+        /// Read access to the folder.
         Shared = "shared",
         /// Sole access.
         Exclusive = "exclusive",
@@ -40,13 +38,11 @@ text_enum!(
 );
 
 /// One resource. The derived order is the global acquisition order, so every
-/// [`ResourceSet`] acquires worktree, repo, process, model, then session-active.
+/// [`ResourceSet`] acquires folder, process, model, then session-active.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Resource {
-    /// The session worktree.
-    Worktree,
-    /// A project repository.
-    Repo(ProjectId),
+    /// The project folder.
+    Folder,
     /// The master's process slots.
     Process,
     /// The call slots of one model profile.
@@ -59,8 +55,7 @@ impl Resource {
     /// Returns the kind.
     pub fn kind(&self) -> ResourceKind {
         match self {
-            Self::Worktree => ResourceKind::Worktree,
-            Self::Repo(_) => ResourceKind::Repo,
+            Self::Folder => ResourceKind::Folder,
             Self::Process => ResourceKind::Process,
             Self::Model(_) => ResourceKind::Model,
             Self::SessionActive => ResourceKind::SessionActive,
@@ -83,8 +78,7 @@ impl ResourceRequest {
     /// Returns [`ErrorKind::InvalidValue`] when the resource has no such mode.
     pub fn new(resource: Resource, mode: ResourceMode) -> Result<Self, Error> {
         let supported = match resource {
-            Resource::Worktree => matches!(mode, ResourceMode::Shared | ResourceMode::Exclusive),
-            Resource::Repo(_) => mode == ResourceMode::Exclusive,
+            Resource::Folder => matches!(mode, ResourceMode::Shared | ResourceMode::Exclusive),
             Resource::Process | Resource::Model(_) | Resource::SessionActive => {
                 mode == ResourceMode::Counted
             }
@@ -96,19 +90,14 @@ impl ResourceRequest {
         }
     }
 
-    /// Requests the worktree for reading.
-    pub const fn worktree_shared() -> Self {
-        Self::known(Resource::Worktree, ResourceMode::Shared)
+    /// Requests the folder for reading.
+    pub const fn folder_shared() -> Self {
+        Self::known(Resource::Folder, ResourceMode::Shared)
     }
 
-    /// Requests the worktree for writing.
-    pub const fn worktree_exclusive() -> Self {
-        Self::known(Resource::Worktree, ResourceMode::Exclusive)
-    }
-
-    /// Requests a project repository.
-    pub const fn repo(project: ProjectId) -> Self {
-        Self::known(Resource::Repo(project), ResourceMode::Exclusive)
+    /// Requests the folder for writing.
+    pub const fn folder_exclusive() -> Self {
+        Self::known(Resource::Folder, ResourceMode::Exclusive)
     }
 
     /// Requests a process slot.
@@ -178,14 +167,14 @@ impl ResourceSet {
         self.0.contains(request)
     }
 
-    pub(crate) fn requests_worktree(&self) -> bool {
+    pub(crate) fn requests_folder(&self) -> bool {
         self.0
             .iter()
-            .any(|request| request.resource == Resource::Worktree)
+            .any(|request| request.resource == Resource::Folder)
     }
 
-    pub(crate) fn requests_exclusive_worktree(&self) -> bool {
-        self.contains(&ResourceRequest::worktree_exclusive())
+    pub(crate) fn requests_exclusive_folder(&self) -> bool {
+        self.contains(&ResourceRequest::folder_exclusive())
     }
 }
 
@@ -209,12 +198,11 @@ impl IntoIterator for ResourceSet {
 
 /// Returns what an item holds for its whole run (S3-1 §2.4 rule 2).
 ///
-/// Turns take the worktree and model slots per tool call and per round, so
-/// they admit with `session-active` alone. Holding a process or repo from
-/// admission keeps a workspace item from waiting while it holds the worktree.
-pub fn admission_resources(payload: &ItemPayload, project: ProjectId) -> ResourceSet {
+/// Turns take the folder and model slots per tool call and per round, so
+/// they admit with `session-active` alone. Holding a process from admission
+/// keeps a workspace item from waiting while it holds the folder.
+pub fn admission_resources(payload: &ItemPayload) -> ResourceSet {
     let session = ResourceRequest::session_active();
-    let worktree = ResourceRequest::worktree_exclusive();
     match payload {
         ItemPayload::Control(_) => ResourceSet::default(),
         ItemPayload::Turn(
@@ -225,15 +213,11 @@ pub fn admission_resources(payload: &ItemPayload, project: ProjectId) -> Resourc
             | TurnPayload::SetActiveBranch { .. },
         )
         | ItemPayload::Background(_) => ResourceSet::new([session]),
-        ItemPayload::Workspace(WorkspacePayload::Execute(_)) => {
-            ResourceSet::new([worktree, ResourceRequest::process(), session])
-        }
-        ItemPayload::Workspace(WorkspacePayload::Commit { .. }) => {
-            ResourceSet::new([worktree, session])
-        }
-        ItemPayload::Workspace(WorkspacePayload::Apply { .. }) => {
-            ResourceSet::new([worktree, ResourceRequest::repo(project), session])
-        }
+        ItemPayload::Workspace(_) => ResourceSet::new([
+            ResourceRequest::folder_exclusive(),
+            ResourceRequest::process(),
+            session,
+        ]),
     }
 }
 
@@ -245,7 +229,7 @@ mod tests {
     fn resource_set_supports_borrowed_and_owned_iteration() {
         let set = ResourceSet::new([
             ResourceRequest::session_active(),
-            ResourceRequest::worktree_exclusive(),
+            ResourceRequest::folder_exclusive(),
         ]);
         let borrowed: Vec<_> = (&set).into_iter().collect();
         assert_eq!(borrowed, set.iter().collect::<Vec<_>>());

@@ -6,8 +6,8 @@
 //! caller's supervisor; [`SessionHandle`] is how everything else talks to it.
 //!
 //! The turn and workspace lanes run here: tool calls with durable approvals, the
-//! session worktree (prepared lazily under `repo(project)`, guarded by a writer-preferring
-//! RW lock), `Execute`/`Commit`/`Apply` items, output spools and live deltas.
+//! project folder (guarded by a writer-preferring RW lock, with each turn's file changes
+//! recorded), `Execute` items, output spools and live deltas.
 //! The background lane runs `GenerateTitle` (auto-enqueued after the first completed
 //! turn of an untitled session); the subagent lane is a later phase and refused with
 //! [`ErrorKind::Unsupported`]. Queue edits, retry, the queue feed, the archive gate and
@@ -18,7 +18,7 @@
 //! `ApprovalResolved` (a late approval answer, with the first writer's outcome),
 //! `Session` (a domain or store error with its kind), `Queue` (a queue rule or bound),
 //! `FenceLost`, `Timeout` (`store_op_deadline`), `Port` (a master port failed),
-//! `WorkspaceBusy` (`resource_wait_max` expired), `Workspace` (a git operation failed),
+//! `WorkspaceBusy` (`resource_wait_max` expired), `Workspace` (a command did not run),
 //! `SessionBusy` (archive while work remains), `Archived` (work on an archived session),
 //! `Blob`, `Entropy`, `Internal`.
 #![forbid(unsafe_code)]
@@ -86,10 +86,10 @@ mod ids;
 mod live;
 mod port;
 mod ports;
+mod project_folder;
 mod publish;
 mod queue_feed;
 mod subscription;
-mod workspace;
 
 pub mod prelude;
 pub mod re_exports;

@@ -1,7 +1,7 @@
 //! P4 end to end: a mock OpenAI server asks for `run_command` in Agent mode, the call
-//! waits for approval, `hn-code approve` lets it run in the session worktree, the turn
-//! completes; then `hn-code exec` runs a command in the same worktree. Archive refuses work
-//! until unarchive; delete removes the worktree, the branch and the session directory.
+//! waits for approval, `hn-code approve` lets it run in the project folder, the turn
+//! completes and records the change; then `hn-code exec` runs there too. Archive refuses
+//! work until unarchive; delete removes the session directory and leaves the folder.
 
 use std::{
     path::{Path, PathBuf},
@@ -59,14 +59,24 @@ fn git_repo(dirs: &Dirs) -> PathBuf {
     repo
 }
 
-fn git(repo: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+fn git(repo: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)
         .args(args)
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "git {args:?} failed");
+    assert!(output.status.success(), "git {args:?} failed");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// The user's index, refs and stash, which no session may write.
+fn git_state(repo: &Path) -> (Vec<u8>, String, String) {
+    (
+        std::fs::read(repo.join(".git").join("index")).unwrap(),
+        git(repo, &["for-each-ref"]),
+        git(repo, &["stash", "list"]),
+    )
 }
 
 async fn pair(dirs: &Dirs) {
@@ -115,7 +125,7 @@ async fn poll<T>(dirs: &Dirs, what: &str, mut probe: impl AsyncFnMut() -> Option
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows() {
+async fn an_approved_run_command_runs_in_the_project_folder_and_exec_follows() {
     let model = MockServer::start_async().await;
     let call = model
         .mock_async(|when, then| {
@@ -141,6 +151,7 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
     let master = dirs.start_master("tools").await;
     pair(&dirs).await;
     let repo = git_repo(&dirs);
+    let state = git_state(&repo);
     let project = dirs
         .cli(
             &["--json", "projects", "add", "repo", repo.to_str().unwrap()],
@@ -210,9 +221,8 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
             })
     })
     .await;
-    let worktree = dirs.data().join("sessions").join(&session).join("worktree");
     assert!(
-        !worktree.join(MARKER).exists(),
+        !repo.join(MARKER).exists(),
         "nothing ran before the approval"
     );
     let approved = dirs
@@ -233,14 +243,22 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
     .await;
     assert_eq!(followed.code, 0, "{followed:?}");
     assert!(
-        worktree.join(MARKER).is_file(),
-        "the command ran in the session worktree: {}",
+        repo.join(MARKER).is_file(),
+        "the command ran in the project folder: {}",
         dirs.logs()
     );
-    assert!(
-        !repo.join(MARKER).exists(),
-        "the project checkout is untouched"
+    let finished: serde_json::Value = followed
+        .stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|record| record["type"] == "turn_finished")
+        .unwrap();
+    assert_eq!(finished["changes"]["files_total"], 1, "{finished}");
+    assert_eq!(
+        finished["changes"]["files"][0]["path"], MARKER,
+        "{finished}"
     );
+    assert_eq!(git_state(&repo), state);
     // The untitled session's auto-title request also matches `call`.
     assert!(call.calls_async().await >= 1, "the tool call was requested");
     answer.assert_async().await;
@@ -248,7 +266,14 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
     let executed = dirs
         .cli(
             &[
-                "--json", "exec", &session, "--wait", "--", "sh", "-c", "pwd; ls",
+                "--json",
+                "exec",
+                &session,
+                "--wait",
+                "--",
+                "sh",
+                "-c",
+                "pwd -P; ls",
             ],
             "",
         )
@@ -258,20 +283,11 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
     assert_eq!(executed["result"]["exit_code"], 0, "{executed}");
     let preview = text(&executed, &["result", "output_preview"]);
     assert!(preview.contains(MARKER), "{executed}");
-    assert!(preview.contains("worktree"), "{executed}");
+    let folder = repo.canonicalize().unwrap();
+    assert!(preview.starts_with(folder.to_str().unwrap()), "{executed}");
 
     // Lifecycle: an archived session refuses work, unarchive restores it, delete removes
-    // the worktree, the branch and the session directory.
-    let branch = |repo: &Path| {
-        let output = std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(["branch", "--list", &format!("hn-code/*/{session}")])
-            .output()
-            .unwrap();
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
-    assert!(!branch(&repo).is_empty(), "the session has its branch");
+    // the session directory.
     // The auto-title job may still hold the session busy for a moment.
     poll(&dirs, "the session to archive", async || {
         let archived = dirs
@@ -296,12 +312,12 @@ async fn an_approved_run_command_runs_in_the_session_worktree_and_exec_follows()
         .await;
     assert_eq!(deleted.code, 0, "{deleted:?}");
     assert_eq!(text(&deleted.json(), &["deleted"]), session);
-    assert!(!worktree.exists(), "the worktree is removed");
     assert!(
         !dirs.data().join("sessions").join(&session).exists(),
         "the session directory is removed"
     );
-    assert!(branch(&repo).is_empty(), "the session branch is removed");
+    assert!(repo.join(MARKER).is_file() && repo.join("README").is_file());
+    assert_eq!(git_state(&repo), state);
 
     let status = master.terminate().await;
     assert!(status.success(), "{status}: {}", dirs.logs());

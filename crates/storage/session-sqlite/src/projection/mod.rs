@@ -12,7 +12,7 @@ pub(crate) use model_call::read_model_calls;
 pub(crate) use rule::{matcher_columns, read_rules};
 pub(crate) use tool::read_tool_calls;
 pub(crate) use turn::{read_all_turns, select_turn};
-pub(crate) use workspace::{insert_absent_workspace, read_open_actions, read_workspace};
+pub(crate) use workspace::read_open_actions;
 
 mod approval;
 mod block;
@@ -88,10 +88,6 @@ pub(crate) async fn apply_change(conn: &mut SqliteConnection, change: &Change) -
             resolved_at,
             resolved_by,
         } => approval::end(conn, event, *resolved_seq, *resolved_at, *resolved_by).await,
-        Change::WorkspacePrepared(record) => workspace::prepare(conn, record).await,
-        Change::WorkspaceHeadChanged { head_revision } => {
-            workspace::set_head(conn, head_revision).await
-        }
         Change::WorkspaceActionInserted(action) => workspace::insert_action(conn, action).await,
         Change::WorkspaceActionEnded {
             event,

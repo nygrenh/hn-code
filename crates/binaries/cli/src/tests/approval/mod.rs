@@ -154,7 +154,7 @@ fn a_stale_revision_hint_names_the_rebase_only_for_queue_items() {
 }
 
 #[test]
-fn exec_cwd_must_stay_relative_to_the_worktree() {
+fn exec_cwd_must_stay_relative_to_the_folder() {
     for ok in ["", ".", "crates", "crates/cli", "./a/b"] {
         assert!(check_cwd(ok).is_ok(), "{ok}");
     }

@@ -6,8 +6,9 @@ use hn_code_work_queue::{
 };
 
 use crate::fixtures::{
-    background, commit_payload, device, enqueue_commit, enqueue_steer, enqueue_title, enqueue_turn,
-    expect_err, item, lane_order, limited_queue, queue_of, title_payload, turn_payload,
+    background, command_payload, device, enqueue_command, enqueue_steer, enqueue_title,
+    enqueue_turn, expect_err, item, lane_order, limited_queue, queue_of, title_payload,
+    turn_payload,
 };
 
 #[test]
@@ -39,8 +40,6 @@ fn item_kinds_map_to_the_stored_lane_kind_table() {
         (ItemKind::SetPolicy, LaneKind::Turn),
         (ItemKind::SetActiveBranch, LaneKind::Turn),
         (ItemKind::Execute, LaneKind::Workspace),
-        (ItemKind::Commit, LaneKind::Workspace),
-        (ItemKind::Apply, LaneKind::Workspace),
         (ItemKind::GenerateTitle, LaneKind::Background),
         (ItemKind::Stop, LaneKind::Control),
         (ItemKind::SetTitle, LaneKind::Control),
@@ -57,9 +56,9 @@ fn enqueue_rejects_payload_in_the_wrong_lane() {
     let none = TurnOverrides::default();
     let wrong = [
         (Lane::Workspace, turn_payload("x")),
-        (Lane::Turn, commit_payload()),
+        (Lane::Turn, command_payload()),
         (Lane::Turn, title_payload()),
-        (background("title"), commit_payload()),
+        (background("title"), command_payload()),
         (
             Lane::Subagent(LaneKey::new("a").unwrap()),
             turn_payload("x"),
@@ -87,7 +86,7 @@ fn control_payloads_can_never_be_enqueued() {
 fn steer_and_overrides_are_rejected_on_kinds_without_them() {
     let steer = EnqueueCommand::new(
         Lane::Workspace,
-        commit_payload(),
+        command_payload(),
         TurnOverrides::default(),
         Delivery::Steer,
     );
@@ -101,7 +100,7 @@ fn steer_and_overrides_are_rejected_on_kinds_without_them() {
     };
     let commit = EnqueueCommand::new(
         Lane::Workspace,
-        commit_payload(),
+        command_payload(),
         overrides,
         Delivery::NextTurn,
     );
@@ -115,11 +114,11 @@ fn steer_and_overrides_are_rejected_on_kinds_without_them() {
 fn enqueue_appends_each_lane_in_fifo_order() {
     let queue = queue_of(&[
         enqueue_turn("a"),
-        enqueue_commit(),
+        enqueue_command(),
         enqueue_turn("b"),
         enqueue_title("title"),
         enqueue_turn("c"),
-        enqueue_commit(),
+        enqueue_command(),
     ]);
     assert_eq!(lane_order(&queue, &Lane::Turn), [item(1), item(3), item(5)]);
     assert_eq!(lane_order(&queue, &Lane::Workspace), [item(2), item(6)]);

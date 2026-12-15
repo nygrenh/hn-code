@@ -3,11 +3,11 @@ use crate::prelude::*;
 
 use base::BoxFuture;
 use exec::{CommandExecutor, OutputProgress, OutputSpool};
+use folder::WorkspaceHandle;
 use id_base::SessionId;
 use integrity_base::BlobDigest;
 use runtime_base::{BlockingPool, CancellationToken};
 use std::{fmt, sync::Arc, time::Instant};
-use worktree::WorkspaceHandle;
 
 const MAX_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 const MIN_MEDIA_TYPE_BYTES: usize = 3;
@@ -115,11 +115,11 @@ pub trait BlobSink: Send + Sync {
 /// `blocking`, whose jobs must own what they use.
 #[derive(Clone)]
 pub struct ToolPorts<'a> {
-    /// Confined, blocking file access to the session worktree.
+    /// Confined, blocking file access to the project folder.
     pub workspace: Arc<dyn WorkspaceHandle>,
     /// Where blocking workspace work runs.
     pub blocking: &'a BlockingPool,
-    /// Runs processes in the worktree.
+    /// Runs processes in the project folder.
     pub executor: &'a dyn CommandExecutor,
     /// Stores tool output as session blobs.
     pub blobs: &'a dyn BlobSink,

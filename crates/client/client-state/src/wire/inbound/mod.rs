@@ -45,7 +45,6 @@ pub(crate) fn project_view(master: MasterId, project: ProjectInfo) -> Result<Pro
         id: Q::new(master, project.project_id),
         name: project.name,
         repo_path: project.repo_path,
-        default_branch: project.default_branch,
         archived: project.archived == Archived::Yes,
         created_by: actor(project.created_by),
         created_at: timestamp("project.created_at_ms", project.created_at_ms)?,

@@ -1,0 +1,78 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT w.item_id, w.attempt_id, w.outcome, w.failure_class,\n                  w.interrupted_effects, w.exit_code, w.output_blob, w.output_preview,\n                  w.duration_ms, w.started_seq, w.finished_seq,\n                  o.size AS \"output_size?\", o.media_type AS \"output_media_type?\"\n           FROM workspace_actions w\n           LEFT JOIN blobs o ON o.digest = w.output_blob\n           WHERE w.finished_seq IS NULL ORDER BY w.item_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_id",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "attempt_id",
+        "ordinal": 1,
+        "type_info": "Blob"
+      },
+      {
+        "name": "outcome",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "failure_class",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "interrupted_effects",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "exit_code",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "output_blob",
+        "ordinal": 6,
+        "type_info": "Blob"
+      },
+      {
+        "name": "output_preview",
+        "ordinal": 7,
+        "type_info": "Text"
+      },
+      {
+        "name": "duration_ms",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "started_seq",
+        "ordinal": 9,
+        "type_info": "Integer"
+      },
+      {
+        "name": "finished_seq",
+        "ordinal": 10,
+        "type_info": "Integer"
+      },
+      {
+        "name": "output_size?",
+        "ordinal": 11,
+        "type_info": "Integer"
+      },
+      {
+        "name": "output_media_type?",
+        "ordinal": 12,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, true, true, true, true, true, true, true, false, true, true, true]
+  },
+  "hash": "149832379d2ead98462963073d32a4bb5d3ec49f7196efc2fdffd4b37127412c"
+}

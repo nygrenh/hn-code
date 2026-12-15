@@ -7,7 +7,7 @@ use runtime_base::CancellationToken;
 use crate::fixtures::{Fixture, error_message};
 
 #[tokio::test]
-async fn run_command_runs_in_the_worktree_and_streams_output() {
+async fn run_command_runs_in_the_folder_and_streams_output() {
     let fixture = Fixture::new();
     fixture.write("marker", "");
     let outcome = fixture

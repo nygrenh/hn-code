@@ -40,8 +40,8 @@ use work_queue::{
 };
 
 use agent::{ProviderCallId, ToolName, ToolRegistry};
+use folder::{FileLimits, RepositoryPath};
 use futures_util::future::{AbortHandle, Abortable};
-use worktree::{BranchName, FileLimits, RepositoryPath, WorktreePath};
 
 use crate::{
     ActorConfig, ActorConfigParts, DeltaMode, EnqueueRequest, EventCursor, MasterResources,
@@ -51,7 +51,7 @@ use crate::{
 };
 
 pub(crate) use faults::{BlobGate, Fault, FaultyStore, Rule, Target};
-pub(crate) use workspace::{Act, FakeExecutor, FakeTool, FakeWorkspace, FsSpools, HEAD, Run};
+pub(crate) use workspace::{Act, FakeExecutor, FakeTool, FakeTracker, FsSpools, Run};
 
 mod faults;
 mod workspace;
@@ -196,7 +196,6 @@ impl ModelProvider for FakeProvider {
 pub(crate) struct FakeResources {
     pub(crate) session_active: Arc<Semaphore>,
     pub(crate) model: Arc<Semaphore>,
-    pub(crate) repo: Arc<Semaphore>,
 }
 
 pub(crate) const SLOTS: usize = 4;
@@ -206,15 +205,12 @@ impl FakeResources {
         Self {
             session_active: Arc::new(Semaphore::new(SLOTS)),
             model: Arc::new(Semaphore::new(SLOTS)),
-            repo: Arc::new(Semaphore::new(1)),
         }
     }
 
     /// Returns `true` when every permit is back.
     pub(crate) fn all_released(&self) -> bool {
-        self.session_active.available_permits() == SLOTS
-            && self.model.available_permits() == SLOTS
-            && self.repo.available_permits() == 1
+        self.session_active.available_permits() == SLOTS && self.model.available_permits() == SLOTS
     }
 }
 
@@ -222,7 +218,6 @@ impl MasterResources for FakeResources {
     fn acquire(&self, request: ResourceRequest) -> BoxFuture<'_, Result<ResourcePermit, Error>> {
         let semaphore = match request.resource() {
             work_queue::Resource::Model(_) => Arc::clone(&self.model),
-            work_queue::Resource::Repo(_) => Arc::clone(&self.repo),
             _ => Arc::clone(&self.session_active),
         };
         Box::pin(async move {
@@ -339,7 +334,7 @@ pub(crate) struct Harness {
     pub(crate) owner: TaskOwner,
     pub(crate) config: ActorConfig,
     pool: BlockingPool,
-    pub(crate) workspace: Arc<FakeWorkspace>,
+    pub(crate) tracker: Arc<FakeTracker>,
     pub(crate) executor: Arc<FakeExecutor>,
     pub(crate) tools: Arc<dyn ToolRegistry>,
     aborts: Vec<AbortHandle>,
@@ -418,7 +413,7 @@ impl Harness {
             owner: TaskOwner::new("test-actors", NonZeroUsize::new(4).expect("nonzero")),
             config,
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
-            workspace: Arc::new(FakeWorkspace::default()),
+            tracker: Arc::new(FakeTracker::default()),
             executor: Arc::new(FakeExecutor::default()),
             tools: Arc::new(StaticToolRegistry::empty()),
             aborts: Vec::new(),
@@ -433,9 +428,9 @@ impl Harness {
         self.tools = Arc::new(StaticToolRegistry::try_new(tools).expect("registry"));
     }
 
-    /// The session's worktree directory.
-    pub(crate) fn worktree(&self) -> PathBuf {
-        self.session_dir.join("worktree")
+    /// The project folder.
+    pub(crate) fn folder(&self) -> PathBuf {
+        self.session_dir.parent().expect("dir").join("repo")
     }
 
     pub(crate) fn blob_store(&self) -> FileBlobStore {
@@ -454,14 +449,12 @@ impl Harness {
     }
 
     pub(crate) fn ports(&self) -> SessionPorts {
+        std::fs::create_dir_all(self.folder()).expect("project folder");
         let project = ProjectWorkspace {
-            project_id: ProjectId::from_bytes([3; 16]),
-            repository: RepositoryPath::new(self.session_dir.parent().expect("dir").join("repo"))
-                .expect("repository"),
-            default_branch: BranchName::new("main").expect("branch"),
-            branch: BranchName::for_session("proj", key().session_id).expect("branch"),
-            worktree: WorktreePath::in_session_dir(&self.session_dir).expect("worktree"),
+            folder: RepositoryPath::new(self.folder()).expect("folder"),
             file_limits: FileLimits::default(),
+            tracking_dir: self.session_dir.join("changes"),
+            data_dir: self.session_dir.clone(),
         };
         SessionPorts {
             store: Arc::clone(&self.store) as _,
@@ -469,7 +462,7 @@ impl Harness {
             models: Arc::clone(&self.models) as _,
             blobs: self.blobs.clone().unwrap_or_else(|| self.blob_port()),
             tools: Arc::clone(&self.tools),
-            workspace: Arc::clone(&self.workspace) as _,
+            tracker: Arc::clone(&self.tracker) as _,
             executor: Arc::clone(&self.executor) as _,
             spools: self
                 .spools

@@ -71,4 +71,4 @@ tokio = { workspace = true, features = [
 ] }
 transport-client = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
-worktree = { workspace = true }
+folder = { workspace = true }

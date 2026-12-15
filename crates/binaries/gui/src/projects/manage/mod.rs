@@ -55,7 +55,6 @@ impl App {
             project,
             expected_revision: revision,
             name: Some(name),
-            default_branch: None,
         };
         self.submit(client_state::view::Intent::Mutate(update));
     }
@@ -130,10 +129,7 @@ pub(super) fn project_line<'a>(
     }
     let count = app.model.sessions_in(project.id).count();
     let mut row = ListRow::new(ctx, client_present::project_name(&project.name), actions)
-        .meta(format!(
-            "{} · {}",
-            project.repo_path, project.default_branch
-        ))
+        .meta(project.repo_path.clone())
         .badge(format!(
             "{count} {}",
             if count == 1 { "session" } else { "sessions" }

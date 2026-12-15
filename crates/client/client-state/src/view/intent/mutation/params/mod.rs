@@ -107,15 +107,6 @@ pub struct AllowRule {
     pub matcher: RuleMatcher,
 }
 
-/// Where an Apply merges the session branch.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ApplyTarget {
-    /// The project's default branch.
-    DefaultBranch,
-    /// A named branch.
-    Branch(String),
-}
-
 /// Where a queued item moves within its lane.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum QueueMove {

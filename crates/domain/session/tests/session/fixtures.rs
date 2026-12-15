@@ -367,6 +367,7 @@ impl Harness {
             open_blocks: Vec::new(),
             active_ms: 1,
             wall_ms: 2,
+            changes: None,
             at: self.now(),
         };
         let plan = self

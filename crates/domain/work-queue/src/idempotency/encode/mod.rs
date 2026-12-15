@@ -2,9 +2,9 @@
 use crate::prelude::*;
 
 use crate::{
-    AllowMatcher, ApplyTarget, BackgroundPayload, CommandDigestBuilder, ControlPayload,
+    AllowMatcher, BackgroundPayload, CommandDigestBuilder, ControlPayload, ExecuteCommand,
     MessageContent, MoveTo, PolicyRuleChange, ProfileChoice, SetPolicy, StopScope, TimeoutChoice,
-    TurnMessage, TurnOverrides, TurnPayload, WorkspacePayload,
+    TurnMessage, TurnOverrides, TurnPayload,
 };
 
 pub(super) fn command(builder: &mut CommandDigestBuilder, command: &WorkCommand) {
@@ -129,7 +129,7 @@ fn payload(builder: &mut CommandDigestBuilder, value: &ItemPayload) {
         ItemPayload::Turn(TurnPayload::SetActiveBranch { leaf }) => {
             builder.bytes(leaf.as_bytes());
         }
-        ItemPayload::Workspace(body) => workspace(builder, body),
+        ItemPayload::Workspace(command) => execute(builder, command),
         ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
             builder.bytes(from_turn.as_bytes());
         }
@@ -205,28 +205,14 @@ fn policy(builder: &mut CommandDigestBuilder, value: &SetPolicy) {
     }
 }
 
-fn workspace(builder: &mut CommandDigestBuilder, value: &WorkspacePayload) {
-    match value {
-        WorkspacePayload::Execute(command) => {
-            builder.uint(count(command.argv.as_slice().len()));
-            for arg in command.argv.as_slice() {
-                builder.text(arg);
-            }
-            builder
-                .text(command.cwd.as_str())
-                .uint(u64::from(command.timeout.as_millis()));
-        }
-        WorkspacePayload::Commit { message: text } => {
-            builder.text(text.as_str());
-        }
-        WorkspacePayload::Apply { target, strategy } => {
-            match target {
-                ApplyTarget::DefaultBranch => builder.absent(),
-                ApplyTarget::Branch(name) => builder.text(name.as_str()),
-            };
-            builder.text(strategy.as_str());
-        }
+fn execute(builder: &mut CommandDigestBuilder, command: &ExecuteCommand) {
+    builder.uint(count(command.argv.as_slice().len()));
+    for arg in command.argv.as_slice() {
+        builder.text(arg);
     }
+    builder
+        .text(command.cwd.as_str())
+        .uint(u64::from(command.timeout.as_millis()));
 }
 
 fn count(len: usize) -> u64 {

@@ -193,8 +193,8 @@ impl<'s> CommitBuilder<'s> {
             }));
     }
 
-    /// Inserts a started attempt that no event announces: `workspace_prepare` (§3.5).
-    pub fn attempt_started(&mut self, attempt: ExecutionAttempt) {
+    /// Inserts a started attempt.
+    fn attempt_started(&mut self, attempt: ExecutionAttempt) {
         self.attempts.push(AttemptChange::Started {
             attempt,
             at: self.at,
@@ -202,7 +202,7 @@ impl<'s> CommitBuilder<'s> {
     }
 
     /// Finishes an attempt; a repeated id is ignored.
-    pub fn attempt_finished(&mut self, id: AttemptId) {
+    pub(crate) fn attempt_finished(&mut self, id: AttemptId) {
         if self.finished_attempts.insert(id) {
             self.attempts
                 .push(AttemptChange::Finished { id, at: self.at });
@@ -268,7 +268,6 @@ impl<'s> CommitBuilder<'s> {
                     .and_then(|running| running.tools().get(&event.tool_call_id))
                     .and_then(|tool| tool.attempt);
             }
-            SessionEvent::WorkspacePrepared(event) => finished = Some(event.attempt_id),
             SessionEvent::WorkspaceActionStarted(event) => {
                 claim = Some(event.item_id);
                 started = Some(ExecutionAttempt {
@@ -404,10 +403,8 @@ fn event_blobs(event: &SessionEvent) -> Vec<&BlobRef> {
                 blobs.push(blob);
             }
         }
-        SessionEvent::WorkspaceActionFinished(event) => {
-            blobs.extend(event.output.iter());
-            push_diff(event.diff.as_ref(), &mut blobs);
-        }
+        SessionEvent::WorkspaceActionFinished(event) => blobs.extend(event.output.iter()),
+        SessionEvent::TurnFinished(event) => push_diff(event.changes.as_ref(), &mut blobs),
         _ => {}
     }
     blobs

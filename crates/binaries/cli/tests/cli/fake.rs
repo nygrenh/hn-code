@@ -55,7 +55,7 @@ pub(crate) struct Shared {
     /// Every approval answer received.
     pub(crate) responses: Mutex<Vec<protocol::RespondApproval>>,
     /// Every workspace-lane request received.
-    pub(crate) workspace: Mutex<Vec<WorkspaceRequest>>,
+    pub(crate) workspace: Mutex<Vec<protocol::ExecuteItem>>,
     /// Every lifecycle, queue and history request received.
     pub(crate) seen: Mutex<Vec<Seen>>,
     /// Committed idempotency keys and a digest of their command.
@@ -131,14 +131,6 @@ pub(crate) enum Commit {
     First,
     Replay,
     Conflict,
-}
-
-/// A workspace-lane request as the fake received it.
-#[derive(Clone, Debug)]
-pub(crate) enum WorkspaceRequest {
-    Execute(protocol::ExecuteItem),
-    Commit(protocol::CommitItem),
-    Apply(protocol::ApplyItem),
 }
 
 impl Shared {
@@ -219,7 +211,7 @@ impl FakeMaster {
         self.shared.responses.lock().unwrap().clone()
     }
 
-    pub(crate) fn workspace(&self) -> Vec<WorkspaceRequest> {
+    pub(crate) fn workspace(&self) -> Vec<protocol::ExecuteItem> {
         self.shared.workspace.lock().unwrap().clone()
     }
 

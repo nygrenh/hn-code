@@ -10,9 +10,9 @@ impl Error {
         turn_engine_err!(Port, message.into(), source)
     }
 
-    /// The worktree stayed busy past `resource_wait_max`.
+    /// The project folder stayed busy past `resource_wait_max`.
     pub fn workspace_busy() -> Self {
-        turn_engine_err!(WorkspaceBusy, "worktree stayed busy")
+        turn_engine_err!(WorkspaceBusy, "project folder stayed busy")
     }
 
     /// A model or process slot stayed busy past `resource_wait_max`.

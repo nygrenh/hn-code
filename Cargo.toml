@@ -225,12 +225,12 @@ package = "hn-code-agent-openrouter"
 [workspace.dependencies.tools-workspace]
 path = "crates/agent/tools-workspace"
 package = "hn-code-tools-workspace"
-[workspace.dependencies.worktree]
-path = "crates/workspace/worktree"
-package = "hn-code-worktree"
-[workspace.dependencies.worktree-git]
-path = "crates/workspace/worktree-git"
-package = "hn-code-worktree-git"
+[workspace.dependencies.folder]
+path = "crates/workspace/folder"
+package = "hn-code-folder"
+[workspace.dependencies.folder-git]
+path = "crates/workspace/folder-git"
+package = "hn-code-folder-git"
 [workspace.dependencies.exec]
 path = "crates/execution/exec"
 package = "hn-code-exec"

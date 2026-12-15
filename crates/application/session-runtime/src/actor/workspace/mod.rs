@@ -1,5 +1,5 @@
-//! The workspace lane (S3-1 §2.4): Execute, Commit and Apply items, not mode-gated,
-//! each holding the worktree exclusively for the whole item.
+//! The workspace lane (S3-1 §2.4): Execute items, not mode-gated, each holding the
+//! folder exclusively for the whole item.
 use crate::prelude::*;
 
 use std::{convert::Infallible, num::NonZeroUsize, sync::Arc};
@@ -7,18 +7,18 @@ use std::{convert::Infallible, num::NonZeroUsize, sync::Arc};
 use runtime_base::TaskOwner;
 use session::{
     StopOrigin, WorkspaceActionFinished, WorkspaceEnd,
-    re_exports::{AttemptId, BoundedText, ExecutionAttempt, ItemId, WorkspaceAction},
+    re_exports::{AttemptId, BoundedText, ExecutionAttempt, ItemId},
 };
-use tokio::{
-    sync::oneshot,
-    time::{Instant, timeout},
-};
+use tokio::{sync::oneshot, time::Instant};
 use work_queue::{
-    AttemptAction, AttemptState, FailureClass, ItemPayload, Lane, ResourceRequest, WorkItem,
-    WorkspacePayload, lane_head,
+    AttemptAction, AttemptState, ExecuteCommand, FailureClass, ItemPayload, Lane, ResourceRequest,
+    WorkItem, lane_head,
 };
 
-use crate::{ResourcePermit, SpoolKey, workspace::WorktreeGuard};
+use crate::{
+    ResourcePermit, SpoolKey,
+    project_folder::{FolderGuard, LockMode},
+};
 
 use super::{
     SessionActor, millis, now,
@@ -35,14 +35,13 @@ mod job;
 pub(super) struct WorkspaceJob {
     pub(super) item: ItemId,
     attempt: AttemptId,
-    action: WorkspaceAction,
     pub(super) owner: TaskOwner,
     report: Option<oneshot::Receiver<JobReport>>,
     started: Instant,
     pub(super) drain_deadline: Option<Instant>,
     pub(super) stop: Option<StopOrigin>,
-    // Held for the whole item; dropping it releases the worktree.
-    _guard: WorktreeGuard,
+    // Held for the whole item; dropping it releases the folder.
+    _guard: FolderGuard,
 }
 
 impl WorkspaceJob {
@@ -85,11 +84,10 @@ impl SessionActor {
         self.job.as_ref().map(|job| SpoolKey::from(job.item))
     }
 
-    /// Waits off the loop for the exclusive worktree, then `session-active`.
+    /// Waits off the loop for the exclusive folder lock, then `session-active`.
     pub(super) fn admit_workspace(&mut self, item: &WorkItem) -> Result<(), Error> {
-        let lock = Arc::clone(&self.workspace.lock);
+        let folder = self.folder.clone();
         let resources = Arc::clone(&self.ports.resources);
-        let wait = self.config.parts().resource_wait_max;
         let need_active = self.active.is_none();
         let (sender, result) = oneshot::channel();
         let mut owner =
@@ -97,14 +95,12 @@ impl SessionActor {
         owner
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
-                    let guard = timeout(wait, lock.write_owned())
-                        .await
-                        .map_err(|_elapsed| crate::workspace::busy())?;
+                    let guard = folder.acquire(LockMode::Exclusive).await?;
                     let permit = match need_active {
                         true => Some(resources.acquire(ResourceRequest::session_active()).await?),
                         false => None,
                     };
-                    Ok((WorktreeGuard::Exclusive { _guard: guard }, permit))
+                    Ok((guard, permit))
                 }
                 .await;
                 let _gone = sender.send(Admitted::Workspace(admitted));
@@ -125,7 +121,7 @@ impl SessionActor {
     pub(super) async fn on_workspace_admitted(
         &mut self,
         item: ItemId,
-        admitted: Result<(WorktreeGuard, Option<ResourcePermit>), Error>,
+        admitted: Result<(FolderGuard, Option<ResourcePermit>), Error>,
     ) -> Result<(), Error> {
         let (guard, permit) = match admitted {
             Ok(admitted) => admitted,
@@ -134,7 +130,7 @@ impl SessionActor {
                     .fail_queued(
                         item,
                         FailureClass::WorkspaceBusy,
-                        "the workspace stayed busy",
+                        "the project folder stayed busy",
                     )
                     .await;
             }
@@ -146,32 +142,31 @@ impl SessionActor {
         let Some(row) = self.session.queue().item(item).cloned() else {
             return Ok(());
         };
-        let ItemPayload::Workspace(payload) = row.payload().clone() else {
+        let ItemPayload::Workspace(command) = row.payload().clone() else {
             return Ok(());
         };
         let attempt = AttemptId::random()
             .map_err(|source| session_runtime_err!(Entropy, "no attempt id", source))?;
         let planned = self
             .session
-            .claim_workspace_action(item, attempt, summary(&payload), now()?, &mut self.ids)
+            .claim_workspace_action(item, attempt, summary(&command), now()?, &mut self.ids)
             .map_err(|source| Error::session(source, "workspace claim failed"))?;
         self.commit(planned).await?;
         self.live.open_output(SpoolKey::from(item));
-        self.spawn_job(item, attempt, payload, guard)
+        self.spawn_job(item, attempt, command, guard)
     }
 
     fn spawn_job(
         &mut self,
         item: ItemId,
         attempt: AttemptId,
-        payload: WorkspacePayload,
-        guard: WorktreeGuard,
+        command: ExecuteCommand,
+        guard: FolderGuard,
     ) -> Result<(), Error> {
-        let action = action_of(&payload);
         let job = Job {
             item,
-            payload,
-            ctx: self.workspace.clone(),
+            command,
+            folder: self.ports.project.folder.as_path().to_path_buf(),
             executor: Arc::clone(&self.ports.executor),
             spools: Arc::clone(&self.ports.spools),
             live: Arc::clone(&self.live),
@@ -189,7 +184,6 @@ impl SessionActor {
         self.job = Some(WorkspaceJob {
             item,
             attempt,
-            action,
             owner,
             report: Some(report_rx),
             started: Instant::now(),
@@ -212,8 +206,6 @@ impl SessionActor {
                 class: FailureClass::Internal,
             },
             exit_code: None,
-            revision_before: None,
-            revision_after: None,
             output: None,
             preview: String::new(),
             duration: job.started.elapsed(),
@@ -230,8 +222,6 @@ impl SessionActor {
         let report = JobReport {
             end: session::WorkspaceActionEnd::Stopped,
             exit_code: None,
-            revision_before: None,
-            revision_after: None,
             output: None,
             preview: String::new(),
             duration: job.started.elapsed(),
@@ -240,7 +230,7 @@ impl SessionActor {
     }
 
     /// Commits `WorkspaceActionFinished` with the item's terminal state, then unlinks
-    /// its spool and releases the worktree.
+    /// its spool and releases the folder.
     pub(super) async fn finish_job(
         &mut self,
         job: &WorkspaceJob,
@@ -255,14 +245,10 @@ impl SessionActor {
         };
         let event = WorkspaceActionFinished {
             item_id: job.item,
-            action: job.action,
             end,
             exit_code: report.exit_code,
-            revision_before: report.revision_before,
-            revision_after: report.revision_after,
             output: report.output,
             output_preview: BoundedText::truncated(&report.preview),
-            diff: None,
             duration_ms: millis(report.duration),
         };
         let planned = self
@@ -302,20 +288,7 @@ impl SessionActor {
     }
 }
 
-const fn action_of(payload: &WorkspacePayload) -> WorkspaceAction {
-    match payload {
-        WorkspacePayload::Execute(_) => WorkspaceAction::Execute,
-        WorkspacePayload::Commit { .. } => WorkspaceAction::Commit,
-        WorkspacePayload::Apply { .. } => WorkspaceAction::Apply,
-    }
-}
-
 /// A short human summary for `WorkspaceActionStarted`.
-fn summary(payload: &WorkspacePayload) -> BoundedText<2048> {
-    let text = match payload {
-        WorkspacePayload::Execute(command) => command.argv.as_slice().join(" "),
-        WorkspacePayload::Commit { message } => format!("commit: {}", message.as_str()),
-        WorkspacePayload::Apply { .. } => "apply".to_owned(),
-    };
-    BoundedText::truncated(&text)
+fn summary(command: &ExecuteCommand) -> BoundedText<2048> {
+    BoundedText::truncated(&command.argv.as_slice().join(" "))
 }

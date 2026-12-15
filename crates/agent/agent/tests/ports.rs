@@ -8,6 +8,7 @@
     reason = "test assertions and fixtures"
 )]
 use exec::NoProgress;
+use folder::{FileLimits, LocalWorkspaceHandle, ReadWindow, WorkspacePath};
 use futures_util::{StreamExt, stream};
 use hn_code_agent::{
     re_exports::{
@@ -23,7 +24,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use worktree::{FileLimits, LocalWorkspaceHandle, ReadWindow, WorkspacePath};
 
 fn call() -> ModelCallRef {
     ModelCallRef::new(TurnId::random().unwrap(), 1)

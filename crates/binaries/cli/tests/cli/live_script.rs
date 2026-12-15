@@ -5,7 +5,7 @@ use client_state::re_exports::{AttemptId, ItemId, MessageId, ToolCallId};
 use event_records::{
     ArgsContent, Content, EffectSet, EventBody, ExtList, Mode as RecordMode, PolicyDecision,
     SessionCreated, ToolCallRequested, ToolCallStarted, TurnOrigin, TurnStarted, UserMessage,
-    WorkspaceAction, WorkspaceActionStarted,
+    WorkspaceActionStarted,
 };
 use protocol::{
     Corr, DeltaGap, DeltaMode, GapTarget, Live, OutputStream, ServerBody, SessionEvents,
@@ -79,7 +79,6 @@ fn bodies(master: client_state::re_exports::MasterId) -> Vec<EventBody> {
         .into(),
         WorkspaceActionStarted {
             item_id: ACTION,
-            action: WorkspaceAction::Execute,
             attempt_id: AttemptId::from_bytes([54; 16]),
             summary: "cargo build".try_into().unwrap(),
             ext: ExtList::empty(),

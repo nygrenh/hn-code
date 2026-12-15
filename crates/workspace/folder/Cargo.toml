@@ -1,0 +1,16 @@
+[package]
+name = "hn-code-folder"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base = { workspace = true }
+error-base = { workspace = true }
+id-base = { workspace = true }
+runtime-base = { workspace = true }

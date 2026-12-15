@@ -170,8 +170,6 @@ view_code!(
         SetPolicy = 5 => "set_policy",
         SetActiveBranch = 6 => "set_active_branch",
         Execute = 7 => "execute",
-        Commit = 8 => "commit",
-        Apply = 9 => "apply",
         GenerateTitle = 10 => "generate_title",
         Stop = 11 => "stop",
         SetTitle = 12 => "set_title",
@@ -250,7 +248,6 @@ view_code!(
         Invite = 9 => "invite",
         Upload = 10 => "upload",
         Subscription = 11 => "subscription",
-        Worktree = 12 => "worktree",
     }
 );
 view_code!(
@@ -310,10 +307,6 @@ view_code!(
         Deleted = 3 => "deleted",
         Renamed = 4 => "renamed",
     }
-);
-view_code!(
-    /// A user workspace-lane action.
-    WorkspaceAction { Execute = 1 => "execute", Commit = 2 => "commit", Apply = 3 => "apply" }
 );
 view_code!(
     /// How a workspace action ended.

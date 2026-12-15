@@ -7,7 +7,7 @@ use hn_code_work_queue::{
 };
 
 use crate::fixtures::{
-    claim, commit_payload, config, device, empty_queue, enqueue_commit, enqueue_turn, expect_err,
+    claim, command_payload, config, device, empty_queue, enqueue_command, enqueue_turn, expect_err,
     item, lane_order, limited_queue, master, message, queue_of, queued_row, running_row, turn,
     turn_payload,
 };
@@ -79,7 +79,7 @@ fn move_advances_only_the_moved_items_revision_and_attributes_it() {
 
 #[test]
 fn move_across_lanes_is_rejected_because_the_anchor_is_not_in_the_lane() {
-    let queue = queue_of(&[enqueue_turn("a"), enqueue_commit()]);
+    let queue = queue_of(&[enqueue_turn("a"), enqueue_command()]);
     let before = queue.clone();
     for to in [MoveTo::Before(item(2)), MoveTo::After(item(2))] {
         let kind = expect_err(queue.edit(&moved(1, to), device()));
@@ -291,7 +291,7 @@ fn replace_outside_the_kind_family_is_rejected() {
         &EditCommand::Replace {
             item: item(1),
             expected: first(),
-            payload: commit_payload(),
+            payload: command_payload(),
         },
         device(),
     ));
@@ -299,7 +299,7 @@ fn replace_outside_the_kind_family_is_rejected() {
         kind,
         ErrorKind::KindMismatch {
             current: ItemKind::Turn,
-            requested: ItemKind::Commit
+            requested: ItemKind::Execute
         }
     );
 }
@@ -390,7 +390,7 @@ fn set_options_with_nothing_to_change_is_rejected() {
 
 #[test]
 fn set_options_rejects_steer_on_a_workspace_item() {
-    let queue = queue_of(&[enqueue_commit()]);
+    let queue = queue_of(&[enqueue_command()]);
     let kind = expect_err(queue.edit(&set_steer(1), device()));
     assert_eq!(kind, ErrorKind::InvalidItem { field: "delivery" });
 }

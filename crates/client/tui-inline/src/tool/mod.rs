@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use client_present::{
     Case, approval_outcome, duration, effects, failure_class, plural, tool_status,
-    workspace_action, workspace_outcome,
+    workspace_outcome,
 };
 use client_state::view::{
     ApprovalCardState, ContentView, DiffSummaryView, FileChange, LiveOutput, OutputTail,
@@ -64,8 +64,7 @@ pub(crate) fn tool_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
 
 /// Rows of one workspace action in its current state.
 pub(crate) fn action_rows(action: &WorkspaceActionView, width: WrapWidth) -> Vec<Row> {
-    let title = format!("{}:", workspace_action(action.action).headline(Case::Lower));
-    let mut rows = header(&title, &one_line(&action.summary), width);
+    let mut rows = header("run command:", &one_line(&action.summary), width);
     match &action.state {
         WorkspaceActionState::Running(output) => {
             rows.extend(detail(&running_text(output), width));
@@ -161,11 +160,6 @@ fn action_result_rows(result: &WorkspaceActionResult, width: WrapWidth) -> Vec<R
         parts.push(format!("exit {code}"));
     }
     parts.push(duration(result.duration_ms));
-    if let (Some(before), Some(after)) = (&result.revision_before, &result.revision_after)
-        && before != after
-    {
-        parts.push(format!("{} → {}", short_rev(before), short_rev(after)));
-    }
     if let Some(effect) = result.effects {
         parts.push(effects(effect).headline(Case::Lower));
     }
@@ -176,14 +170,7 @@ fn action_result_rows(result: &WorkspaceActionResult, width: WrapWidth) -> Vec<R
         FINAL_OUTPUT_ROWS,
         RowStyle::Plain,
     ));
-    if let Some(diff) = &result.diff {
-        rows.extend(diff_rows(diff, width));
-    }
     rows
-}
-
-fn short_rev(revision: &str) -> &str {
-    revision.get(..8).unwrap_or(revision)
 }
 
 fn live_output(output: &LiveOutput, width: WrapWidth) -> Vec<Row> {

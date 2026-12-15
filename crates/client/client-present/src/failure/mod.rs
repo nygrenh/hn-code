@@ -136,7 +136,6 @@ fn missing(entity: NotFoundEntity) -> Wording {
         NotFoundEntity::Invite => "The invitation no longer exists",
         NotFoundEntity::Upload => "The upload is unavailable",
         NotFoundEntity::Subscription => "Live updates are unavailable",
-        NotFoundEntity::Worktree => "The workspace no longer exists",
         NotFoundEntity::Unknown(_) => "The requested resource no longer exists",
     })
     .with_next(NextStep::Refresh)

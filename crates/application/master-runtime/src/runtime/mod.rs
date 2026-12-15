@@ -152,7 +152,7 @@ impl MasterRuntime {
             parts.model_calls_per_profile,
         ));
         let deletions = Arc::new(Deletions::default());
-        let reconciled = startup::reconcile(&shared, &resources, &deletions).await?;
+        let reconciled = startup::reconcile(&shared, &deletions).await?;
         let removed = startup::remove_orphan_secrets(&shared).await?;
         if removed > 0 {
             info!(removed, "orphan provider secrets removed");

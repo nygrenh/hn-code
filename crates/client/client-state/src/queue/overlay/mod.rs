@@ -53,9 +53,7 @@ fn new_item_lane(mutation: &Mutation) -> Option<LaneKey> {
         | Mutation::SetActiveBranch { .. }
         | Mutation::SetPolicy { .. } => (LaneKind::Turn, None),
         Mutation::GenerateTitle { .. } => (LaneKind::Background, Some(String::from(TITLE_LANE))),
-        Mutation::Execute { .. } | Mutation::Commit { .. } | Mutation::Apply { .. } => {
-            (LaneKind::Workspace, None)
-        }
+        Mutation::Execute { .. } => (LaneKind::Workspace, None),
         Mutation::Stop { .. } => (LaneKind::Control, None),
         Mutation::RegisterProject { .. }
         | Mutation::UpdateProject { .. }
@@ -88,7 +86,6 @@ fn provisional_preview(mutation: &Mutation) -> String {
         Mutation::SendTurn { markdown, .. } | Mutation::EditAndResend { markdown, .. } => {
             markdown.as_str()
         }
-        Mutation::Commit { message, .. } => message.as_str(),
         Mutation::Execute { argv, .. } => return utf8_prefix(&argv.join(" "), ITEM_PREVIEW),
         Mutation::RegisterProject { .. }
         | Mutation::UpdateProject { .. }
@@ -113,7 +110,6 @@ fn provisional_preview(mutation: &Mutation) -> String {
         | Mutation::UpdateProfile { .. }
         | Mutation::SetProfileSecret { .. }
         | Mutation::RespondApproval { .. }
-        | Mutation::Apply { .. }
         | Mutation::CreateInvite { .. }
         | Mutation::RevokeInvite { .. }
         | Mutation::RenameDevice { .. }
@@ -246,8 +242,6 @@ fn apply_edit(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry) -> b
         | Mutation::SetProfileSecret { .. }
         | Mutation::RespondApproval { .. }
         | Mutation::Execute { .. }
-        | Mutation::Commit { .. }
-        | Mutation::Apply { .. }
         | Mutation::CreateInvite { .. }
         | Mutation::RevokeInvite { .. }
         | Mutation::RenameDevice { .. }
@@ -311,8 +305,6 @@ fn add_provisional(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry)
         | Mutation::SetProfileSecret { .. }
         | Mutation::RespondApproval { .. }
         | Mutation::Execute { .. }
-        | Mutation::Commit { .. }
-        | Mutation::Apply { .. }
         | Mutation::CreateInvite { .. }
         | Mutation::RevokeInvite { .. }
         | Mutation::RenameDevice { .. }

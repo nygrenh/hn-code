@@ -101,7 +101,6 @@ pub(crate) fn project(project: &ProjectView) -> Value {
         "id": project.id.id().to_string(),
         "name": project.name,
         "repo_path": project.repo_path,
-        "default_branch": project.default_branch,
         "archived": project.archived,
         "created_at": project.created_at.to_string(),
         "revision": project.revision,
@@ -194,10 +193,7 @@ pub(crate) fn action_result(result: &WorkspaceActionResult) -> Value {
         "outcome": result.outcome.wire_name(),
         "failure_class": result.failure_class.map(|class| class.wire_name()),
         "exit_code": result.exit_code,
-        "revision_before": result.revision_before,
-        "revision_after": result.revision_after,
         "output_preview": result.output_preview,
-        "diff": result.diff.as_ref().map(diff),
         "duration_ms": result.duration_ms,
         "effects": result.effects.map(|effects| effects.wire_name()),
     })
@@ -207,11 +203,10 @@ pub(crate) fn action_result(result: &WorkspaceActionResult) -> Value {
 pub(crate) fn project_text(project: &ProjectView) -> String {
     let archived = if project.archived { "  (archived)" } else { "" };
     format!(
-        "{}  {}  {} [{}]{archived}",
+        "{}  {}  {}{archived}",
         project.id.id(),
         project_name(&project.name),
-        project.repo_path,
-        project.default_branch
+        project.repo_path
     )
 }
 

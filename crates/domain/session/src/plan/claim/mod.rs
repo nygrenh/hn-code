@@ -229,6 +229,7 @@ impl Session {
                     usage: event_records::Usage::default(),
                     active_ms: 0,
                     wall_ms: 0,
+                    changes: None,
                 },
             )?;
             let outcome = FinishOutcome::Failed {

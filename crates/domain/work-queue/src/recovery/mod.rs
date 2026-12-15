@@ -22,8 +22,6 @@ pub enum AttemptAction {
     Tool(ToolCallId),
     /// A workspace-lane action.
     WorkspaceAction,
-    /// Worktree preparation.
-    WorkspacePrepare,
 }
 
 /// One `execution_attempts` row. A passive record.

@@ -10,14 +10,14 @@ use id_base::SessionId;
 use master_runtime::{AttentionItem, AttentionKind, SessionReadout};
 use protocol::{
     AllowRuleW, ApprovalState, ApprovalSummaryW, AttentionEntryW, BlobRefW, OpenEnum,
-    ResolvedApprovalW, RuleMatcher, ToolEffect, WireDigest, WireEventHash, WorktreeInfoW,
+    ResolvedApprovalW, RuleMatcher, ToolEffect, WireDigest, WireEventHash,
 };
 use session::{AllowRule, ApprovalRecord, ApprovalResolution};
 use work_queue::{AllowMatcher, Effect};
 
 use super::{actor, failure_class, millis, queue_actor, session_detail_base, truncate};
 
-/// `GetSession`: the index row plus the session database's head, policy and worktree.
+/// `GetSession`: the index row plus the session database's head and policy.
 pub(crate) fn session_detail(
     entry: &SessionIndexEntry,
     readout: &SessionReadout,
@@ -33,10 +33,6 @@ pub(crate) fn session_detail(
     detail.policy.approval_timeout_s = readout
         .approval_timeout
         .map(|timeout| u32::try_from(timeout.as_millis() / 1_000).unwrap_or(u32::MAX));
-    detail.worktree = readout.workspace.as_ref().map(|workspace| WorktreeInfoW {
-        branch: workspace.branch.as_str().to_owned(),
-        base_revision: workspace.base_revision.as_str().to_owned(),
-    });
     detail
 }
 

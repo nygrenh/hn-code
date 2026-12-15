@@ -1,15 +1,13 @@
 //! Completion atomicity: the terminal state and the finish event, both or neither.
-use event_records::{BoundedText, EventKind, EventSeq, GitRev, RecoveryReason, WorkspaceAction};
+use crate::support::command_payload;
+use event_records::{BoundedText, EventKind, EventSeq, RecoveryReason};
 use session::{
     Completion, CompletionPath, PlannedCommit, RecoveryInput, SessionDb, StopOrigin,
     WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd,
     re_exports::{AttemptId, ItemId},
 };
 use storage_base::SqliteDb;
-use work_queue::{
-    CommitMessage, FailureClass, InterruptReason, ItemPayload, StateKind, StopScope,
-    WorkspacePayload,
-};
+use work_queue::{FailureClass, InterruptReason, StateKind, StopScope};
 
 use crate::support::{Fixture, at, turn_payload};
 
@@ -199,18 +197,14 @@ async fn an_interrupted_turn_is_atomic() {
 }
 
 async fn workspace_item(fixture: &mut Fixture) -> ItemId {
-    let item = fixture
-        .enqueue(ItemPayload::Workspace(WorkspacePayload::Commit {
-            message: CommitMessage::new("save").unwrap(),
-        }))
-        .await;
+    let item = fixture.enqueue(command_payload()).await;
     let at = fixture.now();
     let plan = fixture
         .session
         .claim_workspace_action(
             item,
             AttemptId::from_bytes([7; 16]),
-            BoundedText::new("commit").unwrap(),
+            BoundedText::new("make").unwrap(),
             at,
             &mut fixture.ids,
         )
@@ -222,14 +216,10 @@ async fn workspace_item(fixture: &mut Fixture) -> ItemId {
 fn action_end(item: ItemId, end: WorkspaceActionEnd) -> WorkspaceActionFinished {
     WorkspaceActionFinished {
         item_id: item,
-        action: WorkspaceAction::Commit,
         end,
         exit_code: Some(0),
-        revision_before: None,
-        revision_after: Some(GitRev::new("b".repeat(40)).unwrap()),
         output: None,
         output_preview: BoundedText::default(),
-        diff: None,
         duration_ms: 1,
     }
 }

@@ -218,7 +218,7 @@ pub(crate) fn leave_question(
         if let Some(session) = w.created {
             let name = crate::app::layers::named_session(app, session);
             lines.push(format!(
-                "Deleting {name} will remove its worktree and history."
+                "Deleting {name} will remove its history. Project files stay."
             ));
         }
         if let Some(project) = w.confirmed_project {

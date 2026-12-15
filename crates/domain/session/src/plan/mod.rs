@@ -95,7 +95,6 @@ impl Session {
     /// The errors of [`CommitBuilder::event`] and `ids`. Nothing is written.
     pub fn create(seed: &SessionSeed, ids: &mut dyn IdSource) -> Result<PlannedCommit, Error> {
         let config = QueueConfig {
-            project: seed.project_id,
             limits: seed.limits,
         };
         let base = Self {
@@ -148,10 +147,7 @@ impl Session {
         max_tool_rounds: u32,
     ) -> Result<Self, Error> {
         let state = SessionState::restore(&snapshot)?;
-        let config = QueueConfig {
-            project: snapshot.meta.project_id,
-            limits,
-        };
+        let config = QueueConfig { limits };
         let queue = WorkQueue::restore(config, snapshot.items).map_err(|source| {
             session_err!(
                 Corrupt {

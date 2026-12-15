@@ -1,10 +1,10 @@
 //! Approvals and workspace-lane subcommands: JSON shapes, exit codes and the
 //! arguments refused before anything is sent.
 
-use protocol::{ApplyTarget, Decision, RuleMatcher};
+use protocol::{Decision, RuleMatcher};
 
 use crate::common::Env;
-use crate::fake::{FakeMaster, Options, WorkspaceRequest};
+use crate::fake::{FakeMaster, Options};
 use crate::script::{APPROVAL, LATE_APPROVAL, SESSION, WINNER};
 
 async fn paired() -> (Env, FakeMaster) {
@@ -146,7 +146,7 @@ async fn a_malformed_remember_rule_is_rejected_before_sending() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn exec_commit_and_apply_enqueue_workspace_items() {
+async fn exec_enqueues_a_workspace_item() {
     let (env, fake) = paired().await;
     let session = SESSION.to_string();
     let exec = env
@@ -170,31 +170,13 @@ async fn exec_commit_and_apply_enqueue_workspace_items() {
         .json();
     assert_eq!(exec["item"]["kind"], "execute");
     assert_eq!(exec["item"]["lane"], "workspace");
-    let commit = env
-        .run(&["--json", "commit", &session, "-m", "wip"], "")
-        .await
-        .json();
-    assert_eq!(commit["item"]["kind"], "commit");
-    let apply = env
-        .run(&["apply", &session, "--target", "release"], "")
-        .await;
-    assert_eq!(apply.code, 0, "{apply:?}");
-    assert!(apply.stdout.starts_with("queued "), "{apply:?}");
     let sent = fake.workspace();
-    let WorkspaceRequest::Execute(execute) = &sent[0] else {
+    let [execute] = &sent[..] else {
         panic!("{sent:?}");
     };
     assert_eq!(execute.argv, ["cargo", "test", "--all"]);
     assert_eq!(execute.cwd, "crates");
     assert_eq!(execute.timeout_s, 30);
-    let WorkspaceRequest::Commit(commit) = &sent[1] else {
-        panic!("{sent:?}");
-    };
-    assert_eq!(commit.message, "wip");
-    let WorkspaceRequest::Apply(apply) = &sent[2] else {
-        panic!("{sent:?}");
-    };
-    assert_eq!(apply.target, ApplyTarget::Branch(String::from("release")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

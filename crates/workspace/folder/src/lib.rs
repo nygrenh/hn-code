@@ -1,0 +1,47 @@
+//! The project folder: confined file access and change tracking.
+//!
+//! - [`ChangeTracker`] records the folder and reports which files changed since.
+//!   It only reads the folder and its git data.
+//! - [`WorkspaceHandle`] is blocking, confined file access for tools;
+//!   [`LocalWorkspaceHandle`] implements it on the local filesystem.
+//!
+//! Error kinds: `InvalidRequest{field}`, `NotARepository`, `NotFound`,
+//! `PathEscape`, `TooLarge{limit}`, `Git`, `Io`, `Timeout`, `Cancelled`, `Internal`.
+#![forbid(unsafe_code)]
+
+error_base::define_error!(
+    Error,
+    ErrorKind,
+    folder_err {
+        InvalidRequest { field: &'static str },
+        NotARepository,
+        NotFound,
+        PathEscape,
+        TooLarge { limit: u64 },
+        Git,
+        Io,
+        Timeout,
+        Cancelled,
+        Internal
+    }
+);
+
+pub use control::OperationControl;
+pub use files::{
+    EntryInfo, EntryKind, FileLimits, FileRead, Listing, LocalWorkspaceHandle, ReadWindow,
+    WalkLimits, WorkspaceHandle, WorkspacePath,
+};
+pub use location::RepositoryPath;
+pub use port::{ChangeKind, ChangeTracker, ChangedFile, Changes, Snapshot, TrackRequest};
+
+mod control;
+mod files;
+mod location;
+mod port;
+
+pub mod prelude;
+
+pub mod re_exports;
+
+#[cfg(test)]
+mod tests;

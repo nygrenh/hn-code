@@ -359,7 +359,6 @@ fn register_project_sends_the_owned_idempotency_key() {
         master: master(),
         name: String::from("hn-code"),
         repo_path: String::from("/repo"),
-        default_branch: None,
     }));
     let frames = sends(&effects);
     let ClientBody::RegisterProject(body) = &frames[0].body else {

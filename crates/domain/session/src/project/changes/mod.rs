@@ -13,7 +13,7 @@ use crate::{
     AllowRule, AllowRuleRecord, ApprovalRecord, BlockRecord, BlockState, MessageOrigin,
     MessageRecord, ModelCallRecord, ProjectionChange as Change, SessionEvent as Event,
     SessionState, ToolCallRecord, ToolCallState, TurnLineage, TurnOrigin, TurnRecord, TurnState,
-    WorkspaceActionRecord, WorkspaceRecord,
+    WorkspaceActionRecord,
 };
 
 use super::TurnEnded;
@@ -279,48 +279,25 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                 resolved_by: actor,
             },
         ],
-        Event::WorkspacePrepared(event) => {
-            vec![Change::WorkspacePrepared(Box::new(WorkspaceRecord {
-                branch: event.branch,
-                base_revision: event.base_revision,
-                head_revision: None,
-                prepared_seq: seq,
-            }))]
-        }
         Event::WorkspaceActionStarted(event) => {
             vec![Change::WorkspaceActionInserted(Box::new(
                 WorkspaceActionRecord {
                     item_id: event.item_id,
-                    action: event.action,
                     attempt_id: event.attempt_id,
                     end: None,
                     exit_code: None,
-                    revision_before: None,
-                    revision_after: None,
                     output: None,
                     output_preview: None,
-                    diff: None,
                     duration_ms: None,
                     started_seq: seq,
                     finished_seq: None,
                 },
             ))]
         }
-        Event::WorkspaceActionFinished(event) => {
-            let mut changes = Vec::new();
-            if let Some(head_revision) = event
-                .revision_after
-                .clone()
-                .filter(|_| state.workspace().is_some())
-            {
-                changes.push(Change::WorkspaceHeadChanged { head_revision });
-            }
-            changes.push(Change::WorkspaceActionEnded {
-                event,
-                finished_seq: seq,
-            });
-            changes
-        }
+        Event::WorkspaceActionFinished(event) => vec![Change::WorkspaceActionEnded {
+            event,
+            finished_seq: seq,
+        }],
         Event::StopRequested(_) | Event::StopApplied(_) | Event::Recovered(_) => Vec::new(),
     }
 }

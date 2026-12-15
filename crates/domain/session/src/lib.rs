@@ -61,7 +61,7 @@ pub use event::{
     Recovered, SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested, TitleSet,
     TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnEnd, TurnFinished,
     TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished,
-    WorkspaceActionStarted, WorkspacePrepared,
+    WorkspaceActionStarted,
 };
 pub use failure::{ConflictCurrent, SessionEntity, SessionLimit, ValidationRule};
 pub use idempotency::{
@@ -79,7 +79,6 @@ pub use project::{ProjectionChange, ProjectionDelta, TurnEnded, project, rebuild
 pub use record::{
     AllowRuleRecord, ApprovalRecord, BlockRecord, BlockState, MessageOrigin, MessageRecord,
     ModelCallRecord, ToolCallRecord, ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
-    WorkspaceRecord,
 };
 pub use state::{RunningTurn, SessionState, ToolPhase, ToolRun};
 pub use status::{ErrorReason, SessionStatus, StatusInputs, derive_status, error_mark_from_rows};

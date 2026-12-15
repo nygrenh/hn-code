@@ -1,10 +1,10 @@
-//! A fake workspace, executor and process tool, and the blobs-fs spool adapter the
+//! A fake change tracker, executor and process tool, and the blobs-fs spool adapter the
 //! binary composes.
 
 use std::{
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -20,120 +20,31 @@ use exec::{
     CommandExecutor, CommandOutput, CommandRequest, CommandResult, CommandStatus, ExecutionIo,
     SpooledOutput, Termination,
 };
+use folder::{ChangeTracker, Changes, OperationControl, Snapshot, TrackRequest};
 use id_base::ToolCallId;
 use master_runtime::SessionSpoolsFactory;
 use runtime_base::BlockingPool;
 use session_runtime::{SessionSpool, SessionSpools, SpoolKey};
-use tokio::sync::Semaphore;
-use worktree::{
-    ApplyOutcome, ApplyRequest, CommitMessage, CommitOutcome, InspectRequest, Inspection,
-    OperationControl, OutputSink, PrepareOutcome, PrepareRequest, PreparedWorkspace, RemoveOutcome,
-    RemoveRequest, RepositoryInfo, RepositoryPath, Revision, RevisionTarget, Workspace,
-    WorktreePath,
-};
 
-const BASE: &str = "1111111111111111111111111111111111111111";
-const HEAD: &str = "2222222222222222222222222222222222222222";
+/// Sees no changes in any folder.
+pub(crate) struct FakeTracker;
 
-fn not_faked() -> worktree::Error {
-    worktree::Error::new(worktree::ErrorKind::Internal, "not faked")
-}
-
-/// Prepares create the worktree directory; a set gate holds every prepare until released.
-#[derive(Default)]
-pub(crate) struct FakeWorkspace {
-    pub(crate) gate: Mutex<Option<Arc<Semaphore>>>,
-    pub(crate) prepares: AtomicUsize,
-}
-
-impl Workspace for FakeWorkspace {
-    fn probe<'a>(
+impl ChangeTracker for FakeTracker {
+    fn snapshot<'a>(
         &'a self,
-        _path: &'a RepositoryPath,
+        _request: &'a TrackRequest,
         _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<RepositoryInfo, worktree::Error>> {
-        Box::pin(async { Err(not_faked()) })
+    ) -> BoxFuture<'a, Result<Snapshot, folder::Error>> {
+        Box::pin(async { Ok(Snapshot::new("before")) })
     }
 
-    fn prepare<'a>(
+    fn changes<'a>(
         &'a self,
-        request: &'a PrepareRequest,
-        control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<PreparedWorkspace, worktree::Error>> {
-        Box::pin(async move {
-            let gate = self.gate.lock().unwrap().clone();
-            if let Some(gate) = gate {
-                tokio::select! {
-                    permit = gate.acquire() => permit.unwrap().forget(),
-                    () = control.cancellation().cancelled() => {
-                        return Err(worktree::Error::new(
-                            worktree::ErrorKind::Cancelled,
-                            "cancelled",
-                        ));
-                    }
-                }
-            }
-            self.prepares.fetch_add(1, Ordering::SeqCst);
-            std::fs::create_dir_all(request.worktree().as_path()).unwrap();
-            Ok(PreparedWorkspace::new(
-                request.worktree().clone(),
-                request.branch().clone(),
-                request.base().clone(),
-                request.base().clone(),
-                PrepareOutcome::Created,
-            ))
-        })
-    }
-
-    fn inspect<'a>(
-        &'a self,
-        _request: &'a InspectRequest,
-        _sink: &'a mut dyn OutputSink,
+        _request: &'a TrackRequest,
+        _before: &'a Snapshot,
         _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<Inspection, worktree::Error>> {
-        Box::pin(async { Err(not_faked()) })
-    }
-
-    fn commit<'a>(
-        &'a self,
-        _worktree: &'a WorktreePath,
-        _message: &'a CommitMessage,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<CommitOutcome, worktree::Error>> {
-        Box::pin(async { Ok(CommitOutcome::Committed(Revision::new(HEAD).unwrap())) })
-    }
-
-    fn apply<'a>(
-        &'a self,
-        _request: &'a ApplyRequest,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<ApplyOutcome, worktree::Error>> {
-        Box::pin(async {
-            Ok(ApplyOutcome::FastForwarded {
-                from: Revision::new(BASE).unwrap(),
-                to: Revision::new(HEAD).unwrap(),
-            })
-        })
-    }
-
-    fn revision<'a>(
-        &'a self,
-        target: &'a RevisionTarget,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<Revision, worktree::Error>> {
-        let text = match target {
-            RevisionTarget::Branch { .. } => BASE,
-            RevisionTarget::WorktreeHead(_) => HEAD,
-        };
-        Box::pin(async move { Ok(Revision::new(text).unwrap()) })
-    }
-
-    fn remove<'a>(
-        &'a self,
-        _request: &'a RemoveRequest,
-        _control: &'a OperationControl,
-    ) -> BoxFuture<'a, Result<RemoveOutcome, worktree::Error>> {
-        Box::pin(async { Ok(RemoveOutcome::default()) })
+    ) -> BoxFuture<'a, Result<Changes, folder::Error>> {
+        Box::pin(async { Ok(Changes::default()) })
     }
 }
 

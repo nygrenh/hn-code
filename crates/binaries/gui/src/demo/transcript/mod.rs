@@ -11,7 +11,7 @@ use client_state::view::{
     PolicyDecision, ProjectionState, Q, RoundView, SessionStatus, SessionView, StreamState,
     SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect, ToolResultView, ToolStatus,
     TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView, UsageView,
-    UserMessageView, WorkspaceView,
+    UserMessageView,
 };
 
 use super::{at, id, text, tools};
@@ -102,6 +102,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         rounds: 1,
         active_ms: 14_000,
         wall_ms: 15_000,
+        changes: None,
         at: at(-4)?,
     });
     let complete = |s: &str| BlockState::Completed {
@@ -186,12 +187,6 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         active_path: path,
         turns: vec![Arc::new(first), Arc::new(second)],
         kept_records: vec![],
-        workspace: Some(WorkspaceView {
-            project: ProjectId::from_bytes(id(1, 1)),
-            branch: "hn-code/port-gui-shell".into(),
-            base_revision: "4940c5f".into(),
-            prepared_at: at(-5)?,
-        }),
         workspace_actions: vec![],
     })
 }

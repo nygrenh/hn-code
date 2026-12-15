@@ -11,8 +11,8 @@ use client_state::view::{
     OpenBlock, OutputTail, PolicyDecision, ProjectionState, Q, SessionStatus, SessionView,
     StreamState, SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect, ToolResultView,
     ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView,
-    UsageView, UserMessageView, WorkspaceAction, WorkspaceActionResult, WorkspaceActionState,
-    WorkspaceActionView, WorkspaceOutcome,
+    UsageView, UserMessageView, WorkspaceActionResult, WorkspaceActionState, WorkspaceActionView,
+    WorkspaceOutcome,
 };
 use hn_code_tui_inline::{InlineOptions, InlineTerminal};
 
@@ -110,6 +110,7 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
             rounds: 1,
             active_ms: 0,
             wall_ms: 0,
+            changes: None,
             at: at(),
         }),
         None => TurnState::Running {
@@ -163,7 +164,6 @@ pub fn view(session: u8, mut turns: Vec<TurnView>) -> SessionView {
         active_path,
         turns: turns.into_iter().map(Arc::new).collect(),
         kept_records: Vec::new(),
-        workspace: None,
         workspace_actions: Vec::new(),
     }
 }
@@ -285,11 +285,8 @@ pub fn action(n: u8, output: &str, exit: Option<i32>) -> Arc<WorkspaceActionView
             },
             failure_class: None,
             exit_code: Some(code),
-            revision_before: None,
-            revision_after: None,
             output: None,
             output_preview: output.to_owned(),
-            diff: None,
             duration_ms: 250,
             effects: None,
             at: at(),
@@ -297,7 +294,6 @@ pub fn action(n: u8, output: &str, exit: Option<i32>) -> Arc<WorkspaceActionView
     };
     Arc::new(WorkspaceActionView {
         item: ItemId::from_bytes([n; 16]),
-        action: WorkspaceAction::Execute,
         attempt: AttemptId::from_bytes([n; 16]),
         summary: "make lint".to_owned(),
         started_by: Actor::Master,

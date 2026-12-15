@@ -13,23 +13,9 @@ const MAX_ARGV_ENCODED_BYTES: usize = 16_384;
 const EXECUTE_TIMEOUT_MILLIS: std::ops::RangeInclusive<u32> = 1000..=1_800_000;
 
 bounded_text!(
-    /// A commit message, 1 to 4096 bytes.
-    CommitMessage, "commit_message", 1, 4096
-);
-
-bounded_text!(
-    /// A target branch name, 1 to 255 bytes. No NUL, no leading `-`.
-    BranchName, "target_branch", 1, 255, valid_branch_name
-);
-
-bounded_text!(
-    /// A normalised path relative to the worktree root; empty means the root.
+    /// A normalised path relative to the project folder; empty means the root.
     WorkingDir, "cwd", 0, 1024, valid_working_dir
 );
-
-fn valid_branch_name(name: &str) -> bool {
-    !name.starts_with('-') && !name.contains('\0')
-}
 
 fn valid_working_dir(path: &str) -> bool {
     path.is_empty()
@@ -127,29 +113,3 @@ impl ExecuteCommand {
         args + self.cwd.as_str().len()
     }
 }
-
-/// The branch an `apply` item targets.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ApplyTarget {
-    /// The project's default branch.
-    DefaultBranch,
-    /// A named branch.
-    Branch(BranchName),
-}
-
-impl ApplyTarget {
-    pub(crate) fn text_bytes(&self) -> usize {
-        match self {
-            Self::DefaultBranch => 0,
-            Self::Branch(name) => name.as_str().len(),
-        }
-    }
-}
-
-text_enum!(
-    /// How an `apply` item integrates.
-    ApplyStrategy, "apply_strategy" {
-        /// Fast-forward only.
-        FastForward = "fast_forward",
-    }
-);

@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use std::{num::NonZeroUsize, sync::Arc};
 
+use folder::Changes;
 use runtime_base::TaskOwner;
 use session::{
     MessageSource, ResolvedMessage, StopOrigin, TurnClaim,
@@ -15,7 +16,7 @@ use work_queue::{
     ResourceCapacity, ResourceRequest, ResourceTable, TurnPayload, WorkItem,
 };
 
-use crate::{ResolvedModel, ResourcePermit, workspace::WorktreeGuard};
+use crate::{ResolvedModel, ResourcePermit, project_folder::FolderGuard};
 
 use super::{SessionActor, now};
 
@@ -29,8 +30,8 @@ mod resolve;
 pub(super) enum Admitted {
     /// `session-active` when it was not held, and the turn's model.
     Turn(Result<(Option<ResourcePermit>, Option<ResolvedModel>), Error>),
-    /// The exclusive worktree, and `session-active` when it was not held.
-    Workspace(Result<(WorktreeGuard, Option<ResourcePermit>), Error>),
+    /// The exclusive folder lock, and `session-active` when it was not held.
+    Workspace(Result<(FolderGuard, Option<ResourcePermit>), Error>),
     /// `session-active` when it was not held.
     Background(Result<Option<ResourcePermit>, Error>),
 }
@@ -48,14 +49,21 @@ pub(super) struct TurnChild {
     pub(super) item: ItemId,
     pub(super) turn: TurnId,
     pub(super) owner: TaskOwner,
-    report: Option<oneshot::Receiver<TurnReport>>,
+    report: Option<oneshot::Receiver<ChildReport>>,
     started: Instant,
     pub(super) drain_deadline: Option<Instant>,
     pub(super) stop: Option<StopOrigin>,
 }
 
+/// What the turn's child returns.
+pub(super) struct ChildReport {
+    pub(super) turn: TurnReport,
+    /// Files of the folder that differ from before the turn's first write.
+    pub(super) changes: Option<Changes>,
+}
+
 /// Resolves with the child's report; `None` when it ended without one.
-pub(super) async fn report(child: Option<&mut TurnChild>) -> Option<TurnReport> {
+pub(super) async fn report(child: Option<&mut TurnChild>) -> Option<ChildReport> {
     match child.and_then(|child| child.report.as_mut()) {
         Some(receiver) => receiver.await.ok(),
         None => std::future::pending().await,

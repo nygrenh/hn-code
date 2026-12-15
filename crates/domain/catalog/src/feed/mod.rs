@@ -20,7 +20,7 @@ pub enum CatalogChange {
     /// A project in its current state.
     ProjectUpsert(Project),
     /// A session in its current state.
-    SessionUpsert(SessionIndexEntry),
+    SessionUpsert(Box<SessionIndexEntry>),
     /// A session is gone or being deleted.
     SessionRemoved(SessionId),
 }

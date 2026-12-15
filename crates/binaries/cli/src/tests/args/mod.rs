@@ -208,9 +208,7 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
                 "--branch",
                 "main",
             ],
-            Parses(
-                |cli| matches!(&cli.command, Some(Command::Projects(ProjectsCommand::Add(add))) if add.path == "/srv/hn-code"),
-            ),
+            Fails(ClapKind::UnknownArgument),
         ),
         (
             vec!["projects", "add", "hn-code"],
@@ -447,29 +445,6 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
         (
             vec!["exec", UUID, "--timeout-s", "1801", "--", "ls"],
             FailsAny,
-        ),
-        (
-            vec!["commit", UUID, "-m", "msg"],
-            Parses(
-                |cli| matches!(&cli.command, Some(Command::Commit(commit)) if commit.message == "msg"),
-            ),
-        ),
-        (
-            vec!["commit", UUID],
-            Fails(ClapKind::MissingRequiredArgument),
-        ),
-        (
-            vec!["apply", UUID],
-            Parses(
-                |cli| matches!(&cli.command, Some(Command::Apply(apply)) if apply.target.is_none()),
-            ),
-        ),
-        (
-            vec!["--no-bell", "apply", UUID, "--target", "main", "--wait"],
-            Parses(|cli| {
-                cli.no_bell
-                    && matches!(&cli.command, Some(Command::Apply(apply)) if apply.target.as_deref() == Some("main") && apply.wait)
-            }),
         ),
         // P5: lifecycle, queue, history, policy, title, masters rm.
         (

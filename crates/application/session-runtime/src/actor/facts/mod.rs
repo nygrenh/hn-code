@@ -32,13 +32,7 @@ struct After {
 impl SessionActor {
     /// Serves one child message; requests of a finished turn are dropped.
     pub(super) async fn on_child(&mut self, message: ChildMessage) -> Result<(), Error> {
-        match message {
-            ChildMessage::Turn(turn, request) => self.on_turn_request(turn, request).await,
-            ChildMessage::Prepare(step, reply) => {
-                let result = self.on_prepare(step).await;
-                super::run::respond(reply, result)
-            }
-        }
+        self.on_turn_request(message.turn, message.request).await
     }
 
     async fn on_turn_request(&mut self, turn: TurnId, request: ChildRequest) -> Result<(), Error> {

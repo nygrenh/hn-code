@@ -12,7 +12,7 @@ use super::super::codes::{ItemKind, Mode};
 use super::IntentFailure;
 
 pub use params::{
-    AllowRule, ApplyTarget, ApprovalDecision, ApprovalTimeoutChange, BaseUrlChange, ConflictPolicy,
+    AllowRule, ApprovalDecision, ApprovalTimeoutChange, BaseUrlChange, ConflictPolicy,
     ConflictResolution, Delivery, MAX_AUTO_REBASES, ProfileChange, QueueMove, RuleMatcher,
     SecretBytes, SessionPolicyChoice, StopRequest, TurnOverrides,
 };
@@ -35,10 +35,8 @@ pub enum Mutation {
         name: String,
         /// Absolute master-local path.
         repo_path: String,
-        /// Default branch; `None` means detect.
-        default_branch: Option<String>,
     },
-    /// Renames a project or changes its default branch. A stale
+    /// Renames a project. A stale
     /// `expected_revision` fails with [`IntentFailure::Conflict`]; it is never rebased.
     UpdateProject {
         /// The project.
@@ -47,8 +45,6 @@ pub enum Mutation {
         expected_revision: u32,
         /// New name, 1..128 bytes; `None` keeps it.
         name: Option<String>,
-        /// New default branch; `None` keeps it.
-        default_branch: Option<String>,
     },
     /// Archives a project whose sessions are all archived.
     ArchiveProject {
@@ -90,7 +86,7 @@ pub enum Mutation {
         /// The session.
         session: Q<SessionId>,
     },
-    /// Deletes a session with its worktree, branch, log and blobs.
+    /// Deletes a session with its log and blobs; the project folder stays.
     DeleteSession {
         /// The session.
         session: Q<SessionId>,
@@ -271,30 +267,16 @@ pub enum Mutation {
         /// A session allow-rule to add with the answer.
         remember: Option<AllowRule>,
     },
-    /// Runs a command in the session worktree (workspace lane; not mode-gated).
+    /// Runs a command in the project folder (workspace lane; not mode-gated).
     Execute {
         /// The session.
         session: Q<SessionId>,
         /// Command and arguments, 1..64 entries.
         argv: Vec<String>,
-        /// Working directory relative to the worktree root.
+        /// Working directory relative to the project folder.
         cwd: String,
         /// Timeout in seconds, 1..1800.
         timeout_s: u32,
-    },
-    /// Commits the session worktree.
-    Commit {
-        /// The session.
-        session: Q<SessionId>,
-        /// Commit message.
-        message: String,
-    },
-    /// Applies the session branch to the repository.
-    Apply {
-        /// The session.
-        session: Q<SessionId>,
-        /// Target branch.
-        target: ApplyTarget,
     },
     /// Creates a single-use invite. Its reply carries the code, so it is sent
     /// once and never stored; resend it with [`super::Intent::MutateKeyed`] and
@@ -396,10 +378,6 @@ pub enum MutationKind {
     RespondApproval,
     /// [`Mutation::Execute`].
     Execute,
-    /// [`Mutation::Commit`].
-    Commit,
-    /// [`Mutation::Apply`].
-    Apply,
     /// [`Mutation::CreateInvite`].
     CreateInvite,
     /// [`Mutation::RevokeInvite`].
@@ -451,9 +429,7 @@ impl Mutation {
             | Self::CancelQueueItem { session, .. }
             | Self::Stop { session, .. }
             | Self::RespondApproval { session, .. }
-            | Self::Execute { session, .. }
-            | Self::Commit { session, .. }
-            | Self::Apply { session, .. } => Scope::Session(*session),
+            | Self::Execute { session, .. } => Scope::Session(*session),
         }
     }
 
@@ -494,8 +470,6 @@ impl Mutation {
             Self::SetProfileSecret { .. } => MutationKind::SetProfileSecret,
             Self::RespondApproval { .. } => MutationKind::RespondApproval,
             Self::Execute { .. } => MutationKind::Execute,
-            Self::Commit { .. } => MutationKind::Commit,
-            Self::Apply { .. } => MutationKind::Apply,
             Self::CreateInvite { .. } => MutationKind::CreateInvite,
             Self::RevokeInvite { .. } => MutationKind::RevokeInvite,
             Self::RenameDevice { .. } => MutationKind::RenameDevice,
@@ -515,8 +489,6 @@ impl Mutation {
             Self::GenerateTitle { .. } => Some(ItemKind::GenerateTitle),
             Self::Stop { .. } => Some(ItemKind::Stop),
             Self::Execute { .. } => Some(ItemKind::Execute),
-            Self::Commit { .. } => Some(ItemKind::Commit),
-            Self::Apply { .. } => Some(ItemKind::Apply),
             Self::RegisterProject { .. }
             | Self::UpdateProject { .. }
             | Self::ArchiveProject { .. }
@@ -571,8 +543,6 @@ impl Mutation {
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
             | Self::Execute { .. }
-            | Self::Commit { .. }
-            | Self::Apply { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }
             | Self::RenameDevice { .. }
@@ -617,8 +587,6 @@ impl Mutation {
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
             | Self::Execute { .. }
-            | Self::Commit { .. }
-            | Self::Apply { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }
             | Self::RenameDevice { .. }
@@ -664,8 +632,6 @@ impl Mutation {
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
             | Self::Execute { .. }
-            | Self::Commit { .. }
-            | Self::Apply { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }
             | Self::RenameDevice { .. }
@@ -706,8 +672,6 @@ impl Mutation {
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
             | Self::Execute { .. }
-            | Self::Commit { .. }
-            | Self::Apply { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }
             | Self::RenameDevice { .. }

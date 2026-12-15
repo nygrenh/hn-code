@@ -1,10 +1,10 @@
 //! Value validation, redaction and auto-trait contracts.
 
 use hn_code_work_queue::{
-    ApprovalTimeout, Argv, Attachment, AttachmentName, BranchName, CommitMessage, ContentPreview,
-    Error, ExecuteTimeout, FailureMessage, Holding, InlineText, ItemRevision, MessageContent,
-    ResourceTable, RulePattern, Schedule, SetPolicy, Title, TurnMessage, WorkCommand, WorkItem,
-    WorkQueue, WorkingDir, re_exports::BlobDigest,
+    ApprovalTimeout, Argv, Attachment, AttachmentName, ContentPreview, Error, ExecuteTimeout,
+    FailureMessage, Holding, InlineText, ItemRevision, MessageContent, ResourceTable, RulePattern,
+    Schedule, SetPolicy, Title, TurnMessage, WorkCommand, WorkItem, WorkQueue, WorkingDir,
+    re_exports::BlobDigest,
 };
 
 const fn assert_send_sync<T: Send + Sync>() {}
@@ -49,13 +49,8 @@ fn bounded_values_reject_values_outside_their_stored_bounds() {
     assert!(InlineText::new("a".repeat(24_576)).is_ok());
     assert!(InlineText::new("a".repeat(24_577)).is_err());
     assert!(ContentPreview::new("a".repeat(2049)).is_err());
-    assert!(CommitMessage::new("").is_err());
-    assert!(CommitMessage::new("a".repeat(4097)).is_err());
     assert!(Title::new("a".repeat(201)).is_err());
     assert!(RulePattern::new("").is_err());
-    assert!(BranchName::new("").is_err());
-    assert!(BranchName::new("-delete").is_err());
-    assert!(BranchName::new("a\0").is_err());
     for bad in ["", "a/b", "a\0b"] {
         assert!(AttachmentName::new(bad).is_err(), "{bad}");
     }
@@ -109,7 +104,6 @@ fn debug_output_hides_user_text_but_is_not_empty() {
     let secret = "hunter2";
     let values = [
         format!("{:?}", InlineText::new(secret).unwrap()),
-        format!("{:?}", CommitMessage::new(secret).unwrap()),
         format!("{:?}", Argv::new(vec![secret.to_owned()]).unwrap()),
         format!("{:?}", FailureMessage::truncated(secret)),
         format!("{:?}", MessageContent::inline(secret).unwrap()),

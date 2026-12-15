@@ -31,8 +31,7 @@ impl SqliteSessionStore {
     }
 
     /// Creates the database at `path` and writes the session's first rows and `genesis`
-    /// in one transaction, with `session_meta`, a fence-0 clean lease, `queue_meta` and an
-    /// absent `workspace`.
+    /// in one transaction, with `session_meta`, a fence-0 clean lease and `queue_meta`.
     ///
     /// # Errors
     ///

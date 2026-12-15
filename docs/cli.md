@@ -94,7 +94,6 @@ failure stays; a rerun continues. Every flag except `--data-dir` needs
 | `--fallback <model>`                   | OpenRouter fallback model; repeatable                                                             |
 | `--project-path <path>`                | repository to register; an existing project of that path is reused                                |
 | `--project-name <name>`                | project name, default the folder name                                                             |
-| `--branch <branch>`                    | default branch, detected when omitted                                                             |
 | `--session-title <title>`              | session title; an existing session of that title is reused                                        |
 | `--mode ask\|plan\|agent`              | session mode, default `agent`                                                                     |
 
@@ -201,7 +200,7 @@ credential and follows the same single-use rules as `invites create`.
 ## Projects
 
 ```text
-hn-code projects add <name> <absolute repo path> [--branch <branch>]
+hn-code projects add <name> <absolute repo path>
 hn-code projects setup
 hn-code projects ls [--archived]
 hn-code projects rename <project> <name>
@@ -318,7 +317,7 @@ does not send a model request.
 
 When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master. When a connection attempt fails and no cached list can stand in, the command exits 4 at once instead of waiting for `--timeout`.
 
-`delete` removes the session with its worktree, branch and history and needs `--yes`. `title generate` queues an automatic title in the background lane.
+`delete` removes the session and its history, leaves the project folder alone, and needs `--yes`. `title generate` queues an automatic title in the background lane.
 
 ## Sending and stopping
 
@@ -399,17 +398,17 @@ A session has a mode; `hn-code send --mode` overrides it for one turn.
 
 Built-in workspace tools (`hn-code-tools-workspace`):
 
-- `read_file`: read a UTF-8 text file in the worktree (`read_workspace`).
-- `search`: search the worktree's text files line by line (`read_workspace`).
+- `read_file`: read a UTF-8 text file in the project folder (`read_workspace`).
+- `search`: search the project folder's text files line by line (`read_workspace`).
 - `edit`: replace text that occurs exactly once in a file (`write_workspace`).
 - `write`: create a file or replace its whole contents (`write_workspace`).
-- `run_command`: run a shell command with `/bin/sh -c` in the worktree root; per-call `timeout` in seconds (`run_process`, `write_workspace`).
+- `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds (`run_process`, `write_workspace`).
 
 Reads are always allowed. In `agent` mode every other effect needs a matching session allow-rule or an approval. `network` and `external` effects only accept a rule that names the tool, never a `*` rule.
 
-## Worktrees
+## The project folder
 
-Each session works in its own git worktree at `<data>/sessions/<session-id>/worktree`, where `<data>` is the master's `HN_CODE_DATA_DIR`. Its branch is `hn-code/<project-slug>/<session-id>`. The project's repository is left alone until `hn-code apply`.
+Sessions work directly in the project folder: what they edit is edited in your checkout, and committing is up to you. When a turn finishes it reports which files changed while it ran. `hn-code sessions ls` marks a session when another one is at work in the same folder.
 
 ## Approvals
 
@@ -437,13 +436,9 @@ These run on the session's workspace lane, queued behind other work. They are no
 
 ```text
 hn-code exec <session> [--cwd <dir>] [--timeout-s <seconds>] [--wait] -- <argv>...
-hn-code commit <session> -m <message> [--wait]
-hn-code apply <session> [--target <branch>] [--wait]
 ```
 
-- `exec` runs `argv` directly (no shell) in the worktree; `--cwd` is relative to the worktree root and must stay inside it. `--timeout-s` kills the command after that many seconds.
-- `commit` commits the worktree on the session branch.
-- `apply` merges the session branch into `--target`, or into the project's default branch.
+- `exec` runs `argv` directly (no shell) in the project folder; `--cwd` is relative to it and must stay inside it. `--timeout-s` kills the command after that many seconds.
 - `--wait` waits for the action, prints its output, and sets the exit code from its outcome.
 
 ## Exit codes

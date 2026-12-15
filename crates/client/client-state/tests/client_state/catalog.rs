@@ -23,7 +23,6 @@ fn project(name: &str, revision: u32) -> ProjectInfo {
         project_id: PROJECT,
         name: name.to_owned(),
         repo_path: String::from("/repo"),
-        default_branch: String::from("main"),
         archived: Archived::No,
         created_by: WireActor::Master,
         created_at_ms: UnixMillis(1),
@@ -198,7 +197,6 @@ fn create_reply_adds_the_row_before_the_feed_does() {
         master: master(),
         name: String::from("hn-code"),
         repo_path: String::from("/repo"),
-        default_branch: None,
     }));
     let corr = sends(&effects)[0].parts.corr;
     let effects = harness.reply(
@@ -219,7 +217,6 @@ fn create_reply_adds_the_row_before_the_feed_does() {
         master: master(),
         name: String::from("hn-code"),
         repo_path: String::from("/repo"),
-        default_branch: None,
     }));
     let corr = sends(&effects)[0].parts.corr;
     harness.reply(
@@ -313,7 +310,6 @@ fn session_detail_reply_keeps_policy_rule_ids_and_unknown_matchers() {
                 approval_timeout_s: None,
                 as_of_seq: 3,
             },
-            worktree: None,
         }),
     );
     let found = statuses(&effects, id);
@@ -364,7 +360,6 @@ fn session_detail_validates_and_converts_approval_timeout() {
                     approval_timeout_s: Some(seconds),
                     as_of_seq: 3,
                 },
-                worktree: None,
             }),
         );
         let found = statuses(&effects, id);
@@ -379,4 +374,39 @@ fn session_detail_validates_and_converts_approval_timeout() {
             _ => panic!("unexpected approval timeout status {found:?}"),
         }
     }
+}
+
+#[test]
+fn a_session_learns_that_another_one_is_at_work_in_its_folder() {
+    let mut harness = Harness::ready();
+    harness.push(
+        FEED_SUB,
+        page(
+            Page::Last,
+            vec![project("hn-code", 1)],
+            vec![summary(SESSION, "a", 5), summary(OTHER_SESSION, "b", 9)],
+            10,
+        ),
+    );
+    let mut view = list(&harness);
+    let row = |view: &hn_code_client_state::view::SessionListView, id| {
+        view.sessions
+            .iter()
+            .position(|row| *row.id.id() == id)
+            .unwrap()
+    };
+    let (own, other) = (row(&view, SESSION), row(&view, OTHER_SESSION));
+    let id = view.sessions[own].id;
+    view.sessions[own].status = SessionStatus::Running;
+    view.sessions[other].status = SessionStatus::Idle;
+    assert!(!view.folder_shared(&id), "its own turn is not another's");
+    for status in [SessionStatus::Running, SessionStatus::AwaitingApproval] {
+        view.sessions[other].status = status;
+        assert!(view.folder_shared(&id), "{status:?}");
+    }
+    view.sessions[other].project = id_base::ProjectId::from_bytes([99; 16]);
+    assert!(
+        !view.folder_shared(&id),
+        "another project is another folder"
+    );
 }

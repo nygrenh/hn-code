@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_base::{ItemId, ProjectId};
+use id_base::ItemId;
 
 use crate::{LanePosition, TurnOverrides, WorkItemParts};
 
@@ -24,8 +24,6 @@ mod stop;
 /// What a queue needs to know about its session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QueueConfig {
-    /// The session's project, for `repo` admission.
-    pub project: ProjectId,
     /// The bounds.
     pub limits: QueueLimits,
 }

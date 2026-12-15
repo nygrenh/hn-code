@@ -21,8 +21,8 @@ use sqlx::migrate::Migrator;
 use storage_base::{OpenMode, Pragmas, SqliteDb, open_sqlite};
 use tempfile::TempDir;
 use work_queue::{
-    Delivery, EnqueueCommand, ItemPayload, Lane, MessageContent, TurnMessage, TurnOverrides,
-    TurnPayload,
+    Argv, Delivery, EnqueueCommand, ExecuteCommand, ExecuteTimeout, ItemPayload, Lane,
+    MessageContent, TurnMessage, TurnOverrides, TurnPayload, WorkingDir,
 };
 
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -126,6 +126,14 @@ pub fn turn_payload() -> ItemPayload {
     ItemPayload::Turn(TurnPayload::Turn(
         TurnMessage::new(content, Vec::new()).unwrap(),
     ))
+}
+
+pub fn command_payload() -> ItemPayload {
+    ItemPayload::Workspace(ExecuteCommand {
+        argv: Argv::new(vec!["make".to_owned()]).unwrap(),
+        cwd: WorkingDir::new("").unwrap(),
+        timeout: ExecuteTimeout::from_millis(1000).unwrap(),
+    })
 }
 
 pub fn write_effects() -> EffectSet {
@@ -467,6 +475,7 @@ impl Fixture {
             open_blocks: Vec::new(),
             active_ms: 1,
             wall_ms: 2,
+            changes: None,
             at: self.now(),
         }
     }

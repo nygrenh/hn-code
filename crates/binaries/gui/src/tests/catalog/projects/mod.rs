@@ -35,7 +35,6 @@ fn rename_project_sends_the_trimmed_name_against_the_shown_revision() {
             project: project.id,
             expected_revision: project.revision,
             name: Some("renamed".into()),
-            default_branch: None,
         })]
     );
     assert!(app.layers.project_rename_mut().is_none());

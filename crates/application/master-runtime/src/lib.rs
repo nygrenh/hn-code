@@ -1,6 +1,6 @@
 //! The master runtime (S3-1 §2.1-§2.2, §2.11-§2.14, §5): startup reconcile, the session
 //! supervisor, the catalog writer and its attention feed, approvals, projects, profiles,
-//! pairing and master resources (`repo(project)` locks).
+//! pairing and master resources.
 //!
 //! [`DataDir::open`] validates and locks the data directory. The binary then opens its
 //! adapters at the paths it names and passes them as [`MasterPorts`] to
@@ -16,7 +16,7 @@
 //! kind), `StaleRevision` (a project edit against an older revision; carries the current
 //! one), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
 //! (a provider factory failure), `ModelCatalogUnavailable` (no model catalogue for a
-//! provider kind), `Workspace` (a session delete's git removal failed) and `Internal`.
+//! provider kind) and `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -42,7 +42,6 @@ error_base::define_error!(
         MissingActiveSecret,
         Provider,
         ModelCatalogUnavailable,
-        Workspace,
         Internal
     }
 );

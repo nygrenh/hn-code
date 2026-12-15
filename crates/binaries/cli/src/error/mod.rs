@@ -182,8 +182,6 @@ fn revision_hint(current: u32, change: Option<MutationKind>) -> String {
             | MutationKind::SetProfileSecret
             | MutationKind::RespondApproval
             | MutationKind::Execute
-            | MutationKind::Commit
-            | MutationKind::Apply
             | MutationKind::CreateInvite
             | MutationKind::RevokeInvite
             | MutationKind::RenameDevice

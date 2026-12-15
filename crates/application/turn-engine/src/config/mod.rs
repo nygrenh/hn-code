@@ -23,7 +23,7 @@ pub struct TurnConfigParts {
     pub turn_active_budget: Duration,
     /// Rounds per turn.
     pub max_tool_rounds: u32,
-    /// Wait for worktree, process or model; enforced behind the port.
+    /// Wait for the folder, process or model; enforced behind the port.
     pub resource_wait_max: Duration,
     /// From a Stop to the engine's return.
     pub stop_drain_deadline: Duration,

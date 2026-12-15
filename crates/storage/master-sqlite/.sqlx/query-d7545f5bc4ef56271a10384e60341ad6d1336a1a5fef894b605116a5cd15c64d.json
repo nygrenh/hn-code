@@ -1,0 +1,73 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT project_id AS \"project_id!\", name, repo_path, created_by_kind, created_by_device, created_at, updated_at, revision, archived_at,\n                archived_by_kind, archived_by_device, change_seq\n               FROM projects WHERE project_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_id!",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "repo_path",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_by_kind",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_by_device",
+        "ordinal": 4,
+        "type_info": "Blob"
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Integer"
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 6,
+        "type_info": "Integer"
+      },
+      {
+        "name": "revision",
+        "ordinal": 7,
+        "type_info": "Integer"
+      },
+      {
+        "name": "archived_at",
+        "ordinal": 8,
+        "type_info": "Integer"
+      },
+      {
+        "name": "archived_by_kind",
+        "ordinal": 9,
+        "type_info": "Text"
+      },
+      {
+        "name": "archived_by_device",
+        "ordinal": 10,
+        "type_info": "Blob"
+      },
+      {
+        "name": "change_seq",
+        "ordinal": 11,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, false, true, false, false, false, true, true, true, false]
+  },
+  "hash": "d7545f5bc4ef56271a10384e60341ad6d1336a1a5fef894b605116a5cd15c64d"
+}

@@ -107,22 +107,22 @@ impl Schedule {
 /// The running simulation of one scheduling pass.
 struct Pass {
     table: ResourceTable,
-    // A blocked exclusive worktree request closes the worktree to later
+    // A blocked exclusive folder request closes the folder to later
     // contenders, which makes the lock writer-preferring.
-    worktree_reserved: bool,
+    folder_reserved: bool,
     schedule: Schedule,
 }
 
 impl Pass {
     /// Grants `contender` all of `resources`, or records it as blocked with nothing held.
     fn contend(&mut self, contender: Contender, resources: &ResourceSet) -> bool {
-        let blocked = if self.worktree_reserved && resources.requests_worktree() {
-            Some(Resource::Worktree)
+        let blocked = if self.folder_reserved && resources.requests_folder() {
+            Some(Resource::Folder)
         } else {
             self.table.first_unavailable(resources)
         };
         if let Some(resource) = blocked {
-            self.worktree_reserved |= resources.requests_exclusive_worktree();
+            self.folder_reserved |= resources.requests_exclusive_folder();
             self.schedule.blocked.push(Blocked {
                 contender,
                 on: BlockedOn::Resource(resource),
@@ -177,7 +177,7 @@ pub fn select_runnable<'a>(
     }
     let mut pass = Pass {
         table: table.clone(),
-        worktree_reserved: false,
+        folder_reserved: false,
         schedule: Schedule::default(),
     };
     for wait in waits {

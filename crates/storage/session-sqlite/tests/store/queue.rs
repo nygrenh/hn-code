@@ -1,14 +1,14 @@
 //! Queue rows: payload round trips, revisions, renumbering and the change feed.
+use crate::support::command_payload;
 use session::{
     ConflictCurrent, ErrorKind, QUEUE_CHANGE_RETENTION, QueueRead, SessionDb, SessionEntity,
     re_exports::{ItemId, ProfileId, RuleId, TurnId},
 };
 use work_queue::{
-    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApplyStrategy, ApplyTarget, ApprovalTimeout, Argv,
-    BackgroundPayload, BranchName, CommitMessage, Delivery, EditCommand, Effect, EnqueueCommand,
-    ExecuteCommand, ExecuteTimeout, ItemPayload, ItemRevision, Lane, LaneKey, Mode, MoveTo,
+    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, BackgroundPayload, Delivery,
+    EditCommand, Effect, EnqueueCommand, ItemPayload, ItemRevision, Lane, LaneKey, Mode, MoveTo,
     PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy, TimeoutChoice, TurnMessage,
-    TurnOverrides, TurnPayload, WorkingDir, WorkspacePayload,
+    TurnOverrides, TurnPayload,
 };
 
 use crate::support::{Fixture, assert_corrupt, kind_of, turn_payload};
@@ -84,32 +84,7 @@ async fn every_enqueueable_payload_reads_back_equal() {
     for payload in turn_lane {
         assert_round_trip(&mut fixture, Lane::Turn, payload).await;
     }
-    let workspace = [
-        WorkspacePayload::Execute(ExecuteCommand {
-            argv: Argv::new(vec!["cargo".to_owned(), "test".to_owned()]).unwrap(),
-            cwd: WorkingDir::new("crates/x").unwrap(),
-            timeout: ExecuteTimeout::from_millis(1000).unwrap(),
-        }),
-        WorkspacePayload::Commit {
-            message: CommitMessage::new("save").unwrap(),
-        },
-        WorkspacePayload::Apply {
-            target: ApplyTarget::DefaultBranch,
-            strategy: ApplyStrategy::FastForward,
-        },
-        WorkspacePayload::Apply {
-            target: ApplyTarget::Branch(BranchName::new("main").unwrap()),
-            strategy: ApplyStrategy::FastForward,
-        },
-    ];
-    for payload in workspace {
-        assert_round_trip(
-            &mut fixture,
-            Lane::Workspace,
-            ItemPayload::Workspace(payload),
-        )
-        .await;
-    }
+    assert_round_trip(&mut fixture, Lane::Workspace, command_payload()).await;
     assert_round_trip(
         &mut fixture,
         Lane::Background(LaneKey::new("title").unwrap()),
@@ -212,11 +187,7 @@ async fn a_stale_item_revision_is_a_conflict_and_leaves_the_row() {
 async fn a_move_across_lanes_is_rejected_before_any_write() {
     let mut fixture = Fixture::new().await;
     let turn_item = fixture.enqueue(turn_payload()).await;
-    let workspace_item = fixture
-        .enqueue(ItemPayload::Workspace(WorkspacePayload::Commit {
-            message: CommitMessage::new("save").unwrap(),
-        }))
-        .await;
+    let workspace_item = fixture.enqueue(command_payload()).await;
     let by = fixture.by();
     let edit = EditCommand::Move {
         item: turn_item,

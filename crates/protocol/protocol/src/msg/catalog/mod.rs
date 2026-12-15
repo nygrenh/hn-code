@@ -5,8 +5,8 @@ use id_base::{IdempotencyKey, ProfileId, ProjectId, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    Archived, Ext, MAX_BRANCH, MAX_PATH, MAX_TITLE, Mode, Replayed, SessionFlags, SessionStatus,
-    TitleSource, UnixMillis, WireActor, ext_list,
+    Archived, Ext, MAX_PATH, MAX_TITLE, Mode, Replayed, SessionFlags, SessionStatus, TitleSource,
+    UnixMillis, WireActor, ext_list,
 };
 use crate::validate::{list, opt_text, text};
 
@@ -28,8 +28,6 @@ pub struct ProjectInfo {
     pub name: String,
     /// Master-local repo path, at most 4096 bytes.
     pub repo_path: String,
-    /// Default branch, at most 255 bytes.
-    pub default_branch: String,
     /// Archive state.
     pub archived: Archived,
     /// Creator.
@@ -46,7 +44,6 @@ impl Validate for ProjectInfo {
     fn validate(&self) -> Result<(), Error> {
         text("name", &self.name, 1, MAX_PROJECT_NAME)?;
         text("repo_path", &self.repo_path, 1, MAX_PATH)?;
-        text("default_branch", &self.default_branch, 0, MAX_BRANCH)?;
         ext_list(&self.ext)
     }
 }
@@ -120,8 +117,6 @@ pub struct RegisterProject {
     pub name: String,
     /// Absolute master-local repo path.
     pub repo_path: String,
-    /// Default branch; `None` = detect.
-    pub default_branch: Option<String>,
     /// Idempotency key.
     pub idempotency_key: IdempotencyKey,
 }
@@ -129,13 +124,7 @@ pub struct RegisterProject {
 impl Validate for RegisterProject {
     fn validate(&self) -> Result<(), Error> {
         text("name", &self.name, 1, MAX_PROJECT_NAME)?;
-        text("repo_path", &self.repo_path, 1, MAX_PATH)?;
-        opt_text(
-            "default_branch",
-            self.default_branch.as_deref(),
-            1,
-            MAX_BRANCH,
-        )
+        text("repo_path", &self.repo_path, 1, MAX_PATH)
     }
 }
 
@@ -165,21 +154,13 @@ pub struct UpdateProject {
     pub expected_revision: u32,
     /// New name.
     pub name: Option<String>,
-    /// New default branch.
-    pub default_branch: Option<String>,
     /// Idempotency key.
     pub idempotency_key: IdempotencyKey,
 }
 
 impl Validate for UpdateProject {
     fn validate(&self) -> Result<(), Error> {
-        opt_text("name", self.name.as_deref(), 1, MAX_PROJECT_NAME)?;
-        opt_text(
-            "default_branch",
-            self.default_branch.as_deref(),
-            1,
-            MAX_BRANCH,
-        )
+        opt_text("name", self.name.as_deref(), 1, MAX_PROJECT_NAME)
     }
 }
 

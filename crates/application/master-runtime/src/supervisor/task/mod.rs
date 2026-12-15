@@ -19,7 +19,7 @@ use session_runtime::{
 };
 use tokio::sync::mpsc;
 
-use worktree::{BranchName, RepositoryPath, WorktreePath};
+use folder::RepositoryPath;
 
 use crate::{catalog_actor::CatalogHandle, data_dir::session_db, shared::Shared};
 
@@ -129,7 +129,7 @@ async fn run(
         models: Arc::clone(&context.models) as Arc<dyn ModelResolver>,
         blobs,
         tools: Arc::clone(&shared.ports.tools),
-        workspace: Arc::clone(&shared.ports.workspace),
+        tracker: Arc::clone(&shared.ports.tracker),
         executor: Arc::clone(&shared.ports.executor),
         spools,
         blocking: shared.ports.pool.clone(),
@@ -190,7 +190,7 @@ fn close_gate(handle: &SessionHandle) {
     }
 }
 
-/// Resolves the session's project repository and worktree location (S3-1 §2.12), and
+/// Resolves the session's project folder (S3-1 §2.12), and
 /// whether the session is archived.
 async fn project_workspace(
     shared: &Shared,
@@ -214,20 +214,18 @@ async fn project_workspace(
             "project read failed",
         )
         .await?;
-    let invalid = |source: worktree::Error| {
+    let folder = RepositoryPath::new(project.repo_path.as_str()).map_err(|source| {
         master_runtime_err!(
             Invalid { field: "project" },
-            "project worktree is invalid",
+            "project folder is invalid",
             source
         )
-    };
+    })?;
     let workspace = ProjectWorkspace {
-        project_id,
-        repository: RepositoryPath::new(project.repo_path.as_str()).map_err(invalid)?,
-        default_branch: BranchName::new(project.default_branch.as_str()).map_err(invalid)?,
-        branch: BranchName::for_session(project.slug.as_str(), session_id).map_err(invalid)?,
-        worktree: WorktreePath::in_session_dir(session_dir).map_err(invalid)?,
+        folder,
         file_limits: shared.config.parts().file_limits,
+        tracking_dir: session_dir.join("changes"),
+        data_dir: shared.dir.root().to_path_buf(),
     };
     Ok((workspace, archived))
 }

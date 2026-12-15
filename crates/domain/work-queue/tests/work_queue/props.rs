@@ -11,8 +11,8 @@ use hn_code_work_queue::{
 use proptest::prelude::*;
 
 use crate::fixtures::{
-    background, commit_payload, device, empty_queue, enqueue_commit, enqueue_steer, enqueue_title,
-    enqueue_turn, item, master, parts, table_with, title_payload, turn_payload,
+    background, command_payload, device, empty_queue, enqueue_command, enqueue_steer,
+    enqueue_title, enqueue_turn, item, master, parts, table_with, title_payload, turn_payload,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -26,7 +26,7 @@ struct RowSpec {
 fn lane_and_payload(index: u8) -> (Lane, hn_code_work_queue::ItemPayload) {
     match index {
         0 => (Lane::Turn, turn_payload("x")),
-        1 => (Lane::Workspace, commit_payload()),
+        1 => (Lane::Workspace, command_payload()),
         2 => (background("a"), title_payload()),
         _ => (background("b"), title_payload()),
     }
@@ -71,8 +71,8 @@ fn row_spec() -> impl Strategy<Value = RowSpec> {
 
 fn wait_request(index: u8) -> ResourceRequest {
     match index % 3 {
-        0 => ResourceRequest::worktree_shared(),
-        1 => ResourceRequest::worktree_exclusive(),
+        0 => ResourceRequest::folder_shared(),
+        1 => ResourceRequest::folder_exclusive(),
         _ => ResourceRequest::process(),
     }
 }
@@ -215,7 +215,7 @@ fn command_for(lane: u8, steer: bool) -> EnqueueCommand {
     match lane {
         0 if steer => enqueue_steer("s"),
         0 => enqueue_turn("t"),
-        1 => enqueue_commit(),
+        1 => enqueue_command(),
         2 => enqueue_title("a"),
         _ => enqueue_title("b"),
     }

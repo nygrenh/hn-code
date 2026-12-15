@@ -306,14 +306,6 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
             let request = inbound::enqueue_execute(&body, conn.queue_actor())?;
             work::enqueue(conn, kind, body.session_id, request).await
         }
-        ClientBody::EnqueueCommit(body) => {
-            let request = inbound::enqueue_commit(&body, conn.queue_actor())?;
-            work::enqueue(conn, kind, body.session_id, request).await
-        }
-        ClientBody::EnqueueApply(body) => {
-            let request = inbound::enqueue_apply(&body, conn.queue_actor())?;
-            work::enqueue(conn, kind, body.session_id, request).await
-        }
         ClientBody::EnqueueRegenerate(body) => {
             let request = inbound::regenerate(&body, conn.queue_actor())?;
             work::enqueue(conn, kind, body.session_id, request).await

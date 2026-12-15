@@ -233,7 +233,6 @@ impl Connected {
                 master: self.master_id,
                 name: String::from("repo"),
                 repo_path: master.repo.to_string_lossy().into_owned(),
-                default_branch: None,
             }))
             .unwrap();
         let IntentReply::Project(project, _) = completed(&mut self.events, intent).await else {

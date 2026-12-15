@@ -27,8 +27,6 @@ pub struct ProjectView {
     pub name: String,
     /// Master-local repository path.
     pub repo_path: String,
-    /// Default branch.
-    pub default_branch: String,
     /// Whether it is archived.
     pub archived: bool,
     /// Who registered it.
@@ -70,6 +68,19 @@ pub struct SessionRow {
     pub created_at: Timestamp,
 }
 
+impl SessionRow {
+    /// Whether this other session is at work in the folder of `session`.
+    pub fn works_beside(&self, session: &Self) -> bool {
+        self.id != session.id
+            && self.id.master() == session.id.master()
+            && self.project == session.project
+            && matches!(
+                self.status,
+                SessionStatus::Running | SessionStatus::AwaitingApproval
+            )
+    }
+}
+
 /// The session list of one master: grouped by project at the UI's discretion.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SessionListView {
@@ -99,6 +110,14 @@ impl SessionListView {
         self.sessions
             .iter()
             .filter(move |session| session.project == project)
+    }
+
+    /// Whether a session other than `session` is at work in the same project folder.
+    pub fn folder_shared(&self, session: &Q<SessionId>) -> bool {
+        self.sessions
+            .iter()
+            .find(|row| row.id == *session)
+            .is_some_and(|own| self.sessions.iter().any(|other| other.works_beside(own)))
     }
 }
 

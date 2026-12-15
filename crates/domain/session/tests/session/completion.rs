@@ -1,8 +1,8 @@
 //! Completion atomicity: the terminal item state and its end event share one commit.
 
 use event_records::{
-    BoundedText, Content, EventKind, FinishReason, GitRev, ModelCallStatus, RecoveryReason,
-    ToolStatus, Usage, WorkspaceAction,
+    BoundedText, Content, EventKind, FinishReason, ModelCallStatus, RecoveryReason, ToolStatus,
+    Usage,
 };
 use hn_code_session::{
     BlockState, Completion, CompletionPath, ErrorReason, OpenBlockEnd, RecoveryInput,
@@ -15,8 +15,8 @@ use hn_code_session::{
     },
 };
 use work_queue::{
-    AttemptState, CommitMessage, Delivery, EnqueueCommand, FinishOutcome, ItemPayload, Lane,
-    StateKind, TurnOverrides, WorkspacePayload,
+    Argv, AttemptState, Delivery, EnqueueCommand, ExecuteCommand, ExecuteTimeout, FinishOutcome,
+    ItemPayload, Lane, StateKind, TurnOverrides, WorkingDir,
 };
 
 use crate::{
@@ -197,6 +197,7 @@ fn stopped_path_closes_everything_and_records_stop_applied() {
         }],
         active_ms: 1,
         wall_ms: 2,
+        changes: None,
         at: harness.now(),
     };
     let plan = harness
@@ -262,6 +263,7 @@ fn drain_timeout_path_records_incomplete_cleanup() {
         open_blocks: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
+        changes: None,
         at: harness.now(),
     };
     let plan = harness
@@ -295,6 +297,7 @@ fn natural_completion_racing_a_stop_keeps_the_real_outcome() {
         open_blocks: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
+        changes: None,
         at: harness.now(),
     };
     let plan = harness
@@ -324,6 +327,7 @@ fn a_stopping_item_cannot_complete_without_its_stop() {
         open_blocks: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
+        changes: None,
         at: harness.now(),
     };
     assert!(
@@ -351,6 +355,7 @@ fn a_stopped_path_needs_a_stopping_item() {
         open_blocks: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
+        changes: None,
         at: harness.now(),
     };
     assert!(
@@ -558,6 +563,7 @@ fn turn_finished_without_the_item_change_is_refused() {
                 usage: Usage::default(),
                 active_ms: 0,
                 wall_ms: 0,
+                changes: None,
             },
         )?;
         Ok(())
@@ -609,6 +615,7 @@ fn a_turn_outcome_that_disagrees_with_the_item_state_is_refused() {
                 usage: Usage::default(),
                 active_ms: 0,
                 wall_ms: 0,
+                changes: None,
             },
         )?;
         builder.queue_all(mutations);
@@ -620,8 +627,10 @@ fn a_turn_outcome_that_disagrees_with_the_item_state_is_refused() {
 fn workspace_item(harness: &mut Harness) -> ItemId {
     let item = harness.item_id();
     let by = harness.by();
-    let payload = ItemPayload::Workspace(WorkspacePayload::Commit {
-        message: CommitMessage::new("save").unwrap(),
+    let payload = ItemPayload::Workspace(ExecuteCommand {
+        argv: Argv::new(vec!["make".to_owned()]).unwrap(),
+        cwd: WorkingDir::new("").unwrap(),
+        timeout: ExecuteTimeout::from_millis(1000).unwrap(),
     });
     let command = EnqueueCommand::new(
         Lane::Workspace,
@@ -644,7 +653,7 @@ fn workspace_item(harness: &mut Harness) -> ItemId {
         .claim_workspace_action(
             item,
             AttemptId::from_bytes([7; 16]),
-            BoundedText::new("commit").unwrap(),
+            BoundedText::new("make").unwrap(),
             at,
             &mut harness.ids,
         )
@@ -661,14 +670,10 @@ fn workspace_item(harness: &mut Harness) -> ItemId {
 fn action_end(item: ItemId, end: WorkspaceActionEnd) -> WorkspaceActionFinished {
     WorkspaceActionFinished {
         item_id: item,
-        action: WorkspaceAction::Commit,
         end,
         exit_code: Some(0),
-        revision_before: None,
-        revision_after: Some(GitRev::new("b".repeat(40)).unwrap()),
         output: None,
         output_preview: BoundedText::default(),
-        diff: None,
         duration_ms: 1,
     }
 }

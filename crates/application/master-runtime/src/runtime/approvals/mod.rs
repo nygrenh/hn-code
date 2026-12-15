@@ -6,8 +6,7 @@ use catalog::{ArchivedFilter, PageLimit, SessionAvailability, SessionFilter};
 use id_base::{ApprovalId, SessionId};
 use integrity_base::BlobDigest;
 use session::{
-    AllowRuleRecord, ApprovalRecord, OpenMode, SessionDb, SessionSnapshot, WorkspaceRecord,
-    re_exports::ChainHead,
+    AllowRuleRecord, ApprovalRecord, OpenMode, SessionDb, SessionSnapshot, re_exports::ChainHead,
 };
 use session_runtime::{ApprovalResponded, RespondApprovalRequest};
 use work_queue::ApprovalTimeout;
@@ -47,8 +46,6 @@ pub struct SessionReadout {
     pub allow_rules: Vec<AllowRuleRecord>,
     /// The approval timeout; `None` waits indefinitely.
     pub approval_timeout: Option<ApprovalTimeout>,
-    /// The worktree, once prepared.
-    pub workspace: Option<WorkspaceRecord>,
 }
 
 impl MasterRuntime {
@@ -202,7 +199,7 @@ impl MasterRuntime {
         }
     }
 
-    /// Reads the head, policy and worktree of a session from its database.
+    /// Reads the head and policy of a session from its database.
     ///
     /// # Errors
     ///
@@ -224,7 +221,6 @@ impl MasterRuntime {
                 .filter(|rule| rule.removed_seq.is_none())
                 .collect(),
             approval_timeout: summary.approval_timeout,
-            workspace: snapshot.workspace,
         })
     }
 

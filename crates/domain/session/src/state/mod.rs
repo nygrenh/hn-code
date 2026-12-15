@@ -8,7 +8,7 @@ use work_queue::{Mode, Title};
 
 use crate::{
     ApprovalEntry, ApprovalState, Policy, ProjectionChange, ProjectionDelta, SessionKey,
-    TitleOrigin, TitleSource, TurnEnd, TurnTree, WorkspaceRecord,
+    TitleOrigin, TitleSource, TurnEnd, TurnTree,
 };
 
 pub use running::{RunningTurn, ToolPhase, ToolRun};
@@ -27,7 +27,6 @@ pub(crate) enum FollowUp {
 /// An open workspace action: what validation and recovery need.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct OpenAction {
-    pub(crate) action: event_records::WorkspaceAction,
     pub(crate) attempt: AttemptId,
 }
 
@@ -46,7 +45,6 @@ pub struct SessionState {
     tree: TurnTree,
     running: Option<RunningTurn>,
     approvals: BTreeMap<ApprovalId, ApprovalEntry>,
-    workspace: Option<WorkspaceRecord>,
     open_actions: BTreeMap<ItemId, OpenAction>,
     follow_ups: VecDeque<FollowUp>,
 }
@@ -71,7 +69,6 @@ impl SessionState {
             tree: TurnTree::default(),
             running: None,
             approvals: BTreeMap::new(),
-            workspace: None,
             open_actions: BTreeMap::new(),
             follow_ups: VecDeque::new(),
         })
@@ -120,11 +117,6 @@ impl SessionState {
     /// Returns one approval.
     pub fn approval(&self, approval: ApprovalId) -> Option<&ApprovalEntry> {
         self.approvals.get(&approval)
-    }
-
-    /// Returns the prepared worktree.
-    pub const fn workspace(&self) -> Option<&WorkspaceRecord> {
-        self.workspace.as_ref()
     }
 
     /// Returns `true` once every follow-up of the last `TurnStarted` has been seen.
@@ -251,19 +243,10 @@ impl SessionState {
                     running.approval_ended(event);
                 }
             }
-            ProjectionChange::WorkspacePrepared(record) => {
-                self.workspace = Some((**record).clone());
-            }
-            ProjectionChange::WorkspaceHeadChanged { head_revision } => {
-                if let Some(workspace) = &mut self.workspace {
-                    workspace.head_revision = Some(head_revision.clone());
-                }
-            }
             ProjectionChange::WorkspaceActionInserted(action) => {
                 self.open_actions.insert(
                     action.item_id,
                     OpenAction {
-                        action: action.action,
                         attempt: action.attempt_id,
                     },
                 );

@@ -16,7 +16,7 @@ use crate::{
     lease::check_fence,
     log::event_page,
     meta::select_meta,
-    projection::{apply_change, insert_absent_workspace},
+    projection::apply_change,
     queue::{read_last_terminal, read_latest_submitted, read_live_items},
     state::{read_summary, write_summary},
 };
@@ -44,7 +44,6 @@ impl SqliteSessionDb {
             replayed,
             previous.as_ref(),
             QueueConfig {
-                project: meta.project_id,
                 limits: QueueLimits::default(),
             },
         )
@@ -96,11 +95,7 @@ async fn reset_tables(conn: &mut SqliteConnection) -> StoreResult<()> {
         .execute(&mut *conn)
         .await
         .sql(ENTITY)?;
-    sqlx::query!("DELETE FROM workspace")
-        .execute(&mut *conn)
-        .await
-        .sql(ENTITY)?;
-    insert_absent_workspace(conn).await
+    Ok(())
 }
 
 /// Drives `project` over the log and writes each delta through the commit path.

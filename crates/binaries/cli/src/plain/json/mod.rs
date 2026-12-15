@@ -78,7 +78,6 @@ impl JsonSink {
                 records.push(json!({
                     "type": "workspace_action",
                     "item": action.item.to_string(),
-                    "action": action.action.wire_name(),
                     "summary": action.summary,
                     "result": output::action_result(result),
                 }));
@@ -146,6 +145,10 @@ impl JsonSink {
                         json!(finish.provider_detail),
                     ),
                     (String::from("rounds"), json!(finish.rounds)),
+                    (
+                        String::from("changes"),
+                        json!(finish.changes.as_deref().map(output::diff)),
+                    ),
                 ]);
                 record.extend(output::usage_fields(turn));
                 records.push(Value::Object(record));

@@ -10,6 +10,7 @@ use std::{
 use blobs_fs::{FileBlobStore, FileUploadStage, FsLimits};
 use catalog::MasterStore;
 use exec_local::{LocalExecutor, LocalExecutorConfig};
+use folder_git::GitChangeTracker;
 use key_store::FileKeyStore;
 use master_endpoint::UploadFault;
 use master_runtime::{DataDir, MasterPorts, MasterRuntime, StoreBlobsFactory};
@@ -18,7 +19,6 @@ use observe_base::tracing::warn;
 use runtime_base::{BlockingPool, BlockingPoolLimits};
 use session_sqlite::SqliteSessionStore;
 use tools_workspace::WorkspaceTools;
-use worktree_git::GitWorkspace;
 
 use crate::{
     config::Settings,
@@ -119,7 +119,7 @@ pub(crate) async fn start(
         providers: Arc::new(Providers),
         catalogs: providers::catalogs()?,
         tools: Arc::new(tools),
-        workspace: Arc::new(GitWorkspace::default()),
+        tracker: Arc::new(GitChangeTracker::default()),
         executor: Arc::new(executor),
         spools: Arc::new(FsSpoolsFactory::new(blob_store(pool))),
         pool: pool.0.clone(),

@@ -1,26 +1,26 @@
 //! End to end: a random commit sequence reloads equal to memory, and rebuild equals incremental.
+use crate::support::command_payload;
 use event_records::{
-    BlockAbortReason, BoundedText, Content, FinishReason, GitRev, RecoveryReason, ToolStatus,
-    WorkspaceAction,
+    BlockAbortReason, BoundedText, Content, FinishReason, RecoveryReason, ToolStatus,
 };
 use hn_code_session_sqlite::SqliteSessionStore;
 use proptest::prelude::*;
 use session::{
     ActorInstance, ApprovalDecision, BlockAborted, BlockCompleted, Completion, CompletionPath,
     RecoveryInput, ResolvedMessage, Session, SessionDb, SessionStore, StopOrigin, ToolDecision,
-    WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd, WorkspacePrepared,
-    re_exports::{Actor, AttemptId, ItemId, TurnId},
+    WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd,
+    re_exports::{AttemptId, ItemId, TurnId},
 };
 use work_queue::{
-    AllowMatcher, AllowRuleSpec, AllowRuleTool, AttemptAction, AttemptState, CommitMessage,
-    Delivery, EditCommand, Effect, EnqueueCommand, ExecutionAttempt, FailureClass, InterruptReason,
-    ItemPayload, Lane, MessageContent, MoveTo, PolicyRuleChange, ProfileChoice, SetPolicy,
-    StopScope, TimeoutChoice, Title, TurnMessage, TurnOverrides, TurnPayload, WorkspacePayload,
+    AllowMatcher, AllowRuleSpec, AllowRuleTool, Delivery, EditCommand, Effect, EnqueueCommand,
+    FailureClass, InterruptReason, ItemPayload, Lane, MessageContent, MoveTo, PolicyRuleChange,
+    ProfileChoice, SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage, TurnOverrides,
+    TurnPayload,
 };
 
 use crate::{
     rebuild::assert_rebuild_matches,
-    support::{Fixture, at, message, project_id, read_effects, turn_payload},
+    support::{Fixture, at, message, read_effects, turn_payload},
 };
 
 #[derive(Clone, Debug)]
@@ -177,6 +177,7 @@ async fn run_stop(fixture: &mut Fixture) {
         open_blocks: Vec::new(),
         active_ms: 0,
         wall_ms: 0,
+        changes: None,
         at: fixture.now(),
     };
     let plan = fixture
@@ -298,43 +299,7 @@ async fn run_reorder(fixture: &mut Fixture) {
 }
 
 async fn run_workspace(fixture: &mut Fixture, choice: u8) {
-    let item = fixture
-        .enqueue(ItemPayload::Workspace(WorkspacePayload::Commit {
-            message: CommitMessage::new("save").unwrap(),
-        }))
-        .await;
-    if fixture.session.state().workspace().is_none() {
-        let attempt = AttemptId::from_bytes([u8::MAX; 16]);
-        let plan = fixture
-            .build(|builder, _| {
-                builder.attempt_started(ExecutionAttempt {
-                    id: attempt,
-                    item,
-                    action: AttemptAction::WorkspacePrepare,
-                    state: AttemptState::Started,
-                });
-                Ok(())
-            })
-            .unwrap();
-        fixture.commit(plan).await;
-        let plan = fixture
-            .build(|builder, ids| {
-                use session::IdSource;
-                builder.event(
-                    ids.event_id()?,
-                    Actor::Master,
-                    WorkspacePrepared {
-                        project_id: project_id(),
-                        branch: BoundedText::new("hn-code/x").unwrap(),
-                        base_revision: GitRev::new("a".repeat(40)).unwrap(),
-                        attempt_id: attempt,
-                    },
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        fixture.commit(plan).await;
-    }
+    let item = fixture.enqueue(command_payload()).await;
     let id = fixture.fresh();
     let now = fixture.now();
     let plan = fixture
@@ -342,7 +307,7 @@ async fn run_workspace(fixture: &mut Fixture, choice: u8) {
         .claim_workspace_action(
             item,
             AttemptId::from_bytes([id; 16]),
-            BoundedText::new("commit").unwrap(),
+            BoundedText::new("make").unwrap(),
             now,
             &mut fixture.ids,
         )
@@ -358,14 +323,10 @@ async fn run_workspace(fixture: &mut Fixture, choice: u8) {
     };
     let event = WorkspaceActionFinished {
         item_id: item,
-        action: WorkspaceAction::Commit,
         end,
         exit_code: Some(0),
-        revision_before: None,
-        revision_after: Some(GitRev::new("b".repeat(40)).unwrap()),
         output: None,
         output_preview: BoundedText::default(),
-        diff: None,
         duration_ms: 1,
     };
     let now = fixture.now();

@@ -134,7 +134,6 @@ pub(crate) fn respond(shared: &Shared, corr: Corr, body: &ClientBody) -> Option<
                 approval_timeout_s: Some(600),
                 as_of_seq: 6,
             },
-            worktree: None,
         }),
         ClientBody::ListQueue(_) => ServerBody::QueuePage(QueuePage {
             items: vec![queued()],

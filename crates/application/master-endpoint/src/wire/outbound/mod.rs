@@ -80,7 +80,6 @@ pub(crate) fn project_info(project: &Project) -> ProjectInfo {
         project_id: project.project_id,
         name: project.name.as_str().to_owned(),
         repo_path: project.repo_path.as_str().to_owned(),
-        default_branch: project.default_branch.as_str().to_owned(),
         archived: if project.archived.is_some() {
             Archived::Yes
         } else {
@@ -173,7 +172,6 @@ pub(crate) fn session_detail_base(entry: &SessionIndexEntry) -> SessionDetail {
             approval_timeout_s: None,
             as_of_seq: summary.indexed_through.to_u64(),
         },
-        worktree: None,
     }
 }
 
@@ -361,8 +359,6 @@ const fn item_kind(kind: work_queue::ItemKind) -> ItemKind {
         Kind::SetPolicy => ItemKind::SET_POLICY,
         Kind::SetActiveBranch => ItemKind::SET_ACTIVE_BRANCH,
         Kind::Execute => ItemKind::EXECUTE,
-        Kind::Commit => ItemKind::COMMIT,
-        Kind::Apply => ItemKind::APPLY,
         Kind::GenerateTitle => ItemKind::GENERATE_TITLE,
         Kind::Stop => ItemKind::STOP,
         Kind::SetTitle => ItemKind::SET_TITLE,

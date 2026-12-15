@@ -1,0 +1,18 @@
+{
+  "db_name": "SQLite",
+  "query": "PRAGMA application_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "application_id",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [null]
+  },
+  "hash": "cbba8d9fe34042f9edf86b7b999e750d2fee9c7c5dbb4ce72f528cc028f2f646"
+}

@@ -8,11 +8,11 @@ use base::{BoxError, BoxFuture};
 use blobs::BlobStore;
 use catalog::{BaseUrl, MasterStore, ModelProfile};
 use exec::CommandExecutor;
+use folder::ChangeTracker;
 use key_store::{KeyStore, ProviderSecret};
 use runtime_base::{BlockingPool, CancellationToken};
 use session::SessionStore;
 use session_runtime::{SessionBlobs, SessionSpools, StoreBlobs};
-use worktree::Workspace;
 
 use crate::ModelCatalogs;
 
@@ -171,8 +171,8 @@ pub struct MasterPorts {
     pub catalogs: ModelCatalogs,
     /// The tools offered to models.
     pub tools: Arc<dyn ToolRegistry>,
-    /// Git worktrees of every project's sessions.
-    pub workspace: Arc<dyn Workspace>,
+    /// Records which files each turn changed.
+    pub tracker: Arc<dyn ChangeTracker>,
     /// Runs processes; its slots are the master's only process bound (E-P4-1).
     pub executor: Arc<dyn CommandExecutor>,
     /// Opens each session's output spools.

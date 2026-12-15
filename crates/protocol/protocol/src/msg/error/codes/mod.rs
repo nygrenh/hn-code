@@ -66,7 +66,6 @@ open_code!(
         INVITE = 9 => "invite",
         UPLOAD = 10 => "upload",
         SUBSCRIPTION = 11 => "subscription",
-        WORKTREE = 12 => "worktree",
     }
 );
 open_code!(

@@ -1,22 +1,18 @@
 //! Actor open: lease, whole-chain verify, load, recovery (S3-3 §8.5).
 use crate::prelude::*;
 
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    sync::{Arc, atomic::AtomicBool},
-};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use runtime_base::CancellationToken;
 use session::{
     OpenMode, RecoveryInput, Session, SessionDb, SessionKey,
     re_exports::{InterruptReason, RecoveryReason},
 };
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::mpsc;
 
 use crate::{
-    ActorConfig, RuntimeEntity, SessionHandle, SessionPorts, ids, live::Live, publish::Publisher,
-    workspace::WorkspaceCtx,
+    ActorConfig, RuntimeEntity, SessionHandle, SessionPorts, ids, live::Live,
+    project_folder::FolderLock, publish::Publisher,
 };
 
 use super::{SessionActor, bounded_store, now};
@@ -116,17 +112,7 @@ impl SessionActor {
             publisher.status(),
             publisher.index(),
         );
-        let prepared = session.state().workspace().is_some();
-        let workspace = WorkspaceCtx {
-            workspace: Arc::clone(&ports.workspace),
-            resources: Arc::clone(&ports.resources),
-            project: ports.project.clone(),
-            lock: Arc::new(RwLock::new(())),
-            requests: child_tx.clone(),
-            prepared: Arc::new(AtomicBool::new(prepared)),
-            resource_wait: parts.resource_wait_max,
-            op_deadline: parts.workspace_op_deadline,
-        };
+        let folder = FolderLock::new(parts.resource_wait_max);
         let mut actor = Self {
             key,
             config,
@@ -141,7 +127,7 @@ impl SessionActor {
             child_tx,
             child_rx,
             token: parent.child(),
-            workspace,
+            folder,
             turn: None,
             job: None,
             background: None,

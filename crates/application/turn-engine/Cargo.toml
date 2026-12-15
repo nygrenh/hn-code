@@ -24,4 +24,4 @@ event-records = { workspace = true }
 exec = { workspace = true }
 proptest = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }
-worktree = { workspace = true }
+folder = { workspace = true }

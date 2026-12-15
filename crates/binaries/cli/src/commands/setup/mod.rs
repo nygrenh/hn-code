@@ -238,7 +238,6 @@ async fn scripted(settings: &Settings, args: SetupArgs) -> Result<Exit, Error> {
         fallbacks: args.fallbacks,
         project_path: args.project_path,
         project_name: args.project_name,
-        branch: args.branch,
         session_title: args.session_title,
         mode: args.mode,
     };

@@ -15,7 +15,7 @@ use super::codes::{
 };
 use super::event::IntegrityFailure;
 use super::money::CostView;
-use super::tool::{ApprovalView, ToolCallView, WorkspaceActionView, WorkspaceView};
+use super::tool::{ApprovalView, DiffSummaryView, ToolCallView, WorkspaceActionView};
 
 pub use branch::BranchPosition;
 
@@ -236,6 +236,8 @@ pub struct TurnFinish {
     pub active_ms: u64,
     /// Wall-clock time, in milliseconds.
     pub wall_ms: u64,
+    /// The files the turn changed in the project folder.
+    pub changes: Option<Box<DiffSummaryView>>,
     /// When it finished.
     pub at: Timestamp,
 }
@@ -399,9 +401,7 @@ pub struct SessionView {
     pub turns: Vec<Arc<TurnView>>,
     /// Records kept but not projected.
     pub kept_records: Vec<KeptRecordView>,
-    /// The session worktree, once prepared.
-    pub workspace: Option<WorkspaceView>,
-    /// Execute, Commit and Apply items, in start order.
+    /// Execute items, in start order.
     pub workspace_actions: Vec<Arc<WorkspaceActionView>>,
 }
 

@@ -48,7 +48,7 @@ pub(crate) struct DenyArgs {
 pub(crate) struct ExecArgs {
     /// The session.
     pub(crate) session: SessionId,
-    /// Working directory relative to the session worktree root.
+    /// Working directory relative to the project folder.
     #[arg(long, default_value = "")]
     pub(crate) cwd: String,
     /// Seconds before the command is killed, 1 to 1800.
@@ -60,28 +60,4 @@ pub(crate) struct ExecArgs {
     /// The command and its arguments, after `--`.
     #[arg(last = true, required = true, num_args = 1..=64)]
     pub(crate) argv: Vec<String>,
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct CommitArgs {
-    /// The session.
-    pub(crate) session: SessionId,
-    /// Commit message.
-    #[arg(short, long)]
-    pub(crate) message: String,
-    /// Wait for the commit; the exit code follows its outcome.
-    #[arg(long)]
-    pub(crate) wait: bool,
-}
-
-#[derive(Debug, Args)]
-pub(crate) struct ApplyArgs {
-    /// The session.
-    pub(crate) session: SessionId,
-    /// Branch to merge into; the project's default branch when omitted.
-    #[arg(long)]
-    pub(crate) target: Option<String>,
-    /// Wait for the apply; the exit code follows its outcome.
-    #[arg(long)]
-    pub(crate) wait: bool,
 }

@@ -194,15 +194,6 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             }
             Ok(())
         }
-        Event::WorkspacePrepared(event) => {
-            if state.workspace().is_some() {
-                return Err(violated(ValidationRule::WorkspaceAlreadyPrepared));
-            }
-            if state.project() != Some(event.project_id) {
-                return Err(violated(ValidationRule::ForeignProject));
-            }
-            Ok(())
-        }
         Event::WorkspaceActionStarted(event) => {
             if state.open_action(event.item_id).is_some() {
                 return Err(violated(ValidationRule::DuplicateWorkspaceAction));
@@ -210,10 +201,7 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             Ok(())
         }
         Event::WorkspaceActionFinished(event) => {
-            if state
-                .open_action(event.item_id)
-                .is_none_or(|open| open.action != event.action)
-            {
+            if state.open_action(event.item_id).is_none() {
                 return Err(violated(ValidationRule::NoStartedWorkspaceAction));
             }
             Ok(())

@@ -20,7 +20,7 @@ pub use turn::{
     BlockAborted, BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted,
     SteerDelivered, TurnFinished, TurnStarted, UserMessage,
 };
-pub use workspace::{WorkspaceActionFinished, WorkspaceActionStarted, WorkspacePrepared};
+pub use workspace::{WorkspaceActionFinished, WorkspaceActionStarted};
 
 /// Defines one frozen body struct (rule E1) ending with `ext` (rule E10).
 ///
@@ -171,7 +171,6 @@ event_registry! {
     ToolCallCompleted = TOOL_CALL_COMPLETED, 0x0202, NonCritical;
     ApprovalRequested = APPROVAL_REQUESTED, 0x0210, NonCritical;
     ApprovalResolved = APPROVAL_RESOLVED, 0x0211, NonCritical;
-    WorkspacePrepared = WORKSPACE_PREPARED, 0x0300, NonCritical;
     WorkspaceActionStarted = WORKSPACE_ACTION_STARTED, 0x0301, NonCritical;
     WorkspaceActionFinished = WORKSPACE_ACTION_FINISHED, 0x0302, NonCritical;
     StopRequested = STOP_REQUESTED, 0x0400, NonCritical;

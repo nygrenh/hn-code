@@ -5,9 +5,9 @@ use agent::{
     Effect, OutputKind, PolicySubject, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome,
 };
 use base::BoxFuture;
+use folder::ReadWindow;
 use serde::Deserialize;
 use std::{fmt, time::Duration};
-use worktree::ReadWindow;
 
 use crate::{
     args::{parse, slash_path, workspace_path},
@@ -69,7 +69,7 @@ impl ReadFileTool {
         let step = blocking(&context, NAME, move |workspace| {
             let read = workspace
                 .read(&path, ReadWindow::head(workspace.limits().max_read_bytes()))
-                .map_err(crate::args::from_worktree)?;
+                .map_err(crate::args::from_folder)?;
             let truncated = read.is_truncated();
             select_lines(read.bytes(), range, truncated)
         })

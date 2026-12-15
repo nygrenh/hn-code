@@ -32,8 +32,8 @@ time-base = { workspace = true }
 # Supervisor and catalog inboxes, semaphores, deadlines and the select loops.
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 work-queue = { workspace = true }
-# The workspace port and worktree naming for each session.
-worktree = { workspace = true }
+# The change tracking port.
+folder = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # The RLIMIT_NOFILE startup check without unsafe code.

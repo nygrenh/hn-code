@@ -49,12 +49,6 @@ table_row!(ExecuteRow,
     "INSERT INTO payload_execute (item_id, argv, cwd, timeout_ms) VALUES (?1, ?2, ?3, ?4)",
     { id: Vec<u8>, argv: Vec<u8>, cwd: String, timeout: i64 });
 
-table_row!(CommitRow, "INSERT INTO payload_commit (item_id, message) VALUES (?1, ?2)",
-    { id: Vec<u8>, message: String });
-
-table_row!(ApplyRow, "INSERT INTO payload_apply (item_id, target_branch, strategy) VALUES (?1, ?2, ?3)",
-    { id: Vec<u8>, target: Option<String>, strategy: String });
-
 table_row!(TitleRow, "INSERT INTO payload_set_title (item_id, title) VALUES (?1, ?2)",
     { id: Vec<u8>, title: String });
 
@@ -315,14 +309,6 @@ async fn other_payload_checks_refuse_bad_rows() {
         "timeout too small" => |row| row.timeout = 999,
         "timeout too large" => |row| row.timeout = 1_800_001,
     ]);
-    assert_violations!(&db, CommitRow { id: vec![1; 16], message: "save".to_owned() }, [
-        "empty message" => |row| row.message = String::new(),
-        "long message" => |row| row.message = "x".repeat(4097),
-    ]);
-    assert_violations!(&db, ApplyRow { id: vec![1; 16], target: None, strategy: "fast_forward".to_owned() }, [
-        "long branch" => |row| row.target = Some("x".repeat(256)),
-        "strategy" => |row| row.strategy = "merge".to_owned(),
-    ]);
     assert_violations!(&db, TitleRow { id: vec![1; 16], title: "t".to_owned() }, [
         "long title" => |row| row.title = "x".repeat(201),
     ]);
@@ -342,7 +328,7 @@ async fn other_payload_checks_refuse_bad_rows() {
     ]);
     assert_violations!(&db, ResourceRow {
         id: vec![1; 16],
-        resource: "worktree".to_owned(),
+        resource: "folder".to_owned(),
         key: String::new(),
         mode: "shared".to_owned(),
     }, [

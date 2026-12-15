@@ -11,7 +11,7 @@ use crate::{
     meta::select_meta,
     projection::{
         read_all_approvals, read_all_turns, read_blocks, read_model_calls, read_open_actions,
-        read_rules, read_tool_calls, read_workspace, select_approval, select_user_message,
+        read_rules, read_tool_calls, select_approval, select_user_message,
     },
     queue::{read_live_items, select_meta as select_queue_meta},
     state::read_summary,
@@ -37,7 +37,6 @@ impl SqliteSessionDb {
             }),
         };
         let approvals = read_all_approvals(&mut tx).await?;
-        let workspace = read_workspace(&mut tx).await?;
         let open_actions = read_open_actions(&mut tx).await?;
         let items = read_live_items(&mut tx).await?;
         let attempts = read_started_attempts(&mut tx).await?;
@@ -49,7 +48,6 @@ impl SqliteSessionDb {
             turns,
             running,
             approvals,
-            workspace,
             open_actions,
             items,
             attempts,

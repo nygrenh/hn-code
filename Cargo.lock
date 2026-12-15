@@ -1655,12 +1655,12 @@ dependencies = [
  "hn-code-base",
  "hn-code-error-base",
  "hn-code-exec",
+ "hn-code-folder",
  "hn-code-id-base",
  "hn-code-integrity-base",
  "hn-code-money-base",
  "hn-code-runtime-base",
  "hn-code-time-base",
- "hn-code-worktree",
  "proptest",
  "tokio",
 ]
@@ -1962,6 +1962,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "hn-code-folder"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-runtime-base",
+]
+
+[[package]]
+name = "hn-code-folder-git"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-folder",
+ "hn-code-process-tree-base",
+ "rustix 1.1.4",
+ "tokio",
+]
+
+[[package]]
 name = "hn-code-gui"
 version = "0.1.0"
 dependencies = [
@@ -2041,6 +2063,7 @@ dependencies = [
  "hn-code-error-base",
  "hn-code-exec",
  "hn-code-exec-local",
+ "hn-code-folder-git",
  "hn-code-id-base",
  "hn-code-key-store",
  "hn-code-master-endpoint",
@@ -2052,7 +2075,6 @@ dependencies = [
  "hn-code-session-runtime",
  "hn-code-session-sqlite",
  "hn-code-tools-workspace",
- "hn-code-worktree-git",
  "httpmock",
  "serde",
  "serde_json",
@@ -2079,6 +2101,7 @@ dependencies = [
  "hn-code-error-base",
  "hn-code-event-records",
  "hn-code-exec",
+ "hn-code-folder",
  "hn-code-id-base",
  "hn-code-integrity-base",
  "hn-code-key-store",
@@ -2097,7 +2120,6 @@ dependencies = [
  "hn-code-transport-client",
  "hn-code-transport-server",
  "hn-code-work-queue",
- "hn-code-worktree",
  "proptest",
  "tempfile",
  "tokio",
@@ -2118,6 +2140,7 @@ dependencies = [
  "hn-code-crypto",
  "hn-code-error-base",
  "hn-code-exec",
+ "hn-code-folder",
  "hn-code-id-base",
  "hn-code-integrity-base",
  "hn-code-key-store",
@@ -2129,7 +2152,6 @@ dependencies = [
  "hn-code-session-sqlite",
  "hn-code-time-base",
  "hn-code-work-queue",
- "hn-code-worktree",
  "rustix 1.1.4",
  "tempfile",
  "tokio",
@@ -2262,13 +2284,13 @@ dependencies = [
  "hn-code-error-base",
  "hn-code-event-records",
  "hn-code-exec",
+ "hn-code-folder",
  "hn-code-observe-base",
  "hn-code-runtime-base",
  "hn-code-session",
  "hn-code-session-sqlite",
  "hn-code-turn-engine",
  "hn-code-work-queue",
- "hn-code-worktree",
  "tempfile",
  "tokio",
 ]
@@ -2320,10 +2342,10 @@ dependencies = [
  "hn-code-error-base",
  "hn-code-exec",
  "hn-code-exec-local",
+ "hn-code-folder",
  "hn-code-id-base",
  "hn-code-json-base",
  "hn-code-runtime-base",
- "hn-code-worktree",
  "regex",
  "serde",
  "similar",
@@ -2398,10 +2420,10 @@ dependencies = [
  "hn-code-error-base",
  "hn-code-event-records",
  "hn-code-exec",
+ "hn-code-folder",
  "hn-code-runtime-base",
  "hn-code-session",
  "hn-code-work-queue",
- "hn-code-worktree",
  "proptest",
  "tokio",
 ]
@@ -2415,28 +2437,6 @@ dependencies = [
  "hn-code-integrity-base",
  "hn-code-time-base",
  "proptest",
-]
-
-[[package]]
-name = "hn-code-worktree"
-version = "0.1.0"
-dependencies = [
- "hn-code-base",
- "hn-code-error-base",
- "hn-code-id-base",
- "hn-code-runtime-base",
-]
-
-[[package]]
-name = "hn-code-worktree-git"
-version = "0.1.0"
-dependencies = [
- "hn-code-base",
- "hn-code-error-base",
- "hn-code-process-tree-base",
- "hn-code-worktree",
- "rustix 1.1.4",
- "tokio",
 ]
 
 [[package]]

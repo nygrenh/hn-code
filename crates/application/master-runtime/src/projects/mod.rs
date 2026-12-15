@@ -2,14 +2,11 @@
 //! unarchive and list projects.
 use crate::prelude::*;
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use catalog::{
-    Actor, BranchName, CatalogEntity, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite,
-    Project, ProjectName, ProjectSlug, RepoPath, Revision,
+    Actor, CatalogEntity, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite, Project,
+    ProjectName, RepoPath, Revision,
 };
 use id_base::{IdempotencyKey, ProjectId};
 
@@ -22,14 +19,9 @@ use crate::{
 };
 
 const KIND: &str = "register_project";
-const DEFAULT_BRANCH: &str = "main";
-/// Further slugs tried when one is taken: `<slug>-2` to `<slug>-<n>`.
-const SLUG_ATTEMPTS: u32 = 16;
-
 /// What the repository probe found.
 struct Repository {
     path: RepoPath,
-    default_branch: BranchName,
     dir_name: Option<String>,
 }
 
@@ -62,8 +54,9 @@ pub(crate) async fn register_project(
         ));
     }
     let path = command.repo_path.clone();
+    let data_dir = shared.dir.root().to_path_buf();
     let repository = shared
-        .blocking("probe-repository", move || probe(&path))
+        .blocking("probe-repository", move || probe(&path, &data_dir))
         .await?;
     let identity = CommandIdentity::new(KIND)?
         .field(repository.path.as_str().as_bytes())
@@ -113,48 +106,28 @@ pub(crate) async fn register_project(
     let project_id = ids::mint(ProjectId::random)?;
     let at = now()?;
     let claim = identity.claim(reference, at);
-    let base = ProjectSlug::from_name(&name);
-    for attempt in 1..=SLUG_ATTEMPTS {
-        let slug = if attempt == 1 {
-            base.clone()
-        } else {
-            let mut text = base.as_str().to_owned();
-            text.truncate(ProjectSlug::MAX_BYTES.saturating_sub(4));
-            ProjectSlug::try_from(format!("{text}-{attempt}"))
-                .map_err(|source| Error::catalog(source, "invalid project slug"))?
-        };
-        let register = catalog::RegisterProject {
-            project_id,
-            name: name.clone(),
-            slug,
-            repo_path: repository.path.clone(),
-            default_branch: repository.default_branch.clone(),
-            by,
-            at,
-        };
-        let write = write(claim.clone(), project_id)?;
-        match shared
-            .call(
-                shared.store().register_project(register, write),
-                "project not registered",
-            )
-            .await
-        {
-            Ok(project) => {
-                shared.feeds.bump();
-                return Ok(CommandOutcome {
-                    value: project,
-                    replayed: false,
-                });
-            }
-            Err(error) if is_conflict(&error, "slug") => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(conflict("slug", "no free project slug"))
+    let register = catalog::RegisterProject {
+        project_id,
+        name,
+        repo_path: repository.path,
+        by,
+        at,
+    };
+    let write = write(claim, project_id)?;
+    let project = shared
+        .call(
+            shared.store().register_project(register, write),
+            "project not registered",
+        )
+        .await?;
+    shared.feeds.bump();
+    Ok(CommandOutcome {
+        value: project,
+        replayed: false,
+    })
 }
 
-/// Renames a project or changes its default branch under its expected revision.
+/// Renames a project under its expected revision.
 pub(crate) async fn update_project(
     shared: &Shared,
     command: UpdateProject,
@@ -164,13 +137,7 @@ pub(crate) async fn update_project(
     let identity = CommandIdentity::new("update_project")?
         .field(command.project_id.as_bytes())
         .field(&command.expected_revision.get().to_be_bytes())
-        .optional(command.name.as_ref().map(|name| name.as_str().as_bytes()))
-        .optional(
-            command
-                .default_branch
-                .as_ref()
-                .map(|branch| branch.as_str().as_bytes()),
-        );
+        .optional(command.name.as_ref().map(|name| name.as_str().as_bytes()));
     let reference = reference(by, shared.master_id, key);
     if let Some(replayed) = replay(shared, &identity, reference, command.project_id).await? {
         return Ok(replayed);
@@ -180,7 +147,6 @@ pub(crate) async fn update_project(
         project_id: command.project_id,
         expected_revision: command.expected_revision,
         name: command.name,
-        default_branch: command.default_branch,
         at,
     };
     let write = write(identity.claim(reference, at), command.project_id)?;
@@ -336,12 +302,20 @@ fn write(claim: IdempotencyClaim, project_id: ProjectId) -> Result<IdempotentWri
     })
 }
 
-/// Canonicalizes `path` and checks that it is a git work tree with a `.git` entry.
-/// The default branch is read from `HEAD` when it names one.
-fn probe(path: &Path) -> Result<Repository, Error> {
+/// Canonicalizes `path` and checks that it is a git work tree outside the data directory.
+fn probe(path: &Path, data_dir: &Path) -> Result<Repository, Error> {
     let canonical = fs::canonicalize(path).map_err(|source| {
         master_runtime_err!(NotRepository, "repository path does not exist", source)
     })?;
+    // Sessions write into the folder, so it must never hold hn-code's own state.
+    let data_dir = fs::canonicalize(data_dir)
+        .map_err(|source| master_runtime_err!(Io, "data directory not resolved", source))?;
+    if canonical.starts_with(data_dir) {
+        return Err(master_runtime_err!(
+            Invalid { field: "repo_path" },
+            "repository path is inside the data directory"
+        ));
+    }
     if !canonical.is_dir() || fs::symlink_metadata(canonical.join(".git")).is_err() {
         return Err(master_runtime_err!(
             NotRepository,
@@ -356,32 +330,13 @@ fn probe(path: &Path) -> Result<Repository, Error> {
     })?;
     let repo_path = RepoPath::try_from(text)
         .map_err(|source| Error::catalog(source, "invalid repository path"))?;
-    let branch = head_branch(&canonical).unwrap_or_else(|| DEFAULT_BRANCH.to_owned());
-    let default_branch = BranchName::try_from(branch)
-        .map_err(|source| Error::catalog(source, "invalid default branch"))?;
     Ok(Repository {
         path: repo_path,
-        default_branch,
         dir_name: canonical
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_owned),
     })
-}
-
-fn head_branch(repo: &Path) -> Option<String> {
-    let git = repo.join(".git");
-    let git_dir: PathBuf = if git.is_dir() {
-        git
-    } else {
-        let pointer = fs::read_to_string(&git).ok()?;
-        repo.join(pointer.trim().strip_prefix("gitdir:")?.trim())
-    };
-    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
-    head.trim()
-        .strip_prefix("ref: refs/heads/")
-        .filter(|branch| !branch.is_empty())
-        .map(str::to_owned)
 }
 
 fn conflict(field: &'static str, message: &'static str) -> Error {

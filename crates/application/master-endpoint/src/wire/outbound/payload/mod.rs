@@ -6,14 +6,14 @@
 use crate::prelude::*;
 
 use protocol::{
-    AllowRuleSpecW, ApplyItem, AttachmentRefW, BlobRefW, CommitItem, EditAndResendItem,
-    ExecuteItem, RegenerateItem, RuleMatcher, SetActiveBranchItem, SetPolicyItem, SetTitleItem,
-    StopItem, TurnItem, TurnOverrides, WireDigest, WorkItemPayload,
+    AllowRuleSpecW, AttachmentRefW, BlobRefW, EditAndResendItem, ExecuteItem, RegenerateItem,
+    RuleMatcher, SetActiveBranchItem, SetPolicyItem, SetTitleItem, StopItem, TurnItem,
+    TurnOverrides, WireDigest, WorkItemPayload,
 };
 use work_queue::{
     AllowMatcher, AllowRuleSpec, BackgroundPayload, ControlPayload, Delivery, ItemPayload,
     MessageContent, PolicyRuleChange, ProfileChoice, TimeoutChoice, TurnMessage, TurnPayload,
-    WorkItem, WorkspacePayload,
+    WorkItem,
 };
 
 use super::{mode, tool_effect};
@@ -87,28 +87,11 @@ pub(crate) fn work_item_payload(item: &WorkItem) -> Option<WorkItemPayload> {
                 leaf_turn_id: *leaf,
             })
         }
-        ItemPayload::Workspace(WorkspacePayload::Execute(command)) => {
-            WorkItemPayload::Execute(ExecuteItem {
-                argv: command.argv.as_slice().to_vec(),
-                cwd: command.cwd.as_str().to_owned(),
-                timeout_s: command.timeout.as_millis().div_ceil(1_000),
-            })
-        }
-        ItemPayload::Workspace(WorkspacePayload::Commit { message }) => {
-            WorkItemPayload::Commit(CommitItem {
-                message: message.as_str().to_owned(),
-            })
-        }
-        ItemPayload::Workspace(WorkspacePayload::Apply { target, .. }) => {
-            WorkItemPayload::Apply(ApplyItem {
-                target: match target {
-                    work_queue::ApplyTarget::DefaultBranch => protocol::ApplyTarget::DefaultBranch,
-                    work_queue::ApplyTarget::Branch(branch) => {
-                        protocol::ApplyTarget::Branch(branch.as_str().to_owned())
-                    }
-                },
-            })
-        }
+        ItemPayload::Workspace(command) => WorkItemPayload::Execute(ExecuteItem {
+            argv: command.argv.as_slice().to_vec(),
+            cwd: command.cwd.as_str().to_owned(),
+            timeout_s: command.timeout.as_millis().div_ceil(1_000),
+        }),
         ItemPayload::Background(BackgroundPayload::GenerateTitle { .. }) => {
             WorkItemPayload::GenerateTitle
         }

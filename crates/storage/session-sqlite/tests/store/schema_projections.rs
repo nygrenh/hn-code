@@ -77,20 +77,12 @@ table_row!(ApprovalRow,
       state: String, requested_at: i64, timeout_at: Option<i64>, requested: i64, resolved: Option<i64>,
       resolved_at: Option<i64>, kind: Option<String>, device: Option<Vec<u8>>, reason: Option<String> });
 
-table_row!(WorkspaceRow,
-    "INSERT INTO workspace (singleton, state, branch, base_revision, head_revision, prepared_seq)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-    { singleton: i64, state: String, branch: Option<String>, base: Option<String>, head: Option<String>,
-      prepared: Option<i64> });
-
 table_row!(ActionRow,
-    "INSERT INTO workspace_actions (item_id, action, attempt_id, outcome, failure_class, interrupted_effects,
-       revision_before, revision_after, output_preview, diff_blob, diff_files, diff_insertions, diff_deletions,
-       duration_ms, started_seq, finished_seq)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-    { item: Vec<u8>, action: String, attempt: Vec<u8>, outcome: Option<String>, class: Option<String>,
-      effects: Option<String>, before: Option<String>, after: Option<String>, preview: Option<String>,
-      diff: Option<Vec<u8>>, files: Option<i64>, insertions: Option<i64>, deletions: Option<i64>,
+    "INSERT INTO workspace_actions (item_id, attempt_id, outcome, failure_class, interrupted_effects,
+       output_preview, duration_ms, started_seq, finished_seq)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    { item: Vec<u8>, attempt: Vec<u8>, outcome: Option<String>, class: Option<String>,
+      effects: Option<String>, preview: Option<String>,
       duration: Option<i64>, started: i64, finished: Option<i64> });
 
 fn turn_row(byte: u8) -> TurnRow {
@@ -492,52 +484,19 @@ async fn two_pending_approvals_for_one_item_are_refused() {
 }
 
 #[tokio::test]
-async fn workspace_checks_refuse_bad_rows() {
-    let (db, _dir) = empty_database().await;
-    assert_violations!(&db, WorkspaceRow {
-        singleton: 1,
-        state: "prepared".to_owned(),
-        branch: Some("hn-code/x".to_owned()),
-        base: Some("a".repeat(40)),
-        head: None,
-        prepared: Some(1),
-    }, [
-        "second singleton" => |row| row.singleton = 2,
-        "state" => |row| row.state = "gone".to_owned(),
-        "branch too long" => |row| row.branch = Some("x".repeat(256)),
-        "base length" => |row| row.base = Some("a".repeat(39)),
-        "base not hex" => |row| row.base = Some("g".repeat(40)),
-        "head length" => |row| row.head = Some("a".repeat(39)),
-        "head upper case" => |row| row.head = Some("A".repeat(40)),
-        "prepared without branch" => |row| row.branch = None,
-        "prepared without base" => |row| row.base = None,
-        "prepared without its event" => |row| row.prepared = None,
-        "absent with values" => |row| row.state = "absent".to_owned(),
-    ]);
-}
-
-#[tokio::test]
 async fn workspace_actions_checks_refuse_bad_rows() {
     let (db, _dir) = empty_database().await;
     assert_violations!(&db, ActionRow {
         item: vec![1; 16],
-        action: "commit".to_owned(),
         attempt: vec![2; 16],
         outcome: None,
         class: None,
         effects: None,
-        before: None,
-        after: None,
         preview: None,
-        diff: None,
-        files: None,
-        insertions: None,
-        deletions: None,
         duration: None,
         started: 1,
         finished: None,
     }, [
-        "action" => |row| row.action = "push".to_owned(),
         "bad outcome" => |row| { row.outcome = Some("meh".to_owned()); row.finished = Some(2); },
         "outcome without its event" => |row| row.outcome = Some("succeeded".to_owned()),
         "event without an outcome" => |row| row.finished = Some(2),
@@ -546,13 +505,7 @@ async fn workspace_actions_checks_refuse_bad_rows() {
         "interrupted without effects" => |row| { row.outcome = Some("interrupted".to_owned()); row.finished = Some(2); },
         "effects without interrupted" => |row| row.effects = Some("none".to_owned()),
         "bad effects" => |row| { row.outcome = Some("interrupted".to_owned()); row.finished = Some(2); row.effects = Some("maybe".to_owned()); },
-        "revision before" => |row| row.before = Some("xyz".to_owned()),
-        "revision after" => |row| row.after = Some("xyz".to_owned()),
         "preview too long" => |row| row.preview = Some("x".repeat(4097)),
-        "diff without counts" => |row| row.diff = Some(vec![3; 32]),
-        "counts without diff" => |row| row.files = Some(1),
-        "insertions without diff" => |row| row.insertions = Some(1),
-        "deletions without diff" => |row| row.deletions = Some(1),
         "negative duration" => |row| row.duration = Some(-1),
     ]);
 }

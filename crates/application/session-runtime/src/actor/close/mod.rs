@@ -5,7 +5,7 @@ use tokio::{
     sync::oneshot,
     time::{Instant, sleep_until},
 };
-use turn_engine::{Outcome, TurnReport};
+use turn_engine::Outcome;
 
 use super::{
     SessionActor, bounded_store, turn,
@@ -51,9 +51,9 @@ impl SessionActor {
                 match report {
                     // A real end, or a user Stop that drained, is recorded as such.
                     Some(report)
-                        if stopped || !matches!(report.outcome, Outcome::Stopped { .. }) =>
+                        if stopped || !matches!(report.turn.outcome, Outcome::Stopped { .. }) =>
                     {
-                        let ended = self.path_of(&child, report);
+                        let ended = self.ended_of(&child, report);
                         self.complete(&child, ended).await?;
                     }
                     _ => interrupted = true,
@@ -96,7 +96,7 @@ impl SessionActor {
     }
 
     /// Serves the child until it reports or `deadline` passes.
-    async fn drain_child(&mut self, deadline: Instant) -> Result<Option<TurnReport>, Error> {
+    async fn drain_child(&mut self, deadline: Instant) -> Result<Option<turn::ChildReport>, Error> {
         loop {
             tokio::select! {
                 biased;

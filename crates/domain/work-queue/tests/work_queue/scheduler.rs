@@ -4,15 +4,15 @@ use hn_code_work_queue::{
     Argv, BlockedOn, Contender, Delivery, EditCommand, EndedBy, EnqueueCommand, ErrorKind,
     ExecuteCommand, ExecuteTimeout, FailureClass, FinishOutcome, ItemPayload, ItemRevision, Lane,
     LaneLimits, MoveTo, Resource, ResourceRequest, ResourceSet, StateKind, StopScope, ToolCallWait,
-    TurnOverrides, WorkItem, WorkQueue, WorkingDir, WorkspacePayload, lane_head,
+    TurnOverrides, WorkItem, WorkQueue, WorkingDir, lane_head,
     re_exports::{ItemId, ToolCallId},
     select_runnable,
 };
 
 use crate::fixtures::{
-    background, claim, commit_payload, config, device, enqueue_commit, enqueue_title, enqueue_turn,
-    expect_err, item, master, parts_with, queue_of, queued_row, running_row, table, table_with,
-    title_payload, turn_payload,
+    background, claim, command_payload, config, device, enqueue_command, enqueue_title,
+    enqueue_turn, expect_err, item, master, parts_with, queue_of, queued_row, running_row, table,
+    table_with, title_payload, turn_payload,
 };
 
 fn runnable(queue: &WorkQueue) -> Vec<ItemId> {
@@ -59,10 +59,10 @@ fn claim_of_anything_but_the_head_of_a_free_lane_is_rejected_so_a_lane_never_reo
 
 #[test]
 fn blocked_head_is_not_overtaken_by_a_later_item_in_its_lane() {
-    let queue = queue_of(&[enqueue_commit(), enqueue_commit()]);
+    let queue = queue_of(&[enqueue_command(), enqueue_command()]);
     let mut busy = table();
     let _holding = busy
-        .acquire_all(&ResourceSet::new([ResourceRequest::worktree_exclusive()]))
+        .acquire_all(&ResourceSet::new([ResourceRequest::folder_exclusive()]))
         .unwrap();
     let schedule = queue.select_runnable(&[], &busy, &LaneLimits::default());
     assert_eq!(schedule.runnable_items().count(), 0);
@@ -96,13 +96,13 @@ fn a_later_item_becomes_the_head_only_through_an_explicit_edit() {
 
 #[test]
 fn lanes_run_side_by_side_in_priority_order() {
-    let queue = queue_of(&[enqueue_title("title"), enqueue_commit(), enqueue_turn("a")]);
+    let queue = queue_of(&[enqueue_title("title"), enqueue_command(), enqueue_turn("a")]);
     assert_eq!(runnable(&queue), [item(3), item(2), item(1)]);
 }
 
 #[test]
-fn turn_admits_without_the_worktree_while_a_workspace_item_holds_it() {
-    let mut queue = queue_of(&[enqueue_commit(), enqueue_turn("a")]);
+fn turn_admits_without_the_folder_while_a_workspace_item_holds_it() {
+    let mut queue = queue_of(&[enqueue_command(), enqueue_turn("a")]);
     claim(&mut queue, 1);
     let mut busy = table();
     let _holding = busy
@@ -113,9 +113,9 @@ fn turn_admits_without_the_worktree_while_a_workspace_item_holds_it() {
 }
 
 #[test]
-fn turn_tool_call_beats_a_workspace_item_for_the_worktree() {
-    let queue = queue_of(&[enqueue_commit()]);
-    let wait = tool_wait(1, ResourceRequest::worktree_exclusive());
+fn turn_tool_call_beats_a_workspace_item_for_the_folder() {
+    let queue = queue_of(&[enqueue_command()]);
+    let wait = tool_wait(1, ResourceRequest::folder_exclusive());
     let schedule = queue.select_runnable(&[wait], &table(), &LaneLimits::default());
     assert_eq!(schedule.grants().len(), 1);
     assert_eq!(
@@ -125,13 +125,13 @@ fn turn_tool_call_beats_a_workspace_item_for_the_worktree() {
     assert_eq!(schedule.runnable_items().count(), 0);
     assert_eq!(
         schedule.blocked()[0].on,
-        BlockedOn::Resource(Resource::Worktree)
+        BlockedOn::Resource(Resource::Folder)
     );
 }
 
-fn background_needing_worktree() -> WorkItem {
+fn background_needing_folder() -> WorkItem {
     let resources = ResourceSet::new([
-        ResourceRequest::worktree_exclusive(),
+        ResourceRequest::folder_exclusive(),
         ResourceRequest::session_active(),
     ]);
     WorkItem::try_from(parts_with(
@@ -145,10 +145,10 @@ fn background_needing_worktree() -> WorkItem {
 }
 
 #[test]
-fn workspace_item_beats_a_background_item_for_the_worktree() {
+fn workspace_item_beats_a_background_item_for_the_folder() {
     let rows = vec![
-        background_needing_worktree(),
-        queued_row(2, Lane::Workspace, commit_payload(), 1),
+        background_needing_folder(),
+        queued_row(2, Lane::Workspace, command_payload(), 1),
     ];
     let schedule = select_runnable(&rows, &[], &table(), &LaneLimits::default());
     assert_eq!(schedule.runnable_items().collect::<Vec<_>>(), [item(2)]);
@@ -162,14 +162,14 @@ fn workspace_item_beats_a_background_item_for_the_worktree() {
 }
 
 #[test]
-fn blocked_writer_closes_the_worktree_to_later_readers() {
+fn blocked_writer_closes_the_folder_to_later_readers() {
     let mut busy = table();
     let _reader = busy
-        .acquire_all(&ResourceSet::new([ResourceRequest::worktree_shared()]))
+        .acquire_all(&ResourceSet::new([ResourceRequest::folder_shared()]))
         .unwrap();
     let waits = [
-        tool_wait(1, ResourceRequest::worktree_exclusive()),
-        tool_wait(2, ResourceRequest::worktree_shared()),
+        tool_wait(1, ResourceRequest::folder_exclusive()),
+        tool_wait(2, ResourceRequest::folder_shared()),
     ];
     let schedule = select_runnable([], &waits, &busy, &LaneLimits::default());
     assert!(schedule.grants().is_empty(), "no reader overtakes a writer");
@@ -178,7 +178,7 @@ fn blocked_writer_closes_the_worktree_to_later_readers() {
 
 #[test]
 fn no_session_active_slot_admits_nothing_and_holds_nothing() {
-    let queue = queue_of(&[enqueue_turn("a"), enqueue_commit(), enqueue_title("title")]);
+    let queue = queue_of(&[enqueue_turn("a"), enqueue_command(), enqueue_title("title")]);
     let empty = table_with(8, 4, 0);
     let schedule = queue.select_runnable(&[], &empty, &LaneLimits::default());
     assert!(schedule.grants().is_empty());
@@ -186,17 +186,17 @@ fn no_session_active_slot_admits_nothing_and_holds_nothing() {
     assert_eq!(
         schedule.blocked()[1].on,
         BlockedOn::Resource(Resource::SessionActive),
-        "the commit blocks on session-active and keeps no worktree"
+        "the command blocks on session-active and keeps no folder"
     );
 }
 
 #[test]
 fn execute_is_blocked_whole_when_no_process_slot_is_free() {
-    let execute = ItemPayload::Workspace(WorkspacePayload::Execute(ExecuteCommand {
+    let execute = ItemPayload::Workspace(ExecuteCommand {
         argv: Argv::new(vec!["ls".to_owned()]).unwrap(),
         cwd: WorkingDir::new("").unwrap(),
         timeout: ExecuteTimeout::from_millis(1000).unwrap(),
-    }));
+    });
     let command = EnqueueCommand::new(
         Lane::Workspace,
         execute,
@@ -216,7 +216,7 @@ fn execute_is_blocked_whole_when_no_process_slot_is_free() {
 
 #[test]
 fn grants_of_one_pass_fit_the_table_together() {
-    let queue = queue_of(&[enqueue_turn("a"), enqueue_commit(), enqueue_title("title")]);
+    let queue = queue_of(&[enqueue_turn("a"), enqueue_command(), enqueue_title("title")]);
     let mut live = table_with(8, 4, 1);
     let schedule = queue.select_runnable(&[], &live, &LaneLimits::default());
     assert_eq!(schedule.grants().len(), 3);
@@ -227,7 +227,7 @@ fn grants_of_one_pass_fit_the_table_together() {
 
 #[test]
 fn scheduling_does_not_change_the_callers_table() {
-    let queue = queue_of(&[enqueue_commit()]);
+    let queue = queue_of(&[enqueue_command()]);
     let live = table();
     let before = live.clone();
     queue.select_runnable(&[], &live, &LaneLimits::default());

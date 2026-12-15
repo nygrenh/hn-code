@@ -81,7 +81,6 @@ async fn registering_a_repository_twice_names_the_existing_project() {
             ClientBody::RegisterProject(RegisterProject {
                 name: String::from("repo"),
                 repo_path: master.repo.to_string_lossy().into_owned(),
-                default_branch: None,
                 idempotency_key: key(),
             })
         };
@@ -102,7 +101,6 @@ async fn registering_a_repository_twice_names_the_existing_project() {
         let relative = ClientBody::RegisterProject(RegisterProject {
             name: String::from("rel"),
             repo_path: String::from("relative/path"),
-            default_branch: None,
             idempotency_key: key(),
         });
         assert_eq!(

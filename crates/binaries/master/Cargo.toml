@@ -34,8 +34,8 @@ session-runtime = { workspace = true }
 session-sqlite = { workspace = true }
 # The built-in workspace tools offered to models.
 tools-workspace = { workspace = true }
-# The git worktree adapter.
-worktree-git = { workspace = true }
+# The git change tracking adapter.
+folder-git = { workspace = true }
 clap = { workspace = true, features = [
   "derive",
   "std",

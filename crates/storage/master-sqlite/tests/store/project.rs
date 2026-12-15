@@ -1,7 +1,7 @@
 //! Projects: conflicts, revisions, archive and unarchive rules and read validation.
 use catalog::{
-    Actor, ArchiveProject, ArchivedFilter, BranchName, CatalogEntity, ErrorKind, MasterStore,
-    Precondition, ProjectName, RepoPath, Revision, UnarchiveProject, UpdateProject,
+    Actor, ArchiveProject, ArchivedFilter, CatalogEntity, ErrorKind, MasterStore, Precondition,
+    ProjectName, RepoPath, Revision, UnarchiveProject, UpdateProject,
 };
 
 use crate::support::{Fixture, at, kind_of, limit, project_id, register};
@@ -11,7 +11,6 @@ fn update(n: u8, revision: i64) -> UpdateProject {
         project_id: project_id(n),
         expected_revision: Revision::try_from(revision).expect("revision"),
         name: Some(ProjectName::try_from("Renamed").expect("name")),
-        default_branch: Some(BranchName::try_from("trunk").expect("branch")),
         at: at(50),
     }
 }
@@ -46,9 +45,7 @@ async fn registering_round_trips_every_field() {
     let command = register(1);
     assert_eq!(project.project_id, command.project_id);
     assert_eq!(project.name, command.name);
-    assert_eq!(project.slug, command.slug);
     assert_eq!(project.repo_path, command.repo_path);
-    assert_eq!(project.default_branch, command.default_branch);
     assert_eq!(project.created_by, Actor::Master);
     assert_eq!(project.revision, Revision::MIN);
     assert!(project.archived.is_none());
@@ -59,14 +56,12 @@ async fn registering_round_trips_every_field() {
 }
 
 #[tokio::test]
-async fn repo_path_slug_and_id_conflicts_name_their_field() {
+async fn repo_path_and_id_conflicts_name_their_field() {
     let fixture = Fixture::new().await;
     fixture.project(1).await;
 
     let mut same_path = register(2);
     same_path.repo_path = register(1).repo_path;
-    let mut same_slug = register(3);
-    same_slug.slug = register(1).slug;
     let mut same_id = register(4);
     same_id.project_id = project_id(1);
 
@@ -75,7 +70,6 @@ async fn repo_path_slug_and_id_conflicts_name_their_field() {
 
     let cases = [
         (same_path, "repo_path"),
-        (same_slug, "slug"),
         (same_id, "project_id"),
         (same_name, "name"),
     ];
@@ -131,8 +125,6 @@ async fn update_checks_the_revision_and_takes_a_new_seq() {
         .await
         .expect("update");
     assert_eq!(updated.name.as_str(), "Renamed");
-    assert_eq!(updated.default_branch.as_str(), "trunk");
-    assert_eq!(updated.slug, before.slug, "the slug is immutable");
     assert!(updated.change_seq > before.change_seq);
     assert!(updated.revision > before.revision);
     assert_eq!(
@@ -169,7 +161,6 @@ async fn renaming_to_a_taken_name_conflicts_on_name_and_keeps_the_row() {
     fixture.project(2).await;
     let mut command = update(1, 1);
     command.name = Some(register(2).name);
-    command.default_branch = None;
     assert_eq!(
         kind_of(fixture.store.update_project(command, fixture.write()).await),
         conflict("name")
@@ -213,7 +204,6 @@ async fn an_empty_update_is_invalid_and_bumps_nothing() {
     let head = fixture.head().await;
     let mut command = update(1, 1);
     command.name = None;
-    command.default_branch = None;
     assert_eq!(
         kind_of(fixture.store.update_project(command, fixture.write()).await),
         ErrorKind::Invalid { field: "update" }
@@ -399,7 +389,7 @@ async fn a_stored_project_failing_domain_validation_is_corrupt() {
     let fixture = Fixture::new().await;
     fixture.project(1).await;
     let raw = fixture.raw().await;
-    sqlx::query!("UPDATE projects SET default_branch = 'bad' || char(0) || 'branch'")
+    sqlx::query!("UPDATE projects SET repo_path = '/bad' || char(0)")
         .execute(raw.pool())
         .await
         .expect("tamper");
@@ -407,7 +397,7 @@ async fn a_stored_project_failing_domain_validation_is_corrupt() {
         kind_of(fixture.store.get_project(project_id(1)).await),
         ErrorKind::Corrupt {
             entity: CatalogEntity::Project,
-            detail: "default_branch"
+            detail: "repo_path"
         }
     ));
 }

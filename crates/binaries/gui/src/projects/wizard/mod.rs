@@ -51,7 +51,6 @@ pub(crate) enum WizardMsg {
     AddProject,
     Folder(String),
     Name(String),
-    Branch(String),
     Profile(ProfileChoice),
     /// Leaves for the model page, keeping this draft.
     AddModel,

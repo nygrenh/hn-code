@@ -39,8 +39,6 @@ pub const MAX_NAME: usize = 64;
 pub const MAX_TITLE: usize = 200;
 /// Most bytes of a path.
 pub const MAX_PATH: usize = 4_096;
-/// Most bytes of a git branch name.
-pub const MAX_BRANCH: usize = 255;
 /// Largest blob chunk under postcard (`max_blob_chunk`).
 pub const MAX_BLOB_CHUNK_POSTCARD: usize = 49_152;
 /// Largest blob chunk under JSON (`max_blob_chunk`).

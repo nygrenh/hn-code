@@ -7,13 +7,13 @@ use std::{
 };
 
 use catalog::{
-    Actor, BranchName, CommandDigest, CommandKind, CreateSessionBegin, CreateSessionFinish, Device,
-    DeviceKind, DeviceName, DeviceStaticPub, Error, ErrorKind, HeadSeq, IdempotencyClaim,
+    Actor, CommandDigest, CommandKind, CreateSessionBegin, CreateSessionFinish, Device, DeviceKind,
+    DeviceName, DeviceStaticPub, Error, ErrorKind, HeadSeq, IdempotencyClaim,
     IdempotencyCompletion, IdempotencyOutcome, IdempotencyRef, IdempotentWrite, InviteCodeHash,
     InviteCodeSalt, InviteLabel, InviteTtl, KeyStoreBackend, MasterDisplayName, MasterMetadata,
-    MasterStore, NewDevice, NewInvite, NewMaster, PageLimit, Project, ProjectName, ProjectSlug,
-    QueuedCount, RedeemInvite, RedeemOutcome, RegisterProject, RepoPath, SessionIndexEntry,
-    SessionMode, SessionStatus, SessionSummary, SessionTitle, SummaryVersion, TitleSource,
+    MasterStore, NewDevice, NewInvite, NewMaster, PageLimit, Project, ProjectName, QueuedCount,
+    RedeemInvite, RedeemOutcome, RegisterProject, RepoPath, SessionIndexEntry, SessionMode,
+    SessionStatus, SessionSummary, SessionTitle, SummaryVersion, TitleSource,
 };
 use hn_code_master_sqlite::SqliteMasterStore;
 use id_base::{IdempotencyKey, InviteId, ProjectId, SessionId};
@@ -254,9 +254,7 @@ pub fn register(n: u8) -> RegisterProject {
     RegisterProject {
         project_id: project_id(n),
         name: ProjectName::try_from(format!("Project {n}")).expect("name"),
-        slug: ProjectSlug::try_from(format!("project-{n}")).expect("slug"),
         repo_path: RepoPath::try_from(format!("/repo/{n}")).expect("path"),
-        default_branch: BranchName::try_from("main").expect("branch"),
         by: Actor::Master,
         at: at(i64::from(n)),
     }

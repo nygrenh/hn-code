@@ -28,7 +28,7 @@ impl PolicySubject {
         }
     }
 
-    /// A call that touches `paths`: `/`-separated and relative to the worktree root.
+    /// A call that touches `paths`: `/`-separated and relative to the folder root.
     pub fn from_paths(paths: Vec<String>) -> Self {
         Self { argv: None, paths }
     }

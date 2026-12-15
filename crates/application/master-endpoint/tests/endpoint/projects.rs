@@ -19,7 +19,6 @@ fn rename(project: ProjectId, revision: u32, name: &str) -> ClientBody {
         project_id: project,
         expected_revision: revision,
         name: Some(name.to_owned()),
-        default_branch: None,
         idempotency_key: key(),
     })
 }

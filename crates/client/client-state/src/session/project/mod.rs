@@ -21,7 +21,7 @@ use crate::view::{
     StreamState, TitleSource, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState,
     TurnView, UserMessageView,
 };
-use crate::wire::events::{actor_view, attachment_view, content_view, usage_view};
+use crate::wire::events::{actor_view, attachment_view, content_view, diff_view, usage_view};
 
 mod tools;
 mod workspace;
@@ -81,9 +81,6 @@ impl SessionModel {
                 self.approval_requested(record, *body, changes)?;
             }
             EventBody::ApprovalResolved(body) => self.approval_resolved(record, *body, changes)?,
-            EventBody::WorkspacePrepared(body) => {
-                self.workspace_prepared(record, *body, changes)?;
-            }
             EventBody::WorkspaceActionStarted(body) => {
                 self.workspace_action_started(record, *body, changes)?;
             }
@@ -265,6 +262,7 @@ impl SessionModel {
             rounds: body.rounds,
             active_ms: body.active_ms,
             wall_ms: body.wall_ms,
+            changes: body.changes.map(|diff| Box::new(diff_view(diff))),
             at: header.occurred_at(),
         });
         changes.push(SessionChange::TurnFinished {
