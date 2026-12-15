@@ -1,5 +1,5 @@
-//! The session sidebar: recent sessions, then sessions grouped by project, and
-//! by master when more than one is registered.
+//! The session sidebar: one session list grouped by project (and by master when
+//! more than one is registered), with quiet status, settings and devices below.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -16,11 +16,11 @@ use iced::{Center, Color, Element, Fill, Length};
 use crate::anim::reveal;
 use crate::app::{App, Availability, CommandId, Message};
 use crate::icons::{Icon, icon};
-use crate::projects::{CatalogMsg, Filter, groups};
+use crate::projects::{CatalogMsg, DialogMsg, Filter, groups};
 use crate::theme::{self, Pal};
-use crate::ui::{Action, ActionKind, ActionState, Ctx, Field, FieldState, SEMIBOLD, pad};
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Field, FieldState, SEMIBOLD, Tip, pad};
 
-use heads::{master_head, project_head, projects_head, section};
+use heads::{master_head, project_head};
 
 mod heads;
 mod masters;
@@ -28,9 +28,6 @@ mod rows;
 
 /// Focus target for session search.
 pub(crate) const SEARCH_ID: &str = "sidebar-search";
-
-/// Sessions shown under RECENT.
-const RECENT: usize = 3;
 
 /// The dot colour of a session status.
 pub(crate) fn status_color(p: Pal, s: SessionStatus) -> Color {
@@ -40,6 +37,34 @@ pub(crate) fn status_color(p: Pal, s: SessionStatus) -> Color {
         SessionStatus::Error => p.red,
         SessionStatus::Idle | SessionStatus::Unknown(_) => p.faint,
     }
+}
+
+/// The primary action: start a session.
+fn new_session<'a>(app: &App, l: Ctx) -> Element<'a, Message> {
+    let id = CommandId::NewSession;
+    let state = match app.command(id).availability {
+        Availability::Ready => ActionState::Enabled(id.press()),
+        Availability::Disabled(reason) => {
+            ActionState::Disabled(client_present::Wording::label(reason))
+        }
+    };
+    Action::new("New session", ActionKind::Secondary, state)
+        .icon(Icon::Plus)
+        .width(Fill)
+        .view(l)
+}
+
+/// Opens project management: add, rename, archive.
+fn open_project<'a>(l: Ctx) -> Element<'a, Message> {
+    Action::new(
+        "Open project",
+        ActionKind::Ghost,
+        ActionState::Enabled(Message::Catalog(CatalogMsg::Dialog(DialogMsg::Open))),
+    )
+    .icon(Icon::Plus)
+    .tip(Tip::new("Add or manage projects"))
+    .width(Fill)
+    .view(l)
 }
 
 fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
@@ -54,39 +79,11 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let mut list = column![].spacing(l.space(Spacing::Xxs));
     let ordinary_input = app.layers.inline().is_none();
     let gate = |element| crate::app::layers::gate(element, ordinary_input);
-    let recent: Vec<_> = app
-        .model
-        .list
-        .sessions
-        .iter()
-        .filter(|session| !session.archived)
-        .take(RECENT)
-        .map(|session| session.id)
-        .collect();
-    let commands = [CommandId::NewSession, CommandId::ConnectDevice]
-        .into_iter()
-        .chain(app.active.map(CommandId::SessionSettings));
-    for id in commands {
-        let command = app.command(id);
-        let state = match command.availability {
-            Availability::Ready => ActionState::Enabled(id.press()),
-            Availability::Disabled(reason) => {
-                ActionState::Disabled(client_present::Wording::label(reason))
-            }
-        };
-        list = list.push(gate(
-            Action::new(command.title, ActionKind::Ghost, state).view(l),
-        ));
+    list = list.push(gate(new_session(app, l)));
+    list = list.push(Space::new().height(l.space(Spacing::Xs)));
+    if let Some(notice) = masters::notice(app, l) {
+        list = list.push(gate(notice));
     }
-    if !searching {
-        list = list.push(section(l, "RECENT"));
-        let recent = app.model.list.sessions.iter().filter(|s| !s.archived);
-        for s in recent.take(RECENT) {
-            list = list.push(rows::session(app, l, s, 0.0, true));
-        }
-        list = list.push(Space::new().height(l.space(Spacing::Sm)));
-    }
-    list = list.push(gate(projects_head(app, l, searching)));
     if let [only] = app.model.masters.as_slice()
         && only.cached
         && !matches!(only.phase, MasterPhase::Ready)
@@ -103,21 +100,19 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             let open = !app.collapsed.contains(&proj.project.id) || searching;
             list = list.push(gate(project_head(app, l, proj, open)));
             shown = shown.saturating_add(proj.sessions.len());
-            let rows = proj.sessions.iter().map(|s| {
-                rows::session(
-                    app,
-                    l,
-                    s,
-                    l.space(Spacing::Md),
-                    searching || !recent.contains(&s.id),
-                )
-            });
+            let rows = proj
+                .sessions
+                .iter()
+                .map(|s| rows::session(app, l, s, l.space(Spacing::Md), true));
             list = list.push(reveal(
                 column(rows).spacing(l.space(Spacing::Xxs)),
                 open,
                 l.reduce,
             ));
         }
+    }
+    if !searching {
+        list = list.push(gate(open_project(l)));
     }
     if searching && shown == 0 {
         let none = column![
@@ -179,12 +174,34 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     .id(SEARCH_ID)
     .quiet()
     .on_submit(Message::Catalog(CatalogMsg::SearchSubmit));
+    let archived = app.catalog.show_archived;
+    let show = Action::icon_only(
+        Icon::Eye,
+        Tip::new(if archived {
+            "Hide archived sessions"
+        } else {
+            "Show archived sessions"
+        })
+        .position(Top),
+        ActionKind::Ghost,
+        ActionState::Enabled(Message::Catalog(CatalogMsg::ShowArchived(!archived))),
+    )
+    .selected(archived)
+    .view(l);
     let footer = row![
-        Space::new().width(Fill),
-        app.command_icon(crate::app::CommandId::ToggleTheme, l, false, Top),
-        app.command_icon(crate::app::CommandId::Settings, l, false, Top),
+        Action::new(
+            "Settings",
+            ActionKind::Ghost,
+            ActionState::Enabled(CommandId::Settings.press()),
+        )
+        .icon(Icon::Sliders)
+        .width(Fill)
+        .view(l),
+        masters::entry(app, l),
+        show,
+        app.command_icon(CommandId::ToggleTheme, l, false, Top),
     ]
-    .spacing(l.space(Spacing::Sm))
+    .spacing(l.space(Spacing::Xxs))
     .align_y(Center);
     let ordinary_input = app.layers.inline().is_none();
     let gate = |element| crate::app::layers::gate(element, ordinary_input);
@@ -194,7 +211,6 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         gate(search.into()),
         Space::new().height(l.space(Spacing::Sm)),
         list(app, l),
-        gate(masters::view(app, l)),
         gate(
             container(footer)
                 .padding(pad(

@@ -6,7 +6,7 @@ use crate::theme::{Control, Type};
 
 use crate::ui::Spacing;
 
-use client_state::view::{SessionRow, SessionStatus, TurnPhase, WorkStatus};
+use client_state::view::{SessionRow, SessionStatus, WorkStatus};
 use iced::widget::{Space, column, container, row};
 use iced::{Center, Color, Element, Fill};
 
@@ -117,74 +117,32 @@ fn confirm<'a>(
     .into()
 }
 
-fn work_indicator(l: Ctx, work: WorkStatus) -> (Color, bool) {
-    if work.waiting_on.is_some() {
-        return (l.pal.amber, false);
-    }
-    match work.phase {
-        Some(TurnPhase::AwaitingApproval | TurnPhase::Stopping) => (l.pal.amber, false),
-        Some(TurnPhase::WaitingForWorkspace | TurnPhase::WaitingForResource) => {
-            (l.pal.accent, false)
-        }
-        Some(
-            TurnPhase::WaitingForModel
-            | TurnPhase::Streaming
-            | TurnPhase::RunningTool
-            | TurnPhase::Unknown(_),
-        )
-        | None => (l.pal.accent, true),
-    }
-}
-
-fn status_row<'a>(app: &App, l: Ctx, session: &SessionRow, indent: f32) -> Element<'a, Message> {
+/// Quiet trailing status: a dot and a word only for working, needs you and failed.
+fn badge<'a>(app: &App, l: Ctx, session: &SessionRow) -> Option<Element<'a, Message>> {
     let work = app.model.transcript(session.id).and_then(WorkStatus::of);
-    let status = if session.pending_approvals > 0
-        && matches!(
-            session.status,
-            SessionStatus::Running | SessionStatus::Queued
-        ) {
+    let waiting = session.pending_approvals > 0 || work.is_some_and(|w| w.waiting_on.is_some());
+    let status = if waiting && session.status != SessionStatus::Error {
         SessionStatus::AwaitingApproval
     } else {
         session.status
     };
-    let wording = work.map_or_else(
-        || client_present::session_status(status),
-        |work| client_present::work_status(work, &l.clock.when(work.since)),
-    );
-    let (color, pulse) = work.map_or_else(
-        || {
-            (
-                status_color(l.pal, status),
-                status == SessionStatus::Running,
-            )
-        },
-        |work| work_indicator(l, work),
-    );
-    let mut meta = vec![wording.headline.into_owned()];
-    if session.archived {
-        meta.push("Archived".into());
-    }
+    let (word, color) = match client_present::session_badge(status) {
+        Some(word) => (word, status_color(l.pal, status)),
+        None if session.archived => ("Archived", l.pal.faint),
+        None => return None,
+    };
+    let mut tip = word.to_owned();
     if session.pending_approvals > 0 {
-        meta.push(crate::approvals::badge_text(
-            session.pending_approvals as usize,
-        ));
+        let count = crate::approvals::badge_text(session.pending_approvals as usize);
+        tip = format!("{tip} · {count}");
     }
-    let label = meta.join(" · ");
-    let tooltip = wording
-        .detail
-        .map_or_else(|| label.clone(), |detail| format!("{label}\n{detail}"));
-    let status = row![
-        l.status_dot(color, Control::Dot, pulse),
-        Line::new(l, label).size(Type::Micro).color(l.pal.muted),
+    let body = row![
+        l.status_dot(color, Control::Dot, status == SessionStatus::Running),
+        Line::new(l, word).size(Type::Micro).color(l.pal.muted),
     ]
-    .spacing(l.space(Spacing::Xxs))
+    .spacing(l.space(Spacing::Xs))
     .align_y(Center);
-    row![
-        Space::new().width(indent),
-        Tip::new(tooltip).wrap(l, status.into()),
-    ]
-    .align_y(Center)
-    .into()
+    Some(Tip::new(tip).wrap(l, body.into()))
 }
 
 /// A session row: select on press, `⋯` opens its actions.
@@ -219,10 +177,11 @@ pub(crate) fn session<'a>(
     )
     .selected(open)
     .view(l);
-    let head = column![
-        row![Space::new().width(indent), action, more].align_y(Center),
-        status_row(app, l, s, indent),
-    ];
+    let head = row![Space::new().width(indent), action]
+        .push(badge(app, l, s))
+        .push(more)
+        .spacing(l.space(Spacing::Xs))
+        .align_y(Center);
     let mut col = column![crate::app::layers::gate(
         head.into(),
         app.layers.inline().is_none()

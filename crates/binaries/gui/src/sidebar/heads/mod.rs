@@ -19,12 +19,6 @@ use crate::ui::{
     Action, ActionBar, ActionKind, ActionState, Ctx, Line, SEMIBOLD, Tip, icon_button, pad,
 };
 
-pub(super) fn section<'a>(l: Ctx, name: &'a str) -> Element<'a, Message> {
-    container(l.label(name, Type::Caption, l.pal.faint).font(SEMIBOLD))
-        .padding([l.space(Spacing::Sm), l.space(Spacing::Md)])
-        .into()
-}
-
 pub(super) fn project_head<'a>(
     app: &'a App,
     l: Ctx,
@@ -34,9 +28,8 @@ pub(super) fn project_head<'a>(
     let proj = group.project;
     let width = if open { "Collapse" } else { "Expand" };
     let title = client_present::project_name(&proj.name);
-    let label = format!("{title} · {}", group.sessions.len());
     let toggle = Action::new(
-        label,
+        title.to_string(),
         ActionKind::Ghost,
         ActionState::Enabled(Message::ToggleProject(proj.id)),
     )
@@ -78,34 +71,5 @@ pub(super) fn master_head<'a>(l: Ctx, m: &'a MasterRow) -> Element<'a, Message> 
         l.space(Spacing::Xxs),
         l.space(Spacing::Sm),
     ))
-    .into()
-}
-
-pub(super) fn projects_head<'a>(app: &'a App, l: Ctx, searching: bool) -> Element<'a, Message> {
-    let archived = app.catalog.show_archived;
-    let label = if archived {
-        "Hide archived"
-    } else {
-        "Show archived"
-    };
-    ActionBar::new(
-        l,
-        Line::new(l, if searching { "Results" } else { "Projects" }),
-        [
-            Action::icon_only(
-                Icon::Eye,
-                Tip::new(label),
-                ActionKind::Ghost,
-                ActionState::Enabled(Message::Catalog(CatalogMsg::ShowArchived(!archived))),
-            )
-            .selected(archived),
-            Action::icon_only(
-                Icon::Plus,
-                Tip::new("Manage projects"),
-                ActionKind::Ghost,
-                ActionState::Enabled(Message::Catalog(CatalogMsg::Dialog(DialogMsg::Open))),
-            ),
-        ],
-    )
     .into()
 }

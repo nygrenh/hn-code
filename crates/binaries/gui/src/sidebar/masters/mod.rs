@@ -1,21 +1,21 @@
-//! Per-master connection indicators and the no-master empty state.
+//! The masters entry, connection tones and the no-master empty state.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::theme::Type;
+use crate::theme::{Control, Type};
 
 use crate::ui::Spacing;
 
+use client_state::re_exports::MasterId;
 use client_state::view::MasterPhase;
-use iced::widget::{Space, column, container};
-use iced::{Color, Element};
+use iced::widget::{column, container, row};
+use iced::{Center, Color, Element};
 
 use crate::app::{App, Link, Message};
 use crate::connection::ConnMsg;
 use crate::icons::Icon;
-use crate::model::MasterRow;
 use crate::theme::Pal;
-use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Line, ListRow, Tip};
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Tip};
 
 /// The dot colour of a phase and whether it pulses.
 pub(crate) fn phase_tone(p: Pal, phase: MasterPhase) -> (Color, bool) {
@@ -34,29 +34,39 @@ pub(crate) fn phase_tone(p: Pal, phase: MasterPhase) -> (Color, bool) {
     }
 }
 
-fn master<'a>(l: Ctx, m: &'a MasterRow) -> Element<'a, Message> {
-    let (color, _) = phase_tone(l.pal, m.phase);
-    let open = Action::icon_only(
-        Icon::Sliders,
-        Tip::new("Manage master"),
-        ActionKind::Ghost,
-        ActionState::Enabled(Message::Connection(ConnMsg::Show(m.id))),
-    );
-    let body = ListRow::new(l, client_present::master_name(&m.label), [open])
-        .status(crate::model::master_status(m), color);
-    crate::app::layers::item_gate(body.into(), format!("sidebar-master:{}", m.id))
+/// The first master that needs the user's attention.
+fn attention(app: &App) -> Option<MasterId> {
+    app.model
+        .masters
+        .iter()
+        .find(|m| !matches!(m.phase, MasterPhase::Ready))
+        .map(|m| m.id)
 }
 
-/// The MASTERS section; the pairing hint when the runtime has none.
-pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
-    let p = l.pal;
-    let manage = Action::new(
-        "Manage",
+/// The one quiet entry for masters and devices; a dot shows when one needs attention
+/// and the entry then opens that master.
+pub(crate) fn entry<'a>(app: &App, l: Ctx) -> Element<'a, Message> {
+    let needs = attention(app);
+    let press = needs.map_or(ConnMsg::Open, ConnMsg::Show);
+    let open = Action::icon_only(
+        Icon::Server,
+        Tip::new("Masters and devices"),
         ActionKind::Ghost,
-        ActionState::Enabled(Message::Connection(ConnMsg::Open)),
-    );
-    let header = ActionBar::new(l, Line::new(l, "Masters"), [manage]);
-    let mut col = column![header].spacing(l.space(Spacing::Xxs));
+        ActionState::Enabled(Message::Connection(press)),
+    )
+    .view(l);
+    let dot = needs.map(|_| l.status_dot(l.pal.amber, Control::Dot, false));
+    row![open]
+        .push(dot)
+        .spacing(l.space(Spacing::Xxs))
+        .align_y(Center)
+        .into()
+}
+
+/// Pairing hint or link state, shown only when there is something to say.
+pub(crate) fn notice<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
+    let p = l.pal;
+    let pad = [l.space(Spacing::Sm), l.space(Spacing::Md)];
     if app.no_master() {
         let add = Action::new(
             "Add master…",
@@ -70,23 +80,16 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             add,
         ]
         .spacing(l.space(Spacing::Sm));
-        return col
-            .push(container(hint).padding([l.space(Spacing::Sm), l.space(Spacing::Md)]))
-            .into();
+        return Some(container(hint).padding(pad).into());
     }
     let status = match &app.link {
-        Link::Starting => Some("Starting hn-code…"),
-        Link::Down(_) => Some("hn-code is offline"),
-        Link::Demo | Link::Live(_) => None,
+        Link::Starting => "Starting hn-code…",
+        Link::Down(_) => "hn-code is offline",
+        Link::Demo | Link::Live(_) => return None,
     };
-    if let Some(status) = status {
-        col = col.push(
-            container(l.label(status, Type::Small, p.faint))
-                .padding([l.space(Spacing::Sm), l.space(Spacing::Md)]),
-        );
-    }
-    for m in &app.model.masters {
-        col = col.push(master(l, m));
-    }
-    col.push(Space::new().height(l.space(Spacing::Xs))).into()
+    Some(
+        container(l.label(status, Type::Small, p.faint))
+            .padding(pad)
+            .into(),
+    )
 }
