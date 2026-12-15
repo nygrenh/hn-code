@@ -130,10 +130,24 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
 pub(crate) struct ListRow<'a> {
     ctx: Ctx,
     title: Line<'a>,
+    full_title: Option<String>,
     actions: Vec<Action>,
     status: Option<(String, Color)>,
     meta: Option<String>,
     badge: Option<String>,
+}
+
+/// Graphemes of a wrapped title kept before it is cut with an ellipsis.
+const WRAPPED_TITLE_MAX: usize = 80;
+
+fn wrapped_title(title: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut graphemes = title.graphemes(true);
+    let mut kept: String = graphemes.by_ref().take(WRAPPED_TITLE_MAX).collect();
+    if graphemes.next().is_some() {
+        kept.push('…');
+    }
+    kept
 }
 
 impl<'a> ListRow<'a> {
@@ -145,11 +159,18 @@ impl<'a> ListRow<'a> {
         Self {
             ctx,
             title: Line::new(ctx, title).font(MEDIUM),
+            full_title: None,
             actions: actions.into_iter().collect(),
             status: None,
             meta: None,
             badge: None,
         }
+    }
+
+    /// Wraps the title over several lines above the actions instead of cutting it to one.
+    pub(crate) fn full_title(mut self, title: &str) -> Self {
+        self.full_title = Some(wrapped_title(title));
+        self
     }
 
     pub(crate) fn status(mut self, label: impl Into<String>, color: Color) -> Self {
@@ -172,9 +193,15 @@ impl<'a> From<ListRow<'a>> for Element<'a, Message> {
     fn from(list: ListRow<'a>) -> Self {
         let ctx = list.ctx;
         let pal = ctx.pal;
-        let mut body = column![ActionBar::new(ctx, list.title, list.actions)]
+        let mut body = column![]
             .spacing(ctx.space(Spacing::Xxs))
             .width(Length::Fill);
+        body = match list.full_title {
+            Some(title) => body
+                .push(para(ctx, title, Type::Body, pal.text).font(MEDIUM))
+                .push(ActionBar::new(ctx, Line::new(ctx, ""), list.actions)),
+            None => body.push(ActionBar::new(ctx, list.title, list.actions)),
+        };
         let has_details = list.status.is_some() || list.meta.is_some() || list.badge.is_some();
         let mut details = row![].spacing(ctx.space(Spacing::Sm)).align_y(iced::Center);
         if let Some((status, color)) = list.status {
@@ -200,5 +227,24 @@ impl<'a> From<ListRow<'a>> for Element<'a, Message> {
             .width(Length::Fill)
             .style(theme::card(pal, ctx.radius(Radius::Md)))
             .into()
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use crate::prelude::*;
+
+    use super::{WRAPPED_TITLE_MAX, wrapped_title};
+
+    #[test]
+    fn wrapped_titles_keep_a_normal_name_whole_and_cut_an_extreme_one() {
+        assert_eq!(
+            wrapped_title("Fix subtraction bug breaking test_add in calc.py"),
+            "Fix subtraction bug breaking test_add in calc.py"
+        );
+        let long = "e\u{301}".repeat(WRAPPED_TITLE_MAX + 5);
+        let cut = wrapped_title(&long);
+        assert!(cut.ends_with('…'));
+        assert_eq!(cut.chars().count(), WRAPPED_TITLE_MAX * 2 + 1);
     }
 }

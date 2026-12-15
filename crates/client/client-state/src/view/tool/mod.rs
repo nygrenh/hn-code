@@ -215,12 +215,17 @@ impl ToolCallView {
         let ContentView::Inline(text) = &self.args else {
             return None;
         };
-        serde_json::from_str::<serde_json::Value>(text)
-            .ok()?
-            .get(name)?
-            .as_str()
-            .map(str::to_owned)
+        json_str_field(text, name)
     }
+}
+
+/// The string field `name` of the JSON object `text`; `None` when it is missing, not a string or `text` is not valid JSON.
+pub fn json_str_field(text: &str, name: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()?
+        .get(name)?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// How a workspace action ended.

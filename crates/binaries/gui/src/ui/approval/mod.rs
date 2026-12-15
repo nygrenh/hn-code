@@ -17,6 +17,7 @@ pub(crate) struct ApprovalCard<'a> {
     question: String,
     reason: Option<String>,
     detail: Option<String>,
+    preview: Option<Element<'a, Message>>,
     allow: Vec<Action>,
     deny: Option<Action>,
     note: Option<Element<'a, Message>>,
@@ -29,6 +30,7 @@ impl<'a> ApprovalCard<'a> {
             question: question.into(),
             reason: None,
             detail: None,
+            preview: None,
             allow: Vec::new(),
             deny: None,
             note: None,
@@ -43,6 +45,12 @@ impl<'a> ApprovalCard<'a> {
     /// The exact command or path, in monospace.
     pub(crate) fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// What the call would change, under the detail.
+    pub(crate) fn preview(mut self, preview: impl Into<Element<'a, Message>>) -> Self {
+        self.preview = Some(preview.into());
         self
     }
 
@@ -92,6 +100,9 @@ impl<'a> ApprovalCard<'a> {
                 .padding([gap, ctx.space(Spacing::Md)])
                 .width(Length::Fill),
             );
+        }
+        if let Some(preview) = self.preview {
+            body = body.push(preview);
         }
         let answered = self.allow.is_empty() && self.deny.is_none();
         let allow = self.allow.into_iter().map(|a| a.view(ctx));

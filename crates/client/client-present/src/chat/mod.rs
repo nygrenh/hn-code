@@ -1,7 +1,7 @@
 //! Chat wording: tool rows, approval questions, the working line and the composer.
 use crate::prelude::*;
 
-use client_state::view::{ToolCallView, ToolStatus, TurnPhase};
+use client_state::view::{FileChange, ToolCallView, ToolStatus, TurnPhase};
 
 /// What a tool call does, as far as the row's wording is concerned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,15 +50,30 @@ pub const fn tool_verb(kind: ToolKind, done: bool) -> &'static str {
     }
 }
 
+/// The argument that names what a `kind` of call acts on.
+const fn subject_field(kind: ToolKind) -> Option<&'static str> {
+    match kind {
+        ToolKind::Run => Some("command"),
+        ToolKind::Search => Some("pattern"),
+        ToolKind::Read | ToolKind::Edit | ToolKind::Write => Some("path"),
+        ToolKind::Other => None,
+    }
+}
+
 /// What a call acts on: the command, the path or the search text.
 pub fn tool_subject(call: &ToolCallView) -> String {
-    let field = match tool_kind(&call.tool) {
-        ToolKind::Run => "command",
-        ToolKind::Search => "pattern",
-        ToolKind::Read | ToolKind::Edit | ToolKind::Write => "path",
-        ToolKind::Other => return call.tool.clone(),
-    };
-    call.arg_str(field).unwrap_or_default()
+    match subject_field(tool_kind(&call.tool)) {
+        Some(field) => call.arg_str(field).unwrap_or_default(),
+        None => call.tool.clone(),
+    }
+}
+
+/// What a call acts on, read from its JSON argument text; empty when unreadable.
+pub fn args_subject(tool: &str, args: &str) -> String {
+    match subject_field(tool_kind(tool)) {
+        Some(field) => client_state::view::json_str_field(args, field).unwrap_or_default(),
+        None => tool.to_owned(),
+    }
 }
 
 /// The text an edit or a write replaces and the text it leaves.
@@ -190,6 +205,33 @@ pub const fn model_picker() -> &'static str {
     "Model"
 }
 
+/// The line that sums up what a turn changed, such as `Changed` and `3 files`.
+pub fn turn_changes(files_total: u32) -> (&'static str, String) {
+    (
+        "Changed",
+        crate::plural(u64::from(files_total), "file", "files"),
+    )
+}
+
+/// The verb in front of one changed file.
+pub const fn file_change_verb(change: FileChange) -> &'static str {
+    match change {
+        FileChange::Added => "Added",
+        FileChange::Modified => "Edited",
+        FileChange::Deleted => "Deleted",
+        FileChange::Renamed => "Renamed",
+        FileChange::Unknown(_) => "Changed",
+    }
+}
+
+/// What follows a list of changed files that shows only the first `shown` of `total`.
+pub fn more_changed_files(shown: usize, total: u32) -> Option<String> {
+    let rest = u64::from(total)
+        .checked_sub(shown as u64)
+        .filter(|rest| *rest > 0)?;
+    Some(format!("and {rest} more"))
+}
+
 /// The label of the mode picker.
 pub const fn mode_picker() -> &'static str {
     "How hn-code works"
@@ -233,6 +275,24 @@ mod tests {
         assert_eq!(tool_change(&write), Some((String::new(), "hi".into())));
         assert_eq!(tool_subject(&call("read_file", "{")), "");
         assert_eq!(tool_subject(&call("mystery", "{}")), "mystery");
+    }
+
+    #[test]
+    fn approval_subjects_hide_the_json() {
+        let args = r#"{"path":"calc.py","old":"a","new":"b"}"#;
+        assert_eq!(args_subject("edit", args), "calc.py");
+        assert_eq!(args_subject("run_command", r#"{"command":"ls"}"#), "ls");
+        assert_eq!(args_subject("edit", r#"{"path":"calc"#), "");
+        assert_eq!(args_subject("mystery", "{}"), "mystery");
+    }
+
+    #[test]
+    fn turn_changes_read_plainly() {
+        assert_eq!(turn_changes(1), ("Changed", "1 file".to_owned()));
+        assert_eq!(turn_changes(3).1, "3 files");
+        assert_eq!(file_change_verb(FileChange::Modified), "Edited");
+        assert_eq!(more_changed_files(2, 5).as_deref(), Some("and 3 more"));
+        assert_eq!(more_changed_files(2, 2), None);
     }
 
     #[test]

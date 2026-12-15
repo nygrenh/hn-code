@@ -136,11 +136,12 @@ fn deny_editor<'a>(cx: CardCx<'a>, key: super::Key, reason: &'a str) -> Element<
     .into()
 }
 
-/// The card of a pending approval: what is asked, then Allow once, Allow for this session, Don't allow.
+/// The card of a pending approval: what is asked, a preview of the change, then Allow once, Allow for this session, Don't allow.
 pub(crate) fn card<'a>(
     cx: CardCx<'a>,
     call: &'a ToolCallView,
     a: &'a ApprovalView,
+    preview: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
@@ -162,6 +163,7 @@ pub(crate) fn card<'a>(
     {
         note = note.push(l.label(crate::errors::human_failure(failure), Type::Small, p.red));
     }
+    let editing = cx.layers.approval_draft(key).is_some();
     let quiet = |text: String| l.label(text, Type::Small, p.muted);
     let (allow, deny) = if let Some(pending) = cx.model.pending_for(target) {
         note = note.push(quiet(super::pending_text(&pending.state).to_owned()));
@@ -214,6 +216,10 @@ pub(crate) fn card<'a>(
     .detail(detail)
     .allow(allow)
     .note(note);
+    // Editors need the room; the preview is for the plain question.
+    if let Some(preview) = preview.filter(|_| !editing) {
+        card = card.preview(preview);
+    }
     if let Some(deny) = deny {
         card = card.deny(deny);
     }

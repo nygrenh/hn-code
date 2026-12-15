@@ -22,6 +22,8 @@ use super::keys::{RowId, RowKey};
 pub(crate) const LIVE_LINES: usize = 12;
 /// Diff rows shown before the rest is offered.
 const DIFF_ROWS: usize = 40;
+/// Diff rows an approval card previews before the rest is offered.
+const PREVIEW_ROWS: usize = 12;
 
 /// The last `max` lines of `data`, decoded lossily.
 pub(crate) fn tail_lines(data: &[u8], max: usize) -> String {
@@ -117,9 +119,6 @@ pub(super) fn view<'a>(cx: TranscriptCtx<'a>, t: &'a ToolCallView) -> Element<'a
         model: cx.model,
         connected: cx.connected,
     };
-    if let Some(a) = t.approval.as_ref().filter(|a| a.is_pending()) {
-        return approvals::card(card, t, a);
-    }
     let key = |row| RowKey {
         session: cx.session,
         row,
@@ -130,6 +129,18 @@ pub(super) fn view<'a>(cx: TranscriptCtx<'a>, t: &'a ToolCallView) -> Element<'a
     let lines: Vec<DiffLine> = client_present::tool_change(t)
         .map(|(before, after)| diff::between(&before, &after))
         .unwrap_or_default();
+    if let Some(a) = t.approval.as_ref().filter(|a| a.is_pending()) {
+        let preview = (!lines.is_empty()).then(|| {
+            let view = DiffView::new(&lines);
+            let view = if cx.toggled.contains(&more) {
+                view
+            } else {
+                view.limit(PREVIEW_ROWS, Message::ToggleRow(more))
+            };
+            view.view(l)
+        });
+        return approvals::card(card, t, a, preview);
+    }
     let done = matches!(t.state, ToolCallState::Completed(_));
     let head = ToolRow::new(
         icon_of(kind),

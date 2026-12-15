@@ -51,7 +51,10 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
     let (headline, detail) = match &e.state {
         AttentionState::AwaitingApproval {
             tool, args_preview, ..
-        } => (tool.as_str(), Some(args_preview.clone())),
+        } => (
+            client_present::approval_question(client_present::tool_kind(tool)),
+            Some(client_present::args_subject(tool, args_preview)),
+        ),
         AttentionState::TurnFailed { turn, class } => (
             "Work failed",
             Some(turn_detail(
@@ -137,7 +140,8 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
             )),
         );
     }
-    let row = ListRow::new(l, title, actions)
+    let row = ListRow::new(l, title.clone(), actions)
+        .full_title(&title)
         .status(headline, p.amber)
         .meta(detail);
     let row = column![

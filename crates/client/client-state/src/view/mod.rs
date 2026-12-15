@@ -69,7 +69,7 @@ pub use session::{
 pub use tool::{
     ApprovalCardState, ApprovalResolution, ApprovalView, DiffFileView, DiffSummaryView, LiveOutput,
     OutputTail, ToolCallState, ToolCallView, ToolResultView, WorkspaceActionResult,
-    WorkspaceActionState, WorkspaceActionView,
+    WorkspaceActionState, WorkspaceActionView, json_str_field,
 };
 
 pub use work::{AttentionSummary, WorkStatus};
