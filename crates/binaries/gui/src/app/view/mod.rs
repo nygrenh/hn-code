@@ -44,22 +44,14 @@ const fn placeholder(pane: Pane) -> &'static str {
 impl App {
     fn top_bar(&self, l: Ctx) -> Element<'_, Message> {
         use crate::ui::TipPosition::Bottom;
-        let title =
-            self.active
-                .and_then(|id| self.model.row(id))
-                .map_or_else(String::new, |active| {
-                    let session = crate::labels::session_label(&self.model, active, false);
-                    let human = self
-                        .model
-                        .project_of(active)
-                        .map_or(session.clone(), |project| {
-                            format!(
-                                "{session} · {}",
-                                client_present::project_name(&project.name)
-                            )
-                        });
-                    crate::labels::with_master(&self.model, active.id.master(), human)
-                });
+        let active = self.active.and_then(|id| self.model.row(id));
+        let title = active.map_or_else(String::new, |row| {
+            let session = crate::labels::session_label(&self.model, row, false);
+            crate::labels::with_master(&self.model, row.id.master(), session)
+        });
+        let path = active
+            .and_then(|row| self.model.project_of(row))
+            .map(|project| crate::folder_pick::shorten(std::path::Path::new(&project.repo_path)));
         let mut actions = Vec::new();
         if !self.sidebar || l.size == SizeClass::Compact {
             actions.push(self.command_action(CommandId::ToggleSidebar, false, Bottom));
@@ -68,6 +60,10 @@ impl App {
             self.command_action(CommandId::Palette, false, Bottom),
             self.command_action(CommandId::PaneMenu, false, Bottom),
         ]);
+        actions.extend(
+            self.active
+                .map(|id| self.command_action(CommandId::SessionSettings(id), false, Bottom)),
+        );
         actions.extend(approvals::badge(self));
         actions.extend(queue::badge(self));
         actions.extend(
@@ -75,18 +71,13 @@ impl App {
                 self.command_action(CommandId::TogglePane(pane), self.vis(pane), Bottom)
             }),
         );
-        let bar =
-            crate::ui::ActionBar::new(l, crate::ui::Line::new(l, title).font(MEDIUM), actions);
-        container(
-            row![crate::ui::Wordmark::Dot.view(l), bar]
-                .spacing(l.space(Spacing::Lg))
-                .align_y(Center),
-        )
-        .padding(iced::padding::horizontal(l.space(Spacing::Md)))
-        .height(l.control(Control::Lg))
-        .center_y(l.control(Control::Lg))
-        .width(Fill)
-        .into()
+        let mut header = crate::ui::PaneHeader::new(title)
+            .leading(crate::ui::Wordmark::Dot.view(l))
+            .actions(actions);
+        if let Some(path) = path {
+            header = header.subtitle(path);
+        }
+        header.view(l)
     }
 
     fn status_bar(&self, l: Ctx) -> Element<'_, Message> {

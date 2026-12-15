@@ -10,19 +10,27 @@ use crate::theme::{self, Control, HAIRLINE, Type};
 
 use super::{Action, ActionBar, Ctx, Line, SEMIBOLD, Spacing};
 
-pub(crate) struct PaneHeader {
+pub(crate) struct PaneHeader<'a> {
+    leading: Option<Element<'a, Message>>,
     title: String,
     subtitle: Option<String>,
     actions: Vec<Action>,
 }
 
-impl PaneHeader {
+impl<'a> PaneHeader<'a> {
     pub(crate) fn new(title: impl Into<String>) -> Self {
         Self {
+            leading: None,
             title: title.into(),
             subtitle: None,
             actions: Vec::new(),
         }
+    }
+
+    /// An element before the title, such as the wordmark.
+    pub(crate) fn leading(mut self, leading: Element<'a, Message>) -> Self {
+        self.leading = Some(leading);
+        self
     }
 
     /// Context such as the project path, dropped in compact windows.
@@ -37,11 +45,11 @@ impl PaneHeader {
         self
     }
 
-    pub(crate) fn view<'a>(self, ctx: Ctx) -> Element<'a, Message> {
+    pub(crate) fn view(self, ctx: Ctx) -> Element<'a, Message> {
         let p = ctx.pal;
         let height = ctx.control(Control::Lg);
         let title = Line::new(ctx, self.title).font(SEMIBOLD);
-        let content: Element<'a, Message> = match self.subtitle.filter(|_| !ctx.compact) {
+        let mut content: Element<'a, Message> = match self.subtitle.filter(|_| !ctx.compact) {
             None => ActionBar::new(ctx, title, self.actions).into(),
             Some(subtitle) => {
                 let mut line = row![
@@ -59,6 +67,12 @@ impl PaneHeader {
                 line.into()
             }
         };
+        if let Some(leading) = self.leading {
+            content = row![leading, content]
+                .spacing(ctx.space(Spacing::Lg))
+                .align_y(Center)
+                .into();
+        }
         column![
             container(content)
                 .padding(iced::padding::horizontal(ctx.space(Spacing::Md)))
