@@ -159,6 +159,7 @@ fn footer<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
             state,
         )
         .width(Length::Fill)
+        .tall()
         .view(ctx),
     );
     if let Some(
@@ -215,18 +216,12 @@ pub(crate) fn body<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
         .into()
 }
 
-/// The whole screen; the start button stays below the scrolling content.
+/// The whole screen; the start button follows the content in the same column.
 pub(crate) fn view<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
     let pad = ctx.space(Spacing::Xxl);
-    let scrolling = Scroll::new(
-        ctx,
-        container(content(ctx, props)).center_x(Fill).padding(pad),
-    )
-    .height(Fill);
-    let pinned = container(footer(ctx, props))
-        .max_width(ctx.extent(Extent::Column))
-        .padding([ctx.space(Spacing::Md), pad]);
-    container(column![scrolling, container(pinned).center_x(Fill)])
+    let scrolling =
+        Scroll::new(ctx, container(body(ctx, props)).center_x(Fill).padding(pad)).height(Fill);
+    container(scrolling)
         .width(Fill)
         .height(Fill)
         .style(theme::flat(ctx.pal.bg))

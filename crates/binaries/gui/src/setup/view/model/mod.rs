@@ -8,10 +8,10 @@ use iced::widget::{column, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
-use crate::theme::{Control, Type};
+use crate::icons::{Icon, icon};
+use crate::theme::{Control, IconSize, Type};
 use crate::ui::{
-    Action, ActionKind, ActionState, Callout, ChoiceRow, Ctx, Field, FieldState, Mark, Spacing,
-    Tone, para,
+    Action, ActionKind, ActionState, ChoiceRow, Ctx, Field, FieldState, Mark, Spacing, para,
 };
 
 use super::super::detect::finding_of;
@@ -46,20 +46,25 @@ fn found<'a>(ctx: Ctx, props: &Props<'a>, url: &str, state: &FoundState) -> Elem
     let setup = props.setup;
     let said = client_present::local_server(&finding_of(url, state));
     let name = super::super::detect::server_name(url);
-    let title = row![
-        ctx.status_dot(p.green, Control::Dot, false),
-        para(ctx, said.headline.clone().into_owned(), Type::Body, p.text).width(Fill),
-        Action::new(
-            client_present::use_something_else().headline(Case::Sentence),
-            ActionKind::Ghost,
-            ActionState::Enabled(msg(SetupMsg::UseService(
-                client_state::view::ProviderKind::OpenRouter
-            ))),
+    // Amber while a key is still needed; success is shown by the connected line below.
+    let mut title = row![];
+    if matches!(state, FoundState::NeedsKey(_)) {
+        title = title.push(ctx.status_dot(p.amber, Control::Dot, false));
+    }
+    let title = title
+        .push(para(ctx, said.headline.clone().into_owned(), Type::Body, p.text).width(Fill))
+        .push(
+            Action::new(
+                client_present::use_something_else().headline(Case::Sentence),
+                ActionKind::Ghost,
+                ActionState::Enabled(msg(SetupMsg::UseService(
+                    client_state::view::ProviderKind::OpenRouter,
+                ))),
+            )
+            .view(ctx),
         )
-        .view(ctx),
-    ]
-    .spacing(ctx.space(Spacing::Sm))
-    .align_y(Center);
+        .spacing(ctx.space(Spacing::Sm))
+        .align_y(Center);
     let mut body = column![title].spacing(ctx.space(Spacing::Md));
     if let Some(detail) = said.detail {
         body = body.push(para(
@@ -111,19 +116,29 @@ fn found<'a>(ctx: Ctx, props: &Props<'a>, url: &str, state: &FoundState) -> Elem
             open,
         } => {
             let model = models.get(*chosen).map_or("", |model| model.id.as_str());
-            let mut note = Callout::new(
-                Tone::Success,
-                client_present::model_connected(model).headline(Case::Sentence),
-            )
-            .icon(crate::icons::Icon::Check);
+            let mut note = row![
+                icon(Icon::Check, ctx.icon_size(IconSize::Md), p.green),
+                para(
+                    ctx,
+                    client_present::model_connected(model).headline(Case::Sentence),
+                    Type::Body,
+                    p.text
+                )
+                .width(Fill),
+            ]
+            .spacing(ctx.space(Spacing::Sm))
+            .align_y(Center);
             if models.len() > 1 {
-                note = note.actions([Action::new(
-                    client_present::change_model().headline(Case::Sentence),
-                    ActionKind::Ghost,
-                    ActionState::Enabled(msg(SetupMsg::Models(!open))),
-                )]);
+                note = note.push(
+                    Action::new(
+                        client_present::change_model().headline(Case::Sentence),
+                        ActionKind::Ghost,
+                        ActionState::Enabled(msg(SetupMsg::Models(!open))),
+                    )
+                    .view(ctx),
+                );
             }
-            body = body.push(note.view(ctx));
+            body = body.push(note);
             if *open {
                 body = body.push(
                     column(models.iter().enumerate().map(|(index, entry)| {
