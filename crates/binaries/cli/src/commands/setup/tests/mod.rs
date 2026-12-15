@@ -416,5 +416,5 @@ pub(super) fn plain(frame: &str) -> String {
 fn a_remote_master_accepts_a_path_under_its_home() {
     use super::flow::project::check_path;
     assert_eq!(check_path("~/app", false).unwrap(), "~/app");
-    assert!(check_path("app", false).is_err());
+    check_path("app", false).unwrap_err();
 }
