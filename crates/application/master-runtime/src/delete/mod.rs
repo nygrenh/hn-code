@@ -229,6 +229,7 @@ async fn finish(context: &DeleteContext<'_>, session_id: SessionId) -> Result<()
 
 /// Moves `sessions/<id>` to `trash/<id>.<ms>`; a missing directory was moved already.
 async fn trash(shared: &Shared, session_id: SessionId) -> Result<(), Error> {
+    shared.readers.evict(session_id).await;
     let from = shared.dir.session_dir(session_id);
     let to = shared
         .dir

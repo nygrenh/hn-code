@@ -90,6 +90,7 @@ mod pairing;
 mod ports;
 mod profiles;
 mod projects;
+mod readers;
 mod resources;
 mod runtime;
 mod shared;

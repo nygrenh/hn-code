@@ -22,6 +22,7 @@ mod pairing;
 mod profiles;
 mod projects;
 mod queue;
+mod readouts;
 mod resources;
 mod sessions;
 mod startup;

@@ -2,6 +2,8 @@
 //! detail and the `ReadBlob` reference check.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use catalog::{ArchivedFilter, PageLimit, SessionAvailability, SessionFilter};
 use id_base::{ApprovalId, SessionId};
 use integrity_base::BlobDigest;
@@ -238,12 +240,15 @@ impl MasterRuntime {
         session_id: SessionId,
         digest: BlobDigest,
     ) -> Result<bool, Error> {
-        let db = self.read_only(session_id).await?;
-        session_call(
-            self.shared.deadline(),
-            db.blob_authorised(digest),
-            "blob reference not read",
-        )
+        let deadline = self.shared.deadline();
+        self.read_with(session_id, |db| async move {
+            session_call(
+                deadline,
+                db.blob_authorised(digest),
+                "blob reference not read",
+            )
+            .await
+        })
         .await
     }
 
@@ -257,21 +262,43 @@ impl MasterRuntime {
         }
     }
 
-    async fn read_only(&self, session_id: SessionId) -> Result<Box<dyn SessionDb>, Error> {
+    /// The shared read-only handle of the session.
+    async fn read_only(&self, session_id: SessionId) -> Result<Arc<dyn SessionDb>, Error> {
         self.available(session_id).await?;
         let path = session_db(&self.shared.dir.session_dir(session_id));
         let store = &self.shared.ports.session_store;
-        session_call(
-            self.shared.deadline(),
-            store.open(&path, OpenMode::ReadOnly),
-            "session not opened",
-        )
-        .await
+        let open = async {
+            session_call(
+                self.shared.deadline(),
+                store.open(&path, OpenMode::ReadOnly),
+                "session not opened",
+            )
+            .await
+        };
+        self.shared.readers.get(session_id, open).await
+    }
+
+    /// Runs `read` on the shared handle; a failed read drops the handle so the next
+    /// call reopens.
+    async fn read_with<T, F, Fut>(&self, session_id: SessionId, read: F) -> Result<T, Error>
+    where
+        F: FnOnce(Arc<dyn SessionDb>) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Error>>,
+    {
+        let db = self.read_only(session_id).await?;
+        let result = read(db).await;
+        if result.is_err() {
+            self.shared.readers.evict(session_id).await;
+        }
+        result
     }
 
     async fn read_snapshot(&self, session_id: SessionId) -> Result<SessionSnapshot, Error> {
-        let db = self.read_only(session_id).await?;
-        session_call(self.shared.deadline(), db.load(), "session not read").await
+        let deadline = self.shared.deadline();
+        self.read_with(session_id, |db| async move {
+            session_call(deadline, db.load(), "session not read").await
+        })
+        .await
     }
 }
 

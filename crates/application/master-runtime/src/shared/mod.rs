@@ -8,6 +8,7 @@ use id_base::MasterId;
 
 use crate::{
     DataDir, MasterPorts, RuntimeConfig, error::catalog_call, feeds::Feeds, pairing::InviteCodes,
+    readers::ReadHandles,
 };
 
 /// Shared by the services of one runtime.
@@ -19,6 +20,7 @@ pub(crate) struct Shared {
     pub(crate) epoch: BootEpoch,
     pub(crate) feeds: Feeds,
     pub(crate) invite_codes: InviteCodes,
+    pub(crate) readers: ReadHandles,
 }
 
 impl fmt::Debug for Shared {

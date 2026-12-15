@@ -146,6 +146,7 @@ impl MasterRuntime {
             epoch: identity.epoch,
             feeds: Feeds::new(),
             invite_codes: InviteCodes::default(),
+            readers: Default::default(),
         });
         let resources = Arc::new(Resources::new(
             parts.max_executing_sessions,
