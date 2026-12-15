@@ -145,7 +145,7 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
     ]
     .spacing(l.space(Spacing::Xxs));
     let card = container(row)
-        .padding(l.space(Spacing::Md))
+        .padding(l.space(Spacing::Xs))
         .width(Fill)
         .style(crate::theme::bordered(
             p,
@@ -225,7 +225,7 @@ pub(crate) fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let p = l.pal;
     let mut sections = column![]
         .spacing(l.space(Spacing::Md))
-        .padding(l.space(Spacing::Md));
+        .padding(l.space(Spacing::Sm));
     let mut any = false;
     for (title, urgent) in [("Needs you", true), ("Earlier", false)] {
         let rows: Vec<_> = app
