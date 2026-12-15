@@ -21,9 +21,9 @@ use crate::{
     startup::now,
 };
 
-mod problem;
-
 pub use problem::RepoPathProblem;
+
+mod problem;
 
 const KIND: &str = "register_project";
 /// What the repository probe found.

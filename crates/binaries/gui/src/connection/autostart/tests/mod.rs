@@ -89,5 +89,5 @@ fn a_failed_start_is_an_error_not_a_hang() {
 fn a_missing_executable_is_an_error() {
     let (_temp, dir) = data_dir();
     let master = LocalMaster::at(dir.join("absent"));
-    assert!(ensure_running(&master, &dir).is_err());
+    ensure_running(&master, &dir).unwrap_err();
 }
