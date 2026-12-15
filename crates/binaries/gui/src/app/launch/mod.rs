@@ -30,7 +30,7 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
     }
     let model = match options.content {
         Content::Live => Model::default(),
-        Content::Demo => demo::model()?,
+        Content::Demo | Content::Gallery => demo::model()?,
     };
     let system_dark = settings::system_dark();
     let warnings = loaded.warnings;
@@ -48,6 +48,7 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
             app.notice(Severity::Warning, Cause::State(warning.clone()), None);
         }
         app.clock = clock;
+        app.gallery = matches!(content, Content::Gallery).then(crate::gallery::Gallery::new);
         std::sync::Arc::make_mut(&mut app.model).label_sessions(clock.offset);
         if matches!(content, Content::Live) {
             app.connection.local_data_dir = std::env::var_os("HN_CODE_DATA_DIR")
@@ -56,7 +57,7 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
                 .or_else(|| process_base::default_master_data_dir().ok());
         }
         let start = match (content, dir.clone()) {
-            (Content::Demo, _) => Task::none(),
+            (Content::Demo | Content::Gallery, _) => Task::none(),
             (Content::Live, Some(dir)) => {
                 app.link = Link::Starting;
                 Task::perform(live::start(dir), |started| {

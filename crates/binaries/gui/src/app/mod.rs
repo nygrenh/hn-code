@@ -88,6 +88,8 @@ pub(crate) struct App {
     pub(crate) active: Option<Q<SessionId>>,
     pub(crate) session_ui: HashMap<Q<SessionId>, SessionUi>,
     pub(crate) input: text_editor::Content,
+    /// Set by `--gallery`; replaces the window content.
+    pub(crate) gallery: Option<crate::gallery::Gallery>,
     pub(crate) follow: bool,
     pub(crate) scroll: f32,
     pub(crate) restore: bool,
@@ -183,6 +185,7 @@ impl App {
             active,
             session_ui: HashMap::new(),
             input: text_editor::Content::new(),
+            gallery: None,
             follow: true,
             scroll: 0.0,
             restore: false,

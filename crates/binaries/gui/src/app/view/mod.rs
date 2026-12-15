@@ -153,6 +153,9 @@ impl App {
     /// The whole window.
     pub(crate) fn view(&self) -> Element<'_, Message> {
         let ctx = self.view_ctx();
+        if let Some(gallery) = &self.gallery {
+            return gallery.view(ctx);
+        }
         let l = ctx;
         let p = l.pal;
         let view = DockView {

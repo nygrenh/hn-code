@@ -3,11 +3,12 @@
 `hn-code-gui` is the desktop client. It runs the same client runtime as the `hn-code` CLI over the same config directory (see [Using hn-code](cli.md#config-directory-and-clientdb)), so masters, cached sessions and unsent changes are shared between the two.
 
 ```text
-hn-code-gui [--demo] [--config-dir <dir>]
+hn-code-gui [--demo | --gallery] [--config-dir <dir>]
 hn-code-gui --reset-db [--config-dir <dir>]
 ```
 
 - `--demo` shows built-in sample sessions and sends nothing.
+- `--gallery` shows every UI component in every state, the design reference.
 - `--config-dir` sets the config directory; otherwise `HN_CODE_CONFIG_DIR`, then the platform default, as for the CLI.
 - `--reset-db` deletes the shared client database and its SQLite sidecars, then exits without opening a window. Close both clients first. This permanently removes saved master connections, pending commands and cached sessions without prompting; keys and `gui-state.json` remain. Pair again after resetting. A missing database is harmless, and an open database is refused. See [database resets](cli.md#config-directory-and-clientdb).
 

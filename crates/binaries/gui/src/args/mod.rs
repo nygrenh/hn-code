@@ -4,9 +4,11 @@ use crate::prelude::*;
 use std::path::PathBuf;
 
 /// Help text.
-pub(crate) const USAGE: &str = "usage: hn-code-gui [--demo | --reset-db] [--config-dir <dir>]
+pub(crate) const USAGE: &str =
+    "usage: hn-code-gui [--demo | --gallery | --reset-db] [--config-dir <dir>]
 
   --demo               show built-in sample sessions
+  --gallery            show every UI component in every state
   --reset-db           delete paired master registry, outbox and offline cache,
                        then exit without opening a window (no confirmation)
                        device keys and preferences are preserved
@@ -33,6 +35,8 @@ pub(crate) enum Content {
     Live,
     /// Built-in sample sessions from [`crate::demo`].
     Demo,
+    /// The component reference from [`crate::gallery`].
+    Gallery,
 }
 
 /// Options of one run.
@@ -56,6 +60,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, Er
         match arg.as_str() {
             "-h" | "--help" => return Ok(Parsed::Help),
             "--demo" => options.content = Content::Demo,
+            "--gallery" => options.content = Content::Gallery,
             "--reset-db" => reset_db = true,
             "--config-dir" => {
                 let dir = args
@@ -67,8 +72,11 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, Er
         }
     }
     if reset_db {
-        if options.content == Content::Demo {
-            return Err(gui_err!(Usage, "--reset-db cannot be combined with --demo"));
+        if options.content != Content::Live {
+            return Err(gui_err!(
+                Usage,
+                "--reset-db cannot be combined with --demo or --gallery"
+            ));
         }
         return Ok(Parsed::ResetDb(options.config_dir));
     }

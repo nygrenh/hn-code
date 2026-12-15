@@ -9,6 +9,7 @@ use iced_runtime::user_interface::{Cache, UserInterface};
 use iced_tiny_skia::graphics::Viewport;
 
 use crate::ui::shadowed;
+mod gallery;
 mod harness;
 mod markdown;
 mod matrix;
