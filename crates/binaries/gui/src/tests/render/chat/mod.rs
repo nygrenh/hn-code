@@ -128,3 +128,62 @@ fn the_composer_offers_no_overrides_until_the_master_reports() {
         TurnOverrides::default()
     );
 }
+
+#[test]
+fn a_write_approval_previews_the_change() {
+    let seen = texts(&app(), false);
+    assert!(has(&seen, "Palette."), "the new file's text is previewed");
+}
+
+#[test]
+fn a_finished_turn_sums_up_its_changes_and_opens_onto_the_files() {
+    use client_state::re_exports::BlobDigest;
+    use client_state::view::{BlobRefView, DiffFileView, DiffSummaryView, FileChange, TurnState};
+    let mut model = crate::demo::model().unwrap();
+    for view in model.transcripts.values_mut() {
+        for turn in &mut std::sync::Arc::make_mut(view).turns {
+            if let TurnState::Finished(finish) = &mut std::sync::Arc::make_mut(turn).state {
+                finish.changes = Some(Box::new(DiffSummaryView {
+                    blob: BlobRefView {
+                        digest: BlobDigest::of(b"diff"),
+                        size: 4,
+                        media_type: "text/plain".into(),
+                    },
+                    files: vec![DiffFileView {
+                        path: "src/calc.py".into(),
+                        change: FileChange::Modified,
+                        insertions: 3,
+                        deletions: 1,
+                    }],
+                    files_total: 2,
+                    insertions: 5,
+                    deletions: 2,
+                }));
+            }
+        }
+    }
+    let mut app = App::new(model, UiState::default(), true, None);
+    let seen = texts(&app, false);
+    assert!(has(&seen, "Changed"));
+    assert!(has(&seen, "2 files"));
+    assert!(has(&seen, "+5"));
+    assert!(!has(&seen, "src/calc.py"), "the file list starts closed");
+    let session = app.active.unwrap();
+    let turn = app
+        .model
+        .transcript(session)
+        .unwrap()
+        .turns
+        .iter()
+        .find(|turn| matches!(turn.state, TurnState::Finished(_)))
+        .unwrap()
+        .id;
+    let key = RowKey {
+        session,
+        row: RowId::Changes(turn),
+    };
+    drop(app.update(Message::ToggleRow(key)));
+    let seen = texts(&app, false);
+    assert!(has(&seen, "src/calc.py"));
+    assert!(has(&seen, "and 1 more"));
+}
