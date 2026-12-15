@@ -180,6 +180,14 @@ async fn an_approved_run_command_runs_in_the_project_folder_and_exec_follows() {
         .await
         .json();
     let profile = text(&profile, &["profile", "id"]);
+    // The master's own default runs commands without asking; this test needs the approval.
+    let asking = dirs
+        .cli(
+            &["defaults", "set", "--edit", "ask", "--commands", "ask"],
+            "",
+        )
+        .await;
+    assert_eq!(asking.code, 0, "{asking:?}");
     let session = dirs
         .cli(
             &[
