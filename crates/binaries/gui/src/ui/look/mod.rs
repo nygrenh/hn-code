@@ -79,7 +79,7 @@ impl Look {
     /// Dots follow the text; rows keep their height until a line of text needs more.
     pub(crate) fn control(&self, c: Control) -> f32 {
         match c {
-            Control::Dot | Control::DotLg => self.scaled(c.base()),
+            Control::Dot | Control::DotLg | Control::Swatch => self.scaled(c.base()),
             Control::Sm | Control::Md | Control::Lg => {
                 let body = Type::Body.style();
                 c.base()

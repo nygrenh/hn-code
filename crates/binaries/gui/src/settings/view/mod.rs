@@ -9,8 +9,8 @@ use iced::widget::column;
 use crate::anim::standard;
 use crate::app::Message;
 use crate::ui::{
-    Action, ActionKind, ActionState, Choice, Ctx, Modal as Panel, ModalSize, SwitchState, choice,
-    section, switch,
+    Action, ActionKind, ActionState, Choice, Ctx, Modal as Panel, ModalSize, Swatch, SwitchState,
+    choice, section, swatches, switch,
 };
 
 use super::{Accent, CODE_RANGE, Modal, SIDEBAR_RANGE, Settings, SettingsMsg, ThemeMode, UI_RANGE};
@@ -34,13 +34,16 @@ fn body<'a>(ctx: Ctx, s: Settings) -> Element<'a, Message> {
         }),
         ThemeMode::ALL.iter().position(|value| *value == s.theme),
     );
-    let accents = choice(
+    let accents = swatches(
         ctx,
         Accent::ALL.map(|value| {
-            Choice::new(
-                value.name(),
-                ActionState::Enabled(msg(SettingsMsg::Accent(value))),
-            )
+            let pal = crate::theme::Pal::themed(ctx.pal.dark, value);
+            Swatch {
+                label: value.name().to_owned(),
+                color: pal.accent,
+                on: pal.on_accent,
+                state: ActionState::Enabled(msg(SettingsMsg::Accent(value))),
+            }
         }),
         Accent::ALL.iter().position(|value| *value == s.accent),
     );

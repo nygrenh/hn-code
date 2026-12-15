@@ -137,6 +137,8 @@ impl IconSize {
 pub(crate) enum Control {
     Dot,
     DotLg,
+    /// A colour sample in a picker.
+    Swatch,
     Sm,
     Md,
     Lg,
@@ -147,6 +149,7 @@ impl Control {
         match self {
             Self::Dot => 6.0,
             Self::DotLg => 8.0,
+            Self::Swatch => 18.0,
             Self::Sm => 26.0,
             Self::Md => 34.0,
             Self::Lg => 44.0,
