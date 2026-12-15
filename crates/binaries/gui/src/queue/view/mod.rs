@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::Fetch;
@@ -21,7 +23,7 @@ fn msg(m: QueueMsg) -> Message {
 }
 
 fn empty<'a>(l: Ctx, text: impl iced::widget::text::IntoFragment<'a>) -> Element<'a, Message> {
-    container(l.label(text, 13.0, l.pal.faint))
+    container(l.label(text, Type::Body, l.pal.faint))
         .center(Fill)
         .into()
 }
@@ -51,7 +53,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         Some(
             column![banner]
                 .extend(rows)
-                .spacing(Spacing::Md.pixels())
+                .spacing(l.space(Spacing::Md))
                 .into(),
         )
     });
@@ -70,7 +72,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             )],
         );
         column![feedback, content]
-            .spacing(Spacing::Md.pixels())
+            .spacing(l.space(Spacing::Md))
             .into()
     } else if ordinary_input {
         let empty = client_present::Wording::label(if view.is_none() {
@@ -82,7 +84,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     } else {
         content.unwrap_or_else(|| iced::widget::Space::new().into())
     };
-    Scroll::new(l, container(body).padding(Spacing::Md.pixels()))
+    Scroll::new(l, container(body).padding(l.space(Spacing::Md)))
         .height(Fill)
         .into()
 }

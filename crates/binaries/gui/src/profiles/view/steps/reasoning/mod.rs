@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::{ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement};
@@ -38,7 +40,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         items.push(
             l.label(
                 "hn-code cannot tell whether this model can think. If unsure, keep the default.",
-                12.0,
+                Type::Small,
                 p.amber,
             )
             .into(),
@@ -103,9 +105,9 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
     if d.mode != ReasoningMode::Budget
         && let Some(why) = shown(app, form, Step::Reasoning, Field::Reasoning)
     {
-        items.push(l.label(why, 12.0, p.red).into());
+        items.push(l.label(why, Type::Small, p.red).into());
     }
-    stack(items)
+    stack(l, items)
 }
 
 fn effort_row<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
@@ -115,7 +117,7 @@ fn effort_row<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
         .and_then(|m| m.reasoning.as_ref())
         .map(|s| s.efforts.clone())
         .filter(|e| !e.is_empty());
-    let mut line = row![].spacing(Spacing::Sm.pixels());
+    let mut line = row![].spacing(l.space(Spacing::Sm));
     for level in efforts() {
         if offered.as_ref().is_some_and(|e| !e.contains(&level)) {
             continue;
@@ -135,10 +137,10 @@ fn effort_row<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
         line,
         l.label(
             "Minimal and low think briefly; high and above think at length.",
-            11.5,
+            Type::Caption,
             p.faint
         ),
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .into()
 }

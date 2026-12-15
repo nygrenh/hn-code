@@ -3,12 +3,11 @@
 use crate::prelude::*;
 
 use client_present::Wording;
-use iced::widget::{column, container};
-use iced::{Element, Length};
+use iced::Element;
 
 use crate::app::{Message, Severity};
 
-use super::super::{Action, ActionBar, ActionKind, ActionState, Ctx, Line, MEDIUM, Spacing, para};
+use super::super::{Action, ActionKind, ActionState, Ctx, Problem};
 
 pub(crate) fn notice<'a>(
     ctx: Ctx,
@@ -35,18 +34,7 @@ fn view<'a>(
     actions: impl IntoIterator<Item = Action>,
     small: bool,
 ) -> Element<'a, Message> {
-    let pal = ctx.pal;
-    let (label, accent) = match severity {
-        Severity::Info => ("Information", pal.accent),
-        Severity::Warning => ("Warning", pal.amber),
-        Severity::Error => ("Error", pal.red),
-    };
     let headline = wording.headline.to_string();
-    let mut body = column![para(ctx, format!("{label} · {headline}"), 13.0, pal.text).font(MEDIUM)]
-        .spacing(Spacing::Xs.pixels());
-    if let Some(detail) = &wording.detail {
-        body = body.push(para(ctx, detail.to_string(), 12.0, pal.muted));
-    }
     let copy = wording.detail.as_ref().map_or_else(
         || headline.clone(),
         |detail| format!("{headline}\n{detail}"),
@@ -56,19 +44,12 @@ fn view<'a>(
         ActionKind::Ghost,
         ActionState::Enabled(Message::CopyText(copy)),
     )));
-    body = body.push(ActionBar::new(ctx, Line::new(ctx, ""), actions));
-    let padding = if small { Spacing::Sm } else { Spacing::Md };
-    container(body)
-        .padding(padding.pixels())
-        .width(Length::Fill)
-        .style(move |_| iced::widget::container::Style {
-            background: Some(pal.raised.into()),
-            border: iced::Border {
-                color: accent,
-                width: 1.0,
-                radius: crate::theme::R_SM.into(),
-            },
-            ..iced::widget::container::Style::default()
-        })
-        .into()
+    let mut problem = Problem::new(severity, headline).actions(actions);
+    if let Some(detail) = &wording.detail {
+        problem = problem.body(detail.to_string());
+    }
+    if small {
+        problem = problem.dense();
+    }
+    problem.view(ctx)
 }

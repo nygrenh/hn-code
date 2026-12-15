@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::{Fetch, ProviderKind};
@@ -31,11 +33,12 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             "The profile will be stored on {}.",
             crate::connection::master_place(&master.label)
         );
-        items.push(l.label(text, 12.0, p.faint).into());
+        items.push(l.label(text, Type::Small, p.faint).into());
     }
     let master = form.target(&app.model);
     let label = app.profile_master_label(master);
-    let status = |text: String| -> Element<'a, Message> { l.label(text, 13.0, p.amber).into() };
+    let status =
+        |text: String| -> Element<'a, Message> { l.label(text, Type::Body, p.amber).into() };
     let remote = app.provider_kinds_remote(master);
     match (remote.value, remote.fetch) {
         (Some(_), _) => items.push(cards(app, l, form)),
@@ -55,9 +58,9 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         }
     }
     if let Some(why) = shown(app, form, Step::Provider, Field::Master) {
-        items.push(l.label(why, 12.0, p.red).into());
+        items.push(l.label(why, Type::Small, p.red).into());
     }
-    stack(items)
+    stack(l, items)
 }
 
 fn masters<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
@@ -76,7 +79,7 @@ fn masters<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Messa
         "Which master?",
         Some("A master keeps your models and keys and runs the sessions."),
         None,
-        iced::widget::column(cards).spacing(Spacing::Md.pixels()),
+        iced::widget::column(cards).spacing(l.space(Spacing::Md)),
     )
 }
 
@@ -86,7 +89,7 @@ fn cards<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message
         .and_then(|master| app.catalog.offers.get(&master));
     let kinds = kind::choices(offers);
     let has = |k: ProviderKind| kinds.iter().find(|c| c.0 == k).cloned();
-    let mut col = iced::widget::column![].spacing(Spacing::Md.pixels());
+    let mut col = iced::widget::column![].spacing(l.space(Spacing::Md));
     if let Some(choice) = has(ProviderKind::OpenRouter) {
         col = col.push(choice_card(
             l,

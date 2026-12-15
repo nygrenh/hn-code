@@ -5,7 +5,7 @@ use iced::widget::{Space, column, container, row, text};
 use iced::{Center, Element, Length};
 
 use crate::app::Message;
-use crate::theme;
+use crate::theme::{self, Radius, Type};
 
 use super::{Action, ActionKind, ActionState, Ctx, Line, MONO, Spacing};
 
@@ -17,7 +17,6 @@ pub(crate) const MAX_LINES: usize = 500;
 pub(crate) const MAX_COLUMNS: usize = 2_000;
 /// Lines of a folded block.
 pub(crate) const FOLDED_LINES: usize = 10;
-const LINE_HEIGHT: f32 = 1.5;
 
 struct Fold {
     open: bool,
@@ -86,11 +85,11 @@ impl<'a> From<CodeBlock> for Element<'a, Message> {
         let mut header = row![
             Line::new(ctx, block.language.unwrap_or_default())
                 .font(MONO)
-                .size(11.0)
+                .size(Type::Caption)
                 .color(p.muted),
             Space::new().width(Length::Fill),
         ]
-        .spacing(Spacing::Xs.pixels())
+        .spacing(ctx.space(Spacing::Xs))
         .align_y(Center);
         if let Some(fold) = block.fold.filter(|_| folds) {
             let label = if fold.open { "Collapse" } else { "Expand" };
@@ -111,22 +110,22 @@ impl<'a> From<CodeBlock> for Element<'a, Message> {
         );
         let body = text(shown)
             .font(MONO)
-            .size(ctx.code(12.5))
+            .size(ctx.text_size(Type::Code))
             .color(p.text)
-            .line_height(LINE_HEIGHT)
+            .line_height(Type::Code.style().line)
             .wrapping(text::Wrapping::None);
         let mut content = column![
             container(header).padding(
-                iced::padding::left(Spacing::Lg.pixels())
-                    .right(Spacing::Xs.pixels())
-                    .top(Spacing::Xs.pixels())
+                iced::padding::left(ctx.space(Spacing::Lg))
+                    .right(ctx.space(Spacing::Xs))
+                    .top(ctx.space(Spacing::Xs))
             ),
             sideways::scroll(
                 ctx,
                 container(body).padding(
-                    iced::padding::horizontal(Spacing::Lg.pixels())
-                        .top(Spacing::Xs.pixels())
-                        .bottom(Spacing::Lg.pixels())
+                    iced::padding::horizontal(ctx.space(Spacing::Lg))
+                        .top(ctx.space(Spacing::Xs))
+                        .bottom(ctx.space(Spacing::Lg))
                 )
             ),
         ];
@@ -136,15 +135,14 @@ impl<'a> From<CodeBlock> for Element<'a, Message> {
             } else {
                 format!("{hidden} more lines")
             };
-            content =
-                content.push(container(ctx.label(note, 11.5, p.muted)).padding(
-                    iced::padding::left(Spacing::Lg.pixels()).bottom(Spacing::Md.pixels()),
-                ));
+            content = content.push(container(ctx.label(note, Type::Caption, p.muted)).padding(
+                iced::padding::left(ctx.space(Spacing::Lg)).bottom(ctx.space(Spacing::Md)),
+            ));
         }
         container(content)
             .width(Length::Fill)
             .clip(true)
-            .style(theme::bordered(p, p.code_bg, theme::R_MD))
+            .style(theme::bordered(p, p.code_bg, ctx.radius(Radius::Md)))
             .into()
     }
 }

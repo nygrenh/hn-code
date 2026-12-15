@@ -4,6 +4,7 @@
 //! dock with the conversation pane, a command palette and settings. It runs the
 //! client runtime for every master paired with `hn-code masters add`, sharing the
 //! CLI's config directory; `--demo` shows built-in sample content instead.
+#![allow(dead_code, reason = "components are first used by the gallery")]
 #![forbid(unsafe_code)]
 #![deny(
     clippy::disallowed_methods,

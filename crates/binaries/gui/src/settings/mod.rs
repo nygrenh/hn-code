@@ -2,20 +2,20 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Extent;
+
 use std::time::Duration;
 
 pub(crate) use modal::{Modal, SettingsMsg};
 pub(crate) use view::view;
 
+pub(crate) use crate::theme::{CODE_FONT, UI_FONT};
+
 mod modal;
 mod view;
 
-/// Default interface font size.
-pub(crate) const UI_FONT: f32 = 13.0;
-/// Default code font size.
-pub(crate) const CODE_FONT: f32 = 12.5;
 /// Default sidebar width.
-pub(crate) const SIDEBAR_W: f32 = 264.0;
+pub(crate) const SIDEBAR_W: f32 = Extent::Sidebar.base();
 pub(crate) const UI_RANGE: (f32, f32) = (11.0, 17.0);
 pub(crate) const CODE_RANGE: (f32, f32) = (10.5, 18.0);
 pub(crate) const SIDEBAR_RANGE: (f32, f32) = (200.0, 360.0);

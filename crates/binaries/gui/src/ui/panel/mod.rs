@@ -7,12 +7,12 @@ use iced::{Color, Element, Length};
 
 use crate::app::Message;
 use crate::icons::Icon;
-use crate::theme;
+use crate::theme::{self, Control, Elevation, Radius, Type};
 use crate::wizard::anchored;
 
 use super::{
-    Action, ActionBar, ActionKind, ActionState, Ctx, Line, MEDIUM, PANEL_RADIUS, Scroll, SizeClass,
-    Spacing, Tip, modal_shadow, para, shadowed,
+    Action, ActionBar, ActionKind, ActionState, Ctx, Line, MEDIUM, Scroll, SizeClass, Spacing, Tip,
+    para, shadowed,
 };
 
 pub(crate) const PANEL_ID: &str = "ui-modal-panel";
@@ -72,12 +72,12 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
         let pal = ctx.pal;
         let (width, height) = modal.size.dimensions();
         let chrome = match ctx.size {
-            SizeClass::Compact => Spacing::Md.pixels(),
-            SizeClass::Medium | SizeClass::Wide => Spacing::Lg.pixels(),
+            SizeClass::Compact => ctx.space(Spacing::Md),
+            SizeClass::Medium | SizeClass::Wide => ctx.space(Spacing::Lg),
         };
         let header = ActionBar::new(
             ctx,
-            Line::new(ctx, modal.title).font(MEDIUM).size(17.0),
+            Line::new(ctx, modal.title).font(MEDIUM).size(Type::Heading),
             modal.dismiss.map(|message| {
                 Action::icon_only(
                     Icon::X,
@@ -109,16 +109,20 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
             .id(PANEL_ID)
             .width(Length::Fill)
             .height(Length::Fill)
-            .max_width(width)
-            .max_height(height)
+            .max_width(ctx.scaled(width))
+            .max_height(ctx.scaled(height))
             .padding(chrome)
             .clip(true)
-            .style(theme::bordered(pal, pal.surface, PANEL_RADIUS));
-        container(shadowed(panel, modal_shadow(pal.dark, 1.0), PANEL_RADIUS))
-            .padding(chrome)
-            .center(Length::Fill)
-            .style(theme::flat(theme::alpha(pal.bg, 0.62)))
-            .into()
+            .style(theme::bordered(pal, pal.surface, ctx.radius(Radius::Xl)));
+        container(shadowed(
+            panel,
+            ctx.elevation(Elevation::Modal),
+            ctx.radius(Radius::Xl),
+        ))
+        .padding(chrome)
+        .center(Length::Fill)
+        .style(theme::flat(theme::alpha(pal.bg, 0.62)))
+        .into()
     }
 }
 
@@ -168,32 +172,32 @@ impl<'a> From<ListRow<'a>> for Element<'a, Message> {
         let ctx = list.ctx;
         let pal = ctx.pal;
         let mut body = column![ActionBar::new(ctx, list.title, list.actions)]
-            .spacing(Spacing::Xs.pixels())
+            .spacing(ctx.space(Spacing::Xxs))
             .width(Length::Fill);
         let has_details = list.status.is_some() || list.meta.is_some() || list.badge.is_some();
-        let mut details = row![].spacing(Spacing::Sm.pixels()).align_y(iced::Center);
+        let mut details = row![].spacing(ctx.space(Spacing::Sm)).align_y(iced::Center);
         if let Some((status, color)) = list.status {
             details = details
-                .push(ctx.status_dot(color, 6.0, false))
-                .push(Line::new(ctx, status).size(11.0).color(pal.muted));
+                .push(ctx.status_dot(color, Control::Dot, false))
+                .push(Line::new(ctx, status).size(Type::Caption).color(pal.muted));
         }
         if let Some(meta) = list.meta {
-            details = details.push(para(ctx, meta, 11.0, pal.muted));
+            details = details.push(para(ctx, meta, Type::Caption, pal.muted));
         }
         if let Some(badge) = list.badge {
             details = details.push(Space::new().width(Length::Fill)).push(
-                container(Line::new(ctx, badge).size(11.0).color(pal.text))
-                    .padding(Spacing::Xs.pixels())
-                    .style(theme::pill(pal.raised, theme::R_SM)),
+                container(Line::new(ctx, badge).size(Type::Caption).color(pal.text))
+                    .padding(ctx.space(Spacing::Xxs))
+                    .style(theme::pill(pal.raised, ctx.radius(Radius::Sm))),
             );
         }
         if has_details {
             body = body.push(details.wrap());
         }
         container(body)
-            .padding([Spacing::Sm.pixels(), Spacing::Md.pixels()])
+            .padding([ctx.space(Spacing::Sm), ctx.space(Spacing::Md)])
             .width(Length::Fill)
-            .style(theme::card(pal, theme::R_MD))
+            .style(theme::card(pal, ctx.radius(Radius::Md)))
             .into()
     }
 }

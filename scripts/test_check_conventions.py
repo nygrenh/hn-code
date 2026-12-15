@@ -385,6 +385,39 @@ class CheckConventionsTests(unittest.TestCase):
         )
 
 
+    def test_visual_literals_are_banned_in_screens(self) -> None:
+        source = (
+            "use crate::prelude::*;\nconst ROW_H: f32 = 34.0;\nfn view() { "
+            "l.label(name, 13.0, color); icon(Icon::X, 12.0, color); x.width(Length::Fixed(20.0)); "
+            "text(a).size(12); Border { radius: 8.0.into(), ..Default::default() }; }\n"
+        )
+        diagnostics = scan_source(source, Path("crates/binaries/gui/src/settings/view.rs"))
+        self.assertEqual(len(diagnostics), 7, [item.message for item in diagnostics])
+
+    def test_literals_inside_view_macros_are_banned(self) -> None:
+        source = (
+            "use crate::prelude::*;\nfn view() { column![row![x.width(1)].spacing(2), "
+            "Space::new().height(HAIR)]; }\n"
+        )
+        diagnostics = scan_source(source, Path("crates/binaries/gui/src/settings/view.rs"))
+        self.assertEqual(len(diagnostics), 2, [item.message for item in diagnostics])
+
+    def test_literals_are_banned_in_token_only_components(self) -> None:
+        source = "use crate::prelude::*;\nfn view() { container(x).width(12.0); }\n"
+        banned = scan_source(source, Path("crates/binaries/gui/src/ui/markdown/mod.rs"))
+        allowed = scan_source(source, Path("crates/binaries/gui/src/ui/action/mod.rs"))
+        self.assertEqual((len(banned), len(allowed)), (1, 0))
+
+    def test_zero_ratios_and_token_modules_are_allowed(self) -> None:
+        source = (
+            "use crate::prelude::*;\nfn view() { row.padding([0.0, gap]); "
+            "x.width(Length::FillPortion(2)); }\n"
+        )
+        self.assertEqual(scan_source(source, Path("crates/binaries/gui/src/settings/view.rs")), [])
+        tokens = "use crate::prelude::*;\nconst GAP: f32 = 6.0;\n"
+        self.assertEqual(scan_source(tokens, Path("crates/binaries/gui/src/theme/tokens.rs")), [])
+        self.assertEqual(scan_source(tokens, Path("crates/binaries/gui/src/dock/spring.rs")), [])
+
     def global_state(self, source: str, path: str = "src/lib.rs") -> list[str]:
         return [d.message for d in scan_source(source, Path(path)) if "global mutable state" in d.message]
 

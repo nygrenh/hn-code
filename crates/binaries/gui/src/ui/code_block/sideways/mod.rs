@@ -10,7 +10,7 @@ use iced::{Element, Event, Length, Rectangle, Size, Vector, keyboard, mouse};
 
 use crate::app::Message;
 
-use super::super::Ctx;
+use super::super::{Ctx, Spacing};
 
 struct Sideways<'a>(Element<'a, Message>);
 
@@ -159,7 +159,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Sideways<'_> {
     reason = "implements the shared sideways scroll"
 )]
 pub(super) fn scroll<'a>(ctx: Ctx, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let bar = scrollable::Scrollbar::new().width(6).scroller_width(6);
+    let bar = scrollable::Scrollbar::new()
+        .width(ctx.space(Spacing::Sm))
+        .scroller_width(ctx.space(Spacing::Sm));
     let content = scrollable(container(body))
         .direction(scrollable::Direction::Horizontal(bar))
         .width(Length::Fill)

@@ -46,7 +46,7 @@ pub(crate) fn view<'a>(
             (NameField::Name, NameIssue::TooLong) => "Enter a name of at most 64 bytes",
         });
     }
-    let mut body = column![field].spacing(Spacing::Md.pixels());
+    let mut body = column![field].spacing(ctx.space(Spacing::Md));
     if let Some(submission) = &form.submission {
         body = body.push(form::progress(
             ctx,

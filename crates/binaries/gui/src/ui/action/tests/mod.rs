@@ -43,7 +43,7 @@ fn action_palette_keeps_text_and_focus_readable() {
                     );
                 }
                 assert!(
-                    contrast(background, focus_color(background, pal.accent)) >= 3.0,
+                    contrast(background, focus_color(background, pal.text)) >= 3.0,
                     "{} focus on {name} (dark: {dark})",
                     accent.name()
                 );

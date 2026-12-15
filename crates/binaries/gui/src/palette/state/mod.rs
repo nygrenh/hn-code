@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use iced::Task;
 use iced::advanced::widget::{self as advanced, operation::focusable};
@@ -11,11 +11,9 @@ use iced::widget::operation::{self, AbsoluteOffset};
 use crate::anim::{Tween, standard};
 use crate::app::{App, Message};
 use crate::settings::motion;
+use crate::theme::Motion;
 
 use super::{Cmd, Entry, Hit, INPUT_ID, LIST_ID, LIST_PAD, rows, search, span_of, step};
-
-const OPEN: Duration = Duration::from_millis(200);
-const CLOSE: Duration = Duration::from_millis(110);
 
 /// Palette events.
 #[derive(Clone, Debug)]
@@ -114,7 +112,7 @@ impl App {
             if reduce {
                 p.fade = Tween::at(1.0);
             } else {
-                p.fade.retarget(1.0, OPEN, standard);
+                p.fade.retarget(1.0, Motion::Base.duration(), standard);
             }
             return operation::focus(INPUT_ID);
         }
@@ -127,7 +125,7 @@ impl App {
             fade: if reduce {
                 Tween::at(1.0)
             } else {
-                Tween::run(0.0, 1.0, OPEN)
+                Tween::run(0.0, 1.0, Motion::Base.duration())
             },
             closing: false,
             prev_focus: None,
@@ -150,7 +148,8 @@ impl App {
             return Task::none();
         };
         p.closing = true;
-        p.fade.retarget(0.0, motion(CLOSE, reduce), standard);
+        p.fade
+            .retarget(0.0, motion(Motion::Quick.duration(), reduce), standard);
         if !restore {
             return Task::none();
         }

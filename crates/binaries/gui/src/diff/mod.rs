@@ -1,13 +1,4 @@
 //! Diff model: line numbers, hunks and side-by-side pairing. Pure.
-//!
-//! The Changes pane renders these once tool rows carry diffs.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "rendered by the Changes pane once diffs reach the view types"
-    )
-)]
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
@@ -47,6 +38,10 @@ pub(crate) fn stats(lines: &[DiffLine]) -> (usize, usize) {
     (n(DiffKind::Add), n(DiffKind::Del))
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used once diffs reach the view types")
+)]
 /// 1-based line of `src` where the diff starts, or 1 when unknown.
 pub(crate) fn locate(src: &str, lines: &[DiffLine]) -> usize {
     let Some(first) = lines.iter().find(|l| l.0 != DiffKind::Add) else {
@@ -138,6 +133,10 @@ fn hunk(rows: Vec<Row<'_>>) -> Hunk<'_> {
     Hunk { header, rows }
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the side-by-side view once built")
+)]
 /// Aligns removed and added lines for the side-by-side view.
 pub(crate) fn pairs<'a>(rows: &[Row<'a>]) -> Vec<(Option<Row<'a>>, Option<Row<'a>>)> {
     let mut out = vec![];
@@ -158,6 +157,7 @@ pub(crate) fn pairs<'a>(rows: &[Row<'a>]) -> Vec<(Option<Row<'a>>, Option<Row<'a
     out
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by `pairs`"))]
 /// The leading rows of `kind`, and the rest.
 fn split_run<'r, 'a>(rows: &'r [Row<'a>], kind: DiffKind) -> (&'r [Row<'a>], &'r [Row<'a>]) {
     let n = rows.iter().take_while(|r| r.kind == kind).count();

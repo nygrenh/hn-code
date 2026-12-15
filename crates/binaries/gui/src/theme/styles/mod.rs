@@ -2,10 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::widget::{container, pick_list, scrollable, text_editor, text_input};
-use iced::{Background, Border, Color, Shadow, Theme, Vector, border, overlay::menu};
+use iced::widget::{container, scrollable, text_editor, text_input};
+use iced::{Background, Border, Color, Theme, border};
 
-use super::{Pal, R_MD, R_SM, alpha};
+use super::{HAIRLINE, Pal, Radius, alpha};
 
 fn rounded(c: Color, w: f32, r: f32) -> Border {
     Border {
@@ -27,7 +27,7 @@ pub(crate) fn flat(bg: Color) -> impl Fn(&Theme) -> container::Style {
 pub(crate) fn card(p: Pal, radius: f32) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.surface.into()),
-        border: rounded(p.border, 1.0, radius),
+        border: rounded(p.border, HAIRLINE, radius),
         ..Default::default()
     }
 }
@@ -35,7 +35,7 @@ pub(crate) fn card(p: Pal, radius: f32) -> impl Fn(&Theme) -> container::Style {
 pub(crate) fn bordered(p: Pal, bg: Color, radius: f32) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(bg.into()),
-        border: rounded(p.border, 1.0, radius),
+        border: rounded(p.border, HAIRLINE, radius),
         ..Default::default()
     }
 }
@@ -48,36 +48,22 @@ pub(crate) fn pill(bg: Color, radius: f32) -> impl Fn(&Theme) -> container::Styl
     }
 }
 
-pub(crate) fn composer(p: Pal, focused: bool) -> impl Fn(&Theme) -> container::Style {
+pub(crate) fn composer(p: Pal, focused: bool, radius: f32) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.surface.into()),
-        border: rounded(if focused { p.border_strong } else { p.border }, 1.0, 16.0),
+        border: rounded(
+            if focused { p.border_strong } else { p.border },
+            HAIRLINE,
+            radius,
+        ),
         ..Default::default()
     }
 }
 
-/// Shadow under the composer; drawn by [`crate::ui::shadowed`].
-pub(crate) fn composer_shadow(p: Pal) -> Shadow {
-    Shadow {
-        color: Color::from_rgba(0.0, 0.0, 0.0, if p.dark { 0.35 } else { 0.07 }),
-        offset: Vector::new(0.0, 4.0),
-        blur_radius: 18.0,
-    }
-}
-
-/// Shadow under tooltips; drawn by [`crate::ui::shadowed`].
-pub(crate) fn tooltip_shadow() -> Shadow {
-    Shadow {
-        color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
-        offset: Vector::new(0.0, 2.0),
-        blur_radius: 8.0,
-    }
-}
-
-pub(crate) fn tooltip(p: Pal) -> impl Fn(&Theme) -> container::Style {
+pub(crate) fn tooltip(p: Pal, radius: f32) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.raised.into()),
-        border: rounded(p.border_strong, 1.0, R_SM),
+        border: rounded(p.border_strong, HAIRLINE, radius),
         text_color: Some(p.text),
         ..Default::default()
     }
@@ -85,7 +71,10 @@ pub(crate) fn tooltip(p: Pal) -> impl Fn(&Theme) -> container::Style {
 
 // ---- inputs ----
 
-pub(crate) fn field(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+pub(crate) fn field(
+    p: Pal,
+    radius: f32,
+) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_, st| text_input::Style {
         background: Background::Color(p.raised),
         border: rounded(
@@ -93,8 +82,8 @@ pub(crate) fn field(p: Pal) -> impl Fn(&Theme, text_input::Status) -> text_input
                 text_input::Status::Focused { .. } => p.border_strong,
                 _ => p.border,
             },
-            1.0,
-            R_MD,
+            HAIRLINE,
+            radius,
         ),
         icon: p.muted,
         placeholder: p.faint,
@@ -138,7 +127,7 @@ pub(crate) fn scrollbar(p: Pal) -> impl Fn(&Theme, scrollable::Status) -> scroll
             border: Border::default(),
             scroller: scrollable::Scroller {
                 background: c.into(),
-                border: border::rounded(100),
+                border: border::rounded(Radius::Full.base()),
             },
         };
         s.container = container::Style::default();

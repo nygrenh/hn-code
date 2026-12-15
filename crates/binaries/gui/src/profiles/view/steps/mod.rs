@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use iced::widget::{column, row};
@@ -42,7 +44,7 @@ pub(super) fn body<'a>(
 
 /// The question a step asks, in one sentence.
 pub(super) fn intro<'a>(l: Ctx, text: &'a str) -> Element<'a, Message> {
-    l.label(text, 13.0, l.pal.muted).into()
+    l.label(text, Type::Body, l.pal.muted).into()
 }
 
 /// A labelled checkbox.
@@ -78,6 +80,6 @@ pub(super) fn disclosure<'a>(
 }
 
 /// A column of `items` with the usual gap.
-pub(super) fn stack<'a>(items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    column(items).spacing(Spacing::Lg.pixels()).into()
+pub(super) fn stack<'a>(l: Ctx, items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    column(items).spacing(l.space(Spacing::Lg)).into()
 }

@@ -9,6 +9,7 @@ use iced::widget::{column, text_editor};
 use iced::{Element, Length};
 
 use crate::app::{CommandId, Message};
+use crate::theme::Type;
 
 use super::super::{Ctx, Spacing, para};
 
@@ -98,10 +99,14 @@ impl<'a> From<Editor<'a>> for Element<'a, Message> {
         } else {
             height
         };
+        // The resting height grows only when one line no longer fits.
+        let line = ctx.text_size(Type::Prose) * Type::Prose.style().line;
+        let min = min.max(line + 2.0 * ctx.space(Spacing::Sm));
+        let max = ctx.scaled(max).max(min);
         let mut input = text_editor(editor.content)
-            .size(ctx.ui(14.0))
-            .line_height(1.45)
-            .padding(Spacing::Sm.pixels())
+            .size(ctx.text_size(Type::Prose))
+            .line_height(Type::Prose.style().line)
+            .padding(ctx.space(Spacing::Sm))
             .min_height(min)
             .max_height(max)
             .style(crate::theme::editor(ctx.pal));
@@ -133,10 +138,15 @@ impl<'a> From<Editor<'a>> for Element<'a, Message> {
                 .into(),
             EditorState::Disabled(reason) => column![
                 input,
-                para(ctx, reason.headline.into_owned(), 11.0, ctx.pal.muted),
+                para(
+                    ctx,
+                    reason.headline.into_owned(),
+                    Type::Caption,
+                    ctx.pal.muted
+                ),
             ]
             .width(Length::Fill)
-            .spacing(Spacing::Xs.pixels())
+            .spacing(ctx.space(Spacing::Xxs))
             .into(),
         }
     }

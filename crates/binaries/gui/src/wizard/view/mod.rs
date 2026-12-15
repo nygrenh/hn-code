@@ -95,6 +95,6 @@ pub(crate) fn frame<'a>(ctx: Ctx, c: Chrome<'a>) -> Element<'a, Message> {
         ));
     }
     let step = stepper(ctx, flow.titles(), flow.current());
-    let body = anchored(column![step, body].spacing(Spacing::Md.pixels()));
+    let body = anchored(column![step, body].spacing(ctx.space(Spacing::Md)));
     Modal::new(ctx, c.title, ModalSize::Large, body, actions, None).into()
 }

@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::SortBy;
@@ -94,7 +96,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             "Prefer the provider that begins answering soonest.",
         ),
     ];
-    let mut cards = column![].spacing(Spacing::Md.pixels());
+    let mut cards = column![].spacing(l.space(Spacing::Md));
     for (choice, title, detail) in sorts {
         cards = cards.push(choice_card(
             l,
@@ -134,15 +136,15 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         items.push(advanced(l, form));
     }
     if let Some(why) = shown(app, form, Step::Routing, Field::Routing) {
-        items.push(l.label(why, 12.0, p.red).into());
+        items.push(l.label(why, Type::Small, p.red).into());
     }
-    stack(items)
+    stack(l, items)
 }
 
 fn fallbacks<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let listed = form.routing.fallback_models();
-    let mut chips = column![].spacing(Spacing::Sm.pixels());
+    let mut chips = column![].spacing(l.space(Spacing::Sm));
     for id in &listed {
         chips = chips.push(crate::ui::ActionBar::new(
             l,
@@ -155,9 +157,9 @@ fn fallbacks<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
         ));
     }
     let state = if listed.is_empty() {
-        l.label("No fallback models yet.", 12.0, p.faint)
+        l.label("No fallback models yet.", Type::Small, p.faint)
     } else {
-        l.label("In this order:", 12.0, p.muted)
+        l.label("In this order:", Type::Small, p.muted)
     };
     let marked: Vec<&str> = listed.iter().map(String::as_str).collect();
     let picker = catalogue(
@@ -173,7 +175,7 @@ fn fallbacks<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
         "Fallback models",
         Some("If your main model is unavailable, OpenRouter tries these in order."),
         None,
-        column![state, chips, picker].spacing(Spacing::Md.pixels()),
+        column![state, chips, picker].spacing(l.space(Spacing::Md)),
     )
 }
 
@@ -232,7 +234,7 @@ fn advanced<'a>(l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
             RoutingMsg::Quantizations
         ),
     ]
-    .spacing(Spacing::Md.pixels());
+    .spacing(l.space(Spacing::Md));
     if d.sort.0.is_some() {
         col = col.push(field(
             l,

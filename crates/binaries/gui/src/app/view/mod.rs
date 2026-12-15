@@ -2,6 +2,12 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::{Control, HAIRLINE, Radius};
+
+use crate::theme::IconSize;
+
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use iced::widget::{Space, button, column, container, row, stack};
@@ -23,10 +29,6 @@ use crate::ui::{Ctx, MEDIUM, SizeClass};
 
 use super::layers::gate;
 use super::{App, CommandId, Layer, Message};
-
-const PANE_TITLE_HEIGHT: f32 = 44.0;
-const DOCK_TAB_HEIGHT: f32 = 34.0;
-const TAB_LABEL_SIZE: f32 = 12.0;
 
 /// What a placeholder pane says.
 const fn placeholder(pane: Pane) -> &'static str {
@@ -77,9 +79,9 @@ impl App {
             crate::ui::Line::new(l, title).font(MEDIUM),
             actions,
         ))
-        .padding(iced::padding::horizontal(Spacing::Md.pixels()))
-        .height(44)
-        .center_y(44)
+        .padding(iced::padding::horizontal(l.space(Spacing::Md)))
+        .height(l.control(Control::Lg))
+        .center_y(l.control(Control::Lg))
         .width(Fill)
         .into()
     }
@@ -93,19 +95,19 @@ impl App {
         let branch = transcript
             .and_then(|v| v.workspace.as_ref())
             .map_or_else(String::new, |w| w.branch.clone());
-        let mut bar = row![].spacing(Spacing::Md.pixels()).align_y(Center);
+        let mut bar = row![].spacing(l.space(Spacing::Md)).align_y(Center);
         if !branch.is_empty() {
             bar = bar
-                .push(icon(Icon::Branch, 12.0, p.muted))
-                .push(l.mono(branch, 11.0, p.muted));
+                .push(icon(Icon::Branch, l.icon_size(IconSize::Xs), p.muted))
+                .push(l.mono(branch, Type::Caption, p.muted));
         }
         bar = bar
             .push(Space::new().width(Fill))
-            .push(l.mono(status, 11.0, p.faint));
+            .push(l.mono(status, Type::Caption, p.faint));
         container(bar)
-            .padding(iced::padding::horizontal(Spacing::Lg.pixels()))
-            .height(26)
-            .center_y(26)
+            .padding(iced::padding::horizontal(l.space(Spacing::Lg)))
+            .height(l.control(Control::Sm))
+            .center_y(l.control(Control::Sm))
             .into()
     }
 
@@ -115,8 +117,8 @@ impl App {
             Pane::Conversation => conversation::view(self, l),
             Pane::Activity => approvals::list(self, l),
             Pane::Queue => queue::view(self, l),
-            other => container(crate::ui::para(l, placeholder(other), 13.0, p.muted))
-                .padding(Spacing::Md.pixels())
+            other => container(crate::ui::para(l, placeholder(other), Type::Body, p.muted))
+                .padding(l.space(Spacing::Md))
                 .center(Fill)
                 .into(),
         };
@@ -125,21 +127,11 @@ impl App {
         if self.visible_count() > 1 {
             actions.push(self.command_action(CommandId::TogglePane(pane), false, bottom));
         }
-        let title = crate::ui::ActionBar::new(
-            l,
-            crate::ui::Line::new(l, pane.title()).font(MEDIUM),
-            actions,
-        );
-        let title = container(title)
-            .padding(iced::padding::horizontal(Spacing::Md.pixels()))
-            .height(PANE_TITLE_HEIGHT)
-            .center_y(PANE_TITLE_HEIGHT);
+        let header = crate::ui::PaneHeader::new(pane.title())
+            .actions(actions)
+            .view(l);
         let frame = column![
-            gate(title.into(), self.layers.inline().is_none()),
-            container(Space::new())
-                .width(Fill)
-                .height(1)
-                .style(theme::flat(p.border)),
+            gate(header, self.layers.inline().is_none()),
             gate(body, self.layers.pane_input(pane))
         ];
         container(frame)
@@ -150,8 +142,8 @@ impl App {
                 background: Some(p.bg.into()),
                 border: iced::Border {
                     color: p.border,
-                    width: 1.0,
-                    radius: 10.0.into(),
+                    width: HAIRLINE,
+                    radius: l.radius(Radius::Lg).into(),
                 },
                 ..Default::default()
             })
@@ -177,14 +169,14 @@ impl App {
         let grid = Dock::new(view, Panes::from_fn(|k| self.pane(l, k)), handlers)
             .with_active(self.active_pane)
             .with_metrics(
-                Spacing::Sm.pixels(),
-                PANE_TITLE_HEIGHT,
-                DOCK_TAB_HEIGHT,
-                l.ui(TAB_LABEL_SIZE),
+                l.space(Spacing::Sm),
+                l.control(Control::Lg),
+                l.control(Control::Md),
+                l.text_size(Type::Small),
             )
             .with_tabs(Panes::from_fn(|pane| {
                 crate::ui::Line::new(l, pane.title())
-                    .size(TAB_LABEL_SIZE)
+                    .size(Type::Small)
                     .width(Fill)
                     .into()
             }));
@@ -193,7 +185,7 @@ impl App {
             gate(super::notices::view(self, l), shell_input),
             gate(self.top_bar(l), shell_input),
             container(grid)
-                .padding(iced::padding::horizontal(Spacing::Md.pixels()))
+                .padding(iced::padding::horizontal(l.space(Spacing::Md)))
                 .height(Fill),
             notify::view(self, l).map(|view| gate(view, shell_input)),
             gate(self.status_bar(l), shell_input)
@@ -205,7 +197,7 @@ impl App {
         let side = row![
             gate(sidebar::view(self, l), self.layers.sidebar_input()),
             container(Space::new())
-                .width(1)
+                .width(HAIRLINE)
                 .height(Fill)
                 .style(theme::flat(p.border)),
         ];

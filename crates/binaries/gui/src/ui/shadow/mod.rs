@@ -13,18 +13,6 @@ const RING_STEP: f32 = 4.0;
 /// Upper bound on rings, so a wide blur stays cheap.
 const MAX_RINGS: u16 = 12;
 
-/// Corner radius of modal panels.
-pub(crate) const PANEL_RADIUS: f32 = 14.0;
-
-/// The shadow under a modal panel, scaled by its fade `t`.
-pub(crate) fn modal_shadow(dark: bool, t: f32) -> Shadow {
-    Shadow {
-        color: Color::from_rgba(0.0, 0.0, 0.0, (if dark { 0.55 } else { 0.18 }) * t),
-        offset: Vector::new(0.0, 18.0),
-        blur_radius: 48.0,
-    }
-}
-
 /// One quad of a shadow: `expand` pixels beyond the offset box, painted with `alpha`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Ring {

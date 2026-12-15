@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Radius;
+
 use std::time::{Duration, Instant};
 
 use iced::advanced::layout::{self, Layout};
@@ -79,7 +81,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Pulse {
             1.0
         };
         let border = Border {
-            radius: (self.size / 2.0).into(),
+            radius: Radius::Full.base().into(),
             ..Border::default()
         };
         renderer.fill_quad(

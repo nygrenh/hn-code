@@ -1,6 +1,8 @@
 //! Single-page forms for profile fields and API key replacement.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use iced::Element;
 use iced::widget::column;
 
@@ -17,7 +19,7 @@ pub(super) fn view<'a>(
     form: &'a ProfileForm,
 ) -> Element<'a, Message> {
     let editing = form.editing.as_ref();
-    let mut body = column![].spacing(Spacing::Lg.pixels());
+    let mut body = column![].spacing(l.space(Spacing::Lg));
     let mut title = "Edit model profile".to_owned();
     if let Some(editing) = editing {
         let name = client_present::profile_name(&editing.original.name);
@@ -41,7 +43,7 @@ pub(super) fn view<'a>(
                 app.catalog.offers.get(&master),
                 editing.original.provider.kind(),
             );
-            body = body.push(l.label(kind, 13.0, l.pal.muted));
+            body = body.push(l.label(kind, Type::Body, l.pal.muted));
         }
         let sections = [
             Step::Name,

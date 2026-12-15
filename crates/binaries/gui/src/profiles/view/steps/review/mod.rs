@@ -136,7 +136,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             [],
         ));
     }
-    stack(items)
+    stack(l, items)
 }
 
 fn reasoning(params: &crate::profiles::ParamsDraft) -> String {

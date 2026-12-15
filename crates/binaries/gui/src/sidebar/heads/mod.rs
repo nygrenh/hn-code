@@ -2,6 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::IconSize;
+
+use crate::theme::{Control, Type};
+
 use crate::ui::Spacing;
 
 use iced::widget::{Space, container, row};
@@ -16,8 +20,8 @@ use crate::ui::{
 };
 
 pub(super) fn section<'a>(l: Ctx, name: &'a str) -> Element<'a, Message> {
-    container(l.label(name, 11.0, l.pal.faint).font(SEMIBOLD))
-        .padding([Spacing::Sm.pixels(), Spacing::Md.pixels()])
+    container(l.label(name, Type::Caption, l.pal.faint).font(SEMIBOLD))
+        .padding([l.space(Spacing::Sm), l.space(Spacing::Md)])
         .into()
 }
 
@@ -58,20 +62,21 @@ pub(super) fn master_head<'a>(l: Ctx, m: &'a MasterRow) -> Element<'a, Message> 
     let p = l.pal;
     let (color, pulse) = super::masters::phase_tone(p, m.phase);
     row![
-        container(l.status_dot(color, 6.0, pulse))
-            .width(12)
-            .center_x(12),
-        l.label(m.label.as_str(), 12.0, p.muted).font(SEMIBOLD),
+        container(l.status_dot(color, Control::Dot, pulse))
+            .width(l.icon_size(IconSize::Xs))
+            .center_x(l.icon_size(IconSize::Xs)),
+        l.label(m.label.as_str(), Type::Small, p.muted)
+            .font(SEMIBOLD),
         Space::new().width(Fill),
-        l.label(crate::model::master_status(m), 10.5, p.faint),
+        l.label(crate::model::master_status(m), Type::Micro, p.faint),
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .align_y(Center)
     .padding(pad(
-        Spacing::Sm.pixels(),
-        Spacing::Md.pixels(),
-        Spacing::Xs.pixels(),
-        Spacing::Sm.pixels(),
+        l.space(Spacing::Sm),
+        l.space(Spacing::Md),
+        l.space(Spacing::Xxs),
+        l.space(Spacing::Sm),
     ))
     .into()
 }

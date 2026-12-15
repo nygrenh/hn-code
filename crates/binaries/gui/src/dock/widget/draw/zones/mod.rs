@@ -12,6 +12,9 @@ use super::super::Dock;
 use super::super::state::DockState;
 use super::{dashed, fill, outline};
 
+/// Width of an outer drop edge.
+const EDGE: f32 = 3.0;
+
 impl<M> Dock<'_, M> {
     /// While dragging: the home slot, the zones under the pointer and of the held target, the
     /// dock edges, and an outline of the result once snapped. All on the frozen layout.
@@ -51,19 +54,22 @@ impl<M> Dock<'_, M> {
             {
                 let band = abs(outer_band(f.dock, z, prm));
                 let edge = match z {
-                    Zone::Left => Rectangle { width: 3.0, ..band },
+                    Zone::Left => Rectangle {
+                        width: EDGE,
+                        ..band
+                    },
                     Zone::Right => Rectangle {
-                        x: band.x + band.width - 3.0,
-                        width: 3.0,
+                        x: band.x + band.width - EDGE,
+                        width: EDGE,
                         ..band
                     },
                     Zone::Top => Rectangle {
-                        height: 3.0,
+                        height: EDGE,
                         ..band
                     },
                     Zone::Bottom | Zone::Center => Rectangle {
-                        y: band.y + band.height - 3.0,
-                        height: 3.0,
+                        y: band.y + band.height - EDGE,
+                        height: EDGE,
                         ..band
                     },
                 };

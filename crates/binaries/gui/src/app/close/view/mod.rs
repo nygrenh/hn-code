@@ -1,9 +1,11 @@
 //! Unsaved work and failed close-operation consent.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use iced::Element;
 
-use crate::ui::{Action, ActionKind, ActionState, Ctx, Modal, ModalSize};
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Modal, ModalSize, Spacing};
 
 use super::super::Message;
 use super::Prompt;
@@ -22,7 +24,7 @@ pub(crate) fn view(
             crate::ui::para(
                 l,
                 "Keep the window open until the connection finishes, then try closing again.",
-                12.5,
+                Type::Small,
                 l.pal.muted,
             ),
             [Action::new(
@@ -75,7 +77,7 @@ pub(crate) fn view(
                 "Closing will discard edits in {} open {forms}.",
                 prompt.dirty_layers
             ),
-            13.0,
+            Type::Body,
             l.pal.text,
         ));
     }
@@ -85,13 +87,13 @@ pub(crate) fn view(
         || shutdown_failed
         || prompt.counts.is_some_and(|counts| counts.unsafe_rows() > 0)
     {
-        details = details.push(crate::ui::para(l, detail, 12.5, l.pal.muted));
+        details = details.push(crate::ui::para(l, detail, Type::Small, l.pal.muted));
     }
     Modal::new(
         l,
         "Close hn-code?",
         ModalSize::Small,
-        details.spacing(crate::ui::Spacing::Sm.pixels()),
+        details.spacing(l.space(Spacing::Sm)),
         [
             Action::new(
                 "Keep open",

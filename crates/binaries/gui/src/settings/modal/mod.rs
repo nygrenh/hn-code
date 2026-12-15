@@ -2,14 +2,13 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Motion;
+
 use std::time::Duration;
 
 use crate::anim::{Tween, standard};
 
 use super::{Accent, ThemeMode};
-
-const OPEN: Duration = Duration::from_millis(200);
-const CLOSE: Duration = Duration::from_millis(120);
 
 /// Settings modal events.
 #[derive(Clone, Debug)]
@@ -42,7 +41,7 @@ impl Modal {
             fade: if reduce {
                 Tween::at(1.0)
             } else {
-                Tween::run(0.0, 1.0, OPEN)
+                Tween::run(0.0, 1.0, Motion::Base.duration())
             },
             closing: false,
         }
@@ -64,7 +63,7 @@ impl Modal {
         if reduce {
             self.fade = Tween::at(1.0);
         } else {
-            self.fade.retarget(1.0, OPEN, standard);
+            self.fade.retarget(1.0, Motion::Base.duration(), standard);
         }
     }
 
@@ -75,7 +74,7 @@ impl Modal {
             if reduce {
                 self.fade = Tween::at(0.0);
             } else {
-                self.fade.retarget(0.0, CLOSE, standard);
+                self.fade.retarget(0.0, Motion::Fast.duration(), standard);
             }
         }
     }

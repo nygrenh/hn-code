@@ -1,6 +1,8 @@
 //! Confirmation owned by the active editor's layer.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use iced::{Element, Task};
 
 use crate::ui::Ctx;
@@ -122,7 +124,12 @@ pub(in crate::app) fn view(
             l,
             "Discard your changes?",
             ModalSize::Small,
-            crate::ui::para(l, "Your unsaved changes will be lost.", 12.5, l.pal.muted),
+            crate::ui::para(
+                l,
+                "Your unsaved changes will be lost.",
+                Type::Small,
+                l.pal.muted,
+            ),
             [
                 Action::new(
                     "Discard",

@@ -75,7 +75,7 @@ fn list_view<'a>(
     owner: LayerId,
     state: &'a super::ProfileForm,
 ) -> Element<'a, Message> {
-    let mut body = column![list::list(app, l, owner)].spacing(Spacing::Sm.pixels());
+    let mut body = column![list::list(app, l, owner)].spacing(l.space(Spacing::Sm));
     if let Some(note) = &state.note {
         let severity = match note {
             ProfileFeedback::Invalid(_) | ProfileFeedback::Unlisted => {

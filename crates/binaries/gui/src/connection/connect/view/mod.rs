@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::{Radius, Type};
+
 use iced::widget::{column, container, row};
 use iced::{Center, Element, Fill};
 
@@ -78,12 +80,12 @@ fn link_field<'a>(
     .view(l);
     let mut col = column![
         row![link, toggle]
-            .spacing(Spacing::Sm.pixels())
+            .spacing(l.space(Spacing::Sm))
             .align_y(Center)
     ]
-    .spacing(Spacing::Sm.pixels());
+    .spacing(l.space(Spacing::Sm));
     if error.is_none() && !add.values().uri.is_blank() {
-        col = col.push(l.label("This link looks usable.", 12.0, p.green));
+        col = col.push(l.label("This link looks usable.", Type::Small, p.green));
     }
     col.into()
 }
@@ -108,7 +110,7 @@ pub(in crate::connection) fn view<'a>(
             .filter(|_| add.attempted || field == ConnectField::Link && !values.uri.is_blank())
             .map(|issue| issue.issue.text())
     };
-    let mut col = column![].spacing(Spacing::Lg.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Lg));
     let local = choice_card(
         l,
         "On this computer (recommended)",
@@ -123,7 +125,7 @@ pub(in crate::connection) fn view<'a>(
         mode == ConnectMode::Remote,
         msg(ConnMsg::ConnectMode(ConnectMode::Remote)),
     );
-    col = col.push(column![local, remote].spacing(Spacing::Md.pixels()));
+    col = col.push(column![local, remote].spacing(l.space(Spacing::Md)));
     if mode == ConnectMode::Remote {
         col = col.push(link_field(l, add, idle, issue(ConnectField::Link)));
         let name = field(
@@ -161,10 +163,14 @@ pub(in crate::connection) fn view<'a>(
             "Connecting…"
         };
         col = col.push(
-            container(l.label(what, 13.0, p.amber))
+            container(l.label(what, Type::Body, p.amber))
                 .width(Fill)
-                .padding(Spacing::Md.pixels())
-                .style(theme::bordered(p, theme::alpha(p.amber, 0.12), theme::R_MD)),
+                .padding(l.space(Spacing::Md))
+                .style(theme::bordered(
+                    p,
+                    theme::alpha(p.amber, 0.12),
+                    l.radius(Radius::Md),
+                )),
         );
     }
     if idle

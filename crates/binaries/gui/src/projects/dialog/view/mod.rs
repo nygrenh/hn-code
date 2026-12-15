@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::ProjectView;
@@ -18,7 +20,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
     let dialog = app.layers.dialog()?;
     let p = l.pal;
     let multi = app.model.masters.len() > 1;
-    let mut list = column![].spacing(Spacing::Xs.pixels());
+    let mut list = column![].spacing(l.space(Spacing::Xxs));
     for master in &app.model.masters {
         let projects: Vec<&ProjectView> = app
             .model
@@ -28,10 +30,13 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
             .filter(|project| project.id.master() == master.id)
             .collect();
         if multi {
-            list = list.push(l.label(master.label.as_str(), 11.5, p.faint).font(SEMIBOLD));
+            list = list.push(
+                l.label(master.label.as_str(), Type::Caption, p.faint)
+                    .font(SEMIBOLD),
+            );
         }
         if projects.is_empty() {
-            list = list.push(l.label("No projects yet", 12.0, p.faint));
+            list = list.push(l.label("No projects yet", Type::Small, p.faint));
         }
         for project in projects {
             list = list.push(super::super::manage::project_line(l, app, project));
@@ -41,7 +46,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
         list = list.push(crate::ui::para(
             l,
             crate::errors::wording_text(note.wording()),
-            12.0,
+            Type::Small,
             p.text,
         ));
     }

@@ -2,7 +2,13 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::ui::Spacing;
+use crate::theme::{Control, Elevation, Extent, Radius};
+
+use crate::theme::IconSize;
+
+use crate::theme::Type;
+
+use crate::ui::{SizeClass, Spacing};
 
 use client_state::view::{SessionView, SyncState};
 use iced::widget::{Space, column, container, keyed_column, row, stack};
@@ -33,7 +39,6 @@ pub(crate) const LIST_ID: &str = "transcript";
 pub(crate) const INPUT_ID: &str = "composer";
 /// Edit-and-resend editor id.
 pub(crate) const EDIT_ID: &str = "edit-resend";
-const COLUMN_W: f32 = 760.0;
 
 fn copy_action(label: &'static str, text: &str) -> Option<Action> {
     (!text.is_empty()).then(|| {
@@ -49,17 +54,25 @@ fn empty<'a>(l: Ctx, title: &'a str, hint: &'a str) -> Element<'a, Message> {
     let p = l.pal;
     container(
         column![
-            container(icon(Icon::Sparkles, 22.0, p.accent))
-                .center(52)
-                .style(theme::pill(p.accent_soft(), 16.0)),
-            l.label(title, 20.0, p.text).font(SEMIBOLD),
-            l.label(hint, 13.5, p.muted),
+            container(icon(Icon::Sparkles, l.icon_size(IconSize::Xl), p.accent))
+                .center(l.control(Control::Lg))
+                .style(theme::pill(p.accent_soft(), l.radius(Radius::Xxl))),
+            l.label(title, Type::Title, p.text).font(SEMIBOLD),
+            l.label(hint, Type::Prose, p.muted),
         ]
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Md))
         .align_x(Center),
     )
     .center(Fill)
     .into()
+}
+
+/// The margin around the transcript and composer.
+fn gutter(l: Ctx) -> Spacing {
+    match l.size {
+        SizeClass::Compact => Spacing::Md,
+        SizeClass::Medium | SizeClass::Wide => Spacing::Xl,
+    }
 }
 
 fn transcript<'a>(
@@ -89,15 +102,16 @@ fn transcript<'a>(
             };
             (key, entries::turn(cx, t))
         }))
-        .spacing(Spacing::Xl.pixels())
+        .spacing(l.space(Spacing::Xl))
     });
-    let content = column![turns, delivery].spacing(Spacing::Xl.pixels());
+    let content = column![turns, delivery].spacing(l.space(Spacing::Xl));
+    let margin = l.space(gutter(l));
     let list = crate::ui::Scroll::new(
         l,
         container(
             container(content)
-                .max_width(COLUMN_W)
-                .padding([Spacing::Xl.pixels(), Spacing::Xl.pixels()]),
+                .max_width(l.extent(Extent::Column))
+                .padding(margin),
         )
         .center_x(Fill),
     )
@@ -133,7 +147,7 @@ fn transcript<'a>(
             .height(Fill)
             .align_x(Center)
             .align_y(iced::alignment::Vertical::Bottom)
-            .padding(iced::padding::bottom(Spacing::Md.pixels()))
+            .padding(iced::padding::bottom(l.space(Spacing::Md)))
             .into(),
         app.layers.inline().is_none(),
     ));
@@ -155,10 +169,10 @@ fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         pickers::view(app, l),
         Space::new().width(Fill),
         Line::new(l, app.composer_status())
-            .size(11.5)
+            .size(Type::Caption)
             .color(p.muted),
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .align_y(Center);
     if app.show_stop() {
         toolbar =
@@ -166,13 +180,13 @@ fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     }
     toolbar =
         toolbar.push(app.command_icon(crate::app::CommandId::Send, l, false, TipPosition::Top));
-    let body = container(column![input, toolbar].spacing(Spacing::Sm.pixels()))
-        .padding(Spacing::Md.pixels())
-        .style(theme::composer(p, true));
-    let body = crate::ui::shadowed(body, theme::composer_shadow(p), 16.0);
+    let body = container(column![input, toolbar].spacing(l.space(Spacing::Sm)))
+        .padding(l.space(Spacing::Md))
+        .style(theme::composer(p, true, l.radius(Radius::Xxl)));
+    let body = crate::ui::shadowed(body, l.elevation(Elevation::Raised), l.radius(Radius::Xxl));
     container(body)
-        .max_width(COLUMN_W)
-        .padding(iced::padding::horizontal(Spacing::Xl.pixels()))
+        .max_width(l.extent(Extent::Column))
+        .padding(iced::padding::horizontal(l.space(gutter(l))))
         .into()
 }
 
@@ -193,7 +207,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
                 )
                 .view(l),
             ]
-            .spacing(Spacing::Sm.pixels())
+            .spacing(l.space(Spacing::Sm))
             .align_x(Center),
         )
         .center(Fill)
@@ -230,7 +244,10 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         main,
         container(gate(composer(app, l), app.layers.inline().is_none()))
             .center_x(Fill)
-            .padding(iced::padding::bottom(Spacing::Lg.pixels()))
+            .padding(iced::padding::bottom(l.space(match l.size {
+                SizeClass::Compact => Spacing::Sm,
+                SizeClass::Medium | SizeClass::Wide => Spacing::Lg,
+            })))
     ]
     .into()
 }

@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use client_state::re_exports::SessionId;
 use client_state::view::{ApprovalCardState, ApprovalOutcome, ApprovalView, Q};
 use iced::{Color, Element};
@@ -47,5 +49,5 @@ pub(crate) fn resolution<'a>(
         ApprovalCardState::Resolved(r) if r.outcome == ApprovalOutcome::Denied => p.red,
         ApprovalCardState::Pending | ApprovalCardState::Resolved(_) => p.faint,
     };
-    Some(l.label(text, 11.5, color).into())
+    Some(l.label(text, Type::Caption, color).into())
 }

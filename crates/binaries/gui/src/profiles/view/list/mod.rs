@@ -124,7 +124,7 @@ fn profile_line<'a>(
 }
 
 pub(super) fn list<'a>(app: &'a App, l: Ctx, owner: LayerId) -> Element<'a, Message> {
-    let mut col = column![].spacing(Spacing::Sm.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Sm));
     for master in &app.model.masters {
         let reload = msg(ProfilesMsg::Refresh(master.id));
         let refresh = Action::icon_only(

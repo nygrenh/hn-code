@@ -12,11 +12,32 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::{Border, Color, Element, Event, Length, Rectangle, Size, Vector, mouse};
 
 use crate::app::Message;
+use crate::theme::{FOCUS_WIDTH, HAIRLINE};
+
+use super::focus_color;
+
+/// A two-tone ring: neutral outline with a line of the surface inside, unlike selection.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::ui) struct Ring {
+    pub(in crate::ui) color: Color,
+    pub(in crate::ui) gap: Color,
+}
+
+impl Ring {
+    /// The ring on `surface`, preferring `color`.
+    pub(in crate::ui) fn on(surface: Color, color: Color) -> Self {
+        Self {
+            color: focus_color(surface, color),
+            gap: surface,
+        }
+    }
+}
 
 pub(in crate::ui) struct Focus<'a> {
     child: Element<'a, Message>,
     activate: Option<Message>,
-    ring: Color,
+    ring: Ring,
+    radius: f32,
     id: Option<Id>,
     identity: Option<Identity>,
 }
@@ -50,7 +71,8 @@ impl<'a> Focus<'a> {
     pub(in crate::ui) fn new(
         child: Element<'a, Message>,
         activate: Option<Message>,
-        ring: Color,
+        ring: Ring,
+        radius: f32,
         id: Option<Id>,
         label: String,
     ) -> Self {
@@ -64,6 +86,7 @@ impl<'a> Focus<'a> {
             child,
             activate,
             ring,
+            radius,
             id,
             identity,
         }
@@ -133,18 +156,29 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Focus<'_> {
             && let Some(bounds) = layout.bounds().intersection(viewport)
         {
             renderer.with_layer(bounds, |renderer| {
-                renderer.fill_quad(
-                    Quad {
-                        bounds: layout.bounds(),
-                        border: Border {
-                            color: self.ring,
-                            width: 2.0,
-                            radius: crate::theme::R_SM.into(),
+                let outer = layout.bounds();
+                for (bounds, color, width, radius) in [
+                    (outer, self.ring.color, FOCUS_WIDTH, self.radius),
+                    (
+                        outer.shrink(FOCUS_WIDTH),
+                        self.ring.gap,
+                        HAIRLINE,
+                        (self.radius - FOCUS_WIDTH).max(0.0),
+                    ),
+                ] {
+                    renderer.fill_quad(
+                        Quad {
+                            bounds,
+                            border: Border {
+                                color,
+                                width,
+                                radius: radius.into(),
+                            },
+                            ..Quad::default()
                         },
-                        ..Quad::default()
-                    },
-                    Color::TRANSPARENT,
-                );
+                        Color::TRANSPARENT,
+                    );
+                }
             });
         }
     }

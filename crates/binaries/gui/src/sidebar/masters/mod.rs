@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::MasterPhase;
@@ -54,7 +56,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         ActionState::Enabled(Message::Connection(ConnMsg::Open)),
     );
     let header = ActionBar::new(l, Line::new(l, "Masters"), [manage]);
-    let mut col = column![header].spacing(Spacing::Xs.pixels());
+    let mut col = column![header].spacing(l.space(Spacing::Xxs));
     if app.no_master() {
         let add = Action::new(
             "Add master…",
@@ -63,13 +65,13 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         )
         .view(l);
         let hint = column![
-            l.label("No master connected", 12.5, p.muted),
-            l.label("Connect one to start.", 11.5, p.faint),
+            l.label("No master connected", Type::Small, p.muted),
+            l.label("Connect one to start.", Type::Caption, p.faint),
             add,
         ]
-        .spacing(Spacing::Sm.pixels());
+        .spacing(l.space(Spacing::Sm));
         return col
-            .push(container(hint).padding([Spacing::Sm.pixels(), Spacing::Md.pixels()]))
+            .push(container(hint).padding([l.space(Spacing::Sm), l.space(Spacing::Md)]))
             .into();
     }
     let status = match &app.link {
@@ -79,12 +81,12 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     };
     if let Some(status) = status {
         col = col.push(
-            container(l.label(status, 12.0, p.faint))
-                .padding([Spacing::Sm.pixels(), Spacing::Md.pixels()]),
+            container(l.label(status, Type::Small, p.faint))
+                .padding([l.space(Spacing::Sm), l.space(Spacing::Md)]),
         );
     }
     for m in &app.model.masters {
         col = col.push(master(l, m));
     }
-    col.push(Space::new().height(4)).into()
+    col.push(Space::new().height(l.space(Spacing::Xs))).into()
 }

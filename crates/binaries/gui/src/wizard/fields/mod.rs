@@ -1,6 +1,10 @@
 //! Building blocks of a wizard body: stepper, labelled field, choice card, review section.
 use crate::prelude::*;
 
+use crate::theme::Extent;
+
+use crate::theme::{Radius, Type};
+
 use crate::ui::Spacing;
 
 use iced::widget::{Space, column, container, row};
@@ -21,26 +25,26 @@ pub(crate) fn stepper<'a, M: 'a>(
     let p = l.pal;
     let total = titles.len();
     let title = titles.get(current).copied().unwrap_or_default();
-    let mut bar = row![].spacing(Spacing::Sm.pixels());
+    let mut bar = row![].spacing(l.space(Spacing::Sm));
     for index in 0..total {
         let color = if index <= current { p.accent } else { p.border };
         bar = bar.push(
             container(Space::new())
                 .width(Fill)
-                .height(3)
-                .style(theme::pill(color, 2.0)),
+                .height(l.space(Spacing::Xs))
+                .style(theme::pill(color, l.radius(Radius::Xs))),
         );
     }
     column![
         l.label(
             format!("Step {} of {total} · {title}", current + 1),
-            12.0,
+            Type::Small,
             p.muted
         )
         .font(MEDIUM),
         bar
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .into()
 }
 
@@ -53,14 +57,14 @@ pub(crate) fn field<'a, M: 'a>(
     input: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
     let p = l.pal;
-    let mut col =
-        column![l.label(label.into(), 12.5, p.text).font(MEDIUM)].spacing(Spacing::Sm.pixels());
+    let mut col = column![l.label(label.into(), Type::Small, p.text).font(MEDIUM)]
+        .spacing(l.space(Spacing::Sm));
     if let Some(help) = help {
-        col = col.push(l.label(help.into(), 11.5, p.muted));
+        col = col.push(l.label(help.into(), Type::Caption, p.muted));
     }
     col = col.push(input);
     if let Some(error) = error {
-        col = col.push(l.label(error, 12.0, p.red));
+        col = col.push(l.label(error, Type::Small, p.red));
     }
     col.into()
 }
@@ -88,14 +92,15 @@ pub(crate) fn review_section<'a>(
     edit: Message,
 ) -> Element<'a, Message> {
     let p = l.pal;
-    let mut col = column![].spacing(Spacing::Xs.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Xxs));
     for (name, value) in lines {
         col = col.push(
             row![
-                l.label(*name, 12.0, p.muted).width(130),
-                l.label(value.clone(), 12.5, p.text),
+                l.label(*name, Type::Small, p.muted)
+                    .width(l.extent(Extent::Label)),
+                l.label(value.clone(), Type::Small, p.text),
             ]
-            .spacing(Spacing::Md.pixels()),
+            .spacing(l.space(Spacing::Md)),
         );
     }
     let edit = Action::new("Edit", ActionKind::Ghost, ActionState::Enabled(edit));
@@ -104,11 +109,11 @@ pub(crate) fn review_section<'a>(
             ActionBar::new(l, Line::new(l, title).font(SEMIBOLD), [edit]),
             col
         ]
-        .spacing(Spacing::Sm.pixels()),
+        .spacing(l.space(Spacing::Sm)),
     )
-    .padding(Spacing::Md.pixels())
+    .padding(l.space(Spacing::Md))
     .width(Fill)
-    .style(theme::bordered(p, p.raised, theme::R_MD))
+    .style(theme::bordered(p, p.raised, l.radius(Radius::Md)))
     .into()
 }
 

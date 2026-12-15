@@ -30,7 +30,7 @@ pub(super) fn context(size: Size, dark: bool, scale: f32) -> Ctx {
         ..Settings::default()
     };
     Ctx {
-        look: Look::new(Pal::new(dark), &settings),
+        look: Look::new(Pal::new(dark), &settings).sized(SizeClass::of(size)),
         size: SizeClass::of(size),
         now: Instant::now(),
     }
@@ -140,8 +140,12 @@ impl<'a> Harness<'a> {
 
 pub(super) fn write_png(pixmap: &tiny_skia::Pixmap, directory: &Path, name: &str) {
     std::fs::create_dir_all(directory).expect("render evidence directory");
-    pixmap
-        .save_png(directory.join(format!("{name}.png")))
+    // The renderer draws BGRA; swap so the file shows the real colours.
+    let mut rgba = pixmap.clone();
+    for pixel in rgba.data_mut().chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    rgba.save_png(directory.join(format!("{name}.png")))
         .expect("save render evidence");
 }
 

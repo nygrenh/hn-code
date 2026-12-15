@@ -11,6 +11,9 @@ use super::Dock;
 use super::draw::{fill, outline};
 use super::state::{DockState, TabFocus};
 
+/// Largest label size, as a share of the tab height.
+const LABEL_SHARE: f32 = 0.6;
+
 impl<M> Dock<'_, M> {
     pub(super) fn activate(&self, st: &mut DockState, pane: Pane, shell: &mut Shell<'_, M>) {
         if st.active == Some(pane) {
@@ -67,7 +70,7 @@ pub(super) fn paint_label(
         text::Text {
             content: label.into(),
             bounds: area.size(),
-            size: Pixels(label_size.min(area.height * 0.6)),
+            size: Pixels(label_size.min(area.height * LABEL_SHARE)),
             font: Font::DEFAULT,
             line_height: text::LineHeight::default(),
             align_x: text::Alignment::Center,

@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::{AttentionEntry, AttentionState, TurnState, TurnView};
@@ -139,9 +141,9 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
         .meta(detail);
     let row = column![
         row,
-        feedback.map(|text| crate::ui::para(l, text, 12.0, p.muted))
+        feedback.map(|text| crate::ui::para(l, text, Type::Small, p.muted))
     ]
-    .spacing(Spacing::Xs.pixels());
+    .spacing(l.space(Spacing::Xxs));
     Some(crate::app::layers::item_gate(
         row.into(),
         format!(
@@ -210,15 +212,15 @@ pub(crate) fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         .filter_map(|e| entry(app, l, e))
         .collect();
     if rows.is_empty() {
-        return container(l.label("Nothing needs your attention.", 13.0, p.faint))
+        return container(l.label("Nothing needs your attention.", Type::Body, p.faint))
             .center(Fill)
             .into();
     }
     crate::ui::Scroll::new(
         l,
         column(rows)
-            .spacing(Spacing::Sm.pixels())
-            .padding(Spacing::Md.pixels()),
+            .spacing(l.space(Spacing::Sm))
+            .padding(l.space(Spacing::Md)),
     )
     .height(Fill)
     .into()

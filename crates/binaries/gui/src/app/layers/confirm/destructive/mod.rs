@@ -1,6 +1,8 @@
 //! Named confirmation for irreversible delivery and connection actions.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use client_state::re_exports::{InviteId, MasterId, SessionId};
 use client_state::view::{Intent, IntentId, OutboxState, Q};
 use iced::{Element, Task};
@@ -8,7 +10,7 @@ use iced::{Element, Task};
 use crate::app::{App, LayerId, Message};
 use crate::persist::LocalRecoveryId;
 use crate::queue;
-use crate::ui::{Action, ActionKind, ActionState, Ctx, Modal, ModalSize};
+use crate::ui::{Action, ActionKind, ActionState, Ctx, Modal, ModalSize, Spacing};
 
 use super::{ConfirmMsg, Confirmation};
 
@@ -195,10 +197,10 @@ pub(super) fn view(app: &App, owner: LayerId, action: Destructive, l: Ctx) -> El
         Some(name) => (
             heading,
             iced::widget::column![
-                crate::ui::para(l, name, 13.0, l.pal.text),
-                crate::ui::para(l, detail, 12.5, l.pal.muted),
+                crate::ui::para(l, name, Type::Body, l.pal.text),
+                crate::ui::para(l, detail, Type::Small, l.pal.muted),
             ]
-            .spacing(crate::ui::Spacing::Sm.pixels()),
+            .spacing(l.space(Spacing::Sm)),
             ActionState::Enabled(Message::Confirm(ConfirmMsg::Apply(owner))),
         ),
         None => (
@@ -206,7 +208,7 @@ pub(super) fn view(app: &App, owner: LayerId, action: Destructive, l: Ctx) -> El
             iced::widget::column![crate::ui::para(
                 l,
                 "This item has changed.",
-                12.5,
+                Type::Small,
                 l.pal.muted,
             )],
             ActionState::Disabled(client_present::Wording::label("This item has changed")),

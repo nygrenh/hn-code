@@ -3,6 +3,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::IconSize;
+
+use crate::theme::{Control, Type};
+
 use crate::ui::Spacing;
 
 use client_state::view::{Q, TurnOutcome, TurnState, TurnView, UsageView, WorkStatus, format_usd};
@@ -51,10 +55,10 @@ fn usage_row<'a>(l: Ctx, turn: &'a TurnView, lead: Option<String>) -> Option<Ele
     let chip = served_instead(turn).map(|served| {
         container(
             Line::new(l, format!("served by {served}"))
-                .size(11.0)
+                .size(Type::Caption)
                 .color(p.muted),
         )
-        .padding([Spacing::Xs.pixels(), Spacing::Sm.pixels()])
+        .padding([l.space(Spacing::Xxs), l.space(Spacing::Sm)])
         .style(theme::pill(p.raised, 100.0))
     });
     if text.is_empty() && chip.is_none() {
@@ -62,9 +66,9 @@ fn usage_row<'a>(l: Ctx, turn: &'a TurnView, lead: Option<String>) -> Option<Ele
     }
     Some(
         column![]
-            .push((!text.is_empty()).then(|| Line::new(l, text).size(11.5).color(p.faint)))
+            .push((!text.is_empty()).then(|| Line::new(l, text).size(Type::Caption).color(p.faint)))
             .push(chip)
-            .spacing(Spacing::Xs.pixels())
+            .spacing(l.space(Spacing::Xxs))
             .into(),
     )
 }
@@ -77,19 +81,19 @@ pub(super) fn working(l: Ctx, status: WorkStatus) -> Element<'static, Message> {
     let observed = l.clock.when(status.since);
     let wording = client_present::work_status(status, &observed);
     row![
-        l.status_dot(l.pal.accent, 6.0, true),
+        l.status_dot(l.pal.accent, Control::Dot, true),
         column![
             Line::new(l, wording.headline.into_owned())
-                .size(12.5)
+                .size(Type::Small)
                 .color(l.pal.muted),
             wording
                 .detail
                 .map(|detail| Line::new(l, detail.into_owned())
-                    .size(11.5)
+                    .size(Type::Caption)
                     .color(l.pal.faint)),
         ],
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .align_y(Center)
     .into()
 }
@@ -108,14 +112,14 @@ pub(super) fn ending<'a>(
     }
     let (text, details) = ending_lines(f);
     let head = row![
-        icon(Icon::Square, 12.0, p.muted),
-        l.label(text, 12.5, p.muted).font(MEDIUM)
+        icon(Icon::Square, l.icon_size(IconSize::Xs), p.muted),
+        l.label(text, Type::Small, p.muted).font(MEDIUM)
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .align_y(Center);
     let details = details
         .into_iter()
-        .map(|line| l.label(line, 11.5, p.faint).into());
+        .map(|line| l.label(line, Type::Caption, p.faint).into());
     let replacement = client_present::turn_ending(f, turn.profile)
         .failure
         .and_then(|failure| match failure.next {
@@ -144,7 +148,7 @@ pub(super) fn ending<'a>(
                 turn,
                 Some(model_and_duration(turn, f.active_ms)),
             ))
-            .spacing(Spacing::Sm.pixels())
+            .spacing(l.space(Spacing::Sm))
             .into(),
     )
 }

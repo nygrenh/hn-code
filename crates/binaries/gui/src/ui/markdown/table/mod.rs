@@ -6,7 +6,7 @@ use iced::widget::{column, container, row};
 use iced::{Color, Element, Length};
 
 use crate::app::Message;
-use crate::theme;
+use crate::theme::{self, HAIRLINE, Radius, Type};
 
 use super::super::{Ctx, SEMIBOLD, Spacing};
 use super::parse::{Align, Run, Table};
@@ -39,7 +39,7 @@ fn line(
     cells: Vec<Vec<Run>>,
     shares: &[u16],
     align: &[Align],
-    size: f32,
+    size: Type,
     color: Color,
     header: bool,
 ) -> Element<'static, Message> {
@@ -61,7 +61,7 @@ fn line(
             let text = rich(ctx, cell, size, color, font, align);
             container(text)
                 .width(Length::FillPortion(*share))
-                .padding([Spacing::Sm.pixels(), Spacing::Md.pixels()])
+                .padding([ctx.space(Spacing::Sm), ctx.space(Spacing::Md)])
                 .into()
         });
     row(cells).into()
@@ -70,12 +70,12 @@ fn line(
 fn divider(ctx: Ctx) -> Element<'static, Message> {
     container(column![])
         .width(Length::Fill)
-        .height(1)
+        .height(HAIRLINE)
         .style(theme::flat(ctx.pal.border))
         .into()
 }
 
-pub(super) fn view(ctx: Ctx, table: Table, size: f32, color: Color) -> Element<'static, Message> {
+pub(super) fn view(ctx: Ctx, table: Table, size: Type, color: Color) -> Element<'static, Message> {
     let shares = shares(&table);
     let mut lines = column![line(
         ctx,
@@ -99,11 +99,11 @@ pub(super) fn view(ctx: Ctx, table: Table, size: f32, color: Color) -> Element<'
     }
     container(lines)
         .width(Length::Fill)
-        .padding(1)
+        .padding(HAIRLINE)
         .style(theme::bordered(
             ctx.pal,
             iced::Color::TRANSPARENT,
-            theme::R_MD,
+            ctx.radius(Radius::Md),
         ))
         .into()
 }

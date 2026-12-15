@@ -30,5 +30,5 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         error,
         input(l, "name", &form.name, ProfilesMsg::Name).id("profile-name"),
     ));
-    stack(items)
+    stack(l, items)
 }

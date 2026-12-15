@@ -18,9 +18,9 @@ fn onb(message: OnbMsg) -> Message {
 
 pub(crate) fn view(app: &App, ctx: Ctx, owner: LayerId) -> Element<'_, Message> {
     let facts = app.onboarding_facts();
-    let mut body = column![].spacing(Spacing::Sm.pixels());
+    let mut body = column![].spacing(ctx.space(Spacing::Sm));
     if app.connection.masters.len() > 1 {
-        let mut masters = column![].spacing(Spacing::Xs.pixels());
+        let mut masters = column![].spacing(ctx.space(Spacing::Xxs));
         for master in &app.connection.masters {
             let selected = app.onboarding.selected == Some(master.id);
             let option = crate::wizard::choice_chip(

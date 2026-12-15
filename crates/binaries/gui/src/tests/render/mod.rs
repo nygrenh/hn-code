@@ -20,7 +20,7 @@ const BG: Color = Color::from_rgb(0.1, 0.1, 0.12);
 const PANEL: Color = Color::from_rgb(0.2, 0.2, 0.23);
 
 fn modal_shadow() -> Shadow {
-    crate::ui::modal_shadow(true, 1.0)
+    crate::theme::Elevation::Modal.shadow(true)
 }
 
 fn panel<'a>(shadow: Option<Shadow>) -> Element<'a, ()> {

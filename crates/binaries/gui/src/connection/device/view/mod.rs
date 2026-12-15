@@ -1,6 +1,8 @@
 //! The connect-a-device wizard as a modal over the window.
 use crate::prelude::*;
 
+use crate::theme::{Control, Radius, Type};
+
 use crate::ui::Spacing;
 
 use iced::widget::{column, container, row};
@@ -29,10 +31,10 @@ fn name_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Messa
     let p = l.pal;
     let mut col = column![l.label(
         "Create a one-time connection link, then use it on the new device.",
-        13.0,
+        Type::Body,
         p.muted
     )]
-    .spacing(Spacing::Lg.pixels());
+    .spacing(l.space(Spacing::Lg));
     let ready: Vec<_> = app
         .connection
         .masters
@@ -40,7 +42,7 @@ fn name_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Messa
         .filter(|m| m.ready())
         .collect();
     if ready.len() > 1 {
-        let mut cards = column![].spacing(Spacing::Sm.pixels());
+        let mut cards = column![].spacing(l.space(Spacing::Sm));
         for m in ready {
             let on = w.values().master == Some(m.id);
             cards = cards.push(choice_card(
@@ -77,7 +79,7 @@ fn name_step<'a>(l: Ctx, app: &'a App, w: &'a DeviceWizard) -> Element<'a, Messa
         error,
         label,
     ));
-    let mut ttl = row![].spacing(Spacing::Sm.pixels());
+    let mut ttl = row![].spacing(l.space(Spacing::Sm));
     for minutes in TTL_CHOICES {
         let on = w.values().ttl_minutes == minutes;
         ttl = ttl.push(choice_chip(
@@ -126,34 +128,34 @@ fn link_screen<'a>(l: Ctx, w: &'a DeviceWizard) -> Element<'a, Message> {
     let p = l.pal;
     let shown = w.shown_link();
     let link: Element<'_, Message> = match shown {
-        Some(link) => l.mono(link, 11.5, p.text).into(),
+        Some(link) => l.mono(link, Type::Caption, p.text).into(),
         None => l
-            .label("hn-code://pair?•••• (hidden)", 12.0, p.faint)
+            .label("hn-code://pair?•••• (hidden)", Type::Small, p.faint)
             .into(),
     };
     let expires = w.invite.as_ref().map_or_else(String::new, |c| {
         format!("It works once. {}.", l.clock.expiry(c.expires_at))
     });
-    let mut buttons = row![].spacing(Spacing::Md.pixels());
+    let mut buttons = row![].spacing(l.space(Spacing::Md));
     if !w.revealed {
         buttons = buttons.push(outline(l, "Show link", DeviceMsg::Reveal.into()));
     }
     buttons = buttons.push(outline(l, "Copy link", DeviceMsg::Copy.into()));
     column![
-        l.label("Your connection link is ready", 18.0, p.text).font(SEMIBOLD),
+        l.label("Your connection link is ready", Type::Heading, p.text).font(SEMIBOLD),
         l.label(
             "On the new device, open hn-code, choose Connect to a master on another computer and paste this link.",
-            13.0,
+            Type::Body,
             p.muted
         ),
-        container(link).padding(Spacing::Md.pixels()).width(Fill).style(theme::bordered(p, p.raised, theme::R_MD)),
+        container(link).padding(l.space(Spacing::Md)).width(Fill).style(theme::bordered(p, p.raised, l.radius(Radius::Md))),
         buttons,
-        row![l.status_dot(p.amber, 8.0, true), l.label("Waiting for the new device to connect…", 13.0, p.text)]
-            .spacing(Spacing::Md.pixels())
+        row![l.status_dot(p.amber, Control::DotLg, true), l.label("Waiting for the new device to connect…", Type::Body, p.text)]
+            .spacing(l.space(Spacing::Md))
             .align_y(Center),
-        l.label(expires, 12.0, p.faint),
+        l.label(expires, Type::Small, p.faint),
     ]
-    .spacing(Spacing::Lg.pixels())
+    .spacing(l.space(Spacing::Lg))
     .into()
 }
 
@@ -197,10 +199,10 @@ pub(crate) fn view<'a>(
         });
         let mut body = column![l.label(
             "Check the open connection links before creating another one.",
-            13.0,
+            Type::Body,
             l.pal.text
         )]
-        .spacing(Spacing::Md.pixels());
+        .spacing(l.space(Spacing::Md));
         if let Some(details) = details {
             body = body.push(details);
         }

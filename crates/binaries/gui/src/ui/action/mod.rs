@@ -8,11 +8,11 @@ use iced::{Border, Center, Color, Element, Length};
 
 use crate::app::Message;
 use crate::icons::{Icon, icon};
-use crate::theme::{self, R_SM};
+use crate::theme::{self, Elevation, Extent, HAIRLINE, IconSize, Radius, Type};
 
 use super::{Ctx, Line, Spacing, para, shadowed};
 
-pub(super) use focus::Focus;
+pub(super) use focus::{Focus, Ring};
 
 #[cfg(test)]
 pub(crate) use step::{control as focus_control_operation, step as focus_operation};
@@ -80,7 +80,7 @@ impl Tip {
         self
     }
 
-    fn from_wording(wording: &Wording) -> Self {
+    pub(super) fn from_wording(wording: &Wording) -> Self {
         let mut tip = Self::new(wording.headline.as_ref());
         tip.detail = wording.detail.as_deref().map(str::to_owned);
         tip
@@ -101,7 +101,7 @@ impl Tip {
     pub(crate) fn wrap(self, ctx: Ctx, child: Element<'_, Message>) -> Element<'_, Message> {
         let position = self.position;
         tooltip(child, tip_body(ctx, self.text()), position.into())
-            .gap(Spacing::Sm.pixels())
+            .gap(ctx.space(Spacing::Sm))
             .snap_within_viewport(true)
             .into()
     }
@@ -109,12 +109,12 @@ impl Tip {
 
 pub(super) fn tip_body<'a>(ctx: Ctx, text: String) -> Element<'a, Message> {
     shadowed(
-        container(para(ctx, text, 12.0, ctx.pal.text))
-            .max_width(280)
-            .padding(Spacing::Sm.pixels())
-            .style(theme::tooltip(ctx.pal)),
-        theme::tooltip_shadow(),
-        R_SM,
+        container(para(ctx, text, Type::Small, ctx.pal.text))
+            .max_width(ctx.extent(Extent::Tooltip))
+            .padding(ctx.space(Spacing::Sm))
+            .style(theme::tooltip(ctx.pal, ctx.radius(Radius::Sm))),
+        ctx.elevation(Elevation::Tip),
+        ctx.radius(Radius::Sm),
     )
     .into()
 }
@@ -136,6 +136,7 @@ pub(crate) struct Action {
     tip: Option<Tip>,
     icon_only: bool,
     selected: bool,
+    checked: bool,
     width: Length,
     id: Option<Id>,
 }
@@ -150,6 +151,7 @@ impl Action {
             tip: None,
             icon_only: false,
             selected: false,
+            checked: false,
             width: Length::Shrink,
             id: None,
         }
@@ -175,6 +177,12 @@ impl Action {
 
     pub(crate) const fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Outlines the picked option of a set in the accent.
+    pub(crate) const fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
         self
     }
 
@@ -231,6 +239,7 @@ impl Action {
         let enabled = press.is_some();
         let kind = self.kind;
         let selected = self.selected;
+        let checked = self.checked;
         let foreground = if !enabled {
             p.muted
         } else if kind == ActionKind::Primary {
@@ -239,11 +248,12 @@ impl Action {
             p.text
         };
         let identity = self.label.clone();
-        let mut face = row![].spacing(Spacing::Sm.pixels()).align_y(Center);
+        let radius = ctx.radius(Radius::Sm);
+        let mut face = row![].spacing(ctx.space(Spacing::Sm)).align_y(Center);
         if pending && self.icon_only {
-            face = face.push(Line::new(ctx, "…").size(14.0).color(foreground));
+            face = face.push(Line::new(ctx, "…").size(Type::Prose).color(foreground));
         } else if let Some(i) = self.icon {
-            face = face.push(icon(i, 16.0, foreground));
+            face = face.push(icon(i, ctx.icon_size(IconSize::Md), foreground));
         }
         if !self.icon_only {
             let label = if pending {
@@ -251,12 +261,12 @@ impl Action {
             } else {
                 self.label
             };
-            face = face.push(Line::new(ctx, label).size(12.0).color(foreground));
+            face = face.push(Line::new(ctx, label).size(Type::Small).color(foreground));
         }
         let padding = if self.icon_only {
-            [Spacing::Sm.pixels(), Spacing::Sm.pixels()]
+            [ctx.space(Spacing::Sm), ctx.space(Spacing::Sm)]
         } else {
-            [Spacing::Sm.pixels(), Spacing::Md.pixels()]
+            [ctx.space(Spacing::Sm), ctx.space(Spacing::Md)]
         };
         let ctrl = button(face)
             .width(self.width)
@@ -270,6 +280,7 @@ impl Action {
                     _ => None,
                 };
                 let border = match kind {
+                    _ if checked => p.accent,
                     ActionKind::Danger => p.red,
                     ActionKind::Secondary => p.border_strong,
                     ActionKind::Primary | ActionKind::Ghost => Color::TRANSPARENT,
@@ -281,9 +292,9 @@ impl Action {
                         width: if border == Color::TRANSPARENT {
                             0.0
                         } else {
-                            1.0
+                            HAIRLINE
                         },
-                        radius: R_SM.into(),
+                        radius: radius.into(),
                     },
                     text_color: foreground,
                     ..button::Style::default()
@@ -291,11 +302,11 @@ impl Action {
             })
             .on_press_maybe(press.clone());
         let ring = if enabled && kind == ActionKind::Primary {
-            focus_color(p.accent, foreground)
+            Ring::on(p.accent, foreground)
         } else {
-            focus_color(if selected { p.active } else { p.hover }, p.accent)
+            Ring::on(if selected { p.active } else { p.hover }, p.text)
         };
-        let ctrl = Focus::new(ctrl.into(), press, ring, self.id, identity);
+        let ctrl = Focus::new(ctrl.into(), press, ring, radius, self.id, identity);
         let ctrl = Element::new(ctrl);
         match status_tip.or(self.tip) {
             Some(tip) => tip.wrap(ctx, ctrl),

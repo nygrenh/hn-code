@@ -3,6 +3,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::re_exports::TurnId;
@@ -88,7 +90,7 @@ pub(super) fn nav<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<
                 state(step(false), "No previous response is available")
             )
             .view(l),
-            l.label(at, 11.5, l.pal.muted).font(MONO),
+            l.label(at, Type::Caption, l.pal.muted).font(MONO),
             Action::icon_only(
                 Icon::ChevronRight,
                 Tip::new("Next response"),
@@ -97,7 +99,7 @@ pub(super) fn nav<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<
             )
             .view(l),
         ]
-        .spacing(Spacing::Xs.pixels())
+        .spacing(l.space(Spacing::Xxs))
         .align_y(Center)
         .into(),
     )
@@ -111,7 +113,7 @@ pub(super) fn footer<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Eleme
     if nav.is_none() && !last {
         return None;
     }
-    let mut line = row![].spacing(Spacing::Md.pixels()).align_y(Center);
+    let mut line = row![].spacing(l.space(Spacing::Md)).align_y(Center);
     if let Some(nav) = nav {
         line = line.push(nav);
     }

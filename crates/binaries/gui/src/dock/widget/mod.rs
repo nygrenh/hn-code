@@ -27,6 +27,10 @@ mod tabs;
 
 /// Height of the pane title bar that starts a drag.
 const TITLE_H: f32 = 36.0;
+// Defaults until the app passes its token metrics.
+const SPACING: f32 = 8.0;
+const TAB_H: f32 = 32.0;
+const LABEL: f32 = 13.0;
 
 /// What the dock shows.
 #[derive(Clone, Debug)]
@@ -90,7 +94,7 @@ impl<'a, M> Dock<'a, M> {
         Self {
             view,
             children: panes.into_values().into(),
-            spacing: 8.0,
+            spacing: SPACING,
             active: None,
             title_height: 0.0,
             tab_height: 0.0,
@@ -99,7 +103,7 @@ impl<'a, M> Dock<'a, M> {
             handlers,
         }
         .with_active(initial)
-        .with_metrics(8.0, TITLE_H, 32.0, 13.0)
+        .with_metrics(SPACING, TITLE_H, TAB_H, LABEL)
         .with_tabs(Panes::from_fn(|pane| Element::new(tabs::Label(pane))))
     }
 

@@ -8,8 +8,9 @@ use iced::{Element, Length};
 
 use crate::app::Message;
 use crate::app::layers::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
+use crate::theme::{IconSize, Radius, Type};
 
-use super::super::action::{Focus, focus_color};
+use super::super::action::{Focus, Ring};
 use super::super::{Action, ActionKind, ActionState, Ctx, Spacing, para};
 
 pub(crate) fn select<'a, T: PartialEq>(
@@ -61,25 +62,31 @@ pub(crate) fn switch<'a>(
     let label = label.into();
     let control = toggler(value)
         .label(label.clone())
-        .text_size(ctx.ui(13.0))
-        .size(18)
-        .spacing(Spacing::Sm.pixels());
+        .text_size(ctx.text_size(Type::Body))
+        .size(ctx.icon_size(IconSize::Lg))
+        .spacing(ctx.space(Spacing::Sm));
     match state {
         SwitchState::Enabled(toggle) => {
             let press = toggle(!value);
             Element::new(Focus::new(
                 control.on_toggle(toggle).into(),
                 Some(press),
-                focus_color(ctx.pal.surface, ctx.pal.accent),
+                Ring::on(ctx.pal.surface, ctx.pal.text),
+                ctx.radius(Radius::Sm),
                 None,
                 label,
             ))
         }
         SwitchState::Disabled(reason) => column![
             control,
-            para(ctx, reason.headline.into_owned(), 11.0, ctx.pal.muted),
+            para(
+                ctx,
+                reason.headline.into_owned(),
+                Type::Caption,
+                ctx.pal.muted
+            ),
         ]
-        .spacing(Spacing::Xs.pixels())
+        .spacing(ctx.space(Spacing::Xxs))
         .into(),
     }
 }
@@ -116,21 +123,21 @@ pub(crate) fn choice<'a>(
             .into_iter()
             .enumerate()
             .map(|(index, entry)| button(ctx, entry, selected == Some(index), Length::Shrink)))
-        .spacing(Spacing::Xs.pixels())
+        .spacing(ctx.space(Spacing::Xxs))
         .wrap()
         .into();
     }
     column(entries.into_iter().enumerate().map(|(index, entry)| {
         let detail = entry.detail.clone();
         let mut item = column![button(ctx, entry, selected == Some(index), Length::Fill)]
-            .spacing(Spacing::Xs.pixels())
+            .spacing(ctx.space(Spacing::Xxs))
             .width(Length::Fill);
         if let Some(detail) = detail {
-            item = item.push(para(ctx, detail, 11.0, ctx.pal.muted));
+            item = item.push(para(ctx, detail, Type::Caption, ctx.pal.muted));
         }
         item.into()
     }))
-    .spacing(Spacing::Sm.pixels())
+    .spacing(ctx.space(Spacing::Sm))
     .width(Length::Fill)
     .into()
 }
@@ -143,6 +150,7 @@ fn button<'a>(ctx: Ctx, entry: Choice, selected: bool, width: Length) -> Element
     };
     Action::new(title, ActionKind::Secondary, entry.state)
         .selected(selected)
+        .checked(selected)
         .width(width)
         .view(ctx)
 }

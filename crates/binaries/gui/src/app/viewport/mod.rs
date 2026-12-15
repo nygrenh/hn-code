@@ -22,7 +22,7 @@ fn clamp(wanted: Size, monitor: Size) -> Size {
 impl App {
     pub(crate) fn view_ctx(&self) -> Ctx {
         Ctx {
-            look: self.look(),
+            look: self.look().sized(SizeClass::of(self.viewport)),
             size: SizeClass::of(self.viewport),
             now: Instant::now(),
         }

@@ -5,6 +5,7 @@ use iced::widget::{Space, column};
 use iced::{Element, Event, Point, Size, mouse};
 
 use crate::app::Message;
+use crate::theme::Type;
 use crate::ui::{Ctx, Scroll, Spacing, markdown};
 
 use super::harness::{Harness, context, within, write_png};
@@ -20,10 +21,10 @@ fn page<'a>(ctx: Ctx, source: &str) -> Element<'a, Message> {
     Scroll::new(
         ctx,
         column![
-            markdown(ctx, source, "test", 14.0, ctx.pal.text),
+            markdown(ctx, source, "test", Type::Prose, ctx.pal.text),
             Space::new().height(2_000)
         ]
-        .padding(Spacing::Lg.pixels()),
+        .padding(ctx.space(Spacing::Lg)),
     )
     .on_scroll(|viewport| Message::ChatScrolled(viewport.absolute_offset().y, 0.0))
     .height(iced::Fill)

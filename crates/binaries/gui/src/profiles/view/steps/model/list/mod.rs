@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::{ModelParam, ModelView};
@@ -87,18 +89,20 @@ fn status<'a>(
                     "The catalogue could not be loaded. {}",
                     crate::errors::human_failure(why)
                 ),
-                12.0,
+                Type::Small,
                 p.red
             )
             .width(Fill),
             small(l, "Try again", Some(ProfilesMsg::RefreshModels(picker))),
         ]
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Md))
         .align_y(Center)
         .into();
     }
     if search.loading() && search.models.is_empty() {
-        return l.label("Loading the catalogue…", 12.0, p.amber).into();
+        return l
+            .label("Loading the catalogue…", Type::Small, p.amber)
+            .into();
     }
     if search.models.is_empty() {
         let text = if query.trim().is_empty() {
@@ -106,7 +110,7 @@ fn status<'a>(
         } else {
             "No models match. Try a shorter search.".to_owned()
         };
-        return l.label(text, 12.0, p.muted).into();
+        return l.label(text, Type::Small, p.muted).into();
     }
     let stale = if search.stale {
         " (the catalogue may be out of date)"
@@ -118,7 +122,7 @@ fn status<'a>(
         search.models.len(),
         search.total
     );
-    l.label(text, 11.5, p.faint).into()
+    l.label(text, Type::Caption, p.faint).into()
 }
 
 /// The search field and its results. `pick` builds the message of a press,
@@ -137,7 +141,7 @@ pub(in super::super) fn catalogue<'a>(
         Picker::Primary => ProfilesMsg::Query,
         Picker::Fallback => ProfilesMsg::FallbackQuery,
     };
-    let mut rows = column![].spacing(Spacing::Xs.pixels());
+    let mut rows = column![].spacing(l.space(Spacing::Xxs));
     for model in &search.models {
         rows = rows.push(entry(
             l,
@@ -179,6 +183,6 @@ pub(in super::super) fn catalogue<'a>(
         results,
         row![tools, Space::new().width(Fill)].align_y(Center),
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .into()
 }

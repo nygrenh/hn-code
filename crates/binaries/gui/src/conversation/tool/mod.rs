@@ -2,6 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::IconSize;
+
+use crate::theme::{Control, Radius, Type};
+
 use crate::ui::Spacing;
 
 use client_state::view::{ContentView, LiveOutput, ToolCallState, ToolCallView, ToolStatus};
@@ -35,13 +39,13 @@ pub(crate) fn output_block<'a>(l: Ctx, body: String, color: Color) -> Element<'a
     container(
         text(body)
             .font(MONO)
-            .size(l.code(12.0))
+            .size(l.text_size(Type::Code))
             .color(color)
-            .line_height(1.5),
+            .line_height(Type::Code.style().line),
     )
     .width(Fill)
-    .padding([Spacing::Md.pixels(), Spacing::Lg.pixels()])
-    .style(theme::bordered(p, p.code_bg, theme::R_MD))
+    .padding([l.space(Spacing::Md), l.space(Spacing::Lg)])
+    .style(theme::bordered(p, p.code_bg, l.radius(Radius::Md)))
     .into()
 }
 
@@ -49,7 +53,7 @@ fn live_output<'a>(l: Ctx, output: &LiveOutput) -> Option<Element<'a, Message>> 
     let p = l.pal;
     let out = tail_lines(&output.stdout.data, LIVE_LINES);
     let err = tail_lines(&output.stderr.data, LIVE_LINES);
-    let mut col = column![].spacing(Spacing::Sm.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Sm));
     for (tail, data, color, label) in [
         (out, &output.stdout.data, p.muted, "Copy buffered output"),
         (
@@ -67,7 +71,7 @@ fn live_output<'a>(l: Ctx, output: &LiveOutput) -> Option<Element<'a, Message>> 
         }
     }
     if output.lossy {
-        col = col.push(l.label("Some output was skipped", 11.0, p.faint));
+        col = col.push(l.label("Some output was skipped", Type::Caption, p.faint));
     }
     (!output.stdout.data.is_empty() || !output.stderr.data.is_empty() || output.lossy)
         .then(|| col.into())
@@ -112,22 +116,24 @@ pub(super) fn view<'a>(cx: TranscriptCtx<'a>, t: &'a ToolCallView) -> Element<'a
     };
     let open = cx.toggled.contains(&key);
     let head = row![
-        l.status_dot(color, 6.0, pulse),
-        icon(Icon::Terminal, 13.0, p.muted),
+        l.status_dot(color, Control::Dot, pulse),
+        icon(Icon::Terminal, l.icon_size(IconSize::Sm), p.muted),
         crate::ui::Line::new(l, t.tool.as_str())
             .font(MONO)
-            .size(12.5),
+            .size(Type::Small),
         crate::ui::Line::new(l, args)
             .font(MONO)
             .width(Fill)
-            .size(12.0)
+            .size(Type::Small)
             .color(p.faint),
-        crate::ui::Line::new(l, detail).size(12.0).color(p.muted),
+        crate::ui::Line::new(l, detail)
+            .size(Type::Small)
+            .color(p.muted),
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .align_y(Center);
     let ordinary_input = cx.layers.inline().is_none();
-    let mut col = column![head].spacing(Spacing::Sm.pixels());
+    let mut col = column![head].spacing(l.space(Spacing::Sm));
     if let ToolCallState::Running { output, .. } = &t.state
         && let Some(out) = live_output(l, output)
     {
@@ -152,7 +158,7 @@ pub(super) fn view<'a>(cx: TranscriptCtx<'a>, t: &'a ToolCallView) -> Element<'a
         .as_ref()
         .and_then(|a| approvals::resolution(l, cx.model, cx.session, a))
     {
-        col = col.push(row![Space::new().width(20), done]);
+        col = col.push(row![Space::new().width(l.space(Spacing::Xl)), done]);
     }
     col.into()
 }

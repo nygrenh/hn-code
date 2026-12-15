@@ -65,7 +65,7 @@ fn body<'a>(ctx: Ctx, s: Settings) -> Element<'a, Message> {
                     accents
                 ),
             ]
-            .spacing(Spacing::Sm.pixels())
+            .spacing(ctx.space(Spacing::Sm))
         ),
         section(
             ctx,
@@ -98,7 +98,7 @@ fn body<'a>(ctx: Ctx, s: Settings) -> Element<'a, Message> {
                     )
                 ),
             ]
-            .spacing(Spacing::Sm.pixels())
+            .spacing(ctx.space(Spacing::Sm))
         ),
         section(
             ctx,
@@ -133,10 +133,10 @@ fn body<'a>(ctx: Ctx, s: Settings) -> Element<'a, Message> {
                     SettingsMsg::DesktopNotify
                 ),
             ]
-            .spacing(Spacing::Sm.pixels())
+            .spacing(ctx.space(Spacing::Sm))
         ),
     ]
-    .spacing(Spacing::Lg.pixels())
+    .spacing(ctx.space(Spacing::Lg))
     .into()
 }
 

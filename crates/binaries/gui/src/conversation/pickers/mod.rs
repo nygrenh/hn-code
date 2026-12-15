@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use iced::widget::row;
@@ -18,11 +20,11 @@ pub(super) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let Some(session) = app.active else {
         return row![].into();
     };
-    let mut line = row![].spacing(Spacing::Sm.pixels()).align_y(Center);
+    let mut line = row![].spacing(l.space(Spacing::Sm)).align_y(Center);
     let (modes, mode) = app.mode_picker();
     if modes.is_empty() {
         if let ModeChoice::Default(Some(current)) = mode {
-            line = line.push(l.mono(crate::labels::mode_name(current), 11.5, p.muted));
+            line = line.push(l.mono(crate::labels::mode_name(current), Type::Caption, p.muted));
         }
     } else {
         line = line.push(crate::ui::select(

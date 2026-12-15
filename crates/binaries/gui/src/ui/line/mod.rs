@@ -17,6 +17,7 @@ use crate::app::Message;
 
 use super::Ctx;
 use super::action::tip_body;
+use crate::theme::Type;
 use tip::PassiveTip;
 
 mod tip;
@@ -27,6 +28,7 @@ pub(crate) struct Line<'a> {
     source: String,
     font: Font,
     pixels: f32,
+    line: f32,
     scale: Ctx,
     color: Color,
     width: Length,
@@ -43,6 +45,7 @@ struct Shaped {
     source: String,
     font: Font,
     pixels: f32,
+    line: f32,
     width: f32,
     prefix: String,
     paragraph: Paragraph,
@@ -56,7 +59,8 @@ impl<'a> Line<'a> {
         Self {
             source,
             font: Font::DEFAULT,
-            pixels: ctx.ui(13.0),
+            pixels: ctx.text_size(Type::Body),
+            line: Type::Body.style().line,
             scale: ctx,
             color: ctx.pal.text,
             width: Length::Shrink,
@@ -69,8 +73,12 @@ impl<'a> Line<'a> {
         self
     }
 
-    pub(crate) fn size(mut self, pixels: f32) -> Self {
-        self.pixels = self.scale.ui(pixels);
+    pub(crate) fn size(mut self, t: Type) -> Self {
+        self.pixels = self.scale.text_size(t);
+        self.line = t.style().line;
+        if self.font == Font::DEFAULT {
+            self.font.weight = t.style().weight;
+        }
         self
     }
 
@@ -96,11 +104,12 @@ impl<'a> Line<'a> {
         } else {
             Cow::Borrowed(self.source.as_str())
         };
-        let (prefix, paragraph, truncated) = fit(&text, self.font, self.pixels, width);
+        let (prefix, paragraph, truncated) = fit(&text, self.font, self.pixels, self.line, width);
         Shaped {
             source: self.source.clone(),
             font: self.font,
             pixels: self.pixels,
+            line: self.line,
             width,
             prefix,
             paragraph,
@@ -109,13 +118,13 @@ impl<'a> Line<'a> {
     }
 }
 
-fn shape(value: &str, font: Font, pixels: f32) -> Paragraph {
+fn shape(value: &str, font: Font, pixels: f32, line: f32) -> Paragraph {
     Paragraph::with_text(text::Text {
         content: value,
         bounds: Size::INFINITE,
         font,
         size: Pixels(pixels),
-        line_height: text::LineHeight::default(),
+        line_height: text::LineHeight::Relative(line),
         align_x: text::Alignment::Left,
         align_y: alignment::Vertical::Top,
         shaping: text::Shaping::Advanced,
@@ -123,14 +132,14 @@ fn shape(value: &str, font: Font, pixels: f32) -> Paragraph {
     })
 }
 
-fn fit(value: &str, font: Font, pixels: f32, width: f32) -> (String, Paragraph, bool) {
-    let full = shape(value, font, pixels);
+fn fit(value: &str, font: Font, pixels: f32, line: f32, width: f32) -> (String, Paragraph, bool) {
+    let full = shape(value, font, pixels, line);
     if value.is_empty() || full.min_width() <= width {
         return (value.to_owned(), full, false);
     }
-    let ellipsis = shape("…", font, pixels);
+    let ellipsis = shape("…", font, pixels, line);
     if ellipsis.min_width() > width || width <= 0.0 {
-        return (String::new(), shape("", font, pixels), true);
+        return (String::new(), shape("", font, pixels, line), true);
     }
     let mut best = ("…".to_owned(), ellipsis, true);
     let ends: Vec<_> = value
@@ -149,7 +158,7 @@ fn fit(value: &str, font: Font, pixels: f32, width: f32) -> (String, Paragraph, 
             break;
         };
         let candidate = format!("{prefix}…");
-        let paragraph = shape(&candidate, font, pixels);
+        let paragraph = shape(&candidate, font, pixels, line);
         if paragraph.min_width() <= width {
             best = (candidate, paragraph, true);
             low = middle + 1;
@@ -195,6 +204,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Line<'_> {
             || cached.font != self.font
             || cached.width.to_bits() != width.to_bits()
             || cached.pixels.to_bits() != self.pixels.to_bits()
+            || cached.line.to_bits() != self.line.to_bits()
         {
             *cached = self.make_shape(width);
         }
@@ -273,7 +283,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Line<'_> {
             content: self.tip.as_mut()?,
             tree: tree.children.first_mut()?,
             anchor: layout.bounds() + translation,
-            gap: super::Spacing::Sm.pixels(),
+            gap: self.scale.space(super::Spacing::Sm),
         })))
     }
 }

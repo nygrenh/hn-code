@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::{Control, Extent, Spacing};
+
 use std::cmp::Reverse;
 
 use client_state::re_exports::SessionId;
@@ -26,11 +28,11 @@ pub(crate) const INPUT_ID: &str = "palette-input";
 /// List scrollable id.
 pub(crate) const LIST_ID: &str = "palette-list";
 
-pub(crate) const ROW_H: f32 = 34.0;
-pub(crate) const HEADER_H: f32 = 30.0;
-pub(crate) const LIST_PAD: f32 = 6.0;
-const MAX_LIST: f32 = 372.0;
-const MAX_COMPACT_LIST: f32 = 180.0;
+pub(crate) const ROW_H: f32 = Control::Md.base();
+pub(crate) const HEADER_H: f32 = Control::Md.base() - Spacing::Xs.base();
+pub(crate) const LIST_PAD: f32 = Spacing::Sm.base();
+const MAX_LIST: f32 = Extent::PaletteList.base();
+const MAX_COMPACT_LIST: f32 = Extent::PaletteListCompact.base();
 
 pub(super) fn list_height(total: f32, size: crate::ui::SizeClass, viewport_height: f32) -> f32 {
     let class_limit = match size {

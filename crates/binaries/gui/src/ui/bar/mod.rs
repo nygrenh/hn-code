@@ -125,7 +125,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
         let Some((trigger_state, action_states)) = children.split_first_mut() else {
             return layout::Node::new(Size::ZERO);
         };
-        let gap = Spacing::Sm.pixels();
+        let gap = self.ctx.space(Spacing::Sm);
         let width = limits.max().width;
         let height = limits.max().height;
         let natural = layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, height));

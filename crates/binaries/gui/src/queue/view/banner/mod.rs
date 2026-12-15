@@ -2,6 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::IconSize;
+
+use crate::theme::{Radius, Type};
+
 use crate::ui::Spacing;
 
 use client_state::view::{ConflictResolution, IntentFailure, QueueView};
@@ -30,14 +34,14 @@ pub(super) fn banner<'a>(
     let master = view.session.master();
     let mut rows = column![
         row![
-            icon(Icon::Alert, 13.0, p.amber),
-            l.label("A newer edit changed these items", 12.5, p.amber)
+            icon(Icon::Alert, l.icon_size(IconSize::Sm), p.amber),
+            l.label("A newer edit changed these items", Type::Small, p.amber)
                 .font(MEDIUM),
         ]
-        .spacing(Spacing::Sm.pixels())
+        .spacing(l.space(Spacing::Sm))
         .align_y(Center)
     ]
-    .spacing(Spacing::Sm.pixels());
+    .spacing(l.space(Spacing::Sm));
     for c in held {
         let resolve = |resolution| {
             ActionState::Enabled(msg(QueueMsg::Resolve {
@@ -73,9 +77,9 @@ pub(super) fn banner<'a>(
                     ),
                 ]
             ),
-            crate::ui::para(l, reason, 11.5, p.muted),
+            crate::ui::para(l, reason, Type::Caption, p.muted),
         ]
-        .spacing(Spacing::Xs.pixels());
+        .spacing(l.space(Spacing::Xxs));
         rows = rows.push(crate::app::layers::item_gate(
             row.into(),
             format!("queue-conflict:{master}:{:?}", c.intent),
@@ -83,9 +87,13 @@ pub(super) fn banner<'a>(
     }
     Some(
         container(rows)
-            .padding([Spacing::Md.pixels(), Spacing::Md.pixels()])
+            .padding([l.space(Spacing::Md), l.space(Spacing::Md)])
             .width(Fill)
-            .style(theme::bordered(p, theme::alpha(p.amber, 0.12), theme::R_MD))
+            .style(theme::bordered(
+                p,
+                theme::alpha(p.amber, 0.12),
+                l.radius(Radius::Md),
+            ))
             .into(),
     )
 }

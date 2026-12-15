@@ -1,6 +1,10 @@
 //! Settings entries and bounded numeric adjustments.
 use crate::prelude::*;
 
+use crate::theme::Control;
+
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use iced::widget::{column, container, row};
@@ -20,13 +24,13 @@ pub(super) fn field<'a>(
     control: Element<'a, Message>,
 ) -> Element<'a, Message> {
     let labels = column![
-        para(ctx, name, 13.0, ctx.pal.text),
-        para(ctx, hint, 11.5, ctx.pal.muted),
+        para(ctx, name, Type::Body, ctx.pal.text),
+        para(ctx, hint, Type::Caption, ctx.pal.muted),
     ]
-    .spacing(Spacing::Xs.pixels())
+    .spacing(ctx.space(Spacing::Xxs))
     .width(Fill);
     row![labels, control]
-        .spacing(Spacing::Sm.pixels())
+        .spacing(ctx.space(Spacing::Sm))
         .align_y(Center)
         .into()
 }
@@ -62,7 +66,8 @@ pub(super) fn stepper<'a>(
             value - step >= range.0 - 0.01,
             "Minimum value reached"
         ),
-        container(ctx.mono(shown, 12.0, ctx.pal.text)).center_x(Length::Fixed(36.0)),
+        container(ctx.mono(shown, Type::Small, ctx.pal.text))
+            .center_x(Length::Fixed(ctx.control(Control::Md))),
         change(
             Icon::Plus,
             "Increase",

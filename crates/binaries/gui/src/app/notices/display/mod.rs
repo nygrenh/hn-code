@@ -1,6 +1,8 @@
 //! Desktop wording and follow-up actions for notices.
 use crate::prelude::*;
 
+use crate::theme::Extent;
+
 use client_present::{NextStep, Wording};
 use client_state::re_exports::MasterId;
 use iced::Element;
@@ -183,7 +185,7 @@ pub(in crate::app) fn view(app: &crate::app::App, ctx: Ctx) -> Element<'_, Messa
         )
     });
     crate::ui::Scroll::new(ctx, iced::widget::column(rows))
-        .max_height(104.0)
+        .max_height(ctx.extent(Extent::Notices))
         .into()
 }
 

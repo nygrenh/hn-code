@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::re_exports::ItemId;
@@ -99,12 +101,12 @@ pub(super) fn editor<'a>(l: Ctx, editing: &'a Editing) -> Element<'a, Message> {
             ]
         ),
     ]
-    .spacing(Spacing::Sm.pixels());
+    .spacing(l.space(Spacing::Sm));
     for attempt in &editing.attempts {
-        out = out.push(l.mono(attempt_line(attempt), 11.0, p.muted));
+        out = out.push(l.mono(attempt_line(attempt), Type::Caption, p.muted));
     }
     if let Some(linked) = linked_line(&editing.linked) {
-        out = out.push(l.label(linked, 11.0, p.muted));
+        out = out.push(l.label(linked, Type::Caption, p.muted));
     }
     out.into()
 }

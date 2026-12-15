@@ -1,6 +1,8 @@
 //! Profile creation wizard and its submission progress.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use iced::Element;
 
 use crate::app::{App, Message};
@@ -114,12 +116,15 @@ fn local_saved<'a>(
     };
     if let Some(check) = app.current_saved_local_check(form) {
         if check.asked.is_some() {
-            items.push(l.label("Checking saved profile…", 12.5, p.muted).into());
+            items.push(
+                l.label("Checking saved profile…", Type::Small, p.muted)
+                    .into(),
+            );
         } else if check.failed {
             items.push(
                 l.label(
                     "The saved profile could not be checked. Retry the check before continuing.",
-                    12.5,
+                    Type::Small,
                     p.amber,
                 )
                 .into(),
@@ -136,7 +141,7 @@ fn local_saved<'a>(
                         } else {
                             "The selected model was not listed by the saved profile."
                         },
-                        12.5,
+                        Type::Small,
                         if available { p.green } else { p.amber },
                     )
                     .into(),
@@ -158,7 +163,7 @@ fn local_saved<'a>(
                     l.label(
                         client_present::local_model_list_status(result.status)
                             .headline(client_present::Case::Sentence),
-                        12.5,
+                        Type::Small,
                         p.amber,
                     )
                     .into(),
@@ -175,12 +180,12 @@ fn local_saved<'a>(
         }
     } else {
         items.push(
-            l.label("The current profile needs a check.", 12.5, p.amber)
+            l.label("The current profile needs a check.", Type::Small, p.amber)
                 .into(),
         );
         items.push(retry());
     }
-    steps::stack(items)
+    steps::stack(l, items)
 }
 
 pub(in crate::profiles) fn focus_invalid(issue: ValidationIssue) -> iced::Task<Message> {

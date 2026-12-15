@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::{DeviceInfoView, InviteInfoView};
@@ -22,11 +24,14 @@ fn device_row<'a>(
     row_: &'a DeviceInfoView,
 ) -> Element<'a, Message> {
     let p = l.pal;
-    let mut name = row![l.label(row_.name.as_str(), 12.5, p.text).font(MEDIUM)]
-        .spacing(Spacing::Sm.pixels())
-        .align_y(Center);
+    let mut name = row![
+        l.label(row_.name.as_str(), Type::Small, p.text)
+            .font(MEDIUM)
+    ]
+    .spacing(l.space(Spacing::Sm))
+    .align_y(Center);
     if row_.this_device {
-        name = name.push(l.label("this device", 11.0, p.muted));
+        name = name.push(l.label("this device", Type::Caption, p.muted));
     }
     let state = row_.revoked_at.map_or_else(
         || {
@@ -44,9 +49,9 @@ fn device_row<'a>(
             )
         },
     );
-    let info = column![name, l.label(state, 11.0, p.faint)].spacing(Spacing::Xs.pixels());
+    let info = column![name, l.label(state, Type::Caption, p.faint)].spacing(l.space(Spacing::Xxs));
     let mut line = row![info.width(Fill)]
-        .spacing(Spacing::Sm.pixels())
+        .spacing(l.space(Spacing::Sm))
         .align_y(Center);
     if row_.revoked_at.is_none() {
         line = line
@@ -85,8 +90,11 @@ fn invite_row<'a>(l: Ctx, d: &'a Detail, row_: &'a InviteInfoView) -> Element<'a
             row_.attempts_left
         ),
     };
-    let info = column![l.label(label, 12.5, p.text), l.label(state, 11.0, p.faint)]
-        .spacing(Spacing::Xs.pixels());
+    let info = column![
+        l.label(label, Type::Small, p.text),
+        l.label(state, Type::Caption, p.faint)
+    ]
+    .spacing(l.space(Spacing::Xxs));
     let mut line = row![info.width(Fill)].align_y(Center);
     if open {
         line = line.push(danger(
@@ -104,19 +112,23 @@ pub(super) fn view<'a>(l: Ctx, m: &'a MasterEntry, d: &'a Detail) -> Element<'a,
     let refresh = action(l, "Refresh", m.ready().then_some(ConnMsg::Refresh));
     let mut col =
         column![row![heading(l, "DEVICES"), Space::new().width(Fill), refresh].align_y(Center)]
-            .spacing(Spacing::Md.pixels());
+            .spacing(l.space(Spacing::Md));
     match &d.devices {
         Some(rows) => {
             for row_ in rows {
                 col = col.push(device_row(l, m.id, row_));
             }
         }
-        None if m.ready() => col = col.push(l.label("Loading…", 12.0, p.faint)),
+        None if m.ready() => col = col.push(l.label("Loading…", Type::Small, p.faint)),
         None => {
-            col = col.push(l.label("Connect the master to see its devices.", 12.0, p.faint));
+            col = col.push(l.label(
+                "Connect the master to see its devices.",
+                Type::Small,
+                p.faint,
+            ));
         }
     }
-    col = col.push(Space::new().height(6)).push(
+    col = col.push(Space::new().height(l.space(Spacing::Sm))).push(
         row![
             heading(l, "CONNECTION LINKS"),
             Space::new().width(Fill),
@@ -130,7 +142,7 @@ pub(super) fn view<'a>(l: Ctx, m: &'a MasterEntry, d: &'a Detail) -> Element<'a,
     );
     match &d.invites {
         Some(rows) if rows.is_empty() => {
-            col = col.push(l.label("No open connection links.", 12.0, p.faint));
+            col = col.push(l.label("No open connection links.", Type::Small, p.faint));
         }
         Some(rows) => {
             for row_ in rows {

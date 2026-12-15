@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Motion;
+
 use std::time::{Duration, Instant};
 
 use client_state::re_exports::SessionId;
@@ -15,9 +17,6 @@ use crate::session_ui::follow_after;
 use crate::settings::{self, SettingsMsg};
 
 use super::{App, Message};
-
-/// Length of the transcript fade on a session switch.
-const SWITCH: Duration = Duration::from_millis(200);
 
 impl App {
     /// Applies one message; layout and preference changes are saved.
@@ -349,7 +348,7 @@ impl App {
         let Some(start) = self.switch_start else {
             return Task::none();
         };
-        let len = settings::motion(SWITCH, self.settings.reduce_motion);
+        let len = settings::motion(Motion::Base.duration(), self.settings.reduce_motion);
         let t = now.saturating_duration_since(start).as_secs_f32() / len.as_secs_f32().max(1e-3);
         self.switch_t = t.min(1.0);
         if t >= 1.0 {

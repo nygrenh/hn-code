@@ -1,6 +1,8 @@
 //! The add-master form and the selected master's settings and removal.
 use crate::prelude::*;
 
+use crate::theme::{Control, Type};
+
 use crate::ui::Spacing;
 
 use client_state::view::MasterPhase;
@@ -30,7 +32,7 @@ pub(super) fn detail<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Elem
     };
     let auto = switch(l, "Connect when hn-code starts", toggle.on, state);
     let mut actions = row![auto, Space::new().width(Fill)]
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Md))
         .align_y(Center);
     if m.can_connect() {
         actions = actions.push(action(l, "Connect now", Some(ConnMsg::Connect(m.id))));
@@ -42,28 +44,29 @@ pub(super) fn detail<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Elem
     }
     let mut col = column![
         row![
-            l.label(m.label.as_str(), 15.0, p.text).font(SEMIBOLD),
+            l.label(m.label.as_str(), Type::Subhead, p.text)
+                .font(SEMIBOLD),
             Space::new().width(Fill),
-            l.label(phase_text(m.phase), 12.0, p.muted),
+            l.label(phase_text(m.phase), Type::Small, p.muted),
         ]
         .align_y(Center),
-        l.mono(m.endpoints.join("  "), 11.0, p.faint),
+        l.mono(m.endpoints.join("  "), Type::Caption, p.faint),
     ]
-    .spacing(Spacing::Sm.pixels());
+    .spacing(l.space(Spacing::Sm));
     if let Some(hint) = m.hint() {
-        col = col.push(l.label(hint, 12.0, p.amber));
+        col = col.push(l.label(hint, Type::Small, p.amber));
     }
     col = col.push(actions);
     if c.local_data_dir.is_some() && c.local.locality(c, m) != Locality::Remote {
         col = col.push(local_section(l, c, m));
     }
     if c.removing == Some(m.id) {
-        col = col.push(l.label("Removing…", 12.0, p.muted));
+        col = col.push(l.label("Removing…", Type::Small, p.muted));
     }
     if let Some(d) = c.detail.as_ref().filter(|d| d.master == m.id) {
         col = col.push(detail::view(l, m, d));
     }
-    col.spacing(Spacing::Md.pixels()).into()
+    col.spacing(l.space(Spacing::Md)).into()
 }
 
 pub(super) fn remove_confirm(
@@ -92,14 +95,18 @@ pub(super) fn remove_confirm(
     let mut col = column![
         l.label(
             "Forget this master on this computer: its device key, cached sessions and unsent changes.",
-            12.0,
+            Type::Small,
             p.muted
         ),
         revoke_box,
     ]
-    .spacing(Spacing::Md.pixels());
+    .spacing(l.space(Spacing::Md));
     if !can_revoke {
-        col = col.push(l.label("Connect the master to revoke this device.", 11.5, p.faint));
+        col = col.push(l.label(
+            "Connect the master to revoke this device.",
+            Type::Caption,
+            p.faint,
+        ));
     }
     col.into()
 }
@@ -129,7 +136,7 @@ fn local_section<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Element<
             heading(l, "ON THIS COMPUTER"),
             l.label(
                 format!("A different master runs on this computer ({status}), not this one."),
-                12.5,
+                Type::Small,
                 p.text
             ),
             row![
@@ -137,7 +144,7 @@ fn local_section<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Element<
                 action(l, "Open log folder", Some(ConnMsg::OpenLog))
             ],
         ]
-        .spacing(Spacing::Sm.pixels())
+        .spacing(l.space(Spacing::Sm))
         .into();
     }
     let running = matches!(c.local.state, LocalState::Running { .. });
@@ -150,7 +157,7 @@ fn local_section<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Element<
         Space::new().width(Fill),
         action(l, "Open log folder", Some(ConnMsg::OpenLog)),
     ]
-    .spacing(Spacing::Md.pixels())
+    .spacing(l.space(Spacing::Md))
     .align_y(Center);
     let mut col = column![
         heading(
@@ -162,17 +169,17 @@ fn local_section<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Element<
             }
         ),
         row![
-            l.status_dot(tone, 7.0, busy.is_some()),
-            l.label(status, 12.5, p.text)
+            l.status_dot(tone, Control::DotLg, busy.is_some()),
+            l.label(status, Type::Small, p.text)
         ]
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Md))
         .align_y(Center),
     ]
-    .spacing(Spacing::Sm.pixels());
+    .spacing(l.space(Spacing::Sm));
     if c.local.offers_start(c, m) {
         col = col.push(l.label(
             "This master is not running, so hn-code cannot reach it. Use Start below.",
-            12.0,
+            Type::Small,
             p.amber,
         ));
     }

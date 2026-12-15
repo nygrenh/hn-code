@@ -2,8 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Spacing;
+
 /// Distance from the bottom (px) that still counts as "at the end".
-pub(crate) const NEAR: f32 = 8.0;
+pub(crate) const NEAR: f32 = Spacing::Xs.base() + Spacing::Xs.base();
 
 /// Whether the transcript keeps following new content after a scroll report.
 /// Growing content never unfollows; only moving up does, and reaching the end re-follows.

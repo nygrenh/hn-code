@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::{Control, Type};
+
 use crate::ui::Spacing;
 
 use client_state::view::{SessionRow, SessionStatus, TurnPhase, WorkStatus};
@@ -87,7 +89,7 @@ fn confirm<'a>(
 ) -> Element<'a, Message> {
     let ask = format!("Delete {name} with its worktree and history?");
     container(column![
-        crate::ui::para(ctx, ask, 12.0, ctx.pal.text),
+        crate::ui::para(ctx, ask, Type::Small, ctx.pal.text),
         ActionBar::new(
             ctx,
             Line::new(ctx, ""),
@@ -172,10 +174,10 @@ fn status_row<'a>(app: &App, l: Ctx, session: &SessionRow, indent: f32) -> Eleme
         .detail
         .map_or_else(|| label.clone(), |detail| format!("{label}\n{detail}"));
     let status = row![
-        l.status_dot(color, 6.0, pulse),
-        Line::new(l, label).size(10.5).color(l.pal.muted),
+        l.status_dot(color, Control::Dot, pulse),
+        Line::new(l, label).size(Type::Micro).color(l.pal.muted),
     ]
-    .spacing(Spacing::Xs.pixels())
+    .spacing(l.space(Spacing::Xxs))
     .align_y(Center);
     row![
         Space::new().width(indent),
@@ -225,7 +227,7 @@ pub(crate) fn session<'a>(
         head.into(),
         app.layers.inline().is_none()
     )]
-    .spacing(Spacing::Xs.pixels());
+    .spacing(l.space(Spacing::Xxs));
     if open {
         col = col.push(app.layers.inline_widget(menu(l, s, indent)));
     }

@@ -1,6 +1,8 @@
 //! The model and mode pages.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::{Fetch, Mode};
@@ -19,12 +21,14 @@ use super::m;
 pub(super) fn model<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let Some(master) = w.inputs().master else {
-        return l.label("Connect a master first.", 13.0, p.amber).into();
+        return l
+            .label("Connect a master first.", Type::Body, p.amber)
+            .into();
     };
     let label = app.wizard_master_label(Some(master));
     let retry = |text: String| {
         row![
-            l.label(text, 13.0, p.amber),
+            l.label(text, Type::Body, p.amber),
             Space::new().width(Fill),
             outline(l, "Try again", m(WizardMsg::Reload(master))),
         ]
@@ -32,19 +36,19 @@ pub(super) fn model<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Mess
     let remote = app.profile_count_remote(master);
     match (remote.value, remote.fetch) {
         (None, Fetch::Idle | Fetch::InFlight) => l
-            .label(format!("Reading your models from {label}…"), 13.0, p.amber)
+            .label(format!("Reading your models from {label}…"), Type::Body, p.amber)
             .into(),
         (None, Fetch::Failed(_)) => retry(format!("Could not read the models from {label}.")).into(),
         (Some(0), _) => column![
-            l.label("You have no models yet.", 14.0, p.text),
+            l.label("You have no models yet.", Type::Prose, p.text),
             l.label(
                 "A model is the AI service hn-code talks to, such as OpenAI or OpenRouter, with your key for it.",
-                12.5,
+                Type::Small,
                 p.muted
             ),
             row![solid(l, "Add a model", Some(m(WizardMsg::AddModel)))],
         ]
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Md))
         .into(),
         (Some(_), _) => list(app, l, w, master),
     }
@@ -60,7 +64,7 @@ fn list<'a>(
         .wizard_profile(w)
         .as_ref()
         .and_then(ProfileChoice::profile);
-    let mut cards = column![].spacing(Spacing::Sm.pixels());
+    let mut cards = column![].spacing(l.space(Spacing::Sm));
     for profile in app
         .catalog
         .offers
@@ -89,7 +93,7 @@ fn list<'a>(
         field(l, "Model", Some(help), None, cards),
         row![outline(l, "Add another model", m(WizardMsg::AddModel))],
     ]
-    .spacing(Spacing::Md.pixels())
+    .spacing(l.space(Spacing::Md))
     .into()
 }
 
@@ -118,10 +122,10 @@ pub(super) fn mode<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Messa
         .unwrap_or_default();
     if modes.is_empty() {
         return l
-            .label(format!("Reading what {label} offers…"), 13.0, p.amber)
+            .label(format!("Reading what {label} offers…"), Type::Body, p.amber)
             .into();
     }
-    let mut cards = column![].spacing(Spacing::Sm.pixels());
+    let mut cards = column![].spacing(l.space(Spacing::Sm));
     for mode in modes {
         let title = crate::labels::mode_name(mode);
         let detail = explain(mode);

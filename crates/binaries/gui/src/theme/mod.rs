@@ -8,13 +8,10 @@ use crate::anim::mix;
 use crate::settings::Accent;
 
 pub(crate) use styles::*;
+pub(crate) use tokens::*;
 
 mod styles;
-
-/// Small corner radius.
-pub(crate) const R_SM: f32 = 6.0;
-/// Medium corner radius.
-pub(crate) const R_MD: f32 = 8.0;
+mod tokens;
 
 /// A colour from 0xRRGGBB.
 pub(crate) const fn hex(c: u32) -> Color {

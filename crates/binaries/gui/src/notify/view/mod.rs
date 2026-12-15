@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Extent;
+
 use crate::ui::Spacing;
 
 use iced::widget::{column, container};
@@ -71,13 +73,13 @@ pub(crate) fn view(app: &App, l: Ctx) -> Option<Element<'_, Message>> {
         container(
             crate::ui::Scroll::new(
                 l,
-                column(undo_card.into_iter().chain(cards)).spacing(Spacing::Xs.pixels()),
+                column(undo_card.into_iter().chain(cards)).spacing(l.space(Spacing::Xxs)),
             )
-            .max_height(100.0),
+            .max_height(l.extent(Extent::Notices)),
         )
         .width(Fill)
         .align_x(iced::alignment::Horizontal::Right)
-        .padding(Spacing::Xs.pixels())
+        .padding(l.space(Spacing::Xxs))
         .into(),
     )
 }

@@ -2,6 +2,12 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::{HAIRLINE, Radius};
+
+use crate::theme::IconSize;
+
+use crate::theme::{Control, Type};
+
 use crate::ui::Spacing;
 
 use std::collections::HashSet;
@@ -84,8 +90,8 @@ fn editor<'a>(l: Ctx, edit: &'a EditDraft) -> Element<'a, Message> {
             ),
         ],
     );
-    container(column![input, buttons].spacing(Spacing::Md.pixels()))
-        .padding([Spacing::Md.pixels(), Spacing::Lg.pixels()])
+    container(column![input, buttons].spacing(l.space(Spacing::Md)))
+        .padding([l.space(Spacing::Md), l.space(Spacing::Lg)])
         .width(Fill)
         .style(theme::card(p, 12.0))
         .into()
@@ -104,17 +110,18 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
     }
     let (body, cut) = content_text(&m.content);
     let key = format!("{}:{}", cx.session.id(), m.message_id);
-    let mut col = column![markdown(l, body, &key, 14.0, p.text)].spacing(Spacing::Sm.pixels());
+    let mut col =
+        column![markdown(l, body, &key, Type::Prose, p.text)].spacing(l.space(Spacing::Sm));
     if cut {
-        col = col.push(l.label("Showing a preview of the message", 11.5, p.faint));
+        col = col.push(l.label("Showing a preview of the message", Type::Caption, p.faint));
     }
     for a in &m.attachments {
         col = col.push(
             row![
-                icon(Icon::Paperclip, 12.0, p.muted),
-                l.mono(a.name.as_str(), 11.5, p.muted)
+                icon(Icon::Paperclip, l.icon_size(IconSize::Xs), p.muted),
+                l.mono(a.name.as_str(), Type::Caption, p.muted)
             ]
-            .spacing(Spacing::Sm.pixels()),
+            .spacing(l.space(Spacing::Sm)),
         );
     }
     let copy = super::copy_action(if cut { "Copy preview" } else { "Copy" }, body).map(|action| {
@@ -130,7 +137,7 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
         .chain(opening.then(|| branch::edit_action(cx, turn)));
     col = col.push(ActionBar::new(l, Line::new(l, ""), controls));
     container(col)
-        .padding([Spacing::Md.pixels(), Spacing::Lg.pixels()])
+        .padding([l.space(Spacing::Md), l.space(Spacing::Lg)])
         .width(Fill)
         .style(theme::card(p, 12.0))
         .into()
@@ -151,7 +158,7 @@ fn thinking<'a>(
     let open = cx.toggled.contains(&key);
     let title = if live { "Thinking…" } else { "Thought" };
     column![
-        l.label(title, 13.0, p.muted),
+        l.label(title, Type::Body, p.muted),
         crate::ui::Block::new(
             l,
             body.to_owned(),
@@ -160,7 +167,7 @@ fn thinking<'a>(
             Message::CopyText(body.to_owned())
         ),
     ]
-    .spacing(Spacing::Xs.pixels())
+    .spacing(l.space(Spacing::Xxs))
     .into()
 }
 
@@ -184,30 +191,30 @@ fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
                     client_present::block_abort_reason(*reason)
                         .headline
                         .into_owned(),
-                    12.0,
+                    Type::Small,
                     p.faint,
                 )
                 .into();
         }
     };
-    let mut col = column![].spacing(Spacing::Sm.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Sm));
     col = col.push(match b.kind {
         BlockKind::Thinking => thinking(cx, b, body, live),
         BlockKind::Text | BlockKind::Unknown(_) => {
             let copy = super::copy_action(if preview { "Copy preview" } else { "Copy" }, body);
             let key = format!("{}:{}", cx.session.id(), b.id);
             column![
-                markdown(l, body, &key, 14.0, p.text),
+                markdown(l, body, &key, Type::Prose, p.text),
                 copy.map(|action| action.view(l)),
             ]
             .into()
         }
     });
     if live {
-        col = col.push(l.status_dot(p.accent, 6.0, true));
+        col = col.push(l.status_dot(p.accent, Control::Dot, true));
     }
     if let Some(note) = note {
-        col = col.push(l.label(note, 11.5, p.faint));
+        col = col.push(l.label(note, Type::Caption, p.faint));
     }
     col.into()
 }
@@ -270,7 +277,7 @@ pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a,
         ));
     }
     keyed_column(rows)
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Md))
         .width(Fill)
         .into()
 }

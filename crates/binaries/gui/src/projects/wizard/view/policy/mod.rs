@@ -1,6 +1,8 @@
 //! The permissions and title pages.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::Mode;
@@ -37,15 +39,15 @@ pub(super) fn title<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
 
 pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
-    let mut col = column![].spacing(Spacing::Lg.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Lg));
     if w.inputs().mode != Mode::Agent {
         col = col.push(l.label(
             "In this mode hn-code cannot change anything, so these only matter if you switch to Agent later.",
-            12.5,
+            Type::Small,
             p.muted,
         ));
     }
-    let mut presets = column![].spacing(Spacing::Sm.pixels());
+    let mut presets = column![].spacing(l.space(Spacing::Sm));
     for (preset, title, detail) in [
         (
             Preset::Ask,
@@ -97,10 +99,10 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let body: Element<'a, Message> = match (&w.existing, w.rules_failed) {
         (Some(rules), _) if rules.is_empty() => l
-            .label("This session has no rules yet.", 12.5, p.muted)
+            .label("This session has no rules yet.", Type::Small, p.muted)
             .into(),
         (Some(rules), _) => {
-            let mut col = column![].spacing(Spacing::Md.pixels());
+            let mut col = column![].spacing(l.space(Spacing::Md));
             for rule in rules {
                 let text = rule.matcher.clone().map_or_else(
                     || "A rule this version of hn-code cannot show".to_owned(),
@@ -124,12 +126,14 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
             col.into()
         }
         (None, true) => row![
-            l.label("Could not read the current rules.", 12.5, p.red),
+            l.label("Could not read the current rules.", Type::Small, p.red),
             Space::new().width(Fill),
             outline(l, "Try again", m(WizardMsg::ReloadRules)),
         ]
         .into(),
-        (None, false) => l.label("Reading the current rules…", 12.5, p.amber).into(),
+        (None, false) => l
+            .label("Reading the current rules…", Type::Small, p.amber)
+            .into(),
     };
     field(
         l,
@@ -142,18 +146,18 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
 
 fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
-    let mut col = column![].spacing(Spacing::Md.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Md));
     for (index, rule) in w.inputs().rules.iter().enumerate() {
         col = col.push(
             row![
-                l.label(describe(rule), 12.5, p.text),
+                l.label(describe(rule), Type::Small, p.text),
                 Space::new().width(Fill),
                 outline(l, "Remove", m(WizardMsg::RuleRemove(index))),
             ]
             .align_y(Center),
         );
     }
-    let mut effects = row![].spacing(Spacing::Sm.pixels());
+    let mut effects = row![].spacing(l.space(Spacing::Sm));
     for effect in EFFECTS {
         effects = effects.push(choice_button(
             l,
@@ -162,7 +166,7 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
             WizardMsg::RuleEffect(effect),
         ));
     }
-    let mut kinds = row![].spacing(Spacing::Sm.pixels());
+    let mut kinds = row![].spacing(l.space(Spacing::Sm));
     for kind in RuleKind::ALL {
         kinds = kinds.push(choice_button(
             l,
@@ -204,7 +208,7 @@ fn rules<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
         col = col.push(crate::ui::para(
             l,
             crate::errors::wording_text(error.wording()),
-            12.0,
+            Type::Small,
             p.red,
         ));
     }
@@ -223,7 +227,7 @@ fn choice_button<'a>(l: Ctx, label: &'a str, on: bool, message: WizardMsg) -> El
 }
 
 pub(super) fn wait<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
-    let mut col = column![].spacing(Spacing::Sm.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Sm));
     if w.kind == Kind::Session {
         col = col.push(choice_card(
             l,

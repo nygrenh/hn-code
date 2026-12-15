@@ -3,6 +3,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::IconSize;
+
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::{MasterPhase, SessionStatus};
@@ -47,7 +51,7 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         archived: app.catalog.show_archived,
     };
     let groups = groups(&app.model, filter, app.catalog.results_for(query));
-    let mut list = column![].spacing(Spacing::Xs.pixels());
+    let mut list = column![].spacing(l.space(Spacing::Xxs));
     let ordinary_input = app.layers.inline().is_none();
     let gate = |element| crate::app::layers::gate(element, ordinary_input);
     let recent: Vec<_> = app
@@ -85,15 +89,15 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         for s in recent.take(RECENT) {
             list = list.push(rows::session(app, l, s, 0.0, true));
         }
-        list = list.push(Space::new().height(8));
+        list = list.push(Space::new().height(l.space(Spacing::Sm)));
     }
     list = list.push(gate(projects_head(app, l, searching)));
     if let [only] = app.model.masters.as_slice()
         && only.cached
         && !matches!(only.phase, MasterPhase::Ready)
     {
-        let note = l.label("Offline · cached sessions", 11.5, p.faint);
-        list = list.push(container(note).padding([Spacing::Xs.pixels(), Spacing::Md.pixels()]));
+        let note = l.label("Offline · cached sessions", Type::Caption, p.faint);
+        list = list.push(container(note).padding([l.space(Spacing::Xxs), l.space(Spacing::Md)]));
     }
     let mut shown = 0_usize;
     for group in &groups {
@@ -104,12 +108,17 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             let open = !app.collapsed.contains(&proj.project.id) || searching;
             list = list.push(gate(project_head(app, l, proj, open)));
             shown = shown.saturating_add(proj.sessions.len());
-            let rows = proj
-                .sessions
-                .iter()
-                .map(|s| rows::session(app, l, s, 12.0, searching || !recent.contains(&s.id)));
+            let rows = proj.sessions.iter().map(|s| {
+                rows::session(
+                    app,
+                    l,
+                    s,
+                    l.space(Spacing::Md),
+                    searching || !recent.contains(&s.id),
+                )
+            });
             list = list.push(reveal(
-                column(rows).spacing(Spacing::Xs.pixels()),
+                column(rows).spacing(l.space(Spacing::Xxs)),
                 open,
                 l.reduce,
             ));
@@ -117,15 +126,15 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     }
     if searching && shown == 0 {
         let none = column![
-            icon(Icon::Search, 18.0, p.faint),
-            l.label(format!("No sessions match “{query}”"), 12.5, p.muted),
+            icon(Icon::Search, l.icon_size(IconSize::Lg), p.faint),
+            l.label(format!("No sessions match “{query}”"), Type::Small, p.muted),
         ]
-        .spacing(Spacing::Sm.pixels())
+        .spacing(l.space(Spacing::Sm))
         .align_x(Center);
         list = list.push(
             container(none)
                 .center_x(Fill)
-                .padding([Spacing::Xl.pixels(), Spacing::Md.pixels()]),
+                .padding([l.space(Spacing::Xl), l.space(Spacing::Md)]),
         );
     }
     if searching
@@ -135,13 +144,17 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             .as_ref()
             .is_none_or(|r| r.query != query)
     {
-        let hint = l.label("Enter searches every connected master", 11.5, p.faint);
-        list = list.push(container(hint).padding([Spacing::Sm.pixels(), Spacing::Md.pixels()]));
+        let hint = l.label(
+            "Enter searches every connected master",
+            Type::Caption,
+            p.faint,
+        );
+        list = list.push(container(hint).padding([l.space(Spacing::Sm), l.space(Spacing::Md)]));
     }
     if app.model.list.sessions.is_empty() && !searching {
         list = list.push(
-            container(l.label("No sessions yet", 12.0, p.faint))
-                .padding([Spacing::Sm.pixels(), Spacing::Md.pixels()]),
+            container(l.label("No sessions yet", Type::Small, p.faint))
+                .padding([l.space(Spacing::Sm), l.space(Spacing::Md)]),
         );
     }
     crate::ui::Scroll::new(l, list).height(Fill).into()
@@ -152,14 +165,14 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     use crate::ui::TipPosition::{Bottom, Top};
     let p = l.pal;
     let header = row![
-        container(icon(Icon::Sparkles, 13.0, p.on_accent))
-            .padding(Spacing::Sm.pixels())
+        container(icon(Icon::Sparkles, l.icon_size(IconSize::Sm), p.on_accent))
+            .padding(l.space(Spacing::Sm))
             .style(theme::pill(p.accent, 7.0)),
-        l.label("hn-code", 14.0, p.text).font(SEMIBOLD),
+        l.label("hn-code", Type::Prose, p.text).font(SEMIBOLD),
         Space::new().width(Fill),
         app.command_icon(crate::app::CommandId::ToggleSidebar, l, false, Bottom),
     ]
-    .spacing(Spacing::Md.pixels())
+    .spacing(l.space(Spacing::Md))
     .align_y(Center);
     let search = Field::new(
         l,
@@ -176,20 +189,29 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         app.command_icon(crate::app::CommandId::ToggleTheme, l, false, Top),
         app.command_icon(crate::app::CommandId::Settings, l, false, Top),
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .align_y(Center);
     let ordinary_input = app.layers.inline().is_none();
     let gate = |element| crate::app::layers::gate(element, ordinary_input);
     container(column![
         gate(header.into()),
-        Space::new().height(12),
+        Space::new().height(l.space(Spacing::Md)),
         gate(search.into()),
-        Space::new().height(6),
+        Space::new().height(l.space(Spacing::Sm)),
         list(app, l),
         gate(masters::view(app, l)),
-        gate(container(footer).padding(pad(10.0, 2.0, 0.0, 2.0)).into()),
+        gate(
+            container(footer)
+                .padding(pad(
+                    l.space(Spacing::Md),
+                    l.space(Spacing::Xxs),
+                    0.0,
+                    l.space(Spacing::Xxs),
+                ))
+                .into()
+        ),
     ])
-    .padding(Spacing::Md.pixels())
+    .padding(l.space(Spacing::Md))
     .width(Length::Fixed(app.settings.sidebar_width))
     .height(Fill)
     .style(theme::flat(p.sidebar))

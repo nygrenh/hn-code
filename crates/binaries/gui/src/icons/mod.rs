@@ -56,12 +56,40 @@ pub(crate) enum Icon {
     MessageOff,
     Tune,
     List,
+    Check,
+    ChevronDown,
+    Info,
+    CircleX,
+    Shield,
+    Bulb,
+    Pencil,
+    File,
+    Globe,
 }
 
 impl Icon {
     /// The SVG document.
     const fn src(self) -> &'static str {
         match self {
+            Self::Check => ic!(r#"<path d="M20 6 9 17l-5-5"/>"#),
+            Self::ChevronDown => ic!(r#"<path d="m6 9 6 6 6-6"/>"#),
+            Self::Info => ic!(r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>"#),
+            Self::CircleX => {
+                ic!(r#"<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6m0-6 6 6"/>"#)
+            }
+            Self::Shield => ic!(r#"<path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V6l8-3 8 3z"/>"#),
+            Self::Bulb => ic!(
+                r#"<path d="M15 14c.2-1 .7-1.7 1.5-2.5A5 5 0 0 0 18 8 6 6 0 0 0 6 8c0 1.3.5 2.6 1.5 3.5.8.8 1.3 1.5 1.5 2.5M9 18h6m-5 4h4"/>"#
+            ),
+            Self::Pencil => ic!(
+                r#"<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/><path d="m15 5 4 4"/>"#
+            ),
+            Self::File => ic!(
+                r#"<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>"#
+            ),
+            Self::Globe => ic!(
+                r#"<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20"/>"#
+            ),
             Self::Crosshair => {
                 ic!(r#"<circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/>"#)
             }

@@ -8,6 +8,7 @@ use iced::widget::{column, text_input};
 use iced::{Element, Length};
 
 use crate::app::Message;
+use crate::theme::{Radius, Type};
 
 use super::super::{Ctx, Spacing, para};
 
@@ -90,11 +91,11 @@ impl<'a> From<Field<'a>> for Element<'a, Message> {
         let ctx = field.ctx;
         let pal = ctx.pal;
         let mut input = text_input(&field.placeholder, &field.value)
-            .size(ctx.ui(13.0))
-            .padding([Spacing::Sm.pixels(), Spacing::Md.pixels()])
+            .size(ctx.text_size(Type::Body))
+            .padding([ctx.space(Spacing::Sm), ctx.space(Spacing::Md)])
             .width(Length::Fill)
             .secure(field.secure)
-            .style(crate::theme::field(pal));
+            .style(crate::theme::field(pal, ctx.radius(Radius::Md)));
         if let Some(id) = field.id {
             input = input.id(id);
         }
@@ -105,16 +106,18 @@ impl<'a> From<Field<'a>> for Element<'a, Message> {
             }
             FieldState::Disabled(reason) => detail = Some(reason.headline.into_owned()),
         }
-        let mut elements = column![].spacing(Spacing::Xs.pixels()).width(Length::Fill);
+        let mut elements = column![]
+            .spacing(ctx.space(Spacing::Xxs))
+            .width(Length::Fill);
         if !field.quiet {
-            elements = elements.push(para(ctx, field.label, 12.0, pal.text));
+            elements = elements.push(para(ctx, field.label, Type::Small, pal.text));
         }
         elements = elements.push(input);
         if let Some(error) = field.error {
-            elements = elements.push(para(ctx, error, 12.0, pal.text));
+            elements = elements.push(para(ctx, error, Type::Small, pal.text));
         }
         if let Some(detail) = detail.or(field.hint) {
-            elements = elements.push(para(ctx, detail, 11.0, pal.muted));
+            elements = elements.push(para(ctx, detail, Type::Caption, pal.muted));
         }
         elements.into()
     }

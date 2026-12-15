@@ -8,6 +8,7 @@ use iced::widget::column;
 use iced::{Element, Length};
 
 use crate::app::{Message, Severity};
+use crate::theme::Type;
 
 use super::super::{Action, ActionKind, ActionState, Ctx, Spacing, notice, para};
 
@@ -63,7 +64,9 @@ impl EmptyState {
         ctx: Ctx,
         content: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
-        let mut rows = column![].spacing(Spacing::Sm.pixels()).width(Length::Fill);
+        let mut rows = column![]
+            .spacing(ctx.space(Spacing::Sm))
+            .width(Length::Fill);
         if let Some(status) = self.text {
             if let Some(retry) = self.retry {
                 rows = rows.push(notice(
@@ -77,18 +80,23 @@ impl EmptyState {
                     )],
                 ));
             } else {
-                rows = rows.push(para(ctx, status.headline.into_owned(), 12.0, ctx.pal.muted));
+                rows = rows.push(para(
+                    ctx,
+                    status.headline.into_owned(),
+                    Type::Small,
+                    ctx.pal.muted,
+                ));
             }
         }
         if self.known && content.is_none() {
             rows = rows.push(para(
                 ctx,
                 self.empty.headline.into_owned(),
-                13.0,
+                Type::Body,
                 ctx.pal.text,
             ));
             if let Some(detail) = self.empty.detail {
-                rows = rows.push(para(ctx, detail.into_owned(), 12.0, ctx.pal.muted));
+                rows = rows.push(para(ctx, detail.into_owned(), Type::Small, ctx.pal.muted));
             }
         }
         if let Some(content) = content {

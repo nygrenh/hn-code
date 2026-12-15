@@ -3,19 +3,39 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Iterable
 
-from tree_sitter import Language, Node, Query, QueryCursor
+from tree_sitter import Language, Node, Parser
 import tree_sitter_rust
 
 
 GUI_SOURCE_PARTS = ("crates", "binaries", "gui", "src")
 GUI_UI_PARTS = (*GUI_SOURCE_PARTS, "ui")
+GUI_TOKEN_PARTS = (*GUI_SOURCE_PARTS, "theme")
+# Components built only from tokens; the primitives under ui/ may name raw sizes.
+GUI_COMPONENT_DIRS = frozenset({
+    "approval", "callout", "chip", "choice_row", "code_block", "diff_view", "folder", "markdown",
+    "menu", "pane_header", "popover", "pressable", "problem", "surface", "thought", "tone",
+    "tool_row",
+})
+# Geometry and motion engines may name their own constants.
+GUI_ENGINE_PARTS = ((*GUI_SOURCE_PARTS, "anim"), (*GUI_SOURCE_PARTS, "dock"))
 GUI_CLIPPY_LINTS = frozenset({"all", "style", "disallowed_methods", "disallowed_types"})
-GUI_SPACING_METHODS = frozenset({"padding", "spacing"})
-RUST_LANGUAGE = Language(tree_sitter_rust.language())
-CALL_QUERY = Query(RUST_LANGUAGE, "(call_expression function: (_) @function) @call")
+# Calls and struct fields whose arguments are visual dimensions.
+GUI_VISUAL_CALLS = frozenset({
+    "Fixed", "blur", "center", "center_x", "center_y", "gap", "height", "icon", "label",
+    "line_height", "max_height", "max_width", "min_height", "min_width", "mono", "mono_para",
+    "pad", "padding", "para", "radius", "rounded", "size", "spacing", "status_dot",
+    "text_size", "width", "with_metrics",
+})
+GUI_VISUAL_FIELDS = frozenset({"blur_radius", "height", "padding", "radius", "size", "spacing", "width"})
+# Macros whose arguments are view expressions.
+GUI_VIEW_MACROS = frozenset({"column", "row", "stack", "vec"})
+RUST_PARSER = Parser(Language(tree_sitter_rust.language()))
+# Ratios, not sizes.
+GUI_RATIO_CALLS = frozenset({"FillPortion"})
 
 
 def _node_text(node: Node, source: bytes) -> str:
@@ -157,57 +177,133 @@ def _clippy_scope_diagnostics(root: Node, source: bytes, path: Path) -> list[tup
     return diagnostics
 
 
-def _contains_numeric_literal(node: Node) -> bool:
+def _is_zero(node: Node, source: bytes) -> bool:
+    text = _node_text(node, source).replace("_", "")
+    return re.fullmatch(r"0+(\.0*)?([iuf]\d+|[iu]size)?", text) is not None
+
+
+def _call_name(function: Node, source: bytes) -> str | None:
+    if function.type == "field_expression":
+        field = function.child_by_field_name("field")
+        return None if field is None else _node_text(field, source)
+    if function.type == "scoped_identifier":
+        name = function.child_by_field_name("name")
+        return None if name is None else _node_text(name, source)
+    if function.type == "identifier":
+        return _node_text(function, source)
+    return None
+
+
+def _contains_numeric_literal(node: Node, source: bytes) -> bool:
     if node.type in {"integer_literal", "float_literal"}:
-        return True
+        return not _is_zero(node, source)
     if node.type == "if_expression":
         return any(
-            _contains_numeric_literal(branch)
+            _contains_numeric_literal(branch, source)
             for name in ("consequence", "alternative")
             if (branch := node.child_by_field_name(name)) is not None
         )
     if node.type == "match_expression":
         body = node.child_by_field_name("body")
-        return body is not None and _contains_numeric_literal(body)
+        return body is not None and _contains_numeric_literal(body, source)
     if node.type == "match_arm":
         value = node.child_by_field_name("value")
-        return value is not None and _contains_numeric_literal(value)
-    if node.type in {"match_pattern", "match_pattern_list"}:
+        return value is not None and _contains_numeric_literal(value, source)
+    if node.type in {"match_pattern", "match_pattern_list", "closure_expression", "macro_invocation"}:
         return False
-    return any(_contains_numeric_literal(child) for child in node.named_children)
+    if node.type == "call_expression":
+        function = node.child_by_field_name("function")
+        if function is not None and _call_name(function, source) in GUI_RATIO_CALLS:
+            return False
+    return any(_contains_numeric_literal(child, source) for child in node.named_children)
 
 
-def _spacing_diagnostics(root: Node, source: bytes, path: Path) -> list[tuple[int, int, str]]:
-    if not _gui_source_outside_ui(path):
+def _gui_component_source(path: Path) -> bool:
+    return any(_path_has_parts(path, (*GUI_UI_PARTS, name)) for name in GUI_COMPONENT_DIRS)
+
+
+def _gui_screen_source(path: Path) -> bool:
+    return (
+        (_gui_source_outside_ui(path) or _gui_component_source(path))
+        and not _path_has_parts(path, GUI_TOKEN_PARTS)
+        and "tests" not in path.parts
+    )
+
+
+def _view_macro_roots(node: Node, source: bytes) -> Iterable[tuple[Node, bytes]]:
+    """Re-parse a view macro's arguments as an array, keeping every position."""
+
+    name = node.child_by_field_name("macro")
+    if name is None or _node_text(name, source).rsplit("::", 1)[-1] not in GUI_VIEW_MACROS:
+        return
+    tree = next((child for child in node.named_children if child.type == "token_tree"), None)
+    if tree is None or tree.end_byte - tree.start_byte < 2:
+        return
+    masked = bytearray(byte if byte == 0x0A else 0x20 for byte in source)
+    masked[tree.start_byte : tree.end_byte] = source[tree.start_byte : tree.end_byte]
+    masked[tree.start_byte] = ord("[")
+    masked[tree.end_byte - 1] = ord("]")
+    text = bytes(masked)
+    yield RUST_PARSER.parse(text).root_node, text
+
+
+def _screen_nodes(root: Node, source: bytes) -> Iterable[tuple[Node, bytes]]:
+    for node in _walk_nodes(root):
+        yield node, source
+        if node.type == "macro_invocation":
+            for inner, text in _view_macro_roots(node, source):
+                yield from _screen_nodes(inner, text)
+
+
+def _literal_diagnostics(root: Node, source: bytes, path: Path) -> list[tuple[int, int, str]]:
+    if not _gui_screen_source(path):
         return []
+    engine = any(_path_has_parts(path, parts) for parts in GUI_ENGINE_PARTS)
+    found: list[tuple[Node, str]] = []
+    for node, text in _screen_nodes(root, source):
+        if node.type == "call_expression":
+            function = node.child_by_field_name("function")
+            arguments = node.child_by_field_name("arguments")
+            if function is None or arguments is None:
+                continue
+            name = _call_name(function, text)
+            if name not in GUI_VISUAL_CALLS:
+                continue
+            if any(_contains_numeric_literal(arg, text) for arg in arguments.named_children):
+                field = function.child_by_field_name("field") if function.type == "field_expression" else None
+                found.append((function if field is None else field, name))
+        elif node.type == "field_initializer":
+            field = node.child_by_field_name("field")
+            value = node.child_by_field_name("value")
+            if field is None or value is None:
+                continue
+            name = _node_text(field, text)
+            if name in GUI_VISUAL_FIELDS and _contains_numeric_literal(value, text):
+                found.append((field, name))
+        elif node.type == "const_item" and not engine:
+            kind = node.child_by_field_name("type")
+            value = node.child_by_field_name("value")
+            if kind is None or value is None or _node_text(kind, text) != "f32":
+                continue
+            if _contains_numeric_literal(value, text):
+                found.append((node, "constant"))
     diagnostics: list[tuple[int, int, str]] = []
-    for function in QueryCursor(CALL_QUERY).captures(root).get("function", []):
-        if function.type != "field_expression":
-            continue
-        field = function.child_by_field_name("field")
-        if field is None or _node_text(field, source) not in GUI_SPACING_METHODS:
-            continue
-        call = function.parent
-        arguments = None if call is None else call.child_by_field_name("arguments")
-        argument = None if arguments is None else next(iter(arguments.named_children), None)
-        if argument is None or not _contains_numeric_literal(argument):
-            continue
-        row, byte_column = function.start_point
-        method = _node_text(field, source)
+    for node, name in found:
+        row, byte_column = node.start_point
         diagnostics.append(
             (
                 row + 1,
                 _display_column(source, row, byte_column),
-                f"numeric {method} is forbidden outside gui/src/ui/; use a theme spacing token",
+                f"numeric {name} is forbidden in screens and token-only components; use a theme token",
             )
         )
     return diagnostics
 
 
 def gui_policy_diagnostics(root: Node, source: bytes, path: Path) -> list[tuple[int, int, str]]:
-    """Return scoped-Clippy and numeric GUI spacing/padding diagnostics."""
+    """Return scoped-Clippy and GUI number-literal diagnostics."""
 
     return [
         *_clippy_scope_diagnostics(root, source, path),
-        *_spacing_diagnostics(root, source, path),
+        *_literal_diagnostics(root, source, path),
     ]

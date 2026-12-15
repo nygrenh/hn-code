@@ -62,7 +62,7 @@ fn model_text(app: &App, w: &Wizard) -> String {
 }
 
 pub(super) fn review<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
-    let mut col = column![].spacing(Spacing::Md.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Md));
 
     col = col.push(review_section(
         l,

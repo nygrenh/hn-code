@@ -154,7 +154,12 @@ fn modal_scroll_keeps_chrome_fixed_and_focus_stays_in_the_active_frame() {
     };
     let body = iced::widget::column![
         field("first"),
-        para(ctx, "Long detail\n".repeat(90), 13.0, ctx.pal.text),
+        para(
+            ctx,
+            "Long detail\n".repeat(90),
+            crate::theme::Type::Body,
+            ctx.pal.text
+        ),
         field("last")
     ];
     let actions = [Action::new(
@@ -491,7 +496,7 @@ fn failed_refresh_keeps_the_cached_content_and_dispatches_retry() {
     };
     let content = remote
         .value
-        .map(|value| para(ctx, value, 13.0, ctx.pal.text).into());
+        .map(|value| para(ctx, value, crate::theme::Type::Body, ctx.pal.text).into());
     let state = EmptyState::of(
         &remote,
         Wording::label("No data"),

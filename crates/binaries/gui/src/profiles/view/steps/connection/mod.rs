@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::ProviderKind;
@@ -41,7 +43,7 @@ fn key_input<'a>(
     .quiet();
     let label = if shown { "Hide" } else { "Show" };
     row![text, small(l, label, Some(ProfilesMsg::ShowKey(!shown)))]
-        .spacing(Spacing::Sm.pixels())
+        .spacing(l.space(Spacing::Sm))
         .align_y(Center)
         .into()
 }
@@ -121,7 +123,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
     if !form.editing_form() {
         items.insert(0, intro(l, "How should the master reach the provider?"));
         items.push(
-            l.label("Your key stays on the master.", 11.5, p.faint)
+            l.label("Your key stays on the master.", Type::Caption, p.faint)
                 .into(),
         );
     }
@@ -137,7 +139,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 .then_some(ProfilesMsg::ProbeLocalModels),
         ));
         if form.local_probe_failed {
-            items.push(l.label("Could not reach this local model server. Check the address and key, then try again.", 12.0, p.red).into());
+            items.push(l.label("Could not reach this local model server. Check the address and key, then try again.", Type::Small, p.red).into());
         }
         if let Some(result) = &form.local_probe_result {
             use client_state::view::LocalModelListStatus;
@@ -149,7 +151,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                             result.models.len(),
                             if result.models.len() == 1 { "" } else { "s" }
                         ),
-                        12.0,
+                        Type::Small,
                         p.green,
                     )
                     .into(),
@@ -158,7 +160,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 items.push(
                     l.label(
                         client_present::local_model_list_status(result.status).headline,
-                        12.0,
+                        Type::Small,
                         p.amber,
                     )
                     .into(),
@@ -166,7 +168,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             }
         }
     }
-    stack(items)
+    stack(l, items)
 }
 
 /// While editing: the key is stored, and may be replaced.
@@ -183,10 +185,11 @@ pub(in crate::profiles::view) fn stored_key<'a>(
         "No API key is stored."
     };
     let mut col = iced::widget::column![
-        l.label("API key", 12.5, p.text).font(crate::ui::MEDIUM),
-        l.label(state, 12.0, p.muted),
+        l.label("API key", Type::Small, p.text)
+            .font(crate::ui::MEDIUM),
+        l.label(state, Type::Small, p.muted),
     ]
-    .spacing(Spacing::Sm.pixels());
+    .spacing(l.space(Spacing::Sm));
     if !form.key_only {
         col = col.push(toggle(
             l,

@@ -2,6 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::IconSize;
+
+use crate::theme::{Radius, Type};
+
 use crate::ui::Spacing;
 
 use client_state::re_exports::SessionId;
@@ -54,14 +58,14 @@ fn remember_editor<'a>(cx: CardCx<'a>, key: super::Key, d: &'a RuleDraft) -> Ele
                 d.tool(),
                 client_present::tool_effect(d.effect()).headline(client_present::Case::Lower)
             ),
-            12.0,
+            Type::Small,
             p.muted
         ),
         container(kinds)
-            .padding(Spacing::Xs.pixels())
-            .style(theme::bordered(p, p.raised, theme::R_MD)),
+            .padding(l.space(Spacing::Xxs))
+            .style(theme::bordered(p, p.raised, l.radius(Radius::Md))),
     ]
-    .spacing(Spacing::Sm.pixels());
+    .spacing(l.space(Spacing::Sm));
     if let Some(value) = d.text() {
         let hint = match d.kind {
             MatcherKind::PathGlob => "src/**/*.rs",
@@ -126,7 +130,7 @@ fn deny_editor<'a>(cx: CardCx<'a>, key: super::Key, reason: &'a str) -> Element<
             ]
         ),
     ]
-    .spacing(Spacing::Sm.pixels())
+    .spacing(l.space(Spacing::Sm))
     .into()
 }
 
@@ -147,16 +151,16 @@ pub(crate) fn card<'a>(
         .join(", ");
     let mut col = column![
         row![
-            icon(Icon::Alert, 14.0, p.amber),
-            l.label(format!("{} needs approval", a.tool), 13.0, p.text)
+            icon(Icon::Alert, l.icon_size(IconSize::Sm), p.amber),
+            l.label(format!("{} needs approval", a.tool), Type::Body, p.text)
                 .font(SEMIBOLD),
         ]
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Sm))
         .align_y(Center)
     ]
-    .spacing(Spacing::Md.pixels());
+    .spacing(l.space(Spacing::Sm));
     if !effects.is_empty() {
-        col = col.push(l.label(format!("Effects: {effects}"), 12.0, p.muted));
+        col = col.push(l.label(format!("Effects: {effects}"), Type::Small, p.muted));
     }
     if !a.args_preview.is_empty() {
         col = col.push(crate::conversation::tool::output_block(
@@ -171,15 +175,17 @@ pub(crate) fn card<'a>(
         .outcome_for(target)
         .and_then(|outcome| outcome.result.as_ref().err())
     {
-        col = col.push(l.label(crate::errors::human_failure(failure), 12.0, p.red));
+        col = col.push(l.label(crate::errors::human_failure(failure), Type::Small, p.red));
     }
     let answer: Element<'a, Message> = if let Some(pending) = cx.model.pending_for(target) {
-        l.label(super::pending_text(&pending.state), 12.0, p.muted)
+        l.label(super::pending_text(&pending.state), Type::Small, p.muted)
             .into()
     } else if let Some(answer) = super::answer(cx.model, key) {
-        l.label(super::answer_text(answer), 12.0, p.muted).into()
+        l.label(super::answer_text(answer), Type::Small, p.muted)
+            .into()
     } else if !cx.connected {
-        l.label("Connect hn-code to answer", 12.0, p.faint).into()
+        l.label("Connect hn-code to answer", Type::Small, p.faint)
+            .into()
     } else {
         match cx.layers.approval_draft(key) {
             Some(Draft::Remember(d)) => cx.layers.inline_widget(remember_editor(cx, key, d)),
@@ -213,8 +219,12 @@ pub(crate) fn card<'a>(
     col = col.push(answer);
     let body = container(col)
         .width(Fill)
-        .padding([Spacing::Md.pixels(), Spacing::Md.pixels()])
-        .style(theme::bordered(p, theme::alpha(p.amber, 0.10), 10.0));
+        .padding([l.space(Spacing::Sm), l.space(Spacing::Md)])
+        .style(theme::bordered(
+            p,
+            theme::alpha(p.amber, 0.10),
+            l.radius(Radius::Lg),
+        ));
     crate::app::layers::item_gate(
         body.into(),
         format!(

@@ -9,6 +9,7 @@ use iced::{Element, Length};
 use crate::app::Message;
 
 use super::{Ctx, Line, MEDIUM, Spacing};
+use crate::theme::Type;
 
 pub(crate) struct Scroll<'a> {
     ctx: Ctx,
@@ -83,8 +84,11 @@ pub(crate) fn section<'a>(
     heading: &str,
     body: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    column![Line::new(ctx, heading).font(MEDIUM).size(14.0), body.into()]
-        .spacing(Spacing::Md.pixels())
-        .width(Length::Fill)
-        .into()
+    column![
+        Line::new(ctx, heading).font(MEDIUM).size(Type::Prose),
+        body.into()
+    ]
+    .spacing(ctx.space(Spacing::Md))
+    .width(Length::Fill)
+    .into()
 }

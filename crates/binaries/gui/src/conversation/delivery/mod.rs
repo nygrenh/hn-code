@@ -1,6 +1,8 @@
 //! Local sends awaiting delivery, and the recovery copies still held here.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use std::collections::BTreeMap;
 
 use client_state::re_exports::SessionId;
@@ -172,11 +174,11 @@ pub(super) fn view(app: &App, l: Ctx, session: Q<SessionId>) -> Option<Element<'
             let body = column![
                 delivery
                     .preview()
-                    .map(|text| para(l, text.to_owned(), 13.0, l.pal.text)),
-                para(l, delivery.status(), 12.0, l.pal.muted),
+                    .map(|text| para(l, text.to_owned(), Type::Body, l.pal.text)),
+                para(l, delivery.status(), Type::Small, l.pal.muted),
                 (!actions.is_empty()).then(|| ActionBar::new(l, Line::new(l, ""), actions)),
             ]
-            .spacing(Spacing::Xs.pixels());
+            .spacing(l.space(Spacing::Xxs));
             crate::app::layers::item_gate(
                 body.into(),
                 format!(
@@ -218,10 +220,10 @@ pub(super) fn view(app: &App, l: Ctx, session: Q<SessionId>) -> Option<Element<'
             ),
         ];
         let body = column![
-            para(l, recovered.text.clone(), 13.0, l.pal.text),
+            para(l, recovered.text.clone(), Type::Body, l.pal.text),
             ActionBar::new(l, Line::new(l, "Saved on this device"), actions),
         ]
-        .spacing(Spacing::Xs.pixels());
+        .spacing(l.space(Spacing::Xxs));
         rendered.push(crate::app::layers::item_gate(
             body.into(),
             format!("local-recovery:{}:{}", session.master(), recovered.id.get()),
@@ -229,7 +231,7 @@ pub(super) fn view(app: &App, l: Ctx, session: Q<SessionId>) -> Option<Element<'
     }
     let enabled = app.layers.inline().is_none();
     Some(crate::app::layers::gate(
-        column(rendered).spacing(Spacing::Md.pixels()).into(),
+        column(rendered).spacing(l.space(Spacing::Md)).into(),
         enabled,
     ))
 }

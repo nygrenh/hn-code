@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::{LocalModelListStatus, ModelParam, ModelView};
@@ -43,7 +45,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         ));
         if let Some(picked) = form.picked_model() {
             let text = format!("Selected: {} · {}", picked.id, model_facts(picked));
-            items.push(l.label(text, 12.5, p.muted).into());
+            items.push(l.label(text, Type::Small, p.muted).into());
         }
         items.push(disclosure(
             l,
@@ -60,7 +62,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 input(l, "Type a model id", &form.model, ProfilesMsg::Model).id("profile-model"),
             ));
         } else if let Some(why) = model_error {
-            items.push(l.label(why, 12.0, p.red).into());
+            items.push(l.label(why, Type::Small, p.red).into());
         }
     } else {
         items.push(intro(l, "Which model should this server run?"));
@@ -86,7 +88,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
                 "Models found",
                 Some("Choose a model id reported by this server."),
                 None,
-                column(rows).spacing(Spacing::Sm.pixels()),
+                column(rows).spacing(l.space(Spacing::Sm)),
             ));
             if form.reported_context.is_some() {
                 items.push(super::toggle(
@@ -106,7 +108,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
         ));
     }
     items.push(limits(app, l, form));
-    stack(items)
+    stack(l, items)
 }
 
 fn limits<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
@@ -147,11 +149,11 @@ fn limits<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Messag
             }),
         ),
     ]
-    .spacing(Spacing::Md.pixels());
-    let mut col =
-        column![head, l.label(source, 11.5, p.muted), fields].spacing(Spacing::Md.pixels());
+    .spacing(l.space(Spacing::Md));
+    let mut col = column![head, l.label(source, Type::Caption, p.muted), fields]
+        .spacing(l.space(Spacing::Md));
     if let Some(why) = error {
-        col = col.push(l.label(why, 12.0, p.red));
+        col = col.push(l.label(why, Type::Small, p.red));
     }
     col.into()
 }

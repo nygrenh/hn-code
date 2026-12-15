@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use iced::Element;
 
 use crate::app::{LayerId, Message};
@@ -60,7 +62,7 @@ pub(crate) fn progress<'a, P, F>(
     use super::{Failure, PhaseState, Purpose};
 
     let palette = ctx.pal;
-    let mut phases = column![].spacing(Spacing::Md.pixels());
+    let mut phases = column![].spacing(ctx.space(Spacing::Md));
     for (phase, state) in submission.phases() {
         let (status, color, failure) = match state {
             PhaseState::Pending => ("Waiting", palette.muted, None),
@@ -83,13 +85,16 @@ pub(crate) fn progress<'a, P, F>(
             }
             PhaseState::Committed => ("Done", palette.green, None),
         };
-        let mut item = column![Line::new(ctx, label(phase)), para(ctx, status, 12.0, color),]
-            .spacing(Spacing::Xs.pixels());
+        let mut item = column![
+            Line::new(ctx, label(phase)),
+            para(ctx, status, Type::Small, color),
+        ]
+        .spacing(ctx.space(Spacing::Xxs));
         if let Some(issue) = failure {
             let wording = cause(issue);
-            item = item.push(para(ctx, wording.headline.into_owned(), 12.0, color));
+            item = item.push(para(ctx, wording.headline.into_owned(), Type::Small, color));
             if let Some(detail) = wording.detail {
-                item = item.push(para(ctx, detail.into_owned(), 12.0, palette.muted));
+                item = item.push(para(ctx, detail.into_owned(), Type::Small, palette.muted));
             }
         }
         phases = phases.push(item);

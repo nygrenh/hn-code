@@ -1,6 +1,8 @@
 //! The folder, name and project pages.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::MasterPhase;
@@ -26,7 +28,7 @@ fn masters<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Option<Element<'a, Messag
     if ready.len() < 2 || w.inputs().project.is_some() {
         return None;
     }
-    let mut cards = column![].spacing(Spacing::Sm.pixels());
+    let mut cards = column![].spacing(l.space(Spacing::Sm));
     for master in ready {
         cards = cards.push(choice_card(
             l,
@@ -95,7 +97,7 @@ fn name_text(w: &Wizard) -> &str {
 }
 
 pub(super) fn form<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
-    let mut col = column![].spacing(Spacing::Lg.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Lg));
     if let Some(master) = masters(app, l, w) {
         col = col.push(master);
     }
@@ -121,19 +123,21 @@ pub(super) fn pick<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Messa
     let p = l.pal;
     let list = &app.model.list;
     if !list.loaded {
-        return l.label("Reading your projects…", 13.0, p.amber).into();
+        return l
+            .label("Reading your projects…", Type::Body, p.amber)
+            .into();
     }
     let projects: Vec<_> = list.projects.iter().filter(|p| !p.archived).collect();
-    let mut col = column![].spacing(Spacing::Lg.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Lg));
     if projects.is_empty() {
         col = col.push(l.label(
             "You have no projects yet. A project is a Git repository hn-code works in; add one to start.",
-            13.0,
+            Type::Body,
             p.muted,
         ));
     } else {
         let many = app.model.masters.len() > 1;
-        let mut cards = column![].spacing(Spacing::Sm.pixels());
+        let mut cards = column![].spacing(l.space(Spacing::Sm));
         for project in projects {
             let detail = if many {
                 format!(

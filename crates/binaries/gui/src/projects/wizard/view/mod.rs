@@ -1,6 +1,8 @@
 //! Project and session forms, creation wizard and partial cleanup confirmation.
 use crate::prelude::*;
 
+use crate::theme::{Radius, Type};
+
 use crate::ui::Spacing;
 
 use iced::widget::{Space, column, container, row};
@@ -89,7 +91,7 @@ pub(crate) fn view<'a>(
             crate::ui::para(
                 l,
                 "Finish the current request before editing.",
-                12.0,
+                Type::Small,
                 l.pal.muted,
             )
             .into()
@@ -98,13 +100,18 @@ pub(crate) fn view<'a>(
         } else if w.existing.is_none() {
             if w.rules_failed {
                 column![
-                    crate::ui::para(l, "Could not read the current settings.", 13.0, l.pal.red),
+                    crate::ui::para(
+                        l,
+                        "Could not read the current settings.",
+                        Type::Body,
+                        l.pal.red
+                    ),
                     outline(l, "Try again", m(WizardMsg::ReloadRules)),
                 ]
-                .spacing(Spacing::Md.pixels())
+                .spacing(l.space(Spacing::Md))
                 .into()
             } else {
-                crate::ui::para(l, "Reading the current settings…", 13.0, l.pal.muted).into()
+                crate::ui::para(l, "Reading the current settings…", Type::Body, l.pal.muted).into()
             }
         } else {
             column![
@@ -113,13 +120,13 @@ pub(crate) fn view<'a>(
                 policy::permissions(app, l, w),
                 policy::wait(l, w)
             ]
-            .spacing(Spacing::Lg.pixels())
+            .spacing(l.space(Spacing::Lg))
             .into()
         };
         let body: Element<'a, Message> = anchored(
             column![fields]
                 .extend(progress)
-                .spacing(Spacing::Lg.pixels()),
+                .spacing(l.space(Spacing::Lg)),
         )
         .into();
         return crate::form::modal(
@@ -141,7 +148,7 @@ pub(crate) fn view<'a>(
         } else {
             StepContent::Fields(
                 column![step(app, l, w), progress]
-                    .spacing(Spacing::Lg.pixels())
+                    .spacing(l.space(Spacing::Lg))
                     .into(),
             )
         }
@@ -222,7 +229,7 @@ pub(crate) fn leave_question(
         }
     }
     let action = |choice| crate::app::layers::owned_action(owner, m(WizardMsg::Leave(choice)));
-    let mut buttons = row![Space::new().width(Fill)].spacing(Spacing::Md.pixels());
+    let mut buttons = row![Space::new().width(Fill)].spacing(l.space(Spacing::Md));
     buttons = buttons.push(outline(
         l,
         if w.busy() { "Keep waiting" } else { "Go back" },
@@ -236,13 +243,17 @@ pub(crate) fn leave_question(
     if !w.busy() {
         buttons = buttons.push(outline(l, "Remove it", action(Leave::Remove)));
     }
-    let mut col = column![].spacing(Spacing::Sm.pixels());
+    let mut col = column![].spacing(l.space(Spacing::Sm));
     for line in lines {
-        col = col.push(l.label(line, 13.0, p.text));
+        col = col.push(l.label(line, Type::Body, p.text));
     }
     container(col.push(buttons).align_x(Center))
-        .padding(Spacing::Md.pixels())
+        .padding(l.space(Spacing::Md))
         .width(Fill)
-        .style(theme::bordered(p, theme::alpha(p.amber, 0.14), theme::R_MD))
+        .style(theme::bordered(
+            p,
+            theme::alpha(p.amber, 0.14),
+            l.radius(Radius::Md),
+        ))
         .into()
 }

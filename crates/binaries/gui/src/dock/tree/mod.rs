@@ -12,6 +12,7 @@ use super::pane::{Pane, Panes};
 pub(crate) const PANE_SHARE: f32 = 0.4;
 /// Share of the whole dock a pane takes when docked to an outer edge.
 pub(crate) const OUTER_SHARE: f32 = 0.3;
+const NOMINAL_SPACING: f32 = 8.0;
 
 /// Identifies one split for divider drags.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -212,7 +213,7 @@ impl Node {
         let options = FitOptions {
             shown: *shown,
             mins: Panes::default(),
-            spacing: 8.0,
+            spacing: NOMINAL_SPACING,
             tab_height: 0.0,
             preferred: Panes::default(),
         };

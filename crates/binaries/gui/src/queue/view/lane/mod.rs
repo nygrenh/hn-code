@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::re_exports::SessionId;
@@ -30,14 +32,14 @@ pub(super) fn lane_view<'a>(
     lane: LaneRows<'a>,
 ) -> Element<'a, Message> {
     let p = l.pal;
-    let title = l.label(lane.title(), 11.5, p.muted).font(MEDIUM);
+    let title = l.label(lane.title(), Type::Caption, p.muted).font(MEDIUM);
     let rows = keyed_column(
         lane.rows
             .into_iter()
             .map(|r| (r.key, row_view(app, l, session, r))),
     )
-    .spacing(Spacing::Xs.pixels());
-    column![title, rows].spacing(Spacing::Sm.pixels()).into()
+    .spacing(l.space(Spacing::Xxs));
+    column![title, rows].spacing(l.space(Spacing::Sm)).into()
 }
 
 fn state_text(shown: Shown) -> String {
@@ -97,7 +99,7 @@ fn row_view<'a>(app: &'a App, l: Ctx, session: Q<SessionId>, r: Row<'a>) -> Elem
         .meta(meta.join(" · "));
     let ordinary_input = app.layers.inline().is_none();
     let mut out = column![crate::app::layers::gate(summary.into(), ordinary_input)]
-        .spacing(Spacing::Xs.pixels());
+        .spacing(l.space(Spacing::Xxs));
     if let (true, Some(item)) = (selected, r.item) {
         let t = Target {
             session,
@@ -122,7 +124,7 @@ fn row_view<'a>(app: &'a App, l: Ctx, session: Q<SessionId>, r: Row<'a>) -> Elem
                         "Resolve the conflict to continue"
                     }
                 };
-                out = out.push(l.label(text, 11.5, p.muted));
+                out = out.push(l.label(text, Type::Caption, p.muted));
             }
             (_, None) => {
                 out = out.push(crate::app::layers::gate(

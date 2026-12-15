@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use iced::widget::{Space, column, container, mouse_area};
@@ -70,7 +72,7 @@ pub(crate) fn view<'a>(app: &'a App, ctx: Ctx) -> Element<'a, Message> {
         crate::ui::para(
             ctx,
             format!("No results for “{}”", state.query.trim()),
-            13.0,
+            Type::Body,
             ctx.pal.muted,
         )
         .into()
@@ -79,7 +81,7 @@ pub(crate) fn view<'a>(app: &'a App, ctx: Ctx) -> Element<'a, Message> {
             RowKind::Header(section) => Some(
                 container(
                     Line::new(ctx, section.name())
-                        .size(11.0)
+                        .size(Type::Caption)
                         .color(ctx.pal.muted),
                 )
                 .height(HEADER_H)
@@ -117,7 +119,7 @@ pub(crate) fn view<'a>(app: &'a App, ctx: Ctx) -> Element<'a, Message> {
         ctx,
         "Command palette",
         ModalSize::Medium,
-        column![input, list].spacing(Spacing::Sm.pixels()),
+        column![input, list].spacing(ctx.space(Spacing::Sm)),
         [Action::new(
             "Close",
             ActionKind::Ghost,

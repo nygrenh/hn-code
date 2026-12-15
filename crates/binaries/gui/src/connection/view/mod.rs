@@ -1,6 +1,8 @@
 //! The masters pane: an overlay with the master list and the selected master.
 use crate::prelude::*;
 
+use crate::theme::Type;
+
 use crate::ui::Spacing;
 
 use client_state::view::MasterPhase;
@@ -54,7 +56,9 @@ pub(super) fn danger<'a>(ctx: Ctx, label: &str, on: ConnMsg) -> Element<'a, Mess
 }
 
 pub(super) fn heading<'a>(l: Ctx, name: &'a str) -> Element<'a, Message> {
-    l.label(name, 10.5, l.pal.faint).font(SEMIBOLD).into()
+    l.label(name, Type::Micro, l.pal.faint)
+        .font(SEMIBOLD)
+        .into()
 }
 
 pub(super) fn status_line(l: Ctx, status: &Status) -> Element<'_, Message> {
@@ -93,16 +97,16 @@ fn master_row<'a>(ctx: Ctx, c: &'a Connections, master: &'a MasterEntry) -> Elem
 
 fn list<'a>(l: Ctx, c: &'a Connections) -> Element<'a, Message> {
     let p = l.pal;
-    let mut col = column![heading(l, "MASTERS")].spacing(Spacing::Sm.pixels());
+    let mut col = column![heading(l, "MASTERS")].spacing(l.space(Spacing::Sm));
     if c.masters.is_empty() {
-        col = col.push(l.label("No masters yet.", 12.5, p.muted));
+        col = col.push(l.label("No masters yet.", Type::Small, p.muted));
     }
     for m in &c.masters {
         col = col.push(master_row(l, c, m));
     }
     let add = action(l, "Add master…", Some(ConnMsg::AddOpen));
     column![col, add]
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Md))
         .width(Fill)
         .into()
 }
@@ -114,7 +118,7 @@ fn right<'a>(l: Ctx, c: &'a Connections) -> Element<'a, Message> {
             master::detail(l, c, m),
             format!("master-detail:{}", m.id),
         ),
-        None => container(l.label("Select a master, or add one.", 13.0, p.faint))
+        None => container(l.label("Select a master, or add one.", Type::Body, p.faint))
             .center(Fill)
             .into(),
     }
@@ -126,13 +130,13 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     let left = list(l, c);
     let right = right(l, c);
     let panes: Element<'a, Message> = if l.size == SizeClass::Compact {
-        column![left, right].spacing(Spacing::Md.pixels()).into()
+        column![left, right].spacing(l.space(Spacing::Md)).into()
     } else {
         row![
             container(left).width(iced::Length::FillPortion(2)),
             container(right).width(iced::Length::FillPortion(3))
         ]
-        .spacing(Spacing::Md.pixels())
+        .spacing(l.space(Spacing::Md))
         .into()
     };
     let status = c.status.as_ref().map(|status| status_line(l, status));
@@ -140,7 +144,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         l,
         "Masters",
         ModalSize::Large,
-        column![status, panes].spacing(Spacing::Sm.pixels()),
+        column![status, panes].spacing(l.space(Spacing::Sm)),
         [],
         Some(msg(ConnMsg::Close)),
     )
@@ -185,15 +189,15 @@ pub(crate) fn revoke_view(
         "Revoke device access?",
         ModalSize::Small,
         iced::widget::column![
-            crate::ui::para(l, format!("{name} on {master}"), 13.0, l.pal.text),
+            crate::ui::para(l, format!("{name} on {master}"), Type::Body, l.pal.text),
             crate::ui::para(
                 l,
                 "This device will need a new connection link to connect again.",
-                12.5,
+                Type::Small,
                 l.pal.muted,
             ),
         ]
-        .spacing(Spacing::Sm.pixels()),
+        .spacing(l.space(Spacing::Sm)),
         [
             Action::new(
                 "Revoke",
@@ -234,12 +238,12 @@ pub(crate) fn remove_view(
             crate::ui::para(
                 l,
                 client_present::master_name(&master.label),
-                13.0,
+                Type::Body,
                 l.pal.text
             ),
             master::remove_confirm(l, owner, master, ask.revoke),
         ]
-        .spacing(Spacing::Sm.pixels()),
+        .spacing(l.space(Spacing::Sm)),
         [
             Action::new(
                 "Remove",

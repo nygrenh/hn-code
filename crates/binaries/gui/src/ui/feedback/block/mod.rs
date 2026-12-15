@@ -6,6 +6,7 @@ use iced::widget::{column, container};
 use iced::{Element, Length};
 
 use crate::app::Message;
+use crate::theme::{Radius, Type};
 
 use super::super::{Action, ActionBar, ActionKind, ActionState, Ctx, Line, Spacing, para};
 
@@ -41,14 +42,14 @@ impl<'a> From<Block> for Element<'a, Message> {
     fn from(block: Block) -> Self {
         let ctx = block.ctx;
         let pal = ctx.pal;
-        let text = para(ctx, block.text, 13.0, pal.text);
+        let text = para(ctx, block.text, Type::Body, pal.text);
         let mut body = container(text)
-            .padding(Spacing::Md.pixels())
+            .padding(ctx.space(Spacing::Md))
             .width(Length::Fill)
             .clip(true)
-            .style(crate::theme::card(pal, crate::theme::R_SM));
+            .style(crate::theme::card(pal, ctx.radius(Radius::Sm)));
         if !block.expanded {
-            body = body.max_height(PREVIEW_HEIGHT);
+            body = body.max_height(ctx.scaled(PREVIEW_HEIGHT));
         }
         let toggle = if block.expanded { "Collapse" } else { "Expand" };
         column![
@@ -66,7 +67,7 @@ impl<'a> From<Block> for Element<'a, Message> {
                 ]
             ),
         ]
-        .spacing(Spacing::Xs.pixels())
+        .spacing(ctx.space(Spacing::Xxs))
         .width(Length::Fill)
         .into()
     }

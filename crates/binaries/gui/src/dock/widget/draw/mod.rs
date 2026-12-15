@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::theme::{Elevation, Radius};
+
 use iced::advanced::Layout;
 use iced::advanced::Renderer as _;
 use iced::advanced::renderer::{self, Quad};
@@ -264,13 +266,14 @@ impl<M> Dock<'_, M> {
             cur.y + st.grab.y.min(cur.height),
         );
         if st.lift > 0.01 {
-            let shadow = iced::Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.5 * st.lift),
-                offset: Vector::new(0.0, 14.0 * st.lift),
-                blur_radius: 34.0 * st.lift,
-            };
+            let mut shadow = Elevation::Lifted.shadow(true);
+            shadow.color.a *= st.lift;
+            shadow.offset.y *= st.lift;
+            shadow.blur_radius *= st.lift;
             let bounds = scaled(cur, pane.anchor, pane.sc);
-            renderer.with_layer(*viewport, |r| paint_shadow(r, bounds, 10.0, shadow));
+            renderer.with_layer(*viewport, |r| {
+                paint_shadow(r, bounds, Radius::Lg.base(), shadow)
+            });
         }
         pane.cursor = mouse::Cursor::Unavailable;
         pane.draw(renderer, theme, style, viewport);
