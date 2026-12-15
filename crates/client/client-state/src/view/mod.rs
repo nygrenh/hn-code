@@ -30,7 +30,7 @@ pub use codes::{
     ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, WorkspaceOutcome,
 };
 pub use connection::{
-    ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket,
+    ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket, VersionSkew,
 };
 pub use devices::{CreatedInvite, DeviceInfoView, InviteInfoView, InviteLink};
 pub use event::{
@@ -39,14 +39,15 @@ pub use event::{
 };
 pub use intent::{
     AllowRule, ApprovalDecision, ApprovalFilter, ApprovalTimeoutChange, BaseUrlChange,
-    ConflictPolicy, ConflictResolution, Delivery, DeltaPreference, FollowMode, IncludeArchived,
-    Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MAX_AUTO_REBASES, Mutation,
-    MutationKind, OutboxPersistence, OutboxRow, OutboxState, PageCursor, PreconditionView,
-    ProfileChange, QueueMove, ReadRequest, Replayed, RpcFailure, RpcFailureDetail, RuleMatcher,
-    SecretBytes, SendPreview, SessionDefaults, SessionPolicyChoice, StopRequest, TurnOverrides,
-    UploadProgress,
+    ConflictPolicy, ConflictResolution, Delivery, DeltaPreference, FolderProblem, FollowMode,
+    IncludeArchived, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, MAX_AUTO_REBASES,
+    Mutation, MutationKind, OutboxPersistence, OutboxRow, OutboxState, PageCursor,
+    PreconditionView, ProfileChange, QueueMove, ReadRequest, Replayed, RpcFailure,
+    RpcFailureDetail, RuleMatcher, SecretBytes, SendPreview, SessionDefaults, SessionPolicyChoice,
+    StopRequest, TurnOverrides, UploadProgress,
 };
 pub use invite::{InviteParts, MAX_INVITE_ENDPOINTS, MAX_INVITE_LABEL};
+pub use local_server::{LOCAL_SERVER_CANDIDATES, LocalServerFinding, LocalServerScan};
 pub use merged::{MasterListPart, MasterRow, MergedMasters};
 pub use models::{
     CatalogRefresh, CivilDate, LocalModelView, LocalModelsView, MAX_MODEL_PAGE, ModelPageView,
@@ -82,6 +83,7 @@ mod devices;
 mod event;
 mod intent;
 mod invite;
+mod local_server;
 mod merged;
 mod models;
 mod money;

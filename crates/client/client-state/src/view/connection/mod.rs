@@ -98,7 +98,30 @@ pub enum MasterPhase {
     WrongMaster,
 }
 
+/// Which side of a protocol mismatch is older.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VersionSkew {
+    /// The master speaks a newer protocol: update the app.
+    AppOlder,
+    /// The master speaks an older protocol: update or restart the master.
+    MasterOlder,
+    /// The master gave no usable range.
+    Unknown,
+}
+
 impl MasterPhase {
+    /// Which side is older in a version mismatch; `None` in any other phase.
+    pub fn version_skew(self) -> Option<VersionSkew> {
+        let Self::VersionMismatch { min, max } = self else {
+            return None;
+        };
+        Some(match (min, max) {
+            (Some(min), _) if min > protocol::PROTOCOL_VERSION => VersionSkew::AppOlder,
+            (_, Some(max)) if max < protocol::PROTOCOL_VERSION => VersionSkew::MasterOlder,
+            _ => VersionSkew::Unknown,
+        })
+    }
+
     /// Whether only a user action can leave this phase.
     pub const fn is_terminal(self) -> bool {
         matches!(

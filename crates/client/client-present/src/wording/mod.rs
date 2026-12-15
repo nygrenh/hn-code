@@ -51,6 +51,13 @@ pub enum NextStep {
     Retry,
     /// Install a compatible app version.
     UpdateApp,
+    /// Install a newer master on the computer it runs on.
+    UpdateMaster,
+    /// Restart the master on this computer so it runs the installed version.
+    RestartMaster {
+        /// The affected master, if known.
+        master: Option<MasterId>,
+    },
     /// Select a different model.
     ChooseModel,
     /// Select a profile for this session.

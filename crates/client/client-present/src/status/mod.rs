@@ -4,7 +4,7 @@ use crate::prelude::*;
 use client_state::re_exports::MasterId;
 use client_state::view::{
     ApprovalOutcome, ApprovalState, DeviceKind, ItemState, MasterPhase, Mode, SessionStatus,
-    ToolEffect, ToolStatus, TurnPhase, WorkStatus, WorkspaceOutcome,
+    ToolEffect, ToolStatus, TurnPhase, VersionSkew, WorkStatus, WorkspaceOutcome,
 };
 
 /// Conversation status in session lists.
@@ -83,7 +83,7 @@ pub const fn device_kind(kind: DeviceKind) -> Wording {
 }
 
 /// Connection state and any action needed from the user.
-pub const fn master_phase(phase: MasterPhase, master: Option<MasterId>) -> Wording {
+pub fn master_phase(phase: MasterPhase, master: Option<MasterId>) -> Wording {
     match phase {
         MasterPhase::Disconnected => {
             Wording::label("Disconnected").with_next(NextStep::Reconnect { master })
@@ -98,11 +98,32 @@ pub const fn master_phase(phase: MasterPhase, master: Option<MasterId>) -> Wordi
         MasterPhase::Ready => Wording::label("Connected"),
         MasterPhase::Backoff { .. } => Wording::label("Waiting to reconnect"),
         MasterPhase::Revoked => Wording::label("Device access revoked").with_next(NextStep::Pair),
-        MasterPhase::VersionMismatch { .. } => {
-            Wording::label("App and master versions are incompatible")
-                .with_next(NextStep::UpdateApp)
-        }
+        MasterPhase::VersionMismatch { .. } => version_mismatch(phase, false, master),
         MasterPhase::WrongMaster => Wording::label("Master identity does not match"),
+    }
+}
+
+/// What a protocol mismatch means and the step that fixes it.
+///
+/// `local` is whether the master runs on this computer: an older master there only
+/// needs a restart after an update, a remote one needs updating where it runs.
+pub fn version_mismatch(phase: MasterPhase, local: bool, master: Option<MasterId>) -> Wording {
+    match phase.version_skew() {
+        Some(VersionSkew::AppOlder) => Wording::label("This app is older than the master")
+            .with_detail("Update hn-code on this computer to the master's version.")
+            .with_next(NextStep::UpdateApp),
+        Some(VersionSkew::MasterOlder) if local => {
+            Wording::label("The master on this computer is still the old version")
+                .with_detail("Restart it so it runs the version you installed.")
+                .with_next(NextStep::RestartMaster { master })
+        }
+        Some(VersionSkew::MasterOlder) => Wording::label("The master is older than this app")
+            .with_detail("Update hn-code on the computer the master runs on.")
+            .with_next(NextStep::UpdateMaster),
+        Some(VersionSkew::Unknown) | None => {
+            Wording::label("App and master versions are incompatible")
+                .with_detail("Install the same hn-code version on both.")
+        }
     }
 }
 

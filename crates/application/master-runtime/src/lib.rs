@@ -11,7 +11,7 @@
 //! actor and joins every task.
 //!
 //! Error kinds: `Invalid` (a rejected value), `InsecurePermissions`, `DataDirLocked`,
-//! `IdentityMismatch`, `NotRepository`, `SessionUnavailable`, `Busy`, `ShuttingDown`,
+//! `IdentityMismatch`, `RepositoryPath` (why a folder cannot be a project), `SessionUnavailable`, `Busy`, `ShuttingDown`,
 //! `Timeout` (`store_op_deadline`), `Io`, `Entropy`, `Catalog` (a catalog rule or store
 //! kind), `StaleRevision` (a project edit against an older revision; carries the current
 //! one), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
@@ -27,7 +27,7 @@ error_base::define_error!(
         InsecurePermissions,
         DataDirLocked,
         IdentityMismatch,
-        NotRepository,
+        RepositoryPath { problem: RepoPathProblem },
         SessionUnavailable,
         Busy,
         ShuttingDown,
@@ -63,7 +63,7 @@ pub use pairing::LocalRevocation;
 pub use ports::{
     MasterPorts, ModelProviderFactory, SessionBlobsFactory, SessionSpoolsFactory, StoreBlobsFactory,
 };
-pub use projects::expand_home;
+pub use projects::{RepoPathProblem, expand_home};
 pub use runtime::{
     ApprovalListing, ListedApproval, MasterRuntime, OfferedTool, SessionQueueFeed, SessionReadout,
     SessionSubscription,

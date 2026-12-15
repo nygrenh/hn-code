@@ -31,6 +31,12 @@ open_code!(
         TOO_MANY = 3 => "too_many",
         OUT_OF_RANGE = 4 => "out_of_range",
         MALFORMED = 5 => "malformed",
+        PATH_MISSING = 6 => "path_missing",
+        PATH_NOT_FOLDER = 7 => "path_not_folder",
+        PATH_NOT_REPOSITORY = 8 => "path_not_repository",
+        PATH_INSIDE_REPOSITORY = 9 => "path_inside_repository",
+        PATH_RESERVED = 10 => "path_reserved",
+        PATH_DENIED = 11 => "path_denied",
     }
 );
 open_code!(

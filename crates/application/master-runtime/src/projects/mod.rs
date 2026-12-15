@@ -21,6 +21,10 @@ use crate::{
     startup::now,
 };
 
+mod problem;
+
+pub use problem::RepoPathProblem;
+
 const KIND: &str = "register_project";
 /// What the repository probe found.
 struct Repository {
@@ -305,25 +309,70 @@ fn write(claim: IdempotencyClaim, project_id: ProjectId) -> Result<IdempotentWri
     })
 }
 
-/// Canonicalizes `path` and checks that it is a git work tree outside the data directory.
+/// A [`ErrorKind::RepositoryPath`] error.
+fn path_problem(problem: RepoPathProblem, message: &'static str) -> Error {
+    master_runtime_err!(RepositoryPath { problem }, message)
+}
+
+/// Maps a filesystem failure on the offered path to what the user can fix.
+fn io_problem(source: std::io::Error, message: &'static str) -> Error {
+    match source.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+            master_runtime_err!(
+                RepositoryPath {
+                    problem: RepoPathProblem::Missing
+                },
+                message,
+                source
+            )
+        }
+        std::io::ErrorKind::PermissionDenied => master_runtime_err!(
+            RepositoryPath {
+                problem: RepoPathProblem::Denied
+            },
+            message,
+            source
+        ),
+        _ => master_runtime_err!(Io, message, source),
+    }
+}
+
+/// Canonicalizes `path` and checks that it is the top of a git work tree outside the data directory.
 fn probe(path: &Path, data_dir: &Path) -> Result<Repository, Error> {
-    let canonical = fs::canonicalize(path).map_err(|source| {
-        master_runtime_err!(NotRepository, "repository path does not exist", source)
-    })?;
+    let canonical = fs::canonicalize(path)
+        .map_err(|source| io_problem(source, "repository path not resolved"))?;
     // Sessions write into the folder, so it must never hold hn-code's own state.
     let data_dir = fs::canonicalize(data_dir)
         .map_err(|source| master_runtime_err!(Io, "data directory not resolved", source))?;
     if canonical.starts_with(data_dir) {
-        return Err(master_runtime_err!(
-            Invalid { field: "repo_path" },
-            "repository path is inside the data directory"
+        return Err(path_problem(
+            RepoPathProblem::InsideDataDir,
+            "repository path is inside the data directory",
         ));
     }
-    if !canonical.is_dir() || fs::symlink_metadata(canonical.join(".git")).is_err() {
-        return Err(master_runtime_err!(
-            NotRepository,
-            "path is not a git repository"
+    if !canonical.is_dir() {
+        return Err(path_problem(
+            RepoPathProblem::NotFolder,
+            "repository path is not a folder",
         ));
+    }
+    match fs::symlink_metadata(canonical.join(".git")) {
+        Ok(_) => {}
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+            let inside = canonical
+                .ancestors()
+                .skip(1)
+                .any(|parent| parent.join(".git").exists());
+            return Err(path_problem(
+                if inside {
+                    RepoPathProblem::InsideRepository
+                } else {
+                    RepoPathProblem::NotRepository
+                },
+                "path is not the top of a git repository",
+            ));
+        }
+        Err(source) => return Err(io_problem(source, "repository metadata not readable")),
     }
     let text = canonical.to_str().ok_or_else(|| {
         master_runtime_err!(

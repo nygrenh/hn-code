@@ -132,6 +132,8 @@ fn action(notice: &Notice, next: Option<NextStep>) -> Option<(&'static str, Mess
         NextStep::Retry
         | NextStep::Refresh
         | NextStep::UpdateApp
+        | NextStep::UpdateMaster
+        | NextStep::RestartMaster { .. }
         | NextStep::ReviewBilling
         | NextStep::ReviewWorkspace => None,
     }

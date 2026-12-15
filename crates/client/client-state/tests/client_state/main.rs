@@ -24,6 +24,7 @@ mod fixtures;
 mod handshake;
 mod invite;
 mod lifecycle;
+mod local_server;
 mod merged;
 mod outbox;
 mod projects;

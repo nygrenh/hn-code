@@ -47,7 +47,12 @@ fn runtime_error_kinds_map_to_specific_wire_codes() {
             Runtime::Invalid { field: "title" },
             ErrorCode::INVALID_REQUEST,
         ),
-        (Runtime::NotRepository, ErrorCode::INVALID_REQUEST),
+        (
+            Runtime::RepositoryPath {
+                problem: master_runtime::RepoPathProblem::NotRepository,
+            },
+            ErrorCode::INVALID_REQUEST,
+        ),
         (Runtime::SessionUnavailable, ErrorCode::UNAVAILABLE),
         (Runtime::Busy, ErrorCode::BUSY),
         (Runtime::ShuttingDown, ErrorCode::UNAVAILABLE),

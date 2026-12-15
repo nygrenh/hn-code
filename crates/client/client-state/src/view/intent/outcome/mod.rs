@@ -147,6 +147,38 @@ pub enum PreconditionView {
     Other,
 }
 
+/// Why the master refused a folder as a project.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FolderProblem {
+    /// The path does not exist.
+    Missing,
+    /// The path is a file or other non-folder.
+    NotFolder,
+    /// No git repository there, and none above it.
+    NotRepository,
+    /// Inside a repository, but not at its top.
+    InsideRepository,
+    /// Inside hn-code's own data folder.
+    InsideDataDir,
+    /// The master may not read it.
+    Denied,
+}
+
+impl FolderProblem {
+    /// Maps a wire reason on `repo_path`; `None` for any other reason.
+    pub fn from_reason(reason: protocol::InvalidRequestReason) -> Option<Self> {
+        Some(match reason {
+            protocol::InvalidRequestReason::PATH_MISSING => Self::Missing,
+            protocol::InvalidRequestReason::PATH_NOT_FOLDER => Self::NotFolder,
+            protocol::InvalidRequestReason::PATH_NOT_REPOSITORY => Self::NotRepository,
+            protocol::InvalidRequestReason::PATH_INSIDE_REPOSITORY => Self::InsideRepository,
+            protocol::InvalidRequestReason::PATH_RESERVED => Self::InsideDataDir,
+            protocol::InvalidRequestReason::PATH_DENIED => Self::Denied,
+            _ => return None,
+        })
+    }
+}
+
 /// Machine-readable detail of an RPC failure.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RpcFailureDetail {
@@ -154,6 +186,8 @@ pub enum RpcFailureDetail {
     None,
     /// The field a bound check named.
     Field(String),
+    /// Why a folder cannot be a project.
+    Folder(FolderProblem),
     /// What was missing.
     NotFound(NotFoundEntity),
     /// Why a precondition failed.

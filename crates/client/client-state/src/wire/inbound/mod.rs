@@ -491,7 +491,12 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
 /// The view of an RPC error. A malformed detail keeps code and message.
 pub(crate) fn rpc_failure(error: &WireError) -> RpcFailure {
     let detail = match error.detail() {
-        Ok(Some(ErrorDetail::InvalidRequest { field, .. })) => RpcFailureDetail::Field(field),
+        Ok(Some(ErrorDetail::InvalidRequest { field, reason })) => {
+            match crate::view::FolderProblem::from_reason(reason).filter(|_| field == "repo_path") {
+                Some(problem) => RpcFailureDetail::Folder(problem),
+                None => RpcFailureDetail::Field(field),
+            }
+        }
         Ok(Some(ErrorDetail::NotFound { entity })) => {
             RpcFailureDetail::NotFound(NotFoundEntity::from_code(entity.get()))
         }

@@ -4,7 +4,7 @@ use crate::prelude::*;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::ProjectId;
 use client_state::view::{
-    IncludeArchived, Intent, IntentReply, Mutation, ProjectView, Q, ReadRequest,
+    FolderProblem, IncludeArchived, Intent, IntentReply, Mutation, ProjectView, Q, ReadRequest,
 };
 use std::path::{Path, PathBuf};
 
@@ -229,8 +229,8 @@ pub(crate) fn home_relative(raw: &str) -> bool {
 ///
 /// # Errors
 ///
-/// [`ErrorKind::Usage`] when the path does not exist, is not a directory, or
-/// holds no `.git`.
+/// [`ErrorKind::Usage`] when the path does not exist, is not a directory, holds no
+/// `.git`, or is inside a repository; the message says what to do.
 pub(crate) fn local_repo_path(raw: &str, home: Option<&Path>, cwd: &Path) -> Result<String, Error> {
     let expanded = match (raw.strip_prefix('~'), home) {
         (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
@@ -239,25 +239,36 @@ pub(crate) fn local_repo_path(raw: &str, home: Option<&Path>, cwd: &Path) -> Res
         _ => PathBuf::from(raw),
     };
     let absolute = cwd.join(expanded);
-    let resolved = absolute.canonicalize().map_err(|_missing| {
+    let refuse = |path: &Path, problem| {
+        let wording = client_present::folder_problem(problem);
         cli_err!(
             Usage,
-            format!("{} does not exist; check the path", absolute.display())
+            format!(
+                "{}: {}. {}",
+                path.display(),
+                wording.headline(client_present::Case::Lower),
+                wording.detail.as_deref().unwrap_or_default()
+            )
         )
-    })?;
+    };
+    let resolved = absolute
+        .canonicalize()
+        .map_err(|_missing| refuse(&absolute, FolderProblem::Missing))?;
     if !resolved.is_dir() {
-        return Err(cli_err!(
-            Usage,
-            format!("{} is not a directory", resolved.display())
-        ));
+        return Err(refuse(&resolved, FolderProblem::NotFolder));
     }
     if !resolved.join(".git").exists() {
-        return Err(cli_err!(
-            Usage,
-            format!(
-                "{} is not a git repository; run `git init` there first",
-                resolved.display()
-            )
+        let inside = resolved
+            .ancestors()
+            .skip(1)
+            .any(|parent| parent.join(".git").exists());
+        return Err(refuse(
+            &resolved,
+            if inside {
+                FolderProblem::InsideRepository
+            } else {
+                FolderProblem::NotRepository
+            },
         ));
     }
     resolved

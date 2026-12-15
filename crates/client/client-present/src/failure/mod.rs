@@ -79,6 +79,7 @@ fn rpc_failure(problem: &RpcFailure, master: Option<MasterId>) -> Wording {
     match &problem.detail {
         RpcFailureDetail::NotFound(entity) => return missing(*entity),
         RpcFailureDetail::Precondition(current) => return precondition(current),
+        RpcFailureDetail::Folder(problem) => return crate::folder_problem(*problem),
         RpcFailureDetail::Field(_) | RpcFailureDetail::None => {}
     }
     let wording = match problem.code {

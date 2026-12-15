@@ -39,6 +39,8 @@ fn next_step_text(next: NextStep, profiles: &HashMap<ProfileId, String>) -> Stri
         NextStep::Reconnect { .. } => String::from("reconnect to the master"),
         NextStep::Retry => String::from("try again"),
         NextStep::UpdateApp => String::from("update hn-code"),
+        NextStep::UpdateMaster => String::from("update hn-code on the master's computer"),
+        NextStep::RestartMaster { .. } => String::from("restart the master"),
         NextStep::ChooseModel => String::from("pick another model with `/model NAME`"),
         NextStep::ChooseProfile => String::from("choose a profile with `/model NAME`"),
         NextStep::ReviewProfile => String::from("review the profile's settings"),

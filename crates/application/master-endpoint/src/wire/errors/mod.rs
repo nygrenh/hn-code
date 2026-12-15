@@ -8,7 +8,7 @@ use crate::prelude::*;
 
 use catalog::{CatalogEntity, CatalogLimit, Precondition, SessionActivity};
 use id_base::ProjectId;
-use master_runtime::{ErrorKind as RuntimeKind, RuntimeCapacities};
+use master_runtime::{ErrorKind as RuntimeKind, RepoPathProblem, RuntimeCapacities};
 use observe_base::tracing::warn;
 use protocol::{
     BusyScope, ErrorDetail, InvalidRequestReason, Kind, LimitKind, NotFoundEntity, OpenEnum,
@@ -155,7 +155,7 @@ fn classify(
 ) -> (ErrorDetail, &'static str) {
     match kind {
         RuntimeKind::Invalid { field } => (invalid(field), "invalid request"),
-        RuntimeKind::NotRepository => (invalid("repo_path"), "path is not a git repository"),
+        RuntimeKind::RepositoryPath { problem } => repository_path(*problem),
         RuntimeKind::SessionUnavailable => (
             unavailable(UnavailableWhat::SESSION),
             "session is unavailable",
@@ -408,6 +408,36 @@ fn queue(kind: &QueueKind, capacities: RuntimeCapacities) -> (ErrorDetail, &'sta
         | QueueKind::NotLaneHead { .. }
         | QueueKind::NotRecoverable { .. } => internal_detail(),
     }
+}
+
+fn repository_path(problem: RepoPathProblem) -> (ErrorDetail, &'static str) {
+    let (reason, message) = match problem {
+        RepoPathProblem::Missing => (InvalidRequestReason::PATH_MISSING, "path does not exist"),
+        RepoPathProblem::NotFolder => (
+            InvalidRequestReason::PATH_NOT_FOLDER,
+            "path is not a folder",
+        ),
+        RepoPathProblem::NotRepository => (
+            InvalidRequestReason::PATH_NOT_REPOSITORY,
+            "path is not a git repository",
+        ),
+        RepoPathProblem::InsideRepository => (
+            InvalidRequestReason::PATH_INSIDE_REPOSITORY,
+            "path is inside a git repository, not its top level",
+        ),
+        RepoPathProblem::InsideDataDir => (
+            InvalidRequestReason::PATH_RESERVED,
+            "path is inside the data directory",
+        ),
+        RepoPathProblem::Denied => (InvalidRequestReason::PATH_DENIED, "path is not readable"),
+    };
+    (
+        ErrorDetail::InvalidRequest {
+            field: String::from("repo_path"),
+            reason,
+        },
+        message,
+    )
 }
 
 fn invalid(field: &str) -> ErrorDetail {

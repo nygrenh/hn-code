@@ -282,6 +282,7 @@ impl MasterState {
                     }) => IntentFailure::ApprovalResolved { state, by },
                     RpcFailureDetail::None
                     | RpcFailureDetail::Field(_)
+                    | RpcFailureDetail::Folder(_)
                     | RpcFailureDetail::NotFound(_)
                     | RpcFailureDetail::Precondition(PreconditionView::Revision(_))
                     | RpcFailureDetail::Precondition(PreconditionView::SessionBusy(_))
@@ -351,6 +352,7 @@ impl MasterState {
                     }
                     RpcFailureDetail::None
                     | RpcFailureDetail::Field(_)
+                    | RpcFailureDetail::Folder(_)
                     | RpcFailureDetail::NotFound(_)
                     | RpcFailureDetail::Precondition(PreconditionView::Revision(_))
                     | RpcFailureDetail::Precondition(PreconditionView::SessionBusy(_))
@@ -533,6 +535,7 @@ const fn conflict_revision(failure: &RpcFailure) -> Option<u32> {
         RpcFailureDetail::Precondition(PreconditionView::Revision(current)) => Some(current),
         RpcFailureDetail::None
         | RpcFailureDetail::Field(_)
+        | RpcFailureDetail::Folder(_)
         | RpcFailureDetail::NotFound(_)
         | RpcFailureDetail::Precondition(PreconditionView::SessionBusy(_))
         | RpcFailureDetail::Precondition(PreconditionView::Archived)

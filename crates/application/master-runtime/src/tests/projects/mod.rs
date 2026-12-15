@@ -2,7 +2,7 @@
 //! updates under a revision and archiving.
 use crate::prelude::*;
 
-use std::fs;
+use std::{fs, path::PathBuf};
 
 use catalog::{
     ArchivedFilter, CatalogChange, CatalogEntity, FeedRead, PageLimit, Precondition, Project,
@@ -12,7 +12,7 @@ use id_base::ProjectId;
 use tempfile::TempDir;
 
 use super::fixtures::{Env, create, device, key, register, shutdown};
-use crate::{MasterRuntime, RegisterProject, UpdateProject};
+use crate::{MasterRuntime, RegisterProject, RepoPathProblem, UpdateProject};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn registering_names_and_lists_the_project() {
@@ -56,7 +56,54 @@ async fn a_relative_path_or_a_non_repository_is_refused() {
         .register_project(not_repo, device(), key())
         .await
         .expect_err("non-repository refused");
-    assert_eq!(error.kind(), ErrorKind::NotRepository);
+    assert_eq!(error.kind(), problem(RepoPathProblem::NotRepository));
+    shutdown(runtime).await;
+}
+
+fn problem(problem: RepoPathProblem) -> ErrorKind {
+    ErrorKind::RepositoryPath { problem }
+}
+
+async fn refused(runtime: &MasterRuntime, path: PathBuf) -> ErrorKind {
+    let command = RegisterProject {
+        repo_path: path,
+        name: None,
+    };
+    runtime
+        .register_project(command, device(), key())
+        .await
+        .expect_err("refused")
+        .kind()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_unusable_path_names_its_problem() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let plain = TempDir::new().expect("temp dir");
+    let missing = plain.path().join("nope");
+    assert_eq!(
+        refused(&runtime, missing).await,
+        problem(RepoPathProblem::Missing)
+    );
+    let file = plain.path().join("file.txt");
+    fs::write(&file, "x").expect("file");
+    assert_eq!(
+        refused(&runtime, file).await,
+        problem(RepoPathProblem::NotFolder)
+    );
+    let top = plain.path().join("top");
+    let sub = top.join("src");
+    fs::create_dir_all(&sub).expect("sub");
+    fs::create_dir_all(top.join(".git")).expect("git");
+    assert_eq!(
+        refused(&runtime, sub).await,
+        problem(RepoPathProblem::InsideRepository)
+    );
+    assert_eq!(
+        refused(&runtime, plain.path().to_path_buf()).await,
+        problem(RepoPathProblem::NotRepository)
+    );
     shutdown(runtime).await;
 }
 
@@ -109,7 +156,7 @@ async fn a_repository_inside_the_data_directory_is_refused() {
             .register_project(command, device(), key())
             .await
             .expect_err("inside the data directory");
-        assert_eq!(error.kind(), ErrorKind::Invalid { field: "repo_path" });
+        assert_eq!(error.kind(), problem(RepoPathProblem::InsideDataDir));
     }
     shutdown(runtime).await;
 }

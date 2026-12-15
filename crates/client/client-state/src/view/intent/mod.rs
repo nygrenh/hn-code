@@ -16,8 +16,9 @@ pub use mutation::{
     TurnOverrides,
 };
 pub use outcome::{
-    IntentFailure, IntentReply, IntentStatus, OutboxPersistence, OutboxRow, OutboxState,
-    PreconditionView, Replayed, RpcFailure, RpcFailureDetail, SendPreview, UploadProgress,
+    FolderProblem, IntentFailure, IntentReply, IntentStatus, OutboxPersistence, OutboxRow,
+    OutboxState, PreconditionView, Replayed, RpcFailure, RpcFailureDetail, SendPreview,
+    UploadProgress,
 };
 
 mod mutation;

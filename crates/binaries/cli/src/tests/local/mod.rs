@@ -56,10 +56,13 @@ fn missing_plain_or_file_paths_are_usage_errors_with_a_human_message() {
     let cwd = dir.path().canonicalize().unwrap();
     fs::create_dir_all(cwd.join("plain")).unwrap();
     fs::write(cwd.join("file"), b"x").unwrap();
+    repo(&cwd, "top");
+    fs::create_dir_all(cwd.join("top/src")).unwrap();
     for (raw, text) in [
         ("missing", "does not exist"),
-        ("plain", "not a git repository"),
-        ("file", "not a directory"),
+        ("plain", "not a Git repository. Run `git init`"),
+        ("file", "is a file, not a folder"),
+        ("top/src", "top folder"),
         ("~/code", "does not exist"),
     ] {
         let error = local_repo_path(raw, None, &cwd).unwrap_err();

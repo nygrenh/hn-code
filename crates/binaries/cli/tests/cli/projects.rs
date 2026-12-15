@@ -203,6 +203,6 @@ async fn add_checks_a_local_path_before_contacting_the_master() {
         .run(&["projects", "add", "x", plain.to_str().unwrap()], "")
         .await;
     assert_eq!(run.code, 2, "{run:?}");
-    assert!(run.stderr.contains("not a git repository"), "{run:?}");
+    assert!(run.stderr.contains("not a Git repository"), "{run:?}");
     assert_eq!(fake.accepted(), before, "the master was not contacted");
 }

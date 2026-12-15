@@ -302,3 +302,105 @@ fn only_do_the_work_consults_the_permissions() {
     let agent = mode_effect(Mode::Agent).detail.expect("detail");
     assert!(agent.contains("unless the permissions allow it"));
 }
+
+#[test]
+fn a_version_mismatch_advises_the_side_that_is_older() {
+    use client_state::view::MasterPhase;
+
+    use crate::{NextStep, version_mismatch};
+
+    let phase = |min, max| MasterPhase::VersionMismatch { min, max };
+    let newer = phase(Some(u16::MAX), Some(u16::MAX));
+    assert_eq!(
+        version_mismatch(newer, true, None).next,
+        Some(NextStep::UpdateApp)
+    );
+    assert_eq!(
+        version_mismatch(newer, false, None).next,
+        Some(NextStep::UpdateApp)
+    );
+    let older = phase(Some(0), Some(0));
+    assert_eq!(
+        version_mismatch(older, true, None).next,
+        Some(NextStep::RestartMaster { master: None })
+    );
+    assert_eq!(
+        version_mismatch(older, false, None).next,
+        Some(NextStep::UpdateMaster)
+    );
+    let unknown = version_mismatch(phase(None, None), true, None);
+    assert_eq!(unknown.next, None);
+    assert_eq!(
+        crate::master_phase(older, None).next,
+        Some(NextStep::UpdateMaster)
+    );
+}
+
+#[test]
+fn every_folder_problem_says_what_is_wrong_and_what_to_do() {
+    use client_state::view::FolderProblem as P;
+
+    let all = [
+        P::Missing,
+        P::NotFolder,
+        P::NotRepository,
+        P::InsideRepository,
+        P::InsideDataDir,
+        P::Denied,
+    ];
+    let texts: Vec<_> = all.into_iter().map(crate::folder_problem).collect();
+    for wording in &texts {
+        assert!(wording.detail.is_some(), "{wording:?}");
+    }
+    let inside = crate::folder_problem(P::InsideRepository);
+    assert!(inside.detail.unwrap().contains("top folder"));
+    assert!(!inside.headline.contains("not a Git"));
+    let mut headlines: Vec<_> = texts.iter().map(|text| text.headline.clone()).collect();
+    headlines.dedup();
+    assert_eq!(headlines.len(), all.len());
+}
+
+#[test]
+fn a_rejected_folder_shows_the_folder_wording() {
+    use client_state::view::{FolderProblem, IntentFailure, RpcCode, RpcFailure, RpcFailureDetail};
+
+    let rejected = IntentFailure::Rejected(RpcFailure {
+        code: RpcCode::InvalidRequest,
+        message: String::new(),
+        retry_after_ms: None,
+        detail: RpcFailureDetail::Folder(FolderProblem::NotRepository),
+    });
+    let wording = failure(&rejected, None);
+    assert_eq!(wording, crate::folder_problem(FolderProblem::NotRepository));
+}
+
+#[test]
+fn local_server_wording_covers_found_key_and_none() {
+    use client_state::view::{LocalModelView, LocalServerFinding};
+
+    use crate::{NextStep, local_server, reported_context};
+
+    let found = LocalServerFinding::Found {
+        base_url: "http://127.0.0.1:1234/v1".into(),
+        models: vec![LocalModelView {
+            id: "m".into(),
+            context_window_tokens: Some(32_768),
+        }],
+    };
+    let text = local_server(&found);
+    assert!(
+        text.detail
+            .unwrap()
+            .contains("http://127.0.0.1:1234/v1 · 1 model")
+    );
+    let none = local_server(&LocalServerFinding::NoneFound);
+    assert_eq!(none.next, Some(NextStep::Retry));
+    assert!(none.detail.unwrap().contains("enter its address"));
+    let key = local_server(&LocalServerFinding::NeedsKey {
+        base_url: "http://x/v1".into(),
+    });
+    assert!(key.headline.contains("API key"));
+    assert_eq!(reported_context(None), None);
+    let detail = reported_context(Some(32_768)).unwrap().detail.unwrap();
+    assert_eq!(detail, "32,768 tokens, reported by the server");
+}

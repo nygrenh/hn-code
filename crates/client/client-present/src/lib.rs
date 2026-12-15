@@ -11,11 +11,13 @@ pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
 pub use event::{client_event, notification};
 pub use failure::{failure, intent_status};
+pub use folder::folder_problem;
 pub use format::{absolute, ago, bytes, chars, duration, expires, files_changed, plural, when};
 pub use labels::{
     SessionLabelScope, device_name, master_name, profile_name, project_name, session_labels,
     session_name,
 };
+pub use local_server::{local_server, reported_context};
 pub use permissions::{
     Action, commands_not_sandboxed, defaults_scope, defaults_summary, mode_effect, permission,
     reads_always_allowed,
@@ -30,7 +32,7 @@ pub use queue::{
 pub use status::{
     approval_outcome, approval_state, attempt_state, block_abort_reason, device_kind,
     folder_shared, item_state, master_phase, mode, session_status, tool_effect, tool_status,
-    turn_phase, work_status, workspace_outcome,
+    turn_phase, version_mismatch, work_status, workspace_outcome,
 };
 pub use wording::{Case, NextStep, Wording};
 
@@ -39,8 +41,10 @@ mod close;
 mod ending;
 mod event;
 mod failure;
+mod folder;
 mod format;
 mod labels;
+mod local_server;
 mod permissions;
 mod provider;
 mod queue;

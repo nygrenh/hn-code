@@ -444,3 +444,24 @@ fn deadlines_are_asked_for_with_a_wake() {
     });
     assert_eq!(wake, Some(harness.now + Duration::from_secs(10)));
 }
+
+#[test]
+fn version_skew_names_the_older_side() {
+    use hn_code_client_state::view::VersionSkew;
+    let ours = protocol::PROTOCOL_VERSION;
+    let skew = |min, max| MasterPhase::VersionMismatch { min, max }.version_skew();
+    assert_eq!(
+        skew(Some(ours + 1), Some(ours + 2)),
+        Some(VersionSkew::AppOlder)
+    );
+    assert_eq!(
+        skew(Some(ours - 2), Some(ours - 1)),
+        Some(VersionSkew::MasterOlder)
+    );
+    assert_eq!(skew(None, None), Some(VersionSkew::Unknown));
+    assert_eq!(MasterPhase::Ready.version_skew(), None);
+
+    let mut harness = negotiating(None);
+    harness.notice(reject(RejectReason::UnsupportedVersion, None));
+    assert_eq!(phase(&harness).version_skew(), Some(VersionSkew::AppOlder));
+}
