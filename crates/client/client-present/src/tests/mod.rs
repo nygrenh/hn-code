@@ -293,14 +293,41 @@ fn only_do_the_work_consults_the_permissions() {
     use crate::mode_effect;
 
     for mode in [Mode::Ask, Mode::Plan] {
-        let detail = mode_effect(mode).detail.expect("detail");
+        let detail = mode_effect(mode, None).detail.expect("detail");
         assert!(
             detail.contains("never edits files or runs commands"),
             "{detail}"
         );
     }
-    let agent = mode_effect(Mode::Agent).detail.expect("detail");
+    let agent = mode_effect(Mode::Agent, None).detail.expect("detail");
     assert!(agent.contains("unless the permissions allow it"));
+}
+
+#[test]
+fn do_the_work_describes_the_permissions_in_force() {
+    use client_state::view::{Mode, Permission, SessionPermissions};
+
+    use crate::mode_effect;
+
+    let said = |edit, run_commands| {
+        let now = SessionPermissions {
+            edit,
+            run_commands,
+            other_rules: false,
+        };
+        mode_effect(Mode::Agent, Some(now))
+            .detail
+            .expect("detail")
+            .into_owned()
+    };
+    let all = said(Permission::Allow, Permission::Allow);
+    assert!(
+        all.contains("allowed without asking") && !all.contains("asks first"),
+        "{all}"
+    );
+    assert!(said(Permission::Allow, Permission::Ask).contains("each command asks first"));
+    assert!(said(Permission::Ask, Permission::Allow).contains("each edit asks first"));
+    assert!(said(Permission::Ask, Permission::Ask).contains("Each edit and command asks first"));
 }
 
 #[test]

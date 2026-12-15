@@ -94,21 +94,6 @@ fn list<'a>(
     .into()
 }
 
-const fn explain(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Ask => {
-            "hn-code answers questions about your code. It only reads and never changes anything."
-        }
-        Mode::Plan => {
-            "hn-code looks through the project and writes a plan, without changing anything."
-        }
-        Mode::Agent => {
-            "hn-code edits files and runs commands to do the work, asking you before risky steps."
-        }
-        Mode::Unknown(_) => "Another way of working this master offers.",
-    }
-}
-
 pub(super) fn mode<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
     let p = l.pal;
     let label = app.wizard_master_label(w.inputs().master);
@@ -122,10 +107,17 @@ pub(super) fn mode<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Messa
             .label(format!("Reading what {label} offers…"), Type::Body, p.amber)
             .into();
     }
+    let allowed = w
+        .existing
+        .as_deref()
+        .map(client_state::view::SessionPermissions::of);
     let mut cards = column![].spacing(l.space(Spacing::Sm));
     for mode in modes {
         let title = crate::labels::mode_name(mode);
-        let detail = explain(mode);
+        let detail = client_present::mode_effect(mode, allowed)
+            .detail
+            .map(std::borrow::Cow::into_owned)
+            .unwrap_or_default();
         cards = cards.push(choice_card(
             l,
             title,

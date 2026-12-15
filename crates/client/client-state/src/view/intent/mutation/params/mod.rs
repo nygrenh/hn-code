@@ -76,6 +76,17 @@ pub struct SessionDefaults {
     pub run_commands: Permission,
 }
 
+impl SessionDefaults {
+    /// What a new session may do without asking under these defaults.
+    pub const fn permissions(&self) -> crate::view::SessionPermissions {
+        crate::view::SessionPermissions {
+            edit: self.edit,
+            run_commands: self.run_commands,
+            other_rules: false,
+        }
+    }
+}
+
 /// What a stop reaches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StopRequest {

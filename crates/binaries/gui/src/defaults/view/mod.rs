@@ -55,7 +55,7 @@ fn rows(ctx: Ctx, props: &Props, defaults: SessionDefaults) -> Element<'static, 
             .map(|mode| {
                 row(
                     ctx,
-                    client_present::mode_effect(mode),
+                    client_present::mode_effect(mode, Some(defaults.permissions())),
                     Mark::Tick(defaults.mode == mode),
                     press(DefaultsMsg::Mode(mode)),
                 )
