@@ -163,7 +163,7 @@ fn partial_commit_retries_only_the_policy_without_adopting_other_replies() {
     let (policy, frozen) = only(&recorder);
     assert!(matches!(&frozen, Intent::MutateKeyed {
         mutation: Mutation::SetPolicy { session, add_rules, .. }, ..
-    } if *session == row.id && add_rules.len() == 2));
+    } if *session == row.id && add_rules.len() == 1));
 
     reply(&mut app, create, policy_queued(row.id.master()));
     assert_eq!(app.layers.wizard().unwrap().created, Some(row.id));
@@ -234,7 +234,7 @@ fn project_child_returns_to_the_exact_session_and_enables_partial_cleanup() {
         Some(project.id)
     );
     send(&mut app, WizardMsg::Profile(profile));
-    send(&mut app, WizardMsg::Preset(Preset::Reads));
+    send(&mut app, WizardMsg::Preset(Preset::Edits));
     to_review(&mut app);
     go(&mut app, Nav::Primary);
     let (create, intent) = only(&recorder);
