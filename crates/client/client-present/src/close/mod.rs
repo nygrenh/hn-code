@@ -1,7 +1,6 @@
 //! What closing the window would lose, in plain words.
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
-use crate::plural;
 
 /// Changes not known to be saved, by why.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -48,7 +47,7 @@ pub fn unsaved_changes(unsaved: Unsaved, lead: CloseLead) -> String {
     .collect();
     let lost = format!(
         "{} would be lost if you close now: {}.",
-        plural(unsaved.total(), "change", "changes"),
+        crate::plural(unsaved.total(), "change", "changes"),
         parts.join(", ")
     );
     match lead {
