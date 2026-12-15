@@ -101,3 +101,26 @@ fn profile_names_are_the_last_path_segment_within_the_limit() {
     assert_eq!(profile_name("org/model-x"), "model-x");
     assert!(profile_name(&"a".repeat(500)).len() <= crate::profiles::MAX_PROFILE_NAME);
 }
+
+#[test]
+fn waiting_says_what_is_happening() {
+    let idle = client_present::setup_waiting(None, false);
+    let starting = client_present::setup_waiting(None, true);
+    let reaching = client_present::setup_waiting(Some("Home"), false);
+    assert_eq!(idle.headline, "Where should hn-code run?");
+    assert_eq!(starting.headline, "Starting hn-code on this computer");
+    assert_eq!(reaching.headline, "Connecting to Home");
+}
+
+#[test]
+fn every_start_block_has_a_reason_to_show() {
+    for block in [
+        StartBlock::NoMaster,
+        StartBlock::NoModel,
+        StartBlock::NoKey,
+        StartBlock::NoModelId,
+        StartBlock::NoProject,
+    ] {
+        assert!(!client_present::start_blocked(block).headline.is_empty());
+    }
+}

@@ -209,6 +209,13 @@ impl Connections {
             .map(|status| (status.severity(), status.wording()))
     }
 
+    /// Whether the last feedback is a warning or an error.
+    pub(crate) fn feedback_failed(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|status| status.severity() != crate::app::Severity::Info)
+    }
+
     fn feedback(&mut self, status: Status) {
         self.status = Some(status);
     }

@@ -249,6 +249,7 @@ impl App {
                     .id_of(layer)
                     .map(|id| crate::connection::device_view(self, l, id, wizard)),
                 Layer::Masters => Some(connection::view(self, l)),
+                Layer::ConnectForm(_) if self.setup_form_hidden() => None,
                 Layer::ConnectForm(form) => self
                     .layers
                     .id_of(layer)

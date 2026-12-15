@@ -29,13 +29,18 @@ pub const fn project_heading() -> Wording {
     Wording::label("Project")
 }
 
-/// Setup while no master answers yet; `label` names the master being reached.
-pub fn setup_waiting(label: Option<&str>) -> Wording {
-    match label {
-        Some(label) => owned(format!("Connecting to {label}")),
-        None => Wording::label("Starting hn-code on this computer"),
+/// Setup while no master answers yet; `label` names the master being reached and
+/// `busy` says a start or pairing is under way.
+pub fn setup_waiting(label: Option<&str>, busy: bool) -> Wording {
+    match (label, busy) {
+        (Some(label), _) => {
+            owned(format!("Connecting to {label}")).with_detail("This takes a few seconds.")
+        }
+        (None, true) => Wording::label("Starting hn-code on this computer")
+            .with_detail("This takes a few seconds."),
+        (None, false) => Wording::label("Where should hn-code run?")
+            .with_detail("Start it on this computer, or use one you already have elsewhere."),
     }
-    .with_detail("This takes a few seconds.")
 }
 
 /// The detection is running.

@@ -39,6 +39,7 @@ impl App {
 
     /// Starts or reuses the master of this computer and pairs with it, through the connect form.
     pub(crate) fn pair_local_here(&mut self) -> Task<Message> {
+        self.setup.starting_here = true;
         self.layers
             .set_connect_form(Some(super::AddForm::new(ConnectMode::Local)));
         self.connect_go()

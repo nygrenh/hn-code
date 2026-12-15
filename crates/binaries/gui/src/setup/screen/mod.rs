@@ -24,6 +24,7 @@ impl App {
                     .masters
                     .first()
                     .map(|entry| entry.label.as_str()),
+                self.setup_starting_here(),
             ),
         };
         let commands_unasked = master

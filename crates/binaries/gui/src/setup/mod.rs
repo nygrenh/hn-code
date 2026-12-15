@@ -100,6 +100,8 @@ pub(crate) struct Setup {
     pub(crate) finished: bool,
     /// Pairing with the master of this computer was tried.
     pub(crate) paired_here: bool,
+    /// Setup started the master of this computer and its pairing has not finished.
+    pub(crate) starting_here: bool,
     pub(crate) master: Option<MasterId>,
     pub(crate) detect: Detect,
     pub(crate) source: Source,
@@ -117,6 +119,7 @@ impl Default for Setup {
         Self {
             finished: false,
             paired_here: false,
+            starting_here: false,
             master: None,
             detect: Detect::Idle,
             source: Source::Found,

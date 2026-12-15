@@ -100,7 +100,10 @@ impl Flows {
         };
         let ready = Stage::Ready { block: None };
         let setups = vec![
-            (Setup::default(), Stage::Waiting(Some("This computer"))),
+            (
+                Setup::default(),
+                Stage::Waiting(Some("This computer"), false),
+            ),
             (setup(Detect::Idle), ready_stage(None)),
             (
                 setup(listed(&[("qwen2.5-coder", Some(32768))])),

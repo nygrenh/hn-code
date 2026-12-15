@@ -230,3 +230,43 @@ fn pairing_completion_preserves_a_replacement_connection_form() {
         "new link draft"
     );
 }
+
+#[test]
+fn pairing_started_by_setup_does_not_open_masters() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
+    app.setup.starting_here = true;
+    send(&mut app, ConnMsg::AddOpen);
+    send(&mut app, ConnMsg::InviteText(secret(&uri())));
+    submit(&mut app);
+    recorder.take();
+    send(&mut app, ConnMsg::Close);
+    event(
+        &mut app,
+        ClientEvent::Paired {
+            master: master(),
+            device: own_device(),
+            device_name: "laptop".into(),
+        },
+    );
+    assert!(!app.layers.masters());
+    assert!(!app.setup.starting_here);
+}
+
+#[test]
+fn pairing_started_elsewhere_still_opens_masters() {
+    let (mut app, recorder) = app_with(Some(MasterPhase::PairingRequired));
+    send(&mut app, ConnMsg::AddOpen);
+    send(&mut app, ConnMsg::InviteText(secret(&uri())));
+    submit(&mut app);
+    recorder.take();
+    send(&mut app, ConnMsg::Close);
+    event(
+        &mut app,
+        ClientEvent::Paired {
+            master: master(),
+            device: own_device(),
+            device_name: "laptop".into(),
+        },
+    );
+    assert!(app.layers.masters());
+}

@@ -123,6 +123,21 @@ impl App {
         self.pair_local_here()
     }
 
+    /// Whether Setup is starting or pairing the master of this computer.
+    pub(crate) fn setup_starting_here(&self) -> bool {
+        let c = &self.connection;
+        self.setup.starting_here
+            && (c.starting_local || c.pairing.is_some() || self.setup_form_hidden())
+    }
+
+    /// Whether the connect form Setup opened stays out of sight: only a failure shows it.
+    pub(crate) fn setup_form_hidden(&self) -> bool {
+        self.setup.starting_here
+            && self.setup_needed()
+            && self.layers.add_draft_id().is_some()
+            && !self.connection.feedback_failed()
+    }
+
     pub(crate) fn setup_update(&mut self, message: SetupMsg) -> Task<Message> {
         match message {
             SetupMsg::LookAgain => {

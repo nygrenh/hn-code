@@ -55,7 +55,8 @@ impl App {
                     label,
                     device: device_name,
                 });
-                if !self.setup_needed() {
+                let from_setup = std::mem::take(&mut self.setup.starting_here);
+                if !from_setup && !self.setup_needed() {
                     self.layers.set_masters(true);
                 }
                 let task = if self.defer_pair_selection(master) {

@@ -32,7 +32,8 @@ pub(crate) struct Props<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Stage<'a> {
     /// No master answers yet; the label names the one being reached.
-    Waiting(Option<&'a str>),
+    /// The label and whether a start or pairing is under way.
+    Waiting(Option<&'a str>, bool),
     Ready {
         block: Option<StartBlock>,
     },
@@ -75,8 +76,8 @@ fn head<'a>(ctx: Ctx) -> Element<'a, Message> {
     col.into()
 }
 
-fn waiting<'a>(ctx: Ctx, label: Option<&str>) -> Element<'a, Message> {
-    let wording = client_present::setup_waiting(label);
+fn waiting<'a>(ctx: Ctx, label: Option<&str>, busy: bool) -> Element<'a, Message> {
+    let wording = client_present::setup_waiting(label, busy);
     let mut body = column![para(
         ctx,
         wording.headline.into_owned(),
@@ -86,6 +87,9 @@ fn waiting<'a>(ctx: Ctx, label: Option<&str>) -> Element<'a, Message> {
     .spacing(ctx.space(Spacing::Xs));
     if let Some(detail) = wording.detail {
         body = body.push(para(ctx, detail.into_owned(), Type::Small, ctx.pal.muted));
+    }
+    if label.is_some() || busy {
+        return card(ctx, body);
     }
     let actions = row![
         Action::new(
@@ -109,29 +113,38 @@ fn waiting<'a>(ctx: Ctx, label: Option<&str>) -> Element<'a, Message> {
     card(ctx, body.push(actions).spacing(ctx.space(Spacing::Md)))
 }
 
-fn start<'a>(ctx: Ctx, props: &Props<'a>, block: Option<StartBlock>) -> Element<'a, Message> {
-    let setup = props.setup;
-    let mut col = column![].spacing(ctx.space(Spacing::Md));
-    if props.commands_unasked {
-        let warning = client_present::commands_not_sandboxed();
-        col = col.push(
-            Callout::new(Tone::Warning, warning.headline.into_owned())
-                .body(
-                    warning
-                        .detail
-                        .map(std::borrow::Cow::into_owned)
-                        .unwrap_or_default(),
-                )
-                .icon(Icon::Shield)
-                .actions([Action::new(
-                    client_present::change_defaults().headline(Case::Sentence),
-                    ActionKind::Ghost,
-                    ActionState::Enabled(msg(SetupMsg::Defaults)),
-                )])
-                .view(ctx),
-        );
+/// The unasked-commands warning, when it applies.
+fn warning<'a>(ctx: Ctx, props: &Props<'a>) -> Option<Element<'a, Message>> {
+    if !props.commands_unasked {
+        return None;
     }
-    if let Some(launch) = &setup.launch {
+    let warning = client_present::commands_not_sandboxed();
+    Some(
+        Callout::new(Tone::Warning, warning.headline.into_owned())
+            .body(
+                warning
+                    .detail
+                    .map(std::borrow::Cow::into_owned)
+                    .unwrap_or_default(),
+            )
+            .icon(Icon::Shield)
+            .actions([Action::new(
+                client_present::change_defaults().headline(Case::Sentence),
+                ActionKind::Ghost,
+                ActionState::Enabled(msg(SetupMsg::Defaults)),
+            )])
+            .view(ctx),
+    )
+}
+
+/// The start button with its launch status and, when blocked, the reason.
+fn footer<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
+    let mut col = column![].spacing(ctx.space(Spacing::Sm));
+    let block = match props.stage {
+        Stage::Ready { block } => block,
+        Stage::Waiting(..) => return col.into(),
+    };
+    if let Some(launch) = &props.setup.launch {
         col = col.push(crate::launch::status(ctx, launch, msg(SetupMsg::Retry)));
     }
     let state = match block {
@@ -139,7 +152,7 @@ fn start<'a>(ctx: Ctx, props: &Props<'a>, block: Option<StartBlock>) -> Element<
         Some(StartBlock::Working) => ActionState::Pending,
         Some(reason) => ActionState::Disabled(client_present::start_blocked(reason)),
     };
-    col.push(
+    col = col.push(
         Action::new(
             client_present::start_coding().headline(Case::Sentence),
             ActionKind::Primary,
@@ -147,16 +160,31 @@ fn start<'a>(ctx: Ctx, props: &Props<'a>, block: Option<StartBlock>) -> Element<
         )
         .width(Length::Fill)
         .view(ctx),
-    )
-    .into()
+    );
+    if let Some(
+        reason @ (StartBlock::NoMaster
+        | StartBlock::NoModel
+        | StartBlock::NoKey
+        | StartBlock::NoModelId
+        | StartBlock::NoProject),
+    ) = block
+    {
+        col = col.push(para(
+            ctx,
+            client_present::start_blocked(reason).headline(Case::Sentence),
+            Type::Small,
+            ctx.pal.muted,
+        ));
+    }
+    col.into()
 }
 
-/// The screen's content, without the page around it.
-pub(crate) fn body<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
+/// The scrolling part of the screen.
+fn content<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
     let mut page = column![head(ctx)].spacing(ctx.space(Spacing::Xl));
     match &props.stage {
-        Stage::Waiting(label) => page = page.push(waiting(ctx, *label)),
-        Stage::Ready { block } => {
+        Stage::Waiting(label, busy) => page = page.push(waiting(ctx, *label, *busy)),
+        Stage::Ready { .. } => {
             page = page
                 .push(section(
                     ctx,
@@ -167,8 +195,10 @@ pub(crate) fn body<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
                     ctx,
                     &client_present::project_heading().headline(Case::Sentence),
                     project::view(ctx, props.setup),
-                ))
-                .push(start(ctx, props, *block));
+                ));
+            if let Some(warning) = warning(ctx, props) {
+                page = page.push(warning);
+            }
         }
     }
     page.max_width(ctx.extent(Extent::Column))
@@ -176,19 +206,29 @@ pub(crate) fn body<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
         .into()
 }
 
-/// The whole screen.
+/// The screen's content, without the page around it.
+pub(crate) fn body<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
+    column![content(ctx, props), footer(ctx, props)]
+        .spacing(ctx.space(Spacing::Xl))
+        .max_width(ctx.extent(Extent::Column))
+        .width(Fill)
+        .into()
+}
+
+/// The whole screen; the start button stays below the scrolling content.
 pub(crate) fn view<'a>(ctx: Ctx, props: &Props<'a>) -> Element<'a, Message> {
-    container(
-        Scroll::new(
-            ctx,
-            container(body(ctx, props))
-                .center_x(Fill)
-                .padding(ctx.space(Spacing::Xxl)),
-        )
-        .height(Fill),
+    let pad = ctx.space(Spacing::Xxl);
+    let scrolling = Scroll::new(
+        ctx,
+        container(content(ctx, props)).center_x(Fill).padding(pad),
     )
-    .width(Fill)
-    .height(Fill)
-    .style(theme::flat(ctx.pal.bg))
-    .into()
+    .height(Fill);
+    let pinned = container(footer(ctx, props))
+        .max_width(ctx.extent(Extent::Column))
+        .padding([ctx.space(Spacing::Md), pad]);
+    container(column![scrolling, container(pinned).center_x(Fill)])
+        .width(Fill)
+        .height(Fill)
+        .style(theme::flat(ctx.pal.bg))
+        .into()
 }
