@@ -26,23 +26,14 @@ impl RuleKind {
 /// What a rule lets hn-code do, in words.
 pub(crate) const fn effect_label(effect: ToolEffect) -> &'static str {
     match effect {
-        ToolEffect::ReadWorkspace => "Read project files",
         ToolEffect::WriteWorkspace => "Edit project files",
         ToolEffect::RunProcess => "Run commands",
-        ToolEffect::Network => "Use the network",
-        ToolEffect::External => "Change things outside the project",
         _ => "Other actions",
     }
 }
 
-/// The effects a rule can name.
-pub(crate) const EFFECTS: [ToolEffect; 5] = [
-    ToolEffect::ReadWorkspace,
-    ToolEffect::WriteWorkspace,
-    ToolEffect::RunProcess,
-    ToolEffect::Network,
-    ToolEffect::External,
-];
+/// The effects a rule can name: reads never ask, and no tool uses the others.
+pub(crate) const EFFECTS: [ToolEffect; 2] = [ToolEffect::WriteWorkspace, ToolEffect::RunProcess];
 
 /// An allow-rule under construction.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -296,7 +296,7 @@ The text output is `id  <n>k ctx  in $<price>  out $<price>` per million tokens 
 
 ```text
 hn-code sessions ls [--project <id>] [--archived] [--limit <n>]
-hn-code sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent [--profile <id>]]
+hn-code sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent] [--profile <id>]
 hn-code sessions setup
 hn-code sessions show <session>
 hn-code sessions rename <session> <title>
@@ -404,7 +404,16 @@ Built-in workspace tools (`hn-code-tools-workspace`):
 - `write`: create a file or replace its whole contents (`write_workspace`).
 - `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds (`run_process`, `write_workspace`).
 
-Reads are always allowed. In `agent` mode every other effect needs a matching session allow-rule or an approval. `network` and `external` effects only accept a rule that names the tool, never a `*` rule.
+Reads are always allowed. In `agent` mode editing and running commands need a matching session allow-rule or an approval; `ask` and `plan` allow neither. A rule for `run_process` also covers the writes of the same command. **Commands are not sandboxed**: a command can do anything your account can, including outside the project folder. There is no network tool, so there is no network permission. A rule that could never apply (a read rule, or one for an effect no tool declares) is refused instead of stored.
+
+## Defaults for new sessions
+
+```text
+hn-code defaults show
+hn-code defaults set [--mode ask|plan|agent] [--profile <name|id> | --clear-profile] [--edit ask|allow] [--commands ask|allow]
+```
+
+The master stores these once, so every device shares them. A new master starts with `agent` mode, editing allowed and commands allowed, which is: read, edit and run commands without asking. `set` replaces the saved values with the current ones plus your flags. A session created without an explicit mode or profile (for example `hn-code sessions new`) takes the defaults in the same operation that creates it, rules included. Existing sessions keep their own policy.
 
 ## The project folder
 
@@ -423,7 +432,7 @@ hn-code deny <session> <approval> [--reason <text>]
 `hn-code approvals` lists pending approvals of every session, or of one session with `--session`; `--recent` adds recently resolved ones. `--remember` approves and adds a session allow-rule:
 
 - `TOOL`: a tool name or `*`.
-- `EFFECT`: `read_workspace`, `write_workspace`, `run_process`, `network` or `external`.
+- `EFFECT`: `write_workspace` or `run_process`.
 - `MATCHER`: `*` (any arguments, the default), `argv=WORD…` (commands whose argv starts with these space-separated words) or `glob=PATTERN` (paths matching a glob).
 
 For example `hn-code approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. The deny reason is shown to the model.

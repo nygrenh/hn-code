@@ -227,11 +227,11 @@ pub(crate) struct SessionsNew {
     /// Title; omitted means an automatic title.
     #[arg(long)]
     pub(crate) title: Option<String>,
-    /// Session mode.
+    /// Session mode; without it the master's saved default applies.
     #[arg(long, value_enum)]
     pub(crate) mode: Option<ModeArg>,
-    /// Default model profile.
-    #[arg(long, requires = "mode")]
+    /// Default model profile; without it the master's saved default applies.
+    #[arg(long)]
     pub(crate) profile: Option<ProfileId>,
 }
 
