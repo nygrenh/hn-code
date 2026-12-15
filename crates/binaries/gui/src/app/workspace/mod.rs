@@ -184,6 +184,11 @@ impl App {
                 iced::widget::text_editor::Motion::DocumentEnd,
             ));
         }
+        self.catalog.overrides = workspace
+            .composer_overrides
+            .iter()
+            .map(|kept| (kept.session, kept.overrides))
+            .collect();
         self.onboarding.restore_workspace(workspace);
     }
 }

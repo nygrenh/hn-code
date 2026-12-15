@@ -89,6 +89,10 @@ impl App {
                 | Message::ToggleTheme
                 | Message::ToggleSidebar
                 | Message::SelectSession(_)
+                | Message::Catalog(
+                    crate::projects::CatalogMsg::PickMode(..)
+                        | crate::projects::CatalogMsg::PickProfile(..),
+                )
                 | Message::ToggleProject(_)
                 | Message::Activate(_)
                 | Message::Onboarding(

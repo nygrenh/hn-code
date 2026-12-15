@@ -7,7 +7,7 @@ use std::num::NonZeroU64;
 use crate::dock::Pane;
 use crate::onboarding::Step;
 use client_state::re_exports::{MasterId, ProjectId, SessionId};
-use client_state::view::Q;
+use client_state::view::{Q, TurnOverrides};
 
 /// Session and setup facts kept by the user between launches.
 #[derive(Clone, PartialEq)]
@@ -16,6 +16,8 @@ pub(crate) struct WorkspaceState {
     pub(crate) collapsed_projects: Vec<Q<ProjectId>>,
     pub(crate) active_pane: Option<Pane>,
     pub(crate) composer_drafts: Vec<ComposerDraft>,
+    /// Mode and model chosen from the composer, per session.
+    pub(crate) composer_overrides: Vec<ComposerOverride>,
     /// Ordered local copies that are not backed by a verified durable outbox row.
     pub(crate) recovered_messages: Vec<RecoveredMessage>,
     /// Next local recovery id; `None` means the id space is exhausted.
@@ -29,6 +31,13 @@ pub(crate) struct WorkspaceState {
 pub(crate) struct ComposerDraft {
     pub(crate) session: Q<SessionId>,
     pub(crate) text: String,
+}
+
+/// A composer mode or model override kept across restarts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ComposerOverride {
+    pub(crate) session: Q<SessionId>,
+    pub(crate) overrides: TurnOverrides,
 }
 
 #[derive(Clone, PartialEq)]
@@ -109,6 +118,7 @@ impl Default for WorkspaceState {
             collapsed_projects: Vec::new(),
             active_pane: None,
             composer_drafts: Vec::new(),
+            composer_overrides: Vec::new(),
             recovered_messages: Vec::new(),
             next_recovery_id: Some(LocalRecoveryId(NonZeroU64::MIN)),
             selected_setup_master: None,
@@ -167,6 +177,7 @@ impl fmt::Debug for WorkspaceState {
             .field("collapsed_projects", &self.collapsed_projects)
             .field("active_pane", &self.active_pane)
             .field("composer_draft_count", &self.composer_drafts.len())
+            .field("composer_overrides", &self.composer_overrides)
             .field("recovered_message_count", &self.recovered_messages.len())
             .field("next_recovery_id", &self.next_recovery_id)
             .field("selected_setup_master", &self.selected_setup_master)

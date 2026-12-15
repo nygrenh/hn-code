@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use serde::{Deserialize, Serialize};
 
-use client_state::re_exports::{MasterId, ProjectId, SessionId};
+use client_state::re_exports::{MasterId, ProfileId, ProjectId, SessionId};
 
 mod convert;
 
@@ -15,6 +15,7 @@ pub(crate) struct StoredWorkspace {
     collapsed_projects: Vec<StoredProject>,
     active_pane: Option<usize>,
     composer_drafts: Vec<StoredDraft>,
+    composer_overrides: Vec<StoredOverride>,
     recovered_messages: Vec<StoredRecoveredMessage>,
     next_recovery_id: Option<u64>,
     selected_setup_master: Option<MasterId>,
@@ -41,6 +42,21 @@ struct StoredProject {
 struct StoredDraft {
     session: StoredSession,
     text: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredOverride {
+    session: StoredSession,
+    profile: Option<ProfileId>,
+    mode: Option<StoredMode>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+enum StoredMode {
+    Ask,
+    Plan,
+    Agent,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

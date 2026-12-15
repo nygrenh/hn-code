@@ -191,6 +191,19 @@ impl App {
             |offers| (offers.profile_choices(), offers.profile_selected(overrides)),
         )
     }
+
+    /// The active session's own model, by name, once both are known.
+    pub(crate) fn default_profile_name(&self) -> Option<String> {
+        let id = self
+            .active
+            .and_then(|id| self.model.transcript(id))?
+            .default_profile?;
+        self.active_offers()?
+            .profiles
+            .iter()
+            .find(|profile| *profile.id.id() == id)
+            .map(|profile| profile.name.clone())
+    }
 }
 
 enum StopControl {

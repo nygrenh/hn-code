@@ -163,6 +163,35 @@ fn workspace_capture_and_restore_keep_exact_composer_text() {
 }
 
 #[test]
+fn composer_mode_and_model_survive_a_restart() {
+    use crate::projects::{CatalogMsg, ModeChoice};
+    let mut app = demo_app();
+    let active = app.active.unwrap();
+    drop(app.update(Message::Catalog(CatalogMsg::PickMode(
+        active,
+        ModeChoice::Mode(client_state::view::Mode::Plan),
+    ))));
+    let state = app.capture_ui_state();
+    assert_eq!(state.workspace.composer_overrides.len(), 1);
+    let restored = App::new(app.model.as_ref().clone(), state, true, None);
+    assert_eq!(
+        restored.catalog.overrides(active).mode,
+        Some(client_state::view::Mode::Plan)
+    );
+    // Choosing the session default again leaves nothing to keep.
+    drop(app.update(Message::Catalog(CatalogMsg::PickMode(
+        active,
+        ModeChoice::Default(None),
+    ))));
+    assert!(
+        app.capture_ui_state()
+            .workspace
+            .composer_overrides
+            .is_empty()
+    );
+}
+
+#[test]
 fn restored_selection_waits_for_its_session_and_respects_user_selection() {
     let full = crate::demo::model().unwrap();
     let saved = full.list.sessions[0].id;

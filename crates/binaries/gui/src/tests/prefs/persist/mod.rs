@@ -5,12 +5,12 @@ use crate::dock::Pane;
 use crate::layouts::{builtin, default_layout};
 use crate::onboarding::Step;
 use crate::persist::{
-    ComposerDraft, LocalRecoveryId, MAX_STATE_BYTES, RecoveredMessage, SetupProgress, UiState,
-    WorkspaceState, load, parse, render, save,
+    ComposerDraft, ComposerOverride, LocalRecoveryId, MAX_STATE_BYTES, RecoveredMessage,
+    SetupProgress, UiState, WorkspaceState, load, parse, render, save,
 };
 use crate::settings::{Accent, Settings, ThemeMode};
-use client_state::re_exports::{MasterId, ProjectId, SessionId};
-use client_state::view::Q;
+use client_state::re_exports::{MasterId, ProfileId, ProjectId, SessionId};
+use client_state::view::{Mode, Q, TurnOverrides};
 
 fn custom() -> UiState {
     let l = default_layout();
@@ -57,6 +57,13 @@ fn state_round_trips_through_the_file_format() {
         composer_drafts: vec![ComposerDraft {
             session: session(first, 5),
             text: "hello\nλ world  \n".into(),
+        }],
+        composer_overrides: vec![ComposerOverride {
+            session: session(first, 6),
+            overrides: TurnOverrides {
+                profile: Some(ProfileId::from_bytes([7; 16])),
+                mode: Some(Mode::Plan),
+            },
         }],
         recovered_messages: vec![RecoveredMessage {
             id: LocalRecoveryId::new(1).unwrap(),
@@ -407,6 +414,24 @@ fn duplicate_workspace_recovery_ids_are_rejected() {
         {"id": 1, "session": {"master": master, "session": session_id}, "text": "second"}
     ]);
     value["workspace"]["next_recovery_id"] = serde_json::json!(2);
+    let loaded = parse(&json(&value));
+    assert_eq!(loaded.state.workspace, WorkspaceState::default());
+    assert!(matches!(
+        loaded.warnings.as_slice(),
+        [crate::persist::StateWarning::Workspace]
+    ));
+}
+
+#[test]
+fn duplicate_composer_overrides_are_rejected() {
+    let mut value =
+        serde_json::from_slice::<serde_json::Value>(&render(&UiState::default()).unwrap()).unwrap();
+    let kept = serde_json::json!({
+        "session": {"master": master(1).to_string(), "session": SessionId::from_bytes([2; 16]).to_string()},
+        "profile": null,
+        "mode": "Plan"
+    });
+    value["workspace"]["composer_overrides"] = serde_json::json!([kept, kept]);
     let loaded = parse(&json(&value));
     assert_eq!(loaded.state.workspace, WorkspaceState::default());
     assert!(matches!(

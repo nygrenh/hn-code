@@ -262,6 +262,19 @@ impl App {
                     .retain(|draft| draft.session != session);
             }
         }
+        workspace.composer_overrides = self
+            .catalog
+            .overrides
+            .iter()
+            .filter(|(_, overrides)| **overrides != client_state::view::TurnOverrides::default())
+            .map(|(session, overrides)| persist::ComposerOverride {
+                session: *session,
+                overrides: *overrides,
+            })
+            .collect();
+        workspace
+            .composer_overrides
+            .sort_by_key(|kept| kept.session);
         UiState {
             layout: self.layout.clone(),
             shown: self.shown,

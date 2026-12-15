@@ -7,8 +7,8 @@ use std::collections::HashSet;
 
 use client_state::re_exports::{MasterId, SessionId};
 use client_state::view::{
-    ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus, MasterPhase, Q, ReadRequest,
-    Remote,
+    ClientEvent, Fetch, Intent, IntentFailure, IntentReply, IntentStatus, MasterPhase, Q,
+    ReadRequest, Remote, RemoteSource,
 };
 
 use crate::app::App;
@@ -244,8 +244,20 @@ impl App {
             }
         }
         let model = std::sync::Arc::clone(&self.model);
+        // A session missing from a list not yet answered is not deleted.
+        let answered = |session: Q<SessionId>| {
+            model
+                .snapshot
+                .master(session.master())
+                .map(|master| master.session_list_remote())
+                .is_some_and(|remote| {
+                    remote.source == RemoteSource::Live
+                        && matches!(remote.fetch, Fetch::Idle)
+                        && remote.value.is_some()
+                })
+        };
         self.catalog
             .overrides
-            .retain(|session, _| model.row(*session).is_some());
+            .retain(|session, _| model.row(*session).is_some() || !answered(*session));
     }
 }

@@ -4,17 +4,18 @@ use crate::prelude::*;
 use std::collections::HashSet;
 
 use client_state::re_exports::{ProjectId, SessionId};
-use client_state::view::Q;
+use client_state::view::{Mode, Q, TurnOverrides};
 
 use crate::dock::Pane;
 use crate::onboarding::Step;
 use crate::persist::{
-    ComposerDraft, LocalRecoveryId, RecoveredMessage, SetupProgress, WorkspaceState,
+    ComposerDraft, ComposerOverride, LocalRecoveryId, RecoveredMessage, SetupProgress,
+    WorkspaceState,
 };
 
 use super::{
-    StoredDraft, StoredProject, StoredRecoveredMessage, StoredSession, StoredSetupProgress,
-    StoredStep, StoredWorkspace,
+    StoredDraft, StoredMode, StoredOverride, StoredProject, StoredRecoveredMessage, StoredSession,
+    StoredSetupProgress, StoredStep, StoredWorkspace,
 };
 
 impl From<Q<SessionId>> for StoredSession {
@@ -71,6 +72,28 @@ impl From<StoredStep> for Step {
     }
 }
 
+impl StoredMode {
+    /// `None` for a mode this build cannot name.
+    const fn of(mode: Mode) -> Option<Self> {
+        match mode {
+            Mode::Ask => Some(Self::Ask),
+            Mode::Plan => Some(Self::Plan),
+            Mode::Agent => Some(Self::Agent),
+            Mode::Unknown(_) => None,
+        }
+    }
+}
+
+impl From<StoredMode> for Mode {
+    fn from(value: StoredMode) -> Self {
+        match value {
+            StoredMode::Ask => Self::Ask,
+            StoredMode::Plan => Self::Plan,
+            StoredMode::Agent => Self::Agent,
+        }
+    }
+}
+
 impl TryFrom<&WorkspaceState> for StoredWorkspace {
     type Error = Error;
 
@@ -91,6 +114,15 @@ impl TryFrom<&WorkspaceState> for StoredWorkspace {
                 .map(|draft| StoredDraft {
                     session: StoredSession::from(draft.session),
                     text: draft.text.clone(),
+                })
+                .collect(),
+            composer_overrides: value
+                .composer_overrides
+                .iter()
+                .map(|kept| StoredOverride {
+                    session: StoredSession::from(kept.session),
+                    profile: kept.overrides.profile,
+                    mode: kept.overrides.mode.and_then(StoredMode::of),
                 })
                 .collect(),
             recovered_messages: value
@@ -143,6 +175,17 @@ impl TryFrom<&StoredWorkspace> for WorkspaceState {
                 .map(|draft| ComposerDraft {
                     session: Q::from(&draft.session),
                     text: draft.text.clone(),
+                })
+                .collect(),
+            composer_overrides: value
+                .composer_overrides
+                .iter()
+                .map(|kept| ComposerOverride {
+                    session: Q::from(&kept.session),
+                    overrides: TurnOverrides {
+                        profile: kept.profile,
+                        mode: kept.mode.map(Mode::from),
+                    },
                 })
                 .collect(),
             recovered_messages: value
@@ -198,6 +241,17 @@ fn validate(workspace: &WorkspaceState) -> Result<(), Error> {
         return Err(gui_err!(
             LocalState,
             "workspace has duplicate composer drafts"
+        ));
+    }
+    let mut overridden = HashSet::new();
+    if workspace
+        .composer_overrides
+        .iter()
+        .any(|kept| !overridden.insert(kept.session))
+    {
+        return Err(gui_err!(
+            LocalState,
+            "workspace has duplicate composer overrides"
         ));
     }
     let mut recovery_ids = HashSet::new();

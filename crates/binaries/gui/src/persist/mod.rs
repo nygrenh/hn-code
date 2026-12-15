@@ -14,7 +14,8 @@ use crate::settings::Settings;
 pub(crate) use codec::{parse, render};
 pub(crate) use file::{load, save};
 pub(crate) use workspace::{
-    ComposerDraft, LocalRecoveryId, RecoveredMessage, SetupProgress, WorkspaceState,
+    ComposerDraft, ComposerOverride, LocalRecoveryId, RecoveredMessage, SetupProgress,
+    WorkspaceState,
 };
 mod codec;
 mod file;
