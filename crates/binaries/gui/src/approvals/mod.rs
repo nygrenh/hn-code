@@ -136,22 +136,27 @@ fn pending_text(state: &PendingState) -> &'static str {
     }
 }
 
-fn answer_text(answer: Answer) -> String {
+fn answer_text(model: &Model, session: Q<SessionId>, answer: Answer) -> String {
     match answer {
         Answer::Won => "Answered by this device".into(),
         Answer::Late { state, by } => format!(
             "{} by {} · answered elsewhere first",
             client_present::approval_state(state).headline,
-            actor_text(by, false)
+            actor_text(model, session.master(), by, false)
         ),
     }
 }
 
 /// Who resolved an approval; `here` when this window's answer won.
-pub(crate) fn actor_text(by: Option<Actor>, here: bool) -> String {
+pub(crate) fn actor_text(
+    model: &Model,
+    master: client_state::re_exports::MasterId,
+    by: Option<Actor>,
+    here: bool,
+) -> String {
     match by {
         _ if here => "this device".into(),
-        Some(Actor::Device(device)) => format!("device {device}"),
+        Some(Actor::Device(device)) => model.device_label(master, device),
         Some(Actor::Master) => "the master".into(),
         None => "another device".into(),
     }

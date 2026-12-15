@@ -170,7 +170,7 @@ pub(crate) fn card<'a>(
         note = note.push(quiet(super::pending_text(&pending.state).to_owned()));
         (Vec::new(), None)
     } else if let Some(answer) = super::answer(cx.model, key) {
-        note = note.push(quiet(super::answer_text(answer)));
+        note = note.push(quiet(super::answer_text(cx.model, cx.session, answer)));
         (Vec::new(), None)
     } else if !cx.connected {
         note = note.push(l.label("Connect hn-code to answer", Type::Small, p.faint));

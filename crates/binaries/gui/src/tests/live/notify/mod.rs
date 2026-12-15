@@ -41,7 +41,7 @@ fn away() -> App {
 }
 
 #[test]
-fn the_session_in_view_only_toasts_approvals() {
+fn the_session_in_view_toasts_nothing_while_its_approval_card_is_on_screen() {
     let (mut app, _recorder) = connected();
     notify(&mut app, finished(1));
     assert!(app.notify.shown().is_empty());
@@ -53,10 +53,10 @@ fn the_session_in_view_only_toasts_approvals() {
             tool: "run".into(),
         },
     );
-    assert_eq!(app.notify.shown().len(), 1);
+    assert!(app.notify.shown().is_empty());
     drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
     notify(&mut app, finished(1));
-    assert_eq!(app.notify.shown().len(), 2);
+    assert_eq!(app.notify.shown().len(), 1);
 }
 
 #[test]
@@ -166,6 +166,7 @@ fn opening_a_toast_selects_its_session_and_dismisses_it() {
 #[test]
 fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
     let (mut app, _recorder) = connected();
+    drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
     let (session, approval) = pending_approval(&app);
     let row = app.model.row(session).unwrap().clone();
     let note = Notification {

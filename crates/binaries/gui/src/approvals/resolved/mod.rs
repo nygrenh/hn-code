@@ -15,13 +15,21 @@ use crate::ui::Ctx;
 use super::{Answer, actor_text};
 
 /// What a resolved card says: outcome, reason and who answered first.
-pub(crate) fn resolved_text(a: &ApprovalView, answer: Option<Answer>) -> Option<String> {
+pub(crate) fn resolved_text(
+    model: &Model,
+    session: Q<SessionId>,
+    a: &ApprovalView,
+    answer: Option<Answer>,
+) -> Option<String> {
     let ApprovalCardState::Resolved(r) = &a.state else {
         return None;
     };
     let what = client_present::approval_outcome(r.outcome).headline;
     let won = answer == Some(Answer::Won);
-    let mut text = format!("{what} by {}", actor_text(Some(r.by), won));
+    let mut text = format!(
+        "{what} by {}",
+        actor_text(model, session.master(), Some(r.by), won)
+    );
     if let Some(reason) = r.reason.as_deref().filter(|s| !s.is_empty()) {
         text.push_str(": ");
         text.push_str(reason);
@@ -43,7 +51,7 @@ pub(crate) fn resolution<'a>(
     a: &'a ApprovalView,
 ) -> Option<Element<'a, Message>> {
     let p = l.pal;
-    let text = resolved_text(a, super::answer(model, (session, a.id)))?;
+    let text = resolved_text(model, session, a, super::answer(model, (session, a.id)))?;
     let color: Color = match &a.state {
         ApprovalCardState::Resolved(r) if r.outcome == ApprovalOutcome::Approved => p.green,
         ApprovalCardState::Resolved(r) if r.outcome == ApprovalOutcome::Denied => p.red,

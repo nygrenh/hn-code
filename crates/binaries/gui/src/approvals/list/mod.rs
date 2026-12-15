@@ -115,7 +115,8 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
         | AttentionState::TurnFinished { .. }
         | AttentionState::Unknown(_) => {
             let feedback = e.resolved.and_then(|resolved| {
-                super::answer(&app.model, (e.session, resolved.approval)).map(super::answer_text)
+                super::answer(&app.model, (e.session, resolved.approval))
+                    .map(|answer| super::answer_text(&app.model, e.session, answer))
             });
             (None, feedback)
         }
@@ -178,7 +179,7 @@ fn turn_detail(turn: Option<&TurnView>, lead: Option<String>) -> String {
 fn approval_actions(app: &App, key: Key, actions: &mut Vec<Action>) -> Option<String> {
     let target = super::target(key);
     if let Some(answer) = super::answer(&app.model, key) {
-        return Some(super::answer_text(answer));
+        return Some(super::answer_text(&app.model, key.0, answer));
     }
     if let Some(pending) = app.model.pending_for(target) {
         return Some(super::pending_text(&pending.state).into());

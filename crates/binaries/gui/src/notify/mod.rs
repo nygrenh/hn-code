@@ -180,11 +180,9 @@ impl App {
     pub(crate) fn notification(&mut self, n: &Notification) -> Task<Message> {
         let desktop = wants_desktop(&self.settings, self.notify.focused);
         let text = desktop.then(|| describe(n, &self.model).0);
-        // What is on screen needs no toast; an approval still waits for an answer.
-        let in_view = self.notify.focused
-            && self.active == Some(n.session)
-            && self.vis(Pane::Conversation)
-            && !matches!(n.kind, NotifyKind::AwaitingApproval { .. });
+        // The conversation shows its own approval card, so it needs no toast.
+        let in_view =
+            self.notify.focused && self.active == Some(n.session) && self.vis(Pane::Conversation);
         if self.settings.toasts && !in_view {
             self.notify.push(n);
         }

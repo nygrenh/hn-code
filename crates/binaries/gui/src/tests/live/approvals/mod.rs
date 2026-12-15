@@ -271,11 +271,14 @@ fn a_late_answer_shows_who_won_first() {
     ));
     drop(app.update(Message::Snapshot(resolved(&app, key, other))));
     let text = resolved_text(
+        &app.model,
+        key.0,
         &card_of(&app, key),
         crate::approvals::answer(&app.model, key),
     )
     .unwrap();
-    assert!(text.contains("by device") && text.contains("answered elsewhere first"));
+    assert!(text.contains("by another device") && text.contains("answered elsewhere first"));
+    assert!(!text.contains(&format!("{}", DeviceId::from_bytes([7; 32]))));
 }
 
 #[test]
@@ -288,11 +291,40 @@ fn a_winning_answer_is_attributed_to_this_device() {
     let me = Actor::Device(DeviceId::from_bytes([1; 32]));
     drop(app.update(Message::Snapshot(resolved(&app, key, me))));
     let text = resolved_text(
+        &app.model,
+        key.0,
         &card_of(&app, key),
         crate::approvals::answer(&app.model, key),
     )
     .unwrap();
     assert_eq!(text, "Approved by this device");
+}
+
+#[test]
+fn a_device_reads_by_name_never_by_its_fingerprint() {
+    use crate::model::device_name;
+    use client_state::view::{DeviceInfoView, DeviceKind};
+    let (me, phone, stranger) = (
+        DeviceId::from_bytes([1; 32]),
+        DeviceId::from_bytes([2; 32]),
+        DeviceId::from_bytes([3; 32]),
+    );
+    let row = |id, name: &str| DeviceInfoView {
+        id,
+        name: name.into(),
+        kind: DeviceKind::Gui,
+        paired_at: Timestamp::from_unix_millis(0).unwrap(),
+        paired_via: None,
+        last_seen: Timestamp::from_unix_millis(0).unwrap(),
+        revoked_at: None,
+        revoked_by: None,
+        this_device: false,
+    };
+    let rows = [row(phone, "Phone")];
+    assert_eq!(device_name(Some(me), &rows, me), "this device");
+    assert_eq!(device_name(Some(me), &rows, phone), "Phone");
+    assert_eq!(device_name(Some(me), &rows, stranger), "another device");
+    assert_eq!(device_name(None, &[], stranger), "another device");
 }
 
 #[test]

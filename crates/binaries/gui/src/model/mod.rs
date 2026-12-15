@@ -49,6 +49,24 @@ pub(crate) struct Model {
 }
 
 impl Model {
+    /// A device by name: this one, a listed one, else a plain "another device".
+    pub(crate) fn device_label(
+        &self,
+        master: client_state::re_exports::MasterId,
+        device: client_state::re_exports::DeviceId,
+    ) -> String {
+        let own = self
+            .snapshot
+            .master(master)
+            .and_then(|m| m.connection().device.as_ref().map(|d| d.id));
+        let listed = self.remote(&client_state::view::ReadRequest::ListDevices(master));
+        let rows = match listed.value.as_deref() {
+            Some(client_state::view::IntentReply::Devices(rows)) => rows.as_slice(),
+            _ => &[],
+        };
+        device_name(own, rows, device)
+    }
+
     #[cfg(test)]
     pub(crate) fn merge(
         parts: Vec<MasterPart>,
@@ -205,4 +223,18 @@ pub(crate) fn master_status(master: &MasterRow) -> String {
     } else {
         phase_text(master.phase)
     }
+}
+
+/// A device's name: "this device" for `own` or a row flagged so, the listed name, else "another device".
+pub(crate) fn device_name(
+    own: Option<client_state::re_exports::DeviceId>,
+    rows: &[client_state::view::DeviceInfoView],
+    device: client_state::re_exports::DeviceId,
+) -> String {
+    let row = rows.iter().find(|row| row.id == device);
+    if own == Some(device) || row.is_some_and(|row| row.this_device) {
+        return "this device".into();
+    }
+    row.filter(|row| !row.name.is_empty())
+        .map_or_else(|| "another device".into(), |row| row.name.clone())
 }
