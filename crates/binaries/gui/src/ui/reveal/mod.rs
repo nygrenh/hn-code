@@ -4,11 +4,12 @@ use crate::prelude::*;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::operation::Focusable;
-use iced::advanced::widget::{self, Operation, Tree, tree};
-use iced::advanced::{Clipboard, Shell, Widget, overlay};
+use iced::advanced::widget::{self, Operation};
+use iced::advanced::{Clipboard, Shell, overlay};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Vector, mouse};
 
 use crate::app::Message;
+use crate::ui::host::{Custom, Kids, Refs, host};
 
 /// Share of the available width a bubble may take.
 const BUBBLE_SHARE: f32 = 0.7;
@@ -23,8 +24,8 @@ pub(crate) enum Slot {
 }
 
 pub(crate) struct Reveal<'a> {
-    /// The content, then the controls.
-    parts: [Element<'a, Message>; 2],
+    content: Element<'a, Message>,
+    actions: Element<'a, Message>,
     slot: Slot,
 }
 
@@ -35,14 +36,24 @@ impl<'a> Reveal<'a> {
         slot: Slot,
     ) -> Self {
         Self {
-            parts: [content.into(), actions.into()],
+            content: content.into(),
+            actions: actions.into(),
             slot,
         }
     }
 }
 
+impl<'a> From<Reveal<'a>> for Element<'a, Message> {
+    fn from(reveal: Reveal<'a>) -> Self {
+        host(Place(reveal.slot), vec![reveal.content, reveal.actions])
+    }
+}
+
+/// The host's children are the content, then the controls.
+struct Place(Slot);
+
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     /// Whether the controls showed at the last event.
     shown: bool,
 }
@@ -64,51 +75,36 @@ fn is_pointer(event: &Event) -> bool {
     matches!(event, Event::Mouse(_) | Event::Touch(_))
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for Reveal<'_> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
+impl Custom<Message> for Place {
+    type State = State;
+
+    fn state(&self) -> State {
+        State::default()
     }
 
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        self.parts.iter().map(Tree::new).collect()
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(&self.parts);
-    }
-
-    fn size(&self) -> Size<Length> {
-        match self.slot {
-            Slot::Corner { .. } => self.parts[0].as_widget().size(),
-            Slot::Beside { .. } => Size::new(Length::Fill, Length::Shrink),
+    fn size(&self, children: Refs<'_, '_, Message>) -> Size<Length> {
+        match (self.0, children.get(0)) {
+            (Slot::Corner { .. }, Some(content)) => content.size(),
+            _ => Size::new(Length::Fill, Length::Shrink),
         }
     }
 
     fn layout(
         &mut self,
-        tree: &mut Tree,
+        _: &mut State,
+        children: Kids<'_, '_, Message>,
         renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let [content, actions] = &mut self.parts;
-        let [content_tree, actions_tree] = tree.children.as_mut_slice() else {
+        let mut children = children.into_iter();
+        let (Some(mut content), Some(mut actions)) = (children.next(), children.next()) else {
             return layout::Node::new(Size::ZERO);
         };
-        match self.slot {
+        match self.0 {
             Slot::Corner { band } => {
-                let body = content
-                    .as_widget_mut()
-                    .layout(content_tree, renderer, limits);
+                let body = content.layout(renderer, limits);
                 let size = body.size();
-                let controls = actions.as_widget_mut().layout(
-                    actions_tree,
-                    renderer,
-                    &layout::Limits::new(Size::ZERO, size),
-                );
+                let controls = actions.layout(renderer, &layout::Limits::new(Size::ZERO, size));
                 let at = Point::new(
                     (size.width - controls.size().width).max(0.0),
                     (size.height
@@ -120,13 +116,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Reveal<'_> {
             }
             Slot::Beside { gap } => {
                 let width = limits.max().width;
-                let controls =
-                    actions
-                        .as_widget_mut()
-                        .layout(actions_tree, renderer, &limits.loose());
+                let controls = actions.layout(renderer, &limits.loose());
                 let share = (width * BUBBLE_SHARE).min(width - controls.size().width - gap);
-                let body = content.as_widget_mut().layout(
-                    content_tree,
+                let body = content.layout(
                     renderer,
                     &layout::Limits::new(
                         Size::ZERO,
@@ -149,7 +141,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Reveal<'_> {
 
     fn draw(
         &self,
-        tree: &Tree,
+        state: &State,
+        children: Refs<'_, '_, Message>,
         renderer: &mut iced::Renderer,
         theme: &iced::Theme,
         style: &renderer::Style,
@@ -157,40 +150,34 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Reveal<'_> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let shown = tree.state.downcast_ref::<State>().shown || cursor.is_over(layout.bounds());
-        let parts = self.parts.iter().zip(&tree.children).zip(layout.children());
-        for (index, ((part, state), layout)) in parts.enumerate() {
+        let shown = state.shown || cursor.is_over(layout.bounds());
+        for (index, (part, layout)) in children.iter().zip(layout.children()).enumerate() {
             if index == 0 || shown {
-                part.as_widget()
-                    .draw(state, renderer, theme, style, layout, cursor, viewport);
+                part.draw(renderer, theme, style, layout, cursor, viewport);
             }
         }
     }
 
     fn operate(
         &mut self,
-        tree: &mut Tree,
+        _: &mut State,
+        mut children: Kids<'_, '_, Message>,
         layout: Layout<'_>,
         renderer: &iced::Renderer,
         operation: &mut dyn Operation,
     ) {
         operation.container(None, layout.bounds());
         operation.traverse(&mut |operation| {
-            for ((part, state), layout) in self
-                .parts
-                .iter_mut()
-                .zip(&mut tree.children)
-                .zip(layout.children())
-            {
-                part.as_widget_mut()
-                    .operate(state, layout, renderer, operation);
+            for (mut part, layout) in children.iter_mut().zip(layout.children()) {
+                part.operate(layout, renderer, operation);
             }
         });
     }
 
     fn update(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        mut children: Kids<'_, '_, Message>,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -200,80 +187,55 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Reveal<'_> {
         viewport: &Rectangle,
     ) {
         let mut probe = Probe(false);
-        if let (Some(actions), Some(state), Some(at)) = (
-            self.parts.get_mut(1),
-            tree.children.get_mut(1),
-            layout.children().nth(1),
-        ) {
-            actions
-                .as_widget_mut()
-                .operate(state, at, renderer, &mut probe);
+        if let (Some(mut actions), Some(at)) = (children.get(1), layout.children().nth(1)) {
+            actions.operate(at, renderer, &mut probe);
         }
         let shown = probe.0 || cursor.is_over(layout.bounds());
-        let state = tree.state.downcast_mut::<State>();
         if state.shown != shown {
             state.shown = shown;
             shell.request_redraw();
         }
-        for (index, ((part, state), layout)) in self
-            .parts
-            .iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
-            .enumerate()
-        {
+        for (index, (mut part, layout)) in children.iter_mut().zip(layout.children()).enumerate() {
             if index == 0 || shown || !is_pointer(event) {
-                part.as_widget_mut().update(
-                    state, event, layout, cursor, renderer, clipboard, shell, viewport,
-                );
+                part.update(event, layout, cursor, renderer, clipboard, shell, viewport);
             }
         }
     }
 
     fn mouse_interaction(
         &self,
-        tree: &Tree,
+        state: &State,
+        children: Refs<'_, '_, Message>,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        let shown = tree.state.downcast_ref::<State>().shown || cursor.is_over(layout.bounds());
-        self.parts
+        let shown = state.shown || cursor.is_over(layout.bounds());
+        children
             .iter()
-            .zip(&tree.children)
             .zip(layout.children())
             .enumerate()
             .filter(|(index, _)| *index == 0 || shown)
-            .map(|(_, ((part, state), layout))| {
-                part.as_widget()
-                    .mouse_interaction(state, layout, cursor, viewport, renderer)
-            })
+            .map(|(_, (part, layout))| part.mouse_interaction(layout, cursor, viewport, renderer))
             .max()
             .unwrap_or_default()
     }
 
     fn overlay<'b>(
         &'b mut self,
-        tree: &'b mut Tree,
+        _: &'b mut State,
+        children: Kids<'b, '_, Message>,
         layout: Layout<'b>,
         renderer: &iced::Renderer,
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        overlay::from_children(
-            &mut self.parts,
-            tree,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
-    }
-}
-
-impl<'a> From<Reveal<'a>> for Element<'a, Message> {
-    fn from(reveal: Reveal<'a>) -> Self {
-        Element::new(reveal)
+        let layers: Vec<_> = children
+            .into_iter()
+            .zip(layout.children())
+            .filter_map(|(part, layout)| part.overlay(layout, renderer, viewport, translation))
+            .collect();
+        (!layers.is_empty()).then(|| overlay::Group::with_children(layers).overlay())
     }
 }

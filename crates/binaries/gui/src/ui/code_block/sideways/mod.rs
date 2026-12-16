@@ -1,21 +1,20 @@
 //! Horizontal scroll that leaves vertical wheel movement to the surrounding scroll.
 use crate::prelude::*;
 
-use iced::advanced::layout::{self, Layout};
-use iced::advanced::renderer;
-use iced::advanced::widget::{self, Tree, tree};
-use iced::advanced::{Clipboard, Shell, Widget, overlay};
+use iced::advanced::layout::Layout;
+use iced::advanced::{Clipboard, Shell};
 use iced::widget::{container, scrollable};
-use iced::{Element, Event, Length, Rectangle, Size, Vector, keyboard, mouse};
+use iced::{Element, Event, Length, Rectangle, keyboard, mouse};
 
 use crate::app::Message;
+use crate::ui::host::{Custom, Kids, host};
 
 use super::super::{Ctx, Spacing};
 
-struct Sideways<'a>(Element<'a, Message>);
+struct Sideways;
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     shift: bool,
 }
 
@@ -25,73 +24,17 @@ fn vertical(delta: mouse::ScrollDelta, shift: bool) -> bool {
     !shift && y.abs() >= x.abs()
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for Sideways<'_> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
-    }
+impl Custom<Message> for Sideways {
+    type State = State;
 
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.0)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.0));
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.0.as_widget().size()
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        match tree.children.first_mut() {
-            Some(child) => self.0.as_widget_mut().layout(child, renderer, limits),
-            None => layout::Node::new(Size::ZERO),
-        }
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut iced::Renderer,
-        theme: &iced::Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        if let Some(child) = tree.children.first() {
-            self.0
-                .as_widget()
-                .draw(child, renderer, theme, style, layout, cursor, viewport);
-        }
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &iced::Renderer,
-        operation: &mut dyn widget::Operation,
-    ) {
-        if let Some(child) = tree.children.first_mut() {
-            self.0
-                .as_widget_mut()
-                .operate(child, layout, renderer, operation);
-        }
+    fn state(&self) -> State {
+        State::default()
     }
 
     fn update(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        mut children: Kids<'_, '_, Message>,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -100,7 +43,6 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Sideways<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let state = tree.state.downcast_mut::<State>();
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.shift = modifiers.shift();
@@ -112,45 +54,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Sideways<'_> {
             }
             _ => {}
         }
-        if let Some(child) = tree.children.first_mut() {
-            self.0.as_widget_mut().update(
-                child, event, layout, cursor, renderer, clipboard, shell, viewport,
-            );
+        if let Some(mut child) = children.get(0) {
+            child.update(event, layout, cursor, renderer, clipboard, shell, viewport);
         }
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &iced::Renderer,
-    ) -> mouse::Interaction {
-        tree.children
-            .first()
-            .map_or_else(Default::default, |child| {
-                self.0
-                    .as_widget()
-                    .mouse_interaction(child, layout, cursor, viewport, renderer)
-            })
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.0.as_widget_mut().overlay(
-            tree.children.first_mut()?,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
     }
 }
 
@@ -166,7 +72,7 @@ pub(super) fn scroll<'a>(ctx: Ctx, body: impl Into<Element<'a, Message>>) -> Ele
         .direction(scrollable::Direction::Horizontal(bar))
         .width(Length::Fill)
         .style(crate::theme::scrollbar(ctx.pal));
-    Element::new(Sideways(content.into()))
+    host(Sideways, vec![content.into()])
 }
 
 #[cfg(test)]

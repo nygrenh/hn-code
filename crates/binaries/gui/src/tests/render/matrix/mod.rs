@@ -27,6 +27,7 @@ use super::harness::{Harness, Measure, overlaps, positive, software_renderer, wi
 
 mod inline;
 mod live;
+mod walk;
 
 const SIZES: [(u16, u16); 3] = [(360, 640), (800, 600), (1280, 820)];
 const SCALES: [f32; 2] = [1.0, 1.5];

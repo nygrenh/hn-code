@@ -26,7 +26,9 @@ fn row(owner: &str, action: Message) -> Element<'static, Message> {
 
 #[test]
 fn keyed_row_can_transition_from_stateless_content_to_a_gate() {
-    use iced::widget::{keyed_column, text};
+    use iced::widget::text;
+
+    use crate::ui::keyed_column;
 
     let mut renderer =
         iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(14.0)));

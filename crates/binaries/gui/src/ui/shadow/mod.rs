@@ -2,11 +2,12 @@
 //! which tiny-skia redraws unclipped on every partial redraw until it turns black.
 use crate::prelude::*;
 
-use iced::advanced::layout::{self, Layout};
+use iced::advanced::Renderer as _;
+use iced::advanced::layout::Layout;
 use iced::advanced::renderer::{self, Quad};
-use iced::advanced::widget::{self, Tree};
-use iced::advanced::{Clipboard, Renderer as _, Shell, Widget, overlay};
-use iced::{Border, Color, Element, Event, Length, Rectangle, Shadow, Size, Vector, mouse};
+use iced::{Border, Color, Element, Length, Rectangle, Shadow, Size, mouse};
+
+use super::host::{Custom, Refs, host};
 
 /// Pixels of blur each ring covers.
 const RING_STEP: f32 = 4.0;
@@ -88,68 +89,35 @@ pub(crate) fn paint(renderer: &mut iced::Renderer, bounds: Rectangle, radius: f3
     }
 }
 
-/// `content` drawn over a soft shadow of its bounds.
-pub(crate) struct Shadowed<'a, M> {
-    content: Element<'a, M>,
+struct Shadowed {
     shadow: Shadow,
     radius: f32,
 }
 
-/// Puts `shadow` under `content`, whose corners have `radius`.
-pub(crate) fn shadowed<'a, M>(
+/// `content` drawn over a soft shadow of its bounds, whose corners have `radius`.
+pub(crate) fn shadowed<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     shadow: Shadow,
     radius: f32,
-) -> Shadowed<'a, M> {
-    Shadowed {
-        content: content.into(),
-        shadow,
-        radius,
-    }
+) -> Element<'a, M> {
+    host(Shadowed { shadow, radius }, vec![content.into()])
 }
 
-impl<M> std::fmt::Debug for Shadowed<'_, M> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Shadowed")
-            .field("shadow", &self.shadow)
-            .field("radius", &self.radius)
-            .finish_non_exhaustive()
-    }
-}
+impl<M> Custom<M> for Shadowed {
+    type State = ();
 
-impl<M> Widget<M, iced::Theme, iced::Renderer> for Shadowed<'_, M> {
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
+    fn state(&self) {}
 
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        match tree.children.first_mut() {
-            Some(state) => self.content.as_widget_mut().layout(state, renderer, limits),
-            None => layout::Node::new(Size::ZERO),
-        }
+    fn size_hint(&self, children: Refs<'_, '_, M>) -> Size<Length> {
+        children
+            .get(0)
+            .map_or_else(|| Custom::size(self, children), |child| child.size_hint())
     }
 
     fn draw(
         &self,
-        tree: &Tree,
+        (): &(),
+        children: Refs<'_, '_, M>,
         renderer: &mut iced::Renderer,
         theme: &iced::Theme,
         style: &renderer::Style,
@@ -158,79 +126,8 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Shadowed<'_, M> {
         viewport: &Rectangle,
     ) {
         paint(renderer, layout.bounds(), self.radius, self.shadow);
-        if let Some(state) = tree.children.first() {
-            self.content
-                .as_widget()
-                .draw(state, renderer, theme, style, layout, cursor, viewport);
+        if let Some(child) = children.get(0) {
+            child.draw(renderer, theme, style, layout, cursor, viewport);
         }
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &iced::Renderer,
-        operation: &mut dyn widget::Operation,
-    ) {
-        if let Some(state) = tree.children.first_mut() {
-            self.content
-                .as_widget_mut()
-                .operate(state, layout, renderer, operation);
-        }
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &iced::Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, M>,
-        viewport: &Rectangle,
-    ) {
-        if let Some(state) = tree.children.first_mut() {
-            self.content.as_widget_mut().update(
-                state, event, layout, cursor, renderer, clipboard, shell, viewport,
-            );
-        }
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &iced::Renderer,
-    ) -> mouse::Interaction {
-        tree.children
-            .first()
-            .map_or(mouse::Interaction::None, |state| {
-                self.content
-                    .as_widget()
-                    .mouse_interaction(state, layout, cursor, viewport, renderer)
-            })
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
-        let state = tree.children.first_mut()?;
-        self.content
-            .as_widget_mut()
-            .overlay(state, layout, renderer, viewport, translation)
-    }
-}
-
-impl<'a, M: 'a> From<Shadowed<'a, M>> for Element<'a, M> {
-    fn from(w: Shadowed<'a, M>) -> Self {
-        Element::new(w)
     }
 }

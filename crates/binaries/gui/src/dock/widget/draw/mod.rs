@@ -7,10 +7,7 @@ use crate::theme::{Elevation, Radius};
 use iced::advanced::Layout;
 use iced::advanced::Renderer as _;
 use iced::advanced::renderer::{self, Quad};
-use iced::advanced::widget::Tree as WidgetTree;
-use iced::{
-    Background, Border, Color, Element, Point, Rectangle, Size, Transformation, Vector, mouse,
-};
+use iced::{Background, Border, Color, Point, Rectangle, Size, Transformation, Vector, mouse};
 
 use super::super::fit::Arrangement;
 use super::super::geom::{center_rect, outer_band, translate, visible, zone_strips};
@@ -20,6 +17,7 @@ use super::super::tree::{Axis, Zone};
 use super::Dock;
 use super::state::DockState;
 use super::tabs;
+use crate::ui::host::{ChildRef, Refs};
 use crate::ui::paint_shadow;
 
 mod zones;
@@ -98,8 +96,7 @@ pub(super) fn dashed(renderer: &mut iced::Renderer, r: Rectangle, color: Color) 
 
 /// One pane drawn at its spring rectangle, shrunk by `sc` about `anchor`.
 struct PaneDraw<'d, 'a, M> {
-    child: &'d Element<'a, M>,
-    tree: &'d WidgetTree,
+    child: ChildRef<'d, 'a, M>,
     layout: Layout<'d>,
     rect: Rectangle,
     cursor: mouse::Cursor,
@@ -142,15 +139,8 @@ impl<M> PaneDraw<'_, '_, M> {
         renderer.with_layer(clip, |ren| {
             ren.with_transformation(shrink, |ren| {
                 ren.with_translation(shift, |ren| {
-                    self.child.as_widget().draw(
-                        self.tree,
-                        ren,
-                        theme,
-                        style,
-                        self.layout,
-                        self.cursor,
-                        &seen,
-                    );
+                    self.child
+                        .draw(ren, theme, style, self.layout, self.cursor, &seen);
                 });
             });
         });
@@ -164,7 +154,8 @@ impl<M> Dock<'_, M> {
     )]
     pub(super) fn draw_all(
         &self,
-        tree: &WidgetTree,
+        st: &DockState,
+        children: Refs<'_, '_, M>,
         renderer: &mut iced::Renderer,
         theme: &iced::Theme,
         style: &renderer::Style,
@@ -172,7 +163,6 @@ impl<M> Dock<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let st = tree.state.downcast_ref::<DockState>();
         let bounds = layout.bounds();
         let origin = Vector::new(bounds.x, bounds.y);
         let geo = &st.arrangement;
@@ -182,10 +172,9 @@ impl<M> Dock<'_, M> {
             .frozen()
             .and_then(|f| f.arrangement.tab(f.src).filter(|tab| tab.bounds == f.home));
         let mut lifted = None;
-        for (((pane, label), state), label_layout) in Pane::ALL
+        for ((pane, label), label_layout) in Pane::ALL
             .into_iter()
-            .zip(self.children.iter().skip(PANE_COUNT))
-            .zip(tree.children.iter().skip(PANE_COUNT))
+            .zip(children.iter().skip(PANE_COUNT))
             .zip(layout.children().skip(PANE_COUNT))
         {
             let Some(group) = geo
@@ -207,16 +196,13 @@ impl<M> Dock<'_, M> {
                         group.selected == pane,
                         st.tab_focus[pane].0,
                     );
-                    label
-                        .as_widget()
-                        .draw(state, r, theme, style, label_layout, cursor, &clip);
+                    label.draw(r, theme, style, label_layout, cursor, &clip);
                 });
             }
         }
-        for (((k, child), state), child_layout) in Pane::ALL
+        for ((k, child), child_layout) in Pane::ALL
             .into_iter()
-            .zip(&self.children)
-            .zip(&tree.children)
+            .zip(children.iter())
             .zip(layout.children())
         {
             let tethered = Some(k) == dragged && lifted_tab.is_none();
@@ -228,7 +214,6 @@ impl<M> Dock<'_, M> {
             };
             let pane = PaneDraw {
                 child,
-                tree: state,
                 layout: child_layout,
                 rect,
                 cursor: if dragged.is_none() && cursor.is_over(rect) {

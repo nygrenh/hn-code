@@ -38,7 +38,7 @@ fn panel<'a>(shadow: Option<Shadow>) -> Element<'a, ()> {
     let body: Element<'a, ()> = if shadow.is_some() {
         body.into()
     } else {
-        shadowed(body, modal_shadow(), 14.0).into()
+        shadowed(body, modal_shadow(), 14.0)
     };
     container(body)
         .center(iced::Fill)

@@ -418,6 +418,17 @@ class CheckConventionsTests(unittest.TestCase):
         self.assertEqual(scan_source(tokens, Path("crates/binaries/gui/src/theme/tokens.rs")), [])
         self.assertEqual(scan_source(tokens, Path("crates/binaries/gui/src/dock/spring.rs")), [])
 
+    def test_widget_impls_are_only_allowed_in_the_host(self) -> None:
+        source = (
+            "use crate::prelude::*;\n"
+            "impl<M> iced::advanced::Widget<M, Theme, Renderer> for Raw {}\n"
+            "impl Widget<M, Theme, Renderer> for Other {}\n"
+            "impl<M> Custom<M> for Fine {}\n"
+        )
+        banned = scan_source(source, Path("crates/binaries/gui/src/ui/bar/mod.rs"))
+        allowed = scan_source(source, Path("crates/binaries/gui/src/ui/host/mod.rs"))
+        self.assertEqual((len(banned), len(allowed)), (2, 0))
+
     def global_state(self, source: str, path: str = "src/lib.rs") -> list[str]:
         return [d.message for d in scan_source(source, Path(path)) if "global mutable state" in d.message]
 

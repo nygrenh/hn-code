@@ -118,8 +118,7 @@ pub(crate) fn view<'a>(
         column![fields]
             .extend(progress)
             .spacing(l.space(Spacing::Lg)),
-    )
-    .into();
+    );
     crate::form::modal(
         l,
         owner,

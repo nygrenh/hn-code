@@ -54,7 +54,7 @@ impl iced::advanced::widget::operation::Focusable for TabFocus {
 
 /// Animation, drag and divider state of one dock.
 #[derive(Debug)]
-pub(super) struct DockState {
+pub(crate) struct DockState {
     /// The actual geometry laid out with the pane children.
     pub(super) arrangement: Arrangement,
     pub(super) preferred: Panes<u64>,

@@ -8,14 +8,16 @@ use crate::ui::Spacing;
 
 use client_state::re_exports::SessionId;
 use client_state::view::{Delivery, ItemState, OutboxState, Q, QueueMove};
-use iced::widget::{column, keyed_column};
+use iced::widget::column;
 use iced::{Color, Element};
 
 use crate::app::{App, Message};
 use crate::errors::human_turn_failure;
 use crate::icons::Icon;
 use crate::theme::Pal;
-use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Line, ListRow, MEDIUM};
+use crate::ui::{
+    Action, ActionBar, ActionKind, ActionState, Ctx, Line, ListRow, MEDIUM, keyed_column,
+};
 
 use super::super::detail::editor;
 use super::super::edit::EDIT_UNAVAILABLE;

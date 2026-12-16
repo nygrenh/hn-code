@@ -5,15 +5,14 @@ use std::any::Any;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use iced::advanced::widget::{Id, Operation, Tree};
-use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
-use iced::{
-    Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, Theme, Vector, mouse,
-};
+use iced::advanced::widget::{Id, Operation};
+use iced::advanced::{Clipboard, Layout, Shell, layout, overlay};
+use iced::{Color, Event, Font, Length, Pixels, Point, Rectangle, Size, Theme, Vector, mouse};
 use iced_runtime::user_interface::{Cache, UserInterface};
 
 use crate::dock::geom::visible;
 use crate::dock::{Dock, DockMeasure, DockView, Handlers, Pane, Panes, SplitId, Target};
+use crate::ui::host::{Custom, Kids, Refs, host};
 
 use super::{all, three_columns};
 
@@ -34,14 +33,19 @@ struct Calls {
 
 struct Probe(Rc<Calls>);
 
-impl Widget<Message, Theme, iced::Renderer> for Probe {
-    fn size(&self) -> Size<Length> {
+impl Custom<Message> for Probe {
+    type State = ();
+
+    fn state(&self) {}
+
+    fn size(&self, _: Refs<'_, '_, Message>) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
     }
 
     fn layout(
         &mut self,
-        _: &mut Tree,
+        (): &mut (),
+        _: Kids<'_, '_, Message>,
         _: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
@@ -49,25 +53,21 @@ impl Widget<Message, Theme, iced::Renderer> for Probe {
         layout::Node::new(limits.max())
     }
 
-    fn operate(&mut self, _: &mut Tree, _: Layout<'_>, _: &iced::Renderer, _: &mut dyn Operation) {
-        self.0.operate.set(self.0.operate.get() + 1);
-    }
-
-    fn draw(
-        &self,
-        _: &Tree,
-        _: &mut iced::Renderer,
-        _: &Theme,
-        _: &renderer::Style,
+    fn operate(
+        &mut self,
+        (): &mut (),
+        _: Kids<'_, '_, Message>,
         _: Layout<'_>,
-        _: mouse::Cursor,
-        _: &Rectangle,
+        _: &iced::Renderer,
+        _: &mut dyn Operation,
     ) {
+        self.0.operate.set(self.0.operate.get() + 1);
     }
 
     fn update(
         &mut self,
-        _: &mut Tree,
+        (): &mut (),
+        _: Kids<'_, '_, Message>,
         _: &Event,
         _: Layout<'_>,
         _: mouse::Cursor,
@@ -79,14 +79,15 @@ impl Widget<Message, Theme, iced::Renderer> for Probe {
         self.0.update.set(self.0.update.get() + 1);
     }
 
-    fn overlay<'a>(
-        &'a mut self,
-        _: &'a mut Tree,
-        _: Layout<'a>,
+    fn overlay<'b>(
+        &'b mut self,
+        (): &'b mut (),
+        _: Kids<'b, '_, Message>,
+        _: Layout<'b>,
         _: &iced::Renderer,
         _: &Rectangle,
         _: Vector,
-    ) -> Option<overlay::Element<'a, Message, Theme, iced::Renderer>> {
+    ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>> {
         self.0.overlay.set(self.0.overlay.get() + 1);
         None
     }
@@ -125,7 +126,7 @@ fn tab_selection_changes_the_real_widget_and_filters_inactive_children() {
             shown: all(),
             accent: Color::WHITE,
         },
-        Panes::from_fn(|pane| Element::new(Probe(Rc::clone(&calls[pane])))),
+        Panes::from_fn(|pane| host(Probe(Rc::clone(&calls[pane])), Vec::new())),
         Handlers {
             resize: Box::new(Message::Resize),
             drop: Box::new(Message::Drop),
@@ -208,7 +209,7 @@ fn scaled_tab_chrome_and_keyboard_selection_use_the_widget_geometry() {
             shown: all(),
             accent: Color::WHITE,
         },
-        Panes::from_fn(|_| Element::new(Probe(Rc::new(Calls::default())))),
+        Panes::from_fn(|_| host(Probe(Rc::new(Calls::default())), Vec::new())),
         Handlers {
             resize: Box::new(Message::Resize),
             drop: Box::new(Message::Drop),

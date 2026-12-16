@@ -3,25 +3,31 @@ use crate::prelude::*;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
-use iced::advanced::widget::{self, Tree, tree};
-use iced::advanced::{Clipboard, Shell, Widget, overlay};
+use iced::advanced::widget;
+use iced::advanced::{Clipboard, Shell, overlay};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Vector, mouse};
 
 use crate::app::Message;
 use crate::app::layers::{ChoiceMsg, Choices};
 
 use super::action::ActionKey;
+use super::host::{Custom, Kids, Refs, host};
 use super::{Action, ActionKind, ActionState, Ctx, Line, Spacing, Tip};
 
 pub(crate) struct ActionBar<'a> {
-    ctx: Ctx,
+    bar: Bar,
     lead: Line<'a>,
+}
+
+/// The host's children are the lead, the overflow trigger, then the actions.
+struct Bar {
+    ctx: Ctx,
     actions: Vec<Action>,
-    children: Vec<Element<'a, Message>>,
+    has_lead: bool,
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     // Indices into elements after the lead. Slot 0 is the trigger.
     active: Vec<usize>,
     hidden: Vec<ActionKey>,
@@ -44,24 +50,36 @@ pub(crate) struct BarMeasure {
 
 impl<'a> ActionBar<'a> {
     pub(crate) fn new(ctx: Ctx, lead: Line<'a>, actions: impl IntoIterator<Item = Action>) -> Self {
-        let actions: Vec<_> = actions.into_iter().collect();
-        let children = std::iter::once(Self::trigger(ctx, &[]))
+        Self {
+            bar: Bar {
+                ctx,
+                actions: actions.into_iter().collect(),
+                has_lead: lead.has_text(),
+            },
+            lead,
+        }
+    }
+}
+
+impl<'a> From<ActionBar<'a>> for Element<'a, Message> {
+    fn from(bar: ActionBar<'a>) -> Self {
+        let ctx = bar.bar.ctx;
+        let children = [bar.lead.into(), Bar::trigger(ctx, &[])]
+            .into_iter()
             .chain(
-                actions
+                bar.bar
+                    .actions
                     .iter()
                     .cloned()
                     .map(|action| action.width(Length::Shrink).view(ctx)),
             )
             .collect();
-        Self {
-            ctx,
-            lead,
-            actions,
-            children,
-        }
+        host(bar.bar, children)
     }
+}
 
-    fn trigger(ctx: Ctx, actions: &[Action]) -> Element<'a, Message> {
+impl Bar {
+    fn trigger<'a>(ctx: Ctx, actions: &[Action]) -> Element<'a, Message> {
         let menu = Choices::new(
             "More actions",
             actions.iter().map(Action::menu_entry).collect(),
@@ -77,66 +95,44 @@ impl<'a> ActionBar<'a> {
     }
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
+const LEAD: usize = 0;
+const TRIGGER: usize = 1;
+
+/// The child behind a slot of [`State::active`]; slot 0 is the trigger.
+const fn child_of(slot: usize) -> usize {
+    TRIGGER + slot
+}
+
+impl Custom<Message> for Bar {
+    type State = State;
+
+    fn state(&self) -> State {
+        State::default()
     }
 
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        std::iter::once(Tree::new(
-            &self.lead as &dyn Widget<Message, iced::Theme, iced::Renderer>,
-        ))
-        .chain(self.children.iter().map(Tree::new))
-        .collect()
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children_custom(
-            std::iter::once(&self.lead as &dyn Widget<Message, iced::Theme, iced::Renderer>)
-                .chain(self.children.iter().map(Element::as_widget))
-                .collect::<Vec<_>>()
-                .as_slice(),
-            |tree, widget| tree.diff(*widget),
-            |widget| Tree::new(*widget),
-        );
-    }
-
-    fn size(&self) -> Size<Length> {
+    fn size(&self, _: Refs<'_, '_, Message>) -> Size<Length> {
         Size::new(Length::Fill, Length::Shrink)
     }
 
     fn layout(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        mut children: Kids<'_, '_, Message>,
         renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let state = tree.state.downcast_mut::<State>();
-        let Some((lead_state, children)) = tree.children.split_first_mut() else {
-            return layout::Node::new(Size::ZERO);
-        };
-        let Some((trigger, actions)) = self.children.split_first_mut() else {
-            return layout::Node::new(Size::ZERO);
-        };
-        let Some((trigger_state, action_states)) = children.split_first_mut() else {
-            return layout::Node::new(Size::ZERO);
-        };
         let gap = self.ctx.space(Spacing::Sm);
         let width = limits.max().width;
         let height = limits.max().height;
         let natural = layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, height));
-        let trigger_node = trigger
-            .as_widget_mut()
-            .layout(trigger_state, renderer, &natural);
-        state.natural_trigger = trigger_node.size().width;
-        let mut nodes: Vec<_> = actions
+        let Some(mut trigger) = children.get(TRIGGER) else {
+            return layout::Node::new(Size::ZERO);
+        };
+        state.natural_trigger = trigger.layout(renderer, &natural).size().width;
+        let mut nodes: Vec<_> = children
             .iter_mut()
-            .zip(action_states.iter_mut())
-            .map(|(action, state)| action.as_widget_mut().layout(state, renderer, &natural))
+            .skip(TRIGGER + 1)
+            .map(|mut action| action.layout(renderer, &natural))
             .collect();
         #[cfg(test)]
         {
@@ -156,38 +152,41 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
                 .count();
             nodes.truncate(visible);
             let overflow = self.actions.get(visible..).unwrap_or_default();
-            *trigger = Self::trigger(self.ctx, overflow);
             let hidden: Vec<_> = overflow.iter().map(Action::overflow_key).collect();
-            if hidden == state.hidden {
-                trigger_state.diff(trigger.as_widget());
-            } else {
-                *trigger_state = Tree::new(trigger.as_widget());
+            let Some(mut trigger) = children.get(TRIGGER) else {
+                return layout::Node::new(Size::ZERO);
+            };
+            trigger.replace(Self::trigger(self.ctx, overflow));
+            if hidden != state.hidden {
+                trigger.reset();
                 state.hidden = hidden;
             }
             let room = layout::Limits::new(Size::ZERO, Size::new(width, height));
-            let node = trigger
-                .as_widget_mut()
-                .layout(trigger_state, renderer, &room);
+            let node = trigger.layout(renderer, &room);
             action_width =
                 sum_width(&nodes, gap) + node.size().width + if visible == 0 { 0.0 } else { gap };
             trigger_node = Some(node);
         } else if !state.hidden.is_empty() {
             state.hidden.clear();
-            *trigger_state = Tree::new(trigger.as_widget());
+            if let Some(mut trigger) = children.get(TRIGGER) {
+                trigger.reset();
+            }
         }
 
         let action_count = nodes.len();
         if let Some(node) = trigger_node {
             nodes.push(node);
         }
-        let lead_gap = if nodes.is_empty() || !self.lead.has_text() {
+        let lead_gap = if nodes.is_empty() || !self.has_lead {
             0.0
         } else {
             gap
         };
         let lead_room = (width - action_width - lead_gap).max(0.0);
-        let lead = self.lead.layout(
-            lead_state,
+        let Some(mut lead) = children.get(LEAD) else {
+            return layout::Node::new(Size::ZERO);
+        };
+        let lead = lead.layout(
             renderer,
             &layout::Limits::new(Size::ZERO, Size::new(lead_room, height)),
         );
@@ -208,17 +207,15 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
             x += bounds.width + gap;
             moved
         }));
+        // Actions that just overflowed forget their press and focus.
         for slot in state.active.iter().copied() {
-            if let Some(index) = slot.checked_sub(1)
-                && index >= action_count
-                && let (Some(widget), Some(tree)) =
-                    (actions.get(index), action_states.get_mut(index))
+            if slot > action_count
+                && let Some(mut action) = children.get(child_of(slot))
             {
-                *tree = Tree::new(widget.as_widget());
+                action.reset();
             }
         }
         state.active.clear();
-        // These are slots in children, which starts with the trigger during routing.
         state.active.extend(1..=action_count);
         if !state.hidden.is_empty() {
             state.active.push(0);
@@ -228,7 +225,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
 
     fn draw(
         &self,
-        tree: &Tree,
+        state: &State,
+        children: Refs<'_, '_, Message>,
         renderer: &mut iced::Renderer,
         theme: &iced::Theme,
         style: &renderer::Style,
@@ -236,35 +234,25 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let Some((lead, states)) = tree.children.split_first() else {
-            return;
-        };
         let mut layouts = layout.children();
-        if let Some(bounds) = layouts.next() {
-            self.lead
-                .draw(lead, renderer, theme, style, bounds, cursor, viewport);
+        if let (Some(lead), Some(bounds)) = (children.get(LEAD), layouts.next()) {
+            lead.draw(renderer, theme, style, bounds, cursor, viewport);
         }
-        let active = &tree.state.downcast_ref::<State>().active;
-        for (index, bounds) in active.iter().copied().zip(layouts) {
-            if let (Some(widget), Some(state)) = (self.children.get(index), states.get(index)) {
-                widget
-                    .as_widget()
-                    .draw(state, renderer, theme, style, bounds, cursor, viewport);
+        for (slot, bounds) in state.active.iter().copied().zip(layouts) {
+            if let Some(child) = children.get(child_of(slot)) {
+                child.draw(renderer, theme, style, bounds, cursor, viewport);
             }
         }
     }
 
     fn operate(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        mut children: Kids<'_, '_, Message>,
         layout: Layout<'_>,
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        let state = tree.state.downcast_ref::<State>();
-        let Some((lead_tree, states)) = tree.children.split_first_mut() else {
-            return;
-        };
         let mut layouts = layout.children();
         let Some(lead) = layouts.next() else { return };
         let layouts: Vec<_> = layouts.collect();
@@ -280,8 +268,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
                 hidden: state.hidden.len(),
                 total: self.actions.len(),
             };
-            for (index, bounds) in state.active.iter().copied().zip(layouts.iter().copied()) {
-                if index == 0 {
+            for (slot, bounds) in state.active.iter().copied().zip(layouts.iter().copied()) {
+                if slot == 0 {
                     probe.trigger = Some(bounds.bounds());
                 } else {
                     probe.actions.push(bounds.bounds());
@@ -291,14 +279,12 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
         }
 
         operation.traverse(&mut |operation| {
-            self.lead.operate(lead_tree, lead, renderer, operation);
-            for (index, bounds) in state.active.iter().copied().zip(layouts.iter().copied()) {
-                if let (Some(widget), Some(state)) =
-                    (self.children.get_mut(index), states.get_mut(index))
-                {
-                    widget
-                        .as_widget_mut()
-                        .operate(state, bounds, renderer, operation);
+            if let Some(mut child) = children.get(LEAD) {
+                child.operate(lead, renderer, operation);
+            }
+            for (slot, bounds) in state.active.iter().copied().zip(layouts.iter().copied()) {
+                if let Some(mut child) = children.get(child_of(slot)) {
+                    child.operate(bounds, renderer, operation);
                 }
             }
         });
@@ -306,7 +292,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
 
     fn update(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        mut children: Kids<'_, '_, Message>,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -315,55 +302,33 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let Some((lead, states)) = tree.children.split_first_mut() else {
-            return;
-        };
-        let mut layouts = layout.children();
-        if let Some(bounds) = layouts.next() {
-            self.lead.update(
-                lead, event, bounds, cursor, renderer, clipboard, shell, viewport,
-            );
-        }
-        for (index, bounds) in tree
-            .state
-            .downcast_ref::<State>()
-            .active
-            .iter()
-            .copied()
-            .zip(layouts)
-        {
-            if let (Some(widget), Some(state)) =
-                (self.children.get_mut(index), states.get_mut(index))
-            {
-                widget.as_widget_mut().update(
-                    state, event, bounds, cursor, renderer, clipboard, shell, viewport,
-                );
+        let slots = std::iter::once(LEAD).chain(state.active.iter().map(|slot| child_of(*slot)));
+        for (index, bounds) in slots.zip(layout.children()) {
+            if let Some(mut child) = children.get(index) {
+                child.update(event, bounds, cursor, renderer, clipboard, shell, viewport);
             }
         }
     }
 
     fn mouse_interaction(
         &self,
-        tree: &Tree,
+        state: &State,
+        children: Refs<'_, '_, Message>,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        tree.state
-            .downcast_ref::<State>()
+        state
             .active
             .iter()
-            .copied()
             .zip(layout.children().skip(1))
-            .filter_map(|(index, bounds)| {
-                Some(self.children.get(index)?.as_widget().mouse_interaction(
-                    tree.children.get(index + 1)?,
-                    bounds,
-                    cursor,
-                    viewport,
-                    renderer,
-                ))
+            .filter_map(|(slot, bounds)| {
+                Some(
+                    children
+                        .get(child_of(*slot))?
+                        .mouse_interaction(bounds, cursor, viewport, renderer),
+                )
             })
             .max()
             .unwrap_or(mouse::Interaction::None)
@@ -371,41 +336,33 @@ impl Widget<Message, iced::Theme, iced::Renderer> for ActionBar<'_> {
 
     fn overlay<'b>(
         &'b mut self,
-        tree: &'b mut Tree,
+        state: &'b mut State,
+        children: Kids<'b, '_, Message>,
         layout: Layout<'b>,
         renderer: &iced::Renderer,
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        let (lead_tree, states) = tree.children.split_first_mut()?;
         let mut layouts = layout.children();
-        let lead = self
-            .lead
-            .overlay(lead_tree, layouts.next()?, renderer, viewport, translation);
+        let lead = layouts.next()?;
         let layouts: Vec<_> = layouts.collect();
-        let active = &tree.state.downcast_ref::<State>().active;
-        let mut layers: Vec<_> = lead.into_iter().collect();
-        for (index, (widget, state)) in self.children.iter_mut().zip(states).enumerate() {
-            if let Some(bounds) = active
-                .iter()
-                .copied()
-                .zip(layouts.iter().copied())
-                .find_map(|(slot, bounds)| (slot == index).then_some(bounds))
-                && let Some(child) =
-                    widget
-                        .as_widget_mut()
-                        .overlay(state, bounds, renderer, viewport, translation)
-            {
-                layers.push(child);
-            }
-        }
+        let layers: Vec<_> = children
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, child)| {
+                let bounds = if index == LEAD {
+                    Some(lead)
+                } else {
+                    state
+                        .active
+                        .iter()
+                        .zip(&layouts)
+                        .find_map(|(slot, bounds)| (child_of(*slot) == index).then_some(*bounds))
+                };
+                child.overlay(bounds?, renderer, viewport, translation)
+            })
+            .collect();
         (!layers.is_empty()).then(|| overlay::Group::with_children(layers).overlay())
-    }
-}
-
-impl<'a> From<ActionBar<'a>> for Element<'a, Message> {
-    fn from(bar: ActionBar<'a>) -> Self {
-        Self::new(bar)
     }
 }
 

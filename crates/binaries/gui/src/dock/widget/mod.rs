@@ -5,8 +5,8 @@ use crate::prelude::*;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
-use iced::advanced::widget::{self, Tree as WidgetTree, tree};
-use iced::advanced::{Clipboard, Shell, Widget, overlay};
+use iced::advanced::widget;
+use iced::advanced::{Clipboard, Shell, overlay};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Vector, mouse};
 
 use super::drag::{Ctx, Drag, Effect, Input};
@@ -18,6 +18,7 @@ use super::spring::{self, Springs};
 use super::target::{PREVIEW_ID, Target, apply};
 use super::tree::{Node, SplitId};
 
+use crate::ui::host::{Custom, Inner, Kids, Refs, host};
 use state::DockState;
 
 mod draw;
@@ -83,7 +84,7 @@ impl<M> std::fmt::Debug for Dock<'_, M> {
     }
 }
 
-impl<'a, M> Dock<'a, M> {
+impl<'a, M: 'a> Dock<'a, M> {
     /// A dock showing `panes` arranged by `view`.
     pub(crate) fn new(
         view: DockView,
@@ -104,7 +105,7 @@ impl<'a, M> Dock<'a, M> {
         }
         .with_active(initial)
         .with_metrics(SPACING, TITLE_H, TAB_H, LABEL)
-        .with_tabs(Panes::from_fn(|pane| Element::new(tabs::Label(pane))))
+        .with_tabs(Panes::from_fn(|pane| host(tabs::Label(pane), Vec::new())))
     }
 
     fn layout_of<'s>(&'s self, st: &'s DockState) -> &'s Node {
@@ -216,22 +217,14 @@ impl<'a, M> Dock<'a, M> {
     }
 }
 
-impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<DockState>()
+impl<M> Custom<M> for Dock<'_, M> {
+    type State = DockState;
+
+    fn state(&self) -> DockState {
+        DockState::new(self.view.version, self.active)
     }
 
-    fn state(&self) -> tree::State {
-        tree::State::new(DockState::new(self.view.version, self.active))
-    }
-
-    fn children(&self) -> Vec<WidgetTree> {
-        self.children.iter().map(WidgetTree::new).collect()
-    }
-
-    fn diff(&self, tree: &mut WidgetTree) {
-        tree.diff_children(&self.children);
-        let st = tree.state.downcast_mut::<DockState>();
+    fn reconcile(&self, st: &mut DockState) -> Inner {
         if self.active != st.requested_active {
             st.requested_active = self.active;
             if let Some(pane) = self.active {
@@ -243,20 +236,21 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
             // The app has committed the dropped layout; it replaces the preview.
             st.preview = None;
         }
+        Inner::Keep
     }
 
-    fn size(&self) -> Size<Length> {
+    fn size(&self, _: Refs<'_, '_, M>) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
     }
 
     fn layout(
         &mut self,
-        tree: &mut WidgetTree,
+        st: &mut DockState,
+        mut children: Kids<'_, '_, M>,
         renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
         let max = limits.max();
-        let st = tree.state.downcast_mut::<DockState>();
         let layout = self.target_geometry(st, max);
         let targets = layout.panes;
         if st.arrangement != layout && matches!(st.drag, Drag::Pressed { .. }) {
@@ -288,15 +282,11 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
             .into_values()
             .into_iter()
             .chain(labels.into_values())
-            .zip(self.children.iter_mut())
-            .zip(tree.children.iter_mut())
-            .map(|((bounds, child), state)| {
+            .zip(children.iter_mut())
+            .map(|(bounds, mut child)| {
                 if visible(bounds) {
                     let limits = layout::Limits::new(bounds.size(), bounds.size());
-                    child
-                        .as_widget_mut()
-                        .layout(state, renderer, &limits)
-                        .move_to(bounds.position())
+                    child.layout(renderer, &limits).move_to(bounds.position())
                 } else {
                     layout::Node::new(Size::ZERO)
                 }
@@ -307,7 +297,8 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
 
     fn draw(
         &self,
-        tree: &WidgetTree,
+        st: &DockState,
+        children: Refs<'_, '_, M>,
         renderer: &mut iced::Renderer,
         theme: &iced::Theme,
         style: &renderer::Style,
@@ -315,19 +306,21 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.draw_all(tree, renderer, theme, style, layout, cursor, viewport);
+        self.draw_all(
+            st, children, renderer, theme, style, layout, cursor, viewport,
+        );
     }
 
     fn operate(
         &mut self,
-        tree: &mut WidgetTree,
+        st: &mut DockState,
+        mut children: Kids<'_, '_, M>,
         layout: Layout<'_>,
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
         let bounds = layout.bounds();
         let origin = Vector::new(bounds.x, bounds.y);
-        let st = tree.state.downcast_mut::<DockState>();
         #[cfg(test)]
         operation.custom(
             None,
@@ -341,14 +334,13 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
                 operation.focusable(None, area, &mut st.tab_focus[tab.pane]);
                 operation.text(None, area, tab.pane.title());
             }
-            for (((pane, child), state), l) in Pane::ALL
+            for ((pane, mut child), l) in Pane::ALL
                 .into_iter()
-                .zip(self.children.iter_mut())
-                .zip(&mut tree.children)
+                .zip(children.iter_mut())
                 .zip(layout.children())
             {
                 if visible(st.arrangement.panes[pane]) {
-                    child.as_widget_mut().operate(state, l, renderer, operation);
+                    child.operate(l, renderer, operation);
                 }
             }
         });
@@ -356,7 +348,8 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
 
     fn update(
         &mut self,
-        tree: &mut WidgetTree,
+        st: &mut DockState,
+        children: Kids<'_, '_, M>,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -366,30 +359,31 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
         viewport: &Rectangle,
     ) {
         self.handle(
-            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+            st, children, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
     }
 
     fn mouse_interaction(
         &self,
-        tree: &WidgetTree,
+        st: &DockState,
+        children: Refs<'_, '_, M>,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        self.interaction(tree, layout, cursor, viewport, renderer)
+        self.interaction(st, children, layout, cursor, viewport, renderer)
     }
 
     fn overlay<'b>(
         &'b mut self,
-        tree: &'b mut WidgetTree,
+        st: &'b mut DockState,
+        children: Kids<'b, '_, M>,
         layout: Layout<'b>,
         renderer: &iced::Renderer,
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
-        let st = tree.state.downcast_ref::<DockState>();
         if st.drag.is_active() {
             return None;
         }
@@ -402,14 +396,11 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
                     .is_some_and(|tab| visible(tab.bounds))
             }));
         let overlays: Vec<_> = visible_children
-            .zip(self.children.iter_mut())
-            .zip(&mut tree.children)
+            .zip(children)
             .zip(layout.children())
-            .filter(|(((visible, _), _), _)| *visible)
-            .filter_map(|(((_, child), state), child_layout)| {
-                child
-                    .as_widget_mut()
-                    .overlay(state, child_layout, renderer, viewport, translation)
+            .filter(|((visible, _), _)| *visible)
+            .filter_map(|((_, child), child_layout)| {
+                child.overlay(child_layout, renderer, viewport, translation)
             })
             .collect();
         (!overlays.is_empty()).then(|| overlay::Group::with_children(overlays).overlay())
@@ -417,8 +408,9 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Dock<'_, M> {
 }
 
 impl<'a, M: 'a> From<Dock<'a, M>> for Element<'a, M> {
-    fn from(w: Dock<'a, M>) -> Self {
-        Element::new(w)
+    fn from(mut dock: Dock<'a, M>) -> Self {
+        let children = std::mem::take(&mut dock.children);
+        host(dock, children)
     }
 }
 

@@ -31,6 +31,7 @@ pub(crate) use inputs::{
     Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, SwitchState, choice,
     select, select_chip, switch,
 };
+pub(crate) use keyed::keyed_column;
 pub(crate) use line::Line;
 pub(crate) use logo::Logo;
 pub(crate) use look::Look;
@@ -63,7 +64,9 @@ mod ctx;
 mod diff_view;
 mod feedback;
 mod folder;
+pub(crate) mod host;
 mod inputs;
+mod keyed;
 mod line;
 mod logo;
 mod look;

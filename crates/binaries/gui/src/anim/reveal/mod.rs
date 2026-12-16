@@ -6,17 +6,22 @@ use std::time::Duration;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
-use iced::advanced::widget::{self, Tree, tree};
-use iced::advanced::{Clipboard, Renderer as _, Shell, Widget, overlay};
+use iced::advanced::widget;
+use iced::advanced::{Clipboard, Renderer as _, Shell, overlay};
 use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse};
 
 use crate::settings::motion;
+use crate::ui::host::{ChildRef, Custom, Inner, Kids, Refs, host};
 
 use super::{Ease, Tween, redraw_requested, standard};
 
 /// See the module docs.
 pub(crate) struct Reveal<'a, M> {
     content: Element<'a, M>,
+    slide: Slide,
+}
+
+struct Slide {
     open: bool,
     horizontal: bool,
     grow_in: bool,
@@ -33,12 +38,14 @@ pub(crate) fn reveal<'a, M>(
 ) -> Reveal<'a, M> {
     Reveal {
         content: content.into(),
-        open,
-        horizontal: false,
-        grow_in: false,
-        reduce,
-        dur: Duration::from_millis(240),
-        ease: standard,
+        slide: Slide {
+            open,
+            horizontal: false,
+            grow_in: false,
+            reduce,
+            dur: Duration::from_millis(240),
+            ease: standard,
+        },
     }
 }
 
@@ -46,7 +53,7 @@ impl<M> std::fmt::Debug for Reveal<'_, M> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Reveal")
-            .field("open", &self.open)
+            .field("open", &self.slide.open)
             .finish_non_exhaustive()
     }
 }
@@ -54,11 +61,13 @@ impl<M> std::fmt::Debug for Reveal<'_, M> {
 impl<M> Reveal<'_, M> {
     /// Animates the width instead of the height.
     pub(crate) fn horizontal(mut self) -> Self {
-        self.horizontal = true;
-        self.dur = Duration::from_millis(280);
+        self.slide.horizontal = true;
+        self.slide.dur = Duration::from_millis(280);
         self
     }
+}
 
+impl Slide {
     fn target(&self) -> f32 {
         if self.open { 1.0 } else { 0.0 }
     }
@@ -80,33 +89,33 @@ impl<M> Reveal<'_, M> {
     }
 }
 
-impl<M> Widget<M, iced::Theme, iced::Renderer> for Reveal<'_, M> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Tween>()
+impl<'a, M: 'a> From<Reveal<'a, M>> for Element<'a, M> {
+    fn from(reveal: Reveal<'a, M>) -> Self {
+        host(reveal.slide, vec![reveal.content])
     }
+}
 
-    fn state(&self) -> tree::State {
-        tree::State::new(if self.grow_in {
+impl<M> Custom<M> for Slide {
+    type State = Tween;
+
+    fn state(&self) -> Tween {
+        if self.grow_in {
             Tween::run(0.0, self.target(), self.dur_to(self.target()))
         } else {
             Tween::at(self.target())
-        })
+        }
     }
 
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
+    fn reconcile(&self, tween: &mut Tween) -> Inner {
         let target = self.target();
-        tree.state
-            .downcast_mut::<Tween>()
-            .retarget(target, self.dur_to(target), self.ease);
+        tween.retarget(target, self.dur_to(target), self.ease);
+        Inner::Keep
     }
 
-    fn size(&self) -> Size<Length> {
-        let s = self.content.as_widget().size();
+    fn size(&self, children: Refs<'_, '_, M>) -> Size<Length> {
+        let s = children
+            .get(0)
+            .map_or(Size::new(Length::Shrink, Length::Shrink), ChildRef::size);
         if self.horizontal {
             Size::new(Length::Shrink, s.height)
         } else {
@@ -116,15 +125,16 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Reveal<'_, M> {
 
     fn layout(
         &mut self,
-        tree: &mut Tree,
+        tween: &mut Tween,
+        mut children: Kids<'_, '_, M>,
         renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let p = tree.state.downcast_ref::<Tween>().value(self.ease);
-        let Some(state) = tree.children.first_mut() else {
+        let p = tween.value(self.ease);
+        let Some(mut content) = children.get(0) else {
             return layout::Node::new(Size::ZERO);
         };
-        let child = self.content.as_widget_mut().layout(state, renderer, limits);
+        let child = content.layout(renderer, limits);
         let s = child.size();
         let size = if self.horizontal {
             Size::new(s.width * p, s.height)
@@ -136,7 +146,8 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Reveal<'_, M> {
 
     fn draw(
         &self,
-        tree: &Tree,
+        tween: &Tween,
+        children: Refs<'_, '_, M>,
         renderer: &mut iced::Renderer,
         theme: &iced::Theme,
         style: &renderer::Style,
@@ -144,40 +155,39 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Reveal<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let p = tree.state.downcast_ref::<Tween>().value(self.ease);
-        let (Some(child), Some(state)) = (Self::child(layout), tree.children.first()) else {
+        let p = tween.value(self.ease);
+        let (Some(child), Some(content)) = (Self::child(layout), children.get(0)) else {
             return;
         };
         if p <= 0.001 {
             return;
         }
-        let content = self.content.as_widget();
         if p >= 0.999 {
-            content.draw(state, renderer, theme, style, child, cursor, viewport);
+            content.draw(renderer, theme, style, child, cursor, viewport);
         } else if let Some(clip) = layout.bounds().intersection(viewport) {
             renderer.with_layer(clip, |r| {
-                content.draw(state, r, theme, style, child, cursor, viewport);
+                content.draw(r, theme, style, child, cursor, viewport);
             });
         }
     }
 
     fn operate(
         &mut self,
-        tree: &mut Tree,
+        _: &mut Tween,
+        mut children: Kids<'_, '_, M>,
         layout: Layout<'_>,
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        if let (Some(child), Some(state)) = (Self::child(layout), tree.children.first_mut()) {
-            self.content
-                .as_widget_mut()
-                .operate(state, child, renderer, operation);
+        if let (Some(child), Some(mut content)) = (Self::child(layout), children.get(0)) {
+            content.operate(child, renderer, operation);
         }
     }
 
     fn update(
         &mut self,
-        tree: &mut Tree,
+        tween: &mut Tween,
+        mut children: Kids<'_, '_, M>,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -186,7 +196,6 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Reveal<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        let tween = *tree.state.downcast_ref::<Tween>();
         if tween.active() {
             shell.invalidate_layout();
             if redraw_requested(event) {
@@ -196,10 +205,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Reveal<'_, M> {
         if tween.value(self.ease) <= 0.001 {
             return;
         }
-        let Some(child) = Self::child(layout) else {
-            return;
-        };
-        let Some(state) = tree.children.first_mut() else {
+        let (Some(child), Some(mut content)) = (Self::child(layout), children.get(0)) else {
             return;
         };
         let cursor = if cursor.is_over(layout.bounds()) {
@@ -207,48 +213,40 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Reveal<'_, M> {
         } else {
             mouse::Cursor::Unavailable
         };
-        self.content.as_widget_mut().update(
-            state, event, child, cursor, renderer, clipboard, shell, viewport,
-        );
+        content.update(event, child, cursor, renderer, clipboard, shell, viewport);
     }
 
     fn mouse_interaction(
         &self,
-        tree: &Tree,
+        _: &Tween,
+        children: Refs<'_, '_, M>,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        let (Some(child), Some(state)) = (Self::child(layout), tree.children.first()) else {
+        let (Some(child), Some(content)) = (Self::child(layout), children.get(0)) else {
             return mouse::Interaction::None;
         };
         if !cursor.is_over(layout.bounds()) {
             return mouse::Interaction::None;
         }
-        self.content
-            .as_widget()
-            .mouse_interaction(state, child, cursor, viewport, renderer)
+        content.mouse_interaction(child, cursor, viewport, renderer)
     }
 
     fn overlay<'b>(
         &'b mut self,
-        tree: &'b mut Tree,
+        _: &'b mut Tween,
+        children: Kids<'b, '_, M>,
         layout: Layout<'b>,
         renderer: &iced::Renderer,
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
         let child = Self::child(layout)?;
-        let state = tree.children.first_mut()?;
-        self.content
-            .as_widget_mut()
-            .overlay(state, child, renderer, viewport, translation)
-    }
-}
-
-impl<'a, M: 'a> From<Reveal<'a, M>> for Element<'a, M> {
-    fn from(w: Reveal<'a, M>) -> Self {
-        Element::new(w)
+        children
+            .into_iter()
+            .next()?
+            .overlay(child, renderer, viewport, translation)
     }
 }

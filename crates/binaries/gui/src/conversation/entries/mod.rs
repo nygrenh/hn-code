@@ -17,7 +17,7 @@ use client_state::view::{
     BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Q, SessionView, TranscriptEntry,
     TurnView, UserMessageView,
 };
-use iced::widget::{Space, column, container, keyed_column, row};
+use iced::widget::{Space, column, container, row};
 use iced::{Element, Fill};
 
 use crate::app::{Layer, Message, layers::gate};
@@ -26,7 +26,8 @@ use crate::projects::{CatalogMsg, EditDraft};
 use crate::theme;
 use crate::ui::{
     Action, ActionBar, ActionKind, ActionState, BubbleAction, Ctx, Editor, EditorHeight,
-    EditorState, Line, Reveal, Slot, Submit, Thought, bubble, markdown, markdown_hugging,
+    EditorState, Line, Reveal, Slot, Submit, Thought, bubble, keyed_column, markdown,
+    markdown_hugging,
 };
 
 use super::branch;

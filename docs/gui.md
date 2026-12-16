@@ -216,6 +216,7 @@ Rules, enforced by the `hn-code-conventions` check in hk and `scripts/verify.sh`
 
 - No numeric literal for a size, gap, padding, radius or `f32` constant in screens and token-only components; use a token. The primitives directly under `ui/` and the `anim` and `dock` engines may name raw sizes. Test code is exempt.
 - Clippy bans the raw iced widgets that have a shared replacement (button, pick list, checkbox, scrollable, tooltip, text input, text editor and numeric input). `clippy.toml` names the replacement in each case. Suppress such a lint only with a scoped `#[expect]` with a reason inside `ui/`.
+- Custom widgets implement `ui::host::Custom`, never iced's `Widget`: the host owns tag, state, children and diffing, and hands each child out with its own state. Keyed lists use `ui::keyed_column`, because iced's skips the tag check. Clippy bans widget trees and the raw keyed column elsewhere.
 
 ### Adding a component
 
@@ -234,3 +235,5 @@ nix develop --command cargo nextest run -p hn-code-gui production_render_matrix
 ```
 
 The first draws the gallery in both themes at a narrow and a wide width. The second draws every production screen and dialog (Setup, New session, defaults, masters, profiles, panes and more) at each window size in `SIZES` and each text scale in `SCALES`, in both themes, and checks that text fits, nothing overlaps and the expected layers are present. Set `HN_CODE_RENDER_PNG_DIR` to a directory to also write the images and look at them.
+
+`every_screen_survives_replacing_every_other` diffs the screens of that matrix, the gallery and the session states over one another on one widget tree. A new layer does not compile until it is numbered there and fails until a screen opens it.

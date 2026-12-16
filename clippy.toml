@@ -148,3 +148,23 @@ reason = "use ui::switch"
 [[disallowed-types]]
 path = "iced_widget::toggler::Toggler"
 reason = "use ui::switch"
+
+[[disallowed-types]]
+path = "iced_core::widget::tree::Tree"
+reason = "implement ui::host::Custom; only ui::host owns widget trees"
+
+[[disallowed-methods]]
+path = "iced_widget::helpers::keyed_column"
+reason = "use ui::keyed_column, which checks row tags"
+
+[[disallowed-methods]]
+path = "iced_widget::keyed::column::Column::new"
+reason = "use ui::keyed_column, which checks row tags"
+
+[[disallowed-methods]]
+path = "iced_widget::keyed::column::Column::with_children"
+reason = "use ui::keyed_column, which checks row tags"
+
+[[disallowed-types]]
+path = "iced_widget::pane_grid::PaneGrid"
+reason = "it diffs contents without checking tags"

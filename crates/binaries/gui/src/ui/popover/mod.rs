@@ -4,14 +4,15 @@ use crate::prelude::*;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
-use iced::advanced::widget::{self, Tree};
-use iced::advanced::{Clipboard, Renderer as _, Shell, Widget, overlay};
+use iced::advanced::widget;
+use iced::advanced::{Clipboard, Renderer as _, Shell, overlay};
 use iced::keyboard::{self, Key, key::Named};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Shadow, Size, Vector, mouse, touch};
 
 use crate::app::Message;
 use crate::theme::{Elevation, HAIRLINE, Radius};
 
+use super::host::{Child, Custom, Kids, host};
 use super::{Ctx, Spacing, paint_shadow};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -26,6 +27,11 @@ pub(crate) enum Side {
 pub(crate) struct Popover<'a> {
     anchor: Element<'a, Message>,
     content: Option<Element<'a, Message>>,
+    float: Float,
+}
+
+#[derive(Clone)]
+struct Float {
     side: Side,
     dismiss: Message,
     look: Look,
@@ -52,168 +58,67 @@ impl<'a> Popover<'a> {
         Self {
             anchor: anchor.into(),
             content,
-            side: Side::Above,
-            dismiss,
-            look: Look {
-                arrow: ctx.space(Spacing::Sm),
-                gap: ctx.space(Spacing::Xxs),
-                radius: ctx.radius(Radius::Lg),
-                shadow: ctx.elevation(Elevation::Overlay),
-                fill: ctx.pal.raised,
-                border: ctx.pal.border_strong,
+            float: Float {
+                side: Side::Above,
+                dismiss,
+                look: Look {
+                    arrow: ctx.space(Spacing::Sm),
+                    gap: ctx.space(Spacing::Xxs),
+                    radius: ctx.radius(Radius::Lg),
+                    shadow: ctx.elevation(Elevation::Overlay),
+                    fill: ctx.pal.raised,
+                    border: ctx.pal.border_strong,
+                },
             },
         }
     }
 
     pub(crate) const fn side(mut self, side: Side) -> Self {
-        self.side = side;
+        self.float.side = side;
         self
     }
 }
 
 impl<'a> From<Popover<'a>> for Element<'a, Message> {
     fn from(popover: Popover<'a>) -> Self {
-        Self::new(popover)
+        let children = std::iter::once(popover.anchor)
+            .chain(popover.content)
+            .collect();
+        host(popover.float, children)
     }
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for Popover<'_> {
-    fn children(&self) -> Vec<Tree> {
-        std::iter::once(Tree::new(&self.anchor))
-            .chain(self.content.iter().map(Tree::new))
-            .collect()
-    }
+impl Custom<Message> for Float {
+    type State = ();
 
-    fn diff(&self, tree: &mut Tree) {
-        let children: Vec<_> = std::iter::once(&self.anchor)
-            .chain(self.content.iter())
-            .map(Element::as_widget)
-            .collect();
-        tree.diff_children_custom(
-            &children,
-            |tree, widget| tree.diff(*widget),
-            |widget| Tree::new(*widget),
-        );
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.anchor.as_widget().size()
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        tree.children.first_mut().map_or_else(
-            || layout::Node::new(Size::ZERO),
-            |state| self.anchor.as_widget_mut().layout(state, renderer, limits),
-        )
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut iced::Renderer,
-        theme: &iced::Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        if let Some(state) = tree.children.first() {
-            self.anchor
-                .as_widget()
-                .draw(state, renderer, theme, style, layout, cursor, viewport);
-        }
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &iced::Renderer,
-        operation: &mut dyn widget::Operation,
-    ) {
-        if let Some(state) = tree.children.first_mut() {
-            self.anchor
-                .as_widget_mut()
-                .operate(state, layout, renderer, operation);
-        }
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &iced::Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        if let Some(state) = tree.children.first_mut() {
-            self.anchor.as_widget_mut().update(
-                state, event, layout, cursor, renderer, clipboard, shell, viewport,
-            );
-        }
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &iced::Renderer,
-    ) -> mouse::Interaction {
-        tree.children
-            .first()
-            .map_or(mouse::Interaction::None, |state| {
-                self.anchor
-                    .as_widget()
-                    .mouse_interaction(state, layout, cursor, viewport, renderer)
-            })
-    }
+    fn state(&self) {}
 
     fn overlay<'b>(
         &'b mut self,
-        tree: &'b mut Tree,
+        (): &'b mut (),
+        children: Kids<'b, '_, Message>,
         layout: Layout<'b>,
         renderer: &iced::Renderer,
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        let (anchor_tree, rest) = tree.children.split_first_mut()?;
-        match (self.content.as_mut(), rest.first_mut()) {
-            (Some(content), Some(tree)) => Some(overlay::Element::new(Box::new(Floating {
+        let mut children = children.into_iter();
+        let anchor = children.next()?;
+        match children.next() {
+            Some(content) => Some(overlay::Element::new(Box::new(Floating {
                 content,
-                tree,
                 anchor: layout.bounds() + translation,
-                side: self.side,
-                dismiss: self.dismiss.clone(),
-                look: self.look,
+                float: self.clone(),
             }))),
-            _ => self.anchor.as_widget_mut().overlay(
-                anchor_tree,
-                layout,
-                renderer,
-                viewport,
-                translation,
-            ),
+            None => anchor.overlay(layout, renderer, viewport, translation),
         }
     }
 }
 
 struct Floating<'a, 'b> {
-    content: &'b mut Element<'a, Message>,
-    tree: &'b mut Tree,
+    content: Child<'b, 'a, Message>,
     anchor: Rectangle,
-    side: Side,
-    dismiss: Message,
-    look: Look,
+    float: Float,
 }
 
 /// Top-left of a `size` box beside `anchor`, flipped or shifted to stay in `window`.
@@ -247,14 +152,12 @@ pub(super) fn place(
 
 impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Floating<'_, '_> {
     fn layout(&mut self, renderer: &iced::Renderer, window: Size) -> layout::Node {
-        let offset = self.look.arrow + self.look.gap;
+        let look = self.float.look;
+        let offset = look.arrow + look.gap;
         let room = Size::new((window.width - offset * 2.0).max(0.0), window.height);
         let limits = layout::Limits::new(Size::ZERO, room);
-        let node = self
-            .content
-            .as_widget_mut()
-            .layout(self.tree, renderer, &limits);
-        let (point, _) = place(self.anchor, node.size(), window, self.side, offset);
+        let node = self.content.layout(renderer, &limits);
+        let (point, _) = place(self.anchor, node.size(), window, self.float.side, offset);
         node.move_to(point)
     }
 
@@ -267,12 +170,12 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Floating<'_, '_>
         cursor: mouse::Cursor,
     ) {
         let bounds = layout.bounds();
-        paint_shadow(renderer, bounds, self.look.radius, self.look.shadow);
+        let look = self.float.look;
+        paint_shadow(renderer, bounds, look.radius, look.shadow);
         self.content
-            .as_widget()
-            .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+            .draw(renderer, theme, style, layout, cursor, &bounds);
         let below = bounds.y >= self.anchor.y;
-        let half = self.look.arrow;
+        let half = look.arrow;
         let tip = self
             .anchor
             .center_x()
@@ -288,7 +191,7 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Floating<'_, '_>
             width: double(half),
             height: half + HAIRLINE,
         };
-        renderer.with_layer(area, |renderer| arrow(renderer, area, below, self.look));
+        renderer.with_layer(area, |renderer| arrow(renderer, area, below, look));
     }
 
     fn operate(
@@ -297,9 +200,7 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Floating<'_, '_>
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        self.content
-            .as_widget_mut()
-            .operate(self.tree, layout, renderer, operation);
+        self.content.operate(layout, renderer, operation);
     }
 
     fn update(
@@ -312,9 +213,8 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Floating<'_, '_>
         shell: &mut Shell<'_, Message>,
     ) {
         let bounds = layout.bounds();
-        self.content.as_widget_mut().update(
-            self.tree, event, layout, cursor, renderer, clipboard, shell, &bounds,
-        );
+        self.content
+            .update(event, layout, cursor, renderer, clipboard, shell, &bounds);
         if shell.is_event_captured() {
             return;
         }
@@ -332,7 +232,7 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Floating<'_, '_>
             })
         );
         if outside || escape {
-            shell.publish(self.dismiss.clone());
+            shell.publish(self.float.dismiss.clone());
             shell.capture_event();
         }
     }
@@ -346,8 +246,7 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Floating<'_, '_>
         let bounds = layout.bounds();
         let interaction = self
             .content
-            .as_widget()
-            .mouse_interaction(self.tree, layout, cursor, &bounds, renderer);
+            .mouse_interaction(layout, cursor, &bounds, renderer);
         if interaction == mouse::Interaction::None && cursor.is_over(bounds) {
             mouse::Interaction::Idle
         } else {

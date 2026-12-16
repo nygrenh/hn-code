@@ -6,8 +6,8 @@ use std::borrow::Cow;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self, Paragraph as _, Renderer as _};
-use iced::advanced::widget::{self, Tree, tree};
-use iced::advanced::{Clipboard, Shell, Widget, overlay};
+use iced::advanced::widget;
+use iced::advanced::{Clipboard, Shell, overlay};
 use iced::{
     Color, Element, Event, Font, Length, Pixels, Rectangle, Size, Vector, alignment, mouse,
 };
@@ -17,6 +17,7 @@ use crate::app::Message;
 
 use super::Ctx;
 use super::action::tip_body;
+use super::host::{Custom, Kids, Refs, host};
 use crate::theme::Type;
 use tip::PassiveTip;
 
@@ -36,7 +37,7 @@ pub(crate) struct Line<'a> {
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     cache: Option<Shaped>,
     hovered: bool,
 }
@@ -169,34 +170,32 @@ fn fit(value: &str, font: Font, pixels: f32, line: f32, width: f32) -> (String, 
     best
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for Line<'_> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
+impl<'a> From<Line<'a>> for Element<'a, Message> {
+    fn from(mut line: Line<'a>) -> Self {
+        // The tip is the only child; it shows as an overlay.
+        let tip = line.tip.take().into_iter().collect();
+        host(line, tip)
+    }
+}
+
+impl Custom<Message> for Line<'_> {
+    type State = State;
+
+    fn state(&self) -> State {
+        State::default()
     }
 
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        self.tip.iter().map(Tree::new).collect()
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(self.tip.as_slice());
-    }
-
-    fn size(&self) -> Size<Length> {
+    fn size(&self, _: Refs<'_, '_, Message>) -> Size<Length> {
         Size::new(self.width, Length::Shrink)
     }
 
     fn layout(
         &mut self,
-        tree: &mut Tree,
-        _renderer: &iced::Renderer,
+        state: &mut State,
+        _: Kids<'_, '_, Message>,
+        _: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let state = tree.state.downcast_mut::<State>();
         let limits = limits.width(self.width);
         let width = limits.max().width;
         let cached = state.cache.get_or_insert_with(|| self.make_shape(width));
@@ -219,15 +218,16 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Line<'_> {
 
     fn draw(
         &self,
-        tree: &Tree,
+        state: &State,
+        _: Refs<'_, '_, Message>,
         renderer: &mut iced::Renderer,
-        _theme: &iced::Theme,
-        _style: &renderer::Style,
+        _: &iced::Theme,
+        _: &renderer::Style,
         layout: Layout<'_>,
-        _cursor: mouse::Cursor,
+        _: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if let Some(shaped) = &tree.state.downcast_ref::<State>().cache
+        if let Some(shaped) = &state.cache
             && let Some(bounds) = layout.bounds().intersection(viewport)
         {
             renderer.fill_paragraph(&shaped.paragraph, layout.position(), self.color, bounds);
@@ -236,28 +236,29 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Line<'_> {
 
     fn operate(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        _: Kids<'_, '_, Message>,
         layout: Layout<'_>,
-        _renderer: &iced::Renderer,
+        _: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        if let Some(cached) = &tree.state.downcast_ref::<State>().cache {
+        if let Some(cached) = &state.cache {
             operation.text(None, layout.bounds(), &cached.prefix);
         }
     }
 
     fn update(
         &mut self,
-        tree: &mut Tree,
-        _event: &Event,
+        state: &mut State,
+        _: Kids<'_, '_, Message>,
+        _: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _renderer: &iced::Renderer,
-        _clipboard: &mut dyn Clipboard,
+        _: &iced::Renderer,
+        _: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let state = tree.state.downcast_mut::<State>();
         let hovered = state.cache.as_ref().is_some_and(|cached| cached.truncated)
             && cursor.is_over(layout.bounds())
             && cursor.is_over(*viewport);
@@ -267,30 +268,35 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Line<'_> {
         }
     }
 
+    fn mouse_interaction(
+        &self,
+        _: &State,
+        _: Refs<'_, '_, Message>,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+        _: &iced::Renderer,
+    ) -> mouse::Interaction {
+        mouse::Interaction::None
+    }
+
     fn overlay<'b>(
         &'b mut self,
-        tree: &'b mut Tree,
+        state: &'b mut State,
+        children: Kids<'b, '_, Message>,
         layout: Layout<'b>,
-        _renderer: &iced::Renderer,
-        _viewport: &Rectangle,
+        _: &iced::Renderer,
+        _: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        let state = tree.state.downcast_ref::<State>();
         if !state.hovered || !state.cache.as_ref().is_some_and(|cached| cached.truncated) {
             return None;
         }
         Some(overlay::Element::new(Box::new(PassiveTip {
-            content: self.tip.as_mut()?,
-            tree: tree.children.first_mut()?,
+            content: children.into_iter().next()?,
             anchor: layout.bounds() + translation,
             gap: self.scale.space(super::Spacing::Sm),
         })))
-    }
-}
-
-impl<'a> From<Line<'a>> for Element<'a, Message> {
-    fn from(line: Line<'a>) -> Self {
-        Self::new(line)
     }
 }
 

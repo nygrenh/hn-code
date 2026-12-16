@@ -112,7 +112,7 @@ pub(crate) fn switch<'a>(
     match state {
         SwitchState::Enabled(toggle) => {
             let press = toggle(!value);
-            Element::new(Focus::new(
+            Element::from(Focus::new(
                 control.on_toggle(toggle).into(),
                 Some(press),
                 Ring::on(ctx.pal.surface, ctx.pal.text),

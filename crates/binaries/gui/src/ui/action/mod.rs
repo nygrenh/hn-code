@@ -120,7 +120,6 @@ pub(super) fn tip_body<'a>(ctx: Ctx, text: String) -> Element<'a, Message> {
         ctx.elevation(Elevation::Tip),
         ctx.radius(Radius::Sm),
     )
-    .into()
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -337,7 +336,7 @@ impl Action {
             Ring::on(if selected { p.active } else { p.hover }, p.text)
         };
         let ctrl = Focus::new(ctrl.into(), press, ring, radius, self.id, identity);
-        let ctrl = Element::new(ctrl);
+        let ctrl = Element::from(ctrl);
         match status_tip.or(self.tip) {
             Some(tip) => tip.wrap(ctx, ctrl),
             None => ctrl,

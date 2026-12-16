@@ -8,14 +8,15 @@ use client_logo::{Cells, Show, Tick};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::Paragraph as _;
-use iced::advanced::widget::{self, Tree, tree};
-use iced::advanced::{Clipboard, Shell, Widget};
+use iced::advanced::widget;
+use iced::advanced::{Clipboard, Shell};
 use iced::{Element, Event, Length, Rectangle, Size, mouse, window};
 
 use crate::app::Message;
 use crate::theme::{Pal, Type};
 
 use super::Ctx;
+use super::host::{Custom, Kids, Refs, host};
 
 use moment::Moment;
 
@@ -56,7 +57,7 @@ pub(crate) struct Logo {
 }
 
 #[derive(Debug, Default)]
-struct State {
+pub(crate) struct State {
     /// Width of one cell, and the text size it was measured at.
     cell: f32,
     measured: f32,
@@ -119,16 +120,14 @@ impl Logo {
     }
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
+impl Custom<Message> for Logo {
+    type State = State;
+
+    fn state(&self) -> State {
+        State::default()
     }
 
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
-
-    fn size(&self) -> Size<Length> {
+    fn size(&self, _: Refs<'_, '_, Message>) -> Size<Length> {
         let width = if self.cells.is_some() {
             Length::Shrink
         } else {
@@ -139,11 +138,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
 
     fn layout(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        _: Kids<'_, '_, Message>,
         _: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let state = tree.state.downcast_mut::<State>();
         if state.measured.to_bits() != self.text_size.to_bits() {
             const SAMPLE: &str = "0000000000";
             let paragraph = paint::Paragraph::with_text(paint::text(SAMPLE, self.text_size));
@@ -162,7 +161,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
 
     fn draw(
         &self,
-        tree: &Tree,
+        state: &State,
+        _: Refs<'_, '_, Message>,
         renderer: &mut iced::Renderer,
         _: &iced::Theme,
         _: &renderer::Style,
@@ -170,7 +170,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
         _: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let cell = tree.state.downcast_ref::<State>().cell;
+        let cell = state.cell;
         let bounds = layout.bounds();
         let Some(visible) = bounds.intersection(viewport) else {
             return;
@@ -188,12 +188,13 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
 
     fn operate(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        _: Kids<'_, '_, Message>,
         layout: Layout<'_>,
         _: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        let cell = tree.state.downcast_ref::<State>().cell;
+        let cell = state.cell;
         let cells = self.fitting(layout.bounds().width, cell);
         let text = self.moment(cells, Instant::now()).frame.plain();
         operation.text(None, layout.bounds(), &text);
@@ -201,7 +202,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
 
     fn update(
         &mut self,
-        tree: &mut Tree,
+        state: &mut State,
+        _: Kids<'_, '_, Message>,
         event: &Event,
         layout: Layout<'_>,
         _: mouse::Cursor,
@@ -213,7 +215,6 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
         let Event::Window(window::Event::RedrawRequested(now)) = event else {
             return;
         };
-        let state = tree.state.downcast_mut::<State>();
         if let (Some(wake), Some(message)) = (self.show.wake, &self.on_wake) {
             let due = self.epoch + wake.since_epoch();
             if *now < due {
@@ -244,6 +245,6 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
 
 impl<'a> From<Logo> for Element<'a, Message> {
     fn from(logo: Logo) -> Self {
-        Element::new(logo)
+        host(logo, Vec::new())
     }
 }

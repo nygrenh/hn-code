@@ -98,7 +98,7 @@ impl Pressable {
         if let Some(spot) = spot {
             focus = focus.mark(spot);
         }
-        let focus = Element::new(focus);
+        let focus = Element::from(focus);
         match tip {
             Some(tip) => tip.wrap(ctx, focus),
             None => focus,

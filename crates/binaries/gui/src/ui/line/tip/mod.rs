@@ -5,14 +5,13 @@ use crate::prelude::*;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay::Overlay;
 use iced::advanced::renderer;
-use iced::advanced::widget::Tree;
-use iced::{Element, Point, Rectangle, Size, mouse};
+use iced::{Point, Rectangle, Size, mouse};
 
 use crate::app::Message;
+use crate::ui::host::Child;
 
 pub(super) struct PassiveTip<'a, 'b> {
-    pub(super) content: &'a mut Element<'b, Message>,
-    pub(super) tree: &'a mut Tree,
+    pub(super) content: Child<'a, 'b, Message>,
     pub(super) anchor: Rectangle,
     pub(super) gap: f32,
 }
@@ -20,10 +19,7 @@ pub(super) struct PassiveTip<'a, 'b> {
 impl Overlay<Message, iced::Theme, iced::Renderer> for PassiveTip<'_, '_> {
     fn layout(&mut self, renderer: &iced::Renderer, window: Size) -> layout::Node {
         let limits = layout::Limits::new(Size::ZERO, window);
-        let node = self
-            .content
-            .as_widget_mut()
-            .layout(self.tree, renderer, &limits);
+        let node = self.content.layout(renderer, &limits);
         let size = node.size();
         let below = self.anchor.y + self.anchor.height + self.gap;
         let y = if below + size.height <= window.height {
@@ -49,8 +45,7 @@ impl Overlay<Message, iced::Theme, iced::Renderer> for PassiveTip<'_, '_> {
         layout: Layout<'_>,
         _cursor: mouse::Cursor,
     ) {
-        self.content.as_widget().draw(
-            self.tree,
+        self.content.draw(
             renderer,
             theme,
             style,
@@ -66,8 +61,6 @@ impl Overlay<Message, iced::Theme, iced::Renderer> for PassiveTip<'_, '_> {
         renderer: &iced::Renderer,
         operation: &mut dyn iced::advanced::widget::Operation,
     ) {
-        self.content
-            .as_widget_mut()
-            .operate(self.tree, layout, renderer, operation);
+        self.content.operate(layout, renderer, operation);
     }
 }

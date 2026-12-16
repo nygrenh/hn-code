@@ -2,7 +2,6 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::advanced::widget::Tree as WidgetTree;
 use iced::advanced::{Clipboard, Layout, Shell};
 use iced::{Event, Point, Rectangle, Size, Vector, keyboard, mouse, window};
 
@@ -14,6 +13,7 @@ use super::super::tree::Axis;
 use super::state::DockState;
 use super::tabs;
 use super::{Dock, idle};
+use crate::ui::host::{Kids, Refs};
 
 /// Stiffness of the lifted pane's glide after the pointer, rad/s.
 const FOLLOW_OMEGA: f32 = 38.0;
@@ -36,7 +36,8 @@ impl<M> Dock<'_, M> {
     )]
     pub(super) fn handle(
         &mut self,
-        tree: &mut WidgetTree,
+        st: &mut DockState,
+        mut children: Kids<'_, '_, M>,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -51,7 +52,6 @@ impl<M> Dock<'_, M> {
 
         // The tree, the shown panes or the size changed mid-drag: the frozen zones are stale.
         {
-            let st = tree.state.downcast_mut::<DockState>();
             let options = self.fit_options(st);
             if st
                 .drag
@@ -63,10 +63,9 @@ impl<M> Dock<'_, M> {
             }
         }
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
-            self.frame(tree.state.downcast_mut(), *now, size, shell);
+            self.frame(st, *now, size, shell);
         }
 
-        let st = tree.state.downcast_mut::<DockState>();
         if let Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(keyboard::key::Named::Enter | keyboard::key::Named::Space),
             ..
@@ -80,10 +79,9 @@ impl<M> Dock<'_, M> {
         let (moving, dragging) = (st.moving, st.drag.is_active());
         let geo = &st.arrangement;
         if !dragging && !(moving && matches!(event, Event::Mouse(_))) {
-            for (((k, child), state), child_layout) in Pane::ALL
+            for ((k, mut child), child_layout) in Pane::ALL
                 .into_iter()
-                .zip(self.children.iter_mut())
-                .zip(tree.children.iter_mut())
+                .zip(children.iter_mut())
                 .zip(layout.children())
             {
                 let r = translate(geo.panes[k], origin);
@@ -95,8 +93,7 @@ impl<M> Dock<'_, M> {
                 } else {
                     mouse::Cursor::Unavailable
                 };
-                child.as_widget_mut().update(
-                    state,
+                child.update(
                     event,
                     child_layout,
                     cur,
@@ -109,10 +106,9 @@ impl<M> Dock<'_, M> {
         }
 
         if !dragging {
-            for (((pane, label), state), label_layout) in Pane::ALL
+            for ((pane, mut label), label_layout) in Pane::ALL
                 .into_iter()
-                .zip(self.children.iter_mut().skip(PANE_COUNT))
-                .zip(tree.children.iter_mut().skip(PANE_COUNT))
+                .zip(children.iter_mut().skip(PANE_COUNT))
                 .zip(layout.children().skip(PANE_COUNT))
             {
                 if let Some(tab) = geo.tab(pane).filter(|tab| visible(tab.bounds)) {
@@ -122,8 +118,7 @@ impl<M> Dock<'_, M> {
                     } else {
                         mouse::Cursor::Unavailable
                     };
-                    label.as_widget_mut().update(
-                        state,
+                    label.update(
                         event,
                         label_layout,
                         cursor,
@@ -317,13 +312,13 @@ impl<M> Dock<'_, M> {
 
     pub(super) fn interaction(
         &self,
-        tree: &WidgetTree,
+        st: &DockState,
+        children: Refs<'_, '_, M>,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        let st = tree.state.downcast_ref::<DockState>();
         if st.drag.is_active() {
             return mouse::Interaction::Grabbing;
         }
@@ -345,20 +340,13 @@ impl<M> Dock<'_, M> {
                 Axis::Col => mouse::Interaction::ResizingVertically,
             };
         }
-        for (((k, child), state), child_layout) in Pane::ALL
+        for ((k, child), child_layout) in Pane::ALL
             .into_iter()
-            .zip(&self.children)
-            .zip(&tree.children)
+            .zip(children.iter())
             .zip(layout.children())
         {
             if cursor.is_over(translate(geo.panes[k], origin)) {
-                return child.as_widget().mouse_interaction(
-                    state,
-                    child_layout,
-                    cursor,
-                    viewport,
-                    renderer,
-                );
+                return child.mouse_interaction(child_layout, cursor, viewport, renderer);
             }
         }
         mouse::Interaction::None

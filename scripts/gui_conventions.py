@@ -14,6 +14,8 @@ import tree_sitter_rust
 GUI_SOURCE_PARTS = ("crates", "binaries", "gui", "src")
 GUI_UI_PARTS = (*GUI_SOURCE_PARTS, "ui")
 GUI_TOKEN_PARTS = (*GUI_SOURCE_PARTS, "theme")
+# The only place that may implement iced's widget trait.
+GUI_HOST_PARTS = (*GUI_UI_PARTS, "host")
 # Components built only from tokens; the primitives under ui/ may name raw sizes.
 GUI_COMPONENT_DIRS = frozenset({
     "approval", "bubble", "callout", "chip", "choice_row", "code_block", "diff_view", "folder", "markdown",
@@ -300,10 +302,33 @@ def _literal_diagnostics(root: Node, source: bytes, path: Path) -> list[tuple[in
     return diagnostics
 
 
+def _widget_impl_diagnostics(root: Node, source: bytes, path: Path) -> list[tuple[int, int, str]]:
+    if not _path_has_parts(path, GUI_SOURCE_PARTS) or _path_has_parts(path, GUI_HOST_PARTS):
+        return []
+    diagnostics: list[tuple[int, int, str]] = []
+    for node in _walk_nodes(root):
+        trait = node.child_by_field_name("trait") if node.type == "impl_item" else None
+        if trait is None:
+            continue
+        name = _node_text(trait, source).split("<", 1)[0].rstrip(":").rsplit("::", 1)[-1]
+        if name != "Widget":
+            continue
+        row, byte_column = node.start_point
+        diagnostics.append(
+            (
+                row + 1,
+                _display_column(source, row, byte_column),
+                "iced Widget may only be implemented in ui/host; implement ui::host::Custom",
+            )
+        )
+    return diagnostics
+
+
 def gui_policy_diagnostics(root: Node, source: bytes, path: Path) -> list[tuple[int, int, str]]:
-    """Return scoped-Clippy and GUI number-literal diagnostics."""
+    """Return scoped-Clippy, number-literal and widget-impl diagnostics."""
 
     return [
         *_clippy_scope_diagnostics(root, source, path),
         *_literal_diagnostics(root, source, path),
+        *_widget_impl_diagnostics(root, source, path),
     ]

@@ -1,11 +1,13 @@
 //! Draws suspended surfaces without letting them receive input or focus.
 use crate::prelude::*;
 
-use iced::advanced::layout::{self, Layout};
+use iced::advanced::layout::Layout;
 use iced::advanced::renderer;
-use iced::advanced::widget::{self, Tree, tree};
-use iced::advanced::{Clipboard, Shell, Widget, overlay};
-use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse};
+use iced::advanced::widget;
+use iced::advanced::{Clipboard, Shell, overlay};
+use iced::{Element, Event, Rectangle, Vector, mouse};
+
+use crate::ui::host::{Custom, Inner, Kids, Refs, host};
 
 use super::super::{CommandId, Message};
 use super::LayerId;
@@ -19,85 +21,56 @@ pub(in crate::app) fn mounted_gate(
     active: bool,
     id: Option<LayerId>,
 ) -> Element<'_, Message> {
-    Element::new(Gate {
-        content,
-        active,
-        key: id.map(Key::Layer),
-    })
+    host(
+        Gate {
+            active,
+            key: id.map(Key::Layer),
+        },
+        vec![content],
+    )
 }
 
 /// Preserves active input only while the widget represents the same item.
 pub(crate) fn item_gate(content: Element<'_, Message>, key: String) -> Element<'_, Message> {
-    Element::new(Gate {
-        content,
-        active: true,
-        key: Some(Key::Item(key)),
-    })
+    host(
+        Gate {
+            active: true,
+            key: Some(Key::Item(key)),
+        },
+        vec![content],
+    )
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum Key {
+pub(crate) enum Key {
     Layer(LayerId),
     Item(String),
 }
 
-struct Gate<'a> {
-    content: Element<'a, Message>,
+struct Gate {
     active: bool,
     key: Option<Key>,
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Option<Key>>()
+impl Custom<Message> for Gate {
+    type State = Option<Key>;
+
+    fn state(&self) -> Option<Key> {
+        self.key.clone()
     }
 
-    fn state(&self) -> tree::State {
-        tree::State::new(self.key.clone())
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        if tree.tag != self.tag() {
-            // KeyedColumn may diff a stable key directly across widget types.
-            *tree = Tree {
-                tag: self.tag(),
-                state: self.state(),
-                children: self.children(),
-            };
-            return;
-        }
-        let owner = tree.state.downcast_mut::<Option<Key>>();
+    fn reconcile(&self, owner: &mut Option<Key>) -> Inner {
         if *owner == self.key {
-            tree.diff_children(std::slice::from_ref(&self.content));
-        } else {
-            *owner = self.key.clone();
-            tree.children = self.children();
+            return Inner::Keep;
         }
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        tree.children.first_mut().map_or_else(
-            || layout::Node::new(Size::ZERO),
-            |child| self.content.as_widget_mut().layout(child, renderer, limits),
-        )
+        owner.clone_from(&self.key);
+        Inner::Reset
     }
 
     fn draw(
         &self,
-        tree: &Tree,
+        _: &Option<Key>,
+        children: Refs<'_, '_, Message>,
         renderer: &mut iced::Renderer,
         theme: &iced::Theme,
         style: &renderer::Style,
@@ -110,32 +83,30 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
         } else {
             mouse::Cursor::Unavailable
         };
-        if let Some(child) = tree.children.first() {
-            self.content
-                .as_widget()
-                .draw(child, renderer, theme, style, layout, cursor, viewport);
+        if let Some(child) = children.get(0) {
+            child.draw(renderer, theme, style, layout, cursor, viewport);
         }
     }
 
     fn operate(
         &mut self,
-        tree: &mut Tree,
+        _: &mut Option<Key>,
+        mut children: Kids<'_, '_, Message>,
         layout: Layout<'_>,
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
         if self.active
-            && let Some(child) = tree.children.first_mut()
+            && let Some(mut child) = children.get(0)
         {
-            self.content
-                .as_widget_mut()
-                .operate(child, layout, renderer, operation);
+            child.operate(layout, renderer, operation);
         }
     }
 
     fn update(
         &mut self,
-        tree: &mut Tree,
+        _: &mut Option<Key>,
+        mut children: Kids<'_, '_, Message>,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
@@ -154,28 +125,25 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
                 event,
                 Event::Window(iced::window::Event::RedrawRequested(_))
             ))
-            && let Some(child) = tree.children.first_mut()
+            && let Some(mut child) = children.get(0)
         {
-            self.content.as_widget_mut().update(
-                child, event, layout, cursor, renderer, clipboard, shell, viewport,
-            );
+            child.update(event, layout, cursor, renderer, clipboard, shell, viewport);
         }
     }
 
     fn mouse_interaction(
         &self,
-        tree: &Tree,
+        _: &Option<Key>,
+        children: Refs<'_, '_, Message>,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         if self.active
-            && let Some(child) = tree.children.first()
+            && let Some(child) = children.get(0)
         {
-            self.content
-                .as_widget()
-                .mouse_interaction(child, layout, cursor, viewport, renderer)
+            child.mouse_interaction(layout, cursor, viewport, renderer)
         } else {
             mouse::Interaction::None
         }
@@ -183,7 +151,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
 
     fn overlay<'b>(
         &'b mut self,
-        tree: &'b mut Tree,
+        _: &'b mut Option<Key>,
+        children: Kids<'b, '_, Message>,
         layout: Layout<'b>,
         renderer: &iced::Renderer,
         viewport: &Rectangle,
@@ -192,13 +161,10 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Gate<'_> {
         if !self.active {
             return None;
         }
-        self.content.as_widget_mut().overlay(
-            tree.children.first_mut()?,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
+        children
+            .into_iter()
+            .next()?
+            .overlay(layout, renderer, viewport, translation)
     }
 }
 

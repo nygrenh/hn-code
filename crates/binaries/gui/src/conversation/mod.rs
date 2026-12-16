@@ -11,7 +11,7 @@ use crate::theme::Type;
 use crate::ui::{SizeClass, Spacing};
 
 use client_state::view::{SessionView, SyncState};
-use iced::widget::{Space, column, container, keyed_column, responsive, row, stack};
+use iced::widget::{Space, column, container, responsive, row, stack};
 use iced::{Center, Element, Fill, Length};
 
 use crate::anim::{ease_out, reveal};
@@ -21,7 +21,7 @@ use crate::theme::{self, alpha};
 use crate::ui::Submit;
 use crate::ui::{
     Action, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line, SEMIBOLD,
-    TipPosition,
+    TipPosition, keyed_column,
 };
 
 pub(crate) mod branch;

@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use iced::advanced::text::{self, Renderer as _};
-use iced::advanced::{Layout, Shell, Widget, layout, renderer, widget::Tree};
+use iced::advanced::{Layout, Shell, layout, renderer};
 use iced::{Color, Font, Pixels, Rectangle, alignment};
 use iced::{Length, Size, Theme, mouse};
 
@@ -10,6 +10,7 @@ use super::super::pane::{Pane, Panes};
 use super::Dock;
 use super::draw::{fill, outline};
 use super::state::{DockState, TabFocus};
+use crate::ui::host::{Custom, Kids, Refs};
 
 /// Largest label size, as a share of the tab height.
 const LABEL_SHARE: f32 = 0.6;
@@ -87,14 +88,19 @@ pub(super) fn paint_label(
 /// Baseline tab label for hosts that do not supply a Line component.
 pub(super) struct Label(pub(super) Pane);
 
-impl<M> Widget<M, Theme, iced::Renderer> for Label {
-    fn size(&self) -> Size<Length> {
+impl<M> Custom<M> for Label {
+    type State = ();
+
+    fn state(&self) {}
+
+    fn size(&self, _: Refs<'_, '_, M>) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
     }
 
     fn layout(
         &mut self,
-        _: &mut Tree,
+        (): &mut (),
+        _: Kids<'_, '_, M>,
         _: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
@@ -103,7 +109,8 @@ impl<M> Widget<M, Theme, iced::Renderer> for Label {
 
     fn draw(
         &self,
-        _: &Tree,
+        (): &(),
+        _: Refs<'_, '_, M>,
         renderer: &mut iced::Renderer,
         _: &Theme,
         style: &renderer::Style,
