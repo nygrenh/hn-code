@@ -42,9 +42,11 @@ impl Registry {
                         lease: lease.clone(),
                     }));
                 }
+                let seen_version = handle.status().current().summary_version;
                 self.slots.insert(
                     session_id,
                     Slot::Running {
+                        seen_version,
                         generation,
                         token,
                         handle,

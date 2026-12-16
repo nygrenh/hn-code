@@ -167,24 +167,31 @@ impl Registry {
         }
     }
 
-    /// Closes idle actors past `actor_idle_close` that nobody holds a lease on.
+    /// Closes actors idle for `actor_idle_close` that nobody holds a lease on.
     pub(super) fn sweep_idle(&mut self) {
         let idle_close = self.context.shared.config.parts().actor_idle_close;
         let now = Instant::now();
-        let due: Vec<SessionId> = self
-            .slots
-            .iter()
-            .filter(|(_, slot)| match slot {
-                Slot::Running {
-                    handle,
-                    lease,
-                    last_used,
-                    ..
-                } => is_idle(handle, lease) && now.duration_since(*last_used) >= idle_close,
-                _ => false,
-            })
-            .map(|(session_id, _)| *session_id)
-            .collect();
+        let mut due = Vec::new();
+        for (session_id, slot) in &mut self.slots {
+            let Slot::Running {
+                handle,
+                lease,
+                last_used,
+                seen_version,
+                ..
+            } = slot
+            else {
+                continue;
+            };
+            // Idle time counts from the last work, not from the last activation.
+            let version = handle.status().current().summary_version;
+            if !is_idle(handle, lease) || version != *seen_version {
+                *seen_version = version;
+                *last_used = now;
+            } else if now.duration_since(*last_used) >= idle_close {
+                due.push(*session_id);
+            }
+        }
         for session_id in due {
             self.close(session_id);
         }

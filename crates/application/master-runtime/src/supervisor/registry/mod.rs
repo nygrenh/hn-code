@@ -39,7 +39,10 @@ enum Slot {
         token: CancellationToken,
         handle: SessionHandle,
         lease: ActivityLease,
+        /// The last activation, or the last sweep that saw the actor busy or changed.
         last_used: Instant,
+        /// The summary version the last sweep saw.
+        seen_version: u64,
     },
     Closing {
         generation: u64,
