@@ -70,9 +70,8 @@ pub(crate) fn choose(
     let mut pool = without_recent(pool, ctx);
     loop {
         let variant = *rng.weighted(&pool, |v| v.weight * v.tier.weight())?;
-        let steps = variant.script(ctx, rng);
-        let timeline = compile(&steps, ctx.from, ctx.to, cells, rng);
-        if timeline.fits(cells) {
+        let script = variant.script(ctx, rng);
+        if let Some(timeline) = compile(&script, ctx.from, ctx.to, cells, rng) {
             return Some((variant, timeline));
         }
         pool.retain(|other| other.id != variant.id);

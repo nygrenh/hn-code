@@ -14,7 +14,12 @@ pub(super) type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
 /// Cursor height as a share of the text size.
 const CURSOR_HEIGHT: f32 = 1.15;
 /// Gap before a cursor that covers nothing, as a share of the text size.
-const CURSOR_GAP: f32 = 0.15;
+pub(super) const CURSOR_GAP: f32 = 0.15;
+/// The shell sign's glyph is small in most monospace faces, so it is drawn larger.
+const SHELL_SIGN: &str = "›";
+const SHELL_SCALE: f32 = 1.45;
+/// Half a cell's advance, as a share of the text size.
+const CELL_CENTRE: f32 = 0.3;
 /// Sideways reach of the degauss wobble.
 const WOBBLE: f32 = 5.0;
 
@@ -35,6 +40,27 @@ pub(super) fn text<Content>(content: Content, size: f32) -> text::Text<Content, 
         align_y: alignment::Vertical::Center,
         shaping: text::Shaping::Advanced,
         wrapping: text::Wrapping::None,
+    }
+}
+
+fn glyph_size(content: &str, text_size: f32) -> f32 {
+    if content == SHELL_SIGN {
+        text_size * SHELL_SCALE
+    } else {
+        text_size
+    }
+}
+
+/// One span as drawn. Unbounded sizes break the line per glyph; a spare cell absorbs rounding.
+pub(super) fn line<Content>(
+    content: Content,
+    at: Size,
+    cell: f32,
+    size: f32,
+) -> text::Text<Content, Font> {
+    text::Text {
+        bounds: Size::new(at.width + cell * 2.0, at.height.max(size)),
+        ..text(content, size)
     }
 }
 
@@ -121,12 +147,15 @@ impl Painter {
         colour: Color,
         clip: Rectangle,
     ) {
-        // Unbounded sizes break the line per glyph; a spare cell absorbs rounding.
-        let line = text::Text {
-            bounds: Size::new(at.width + self.cell, at.height),
-            ..text(content.to_owned(), self.text_size)
-        };
-        renderer.fill_text(line, Point::new(at.x, at.center_y()), colour, clip);
+        let size = glyph_size(content, self.text_size);
+        // A larger glyph stays centred on its cell.
+        let grown = (size - self.text_size) * CELL_CENTRE;
+        renderer.fill_text(
+            line(content.to_owned(), at.size(), self.cell, size),
+            Point::new(at.x - grown, at.center_y()),
+            colour,
+            clip,
+        );
     }
 
     pub(super) fn paint(

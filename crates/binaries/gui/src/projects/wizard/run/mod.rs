@@ -142,7 +142,7 @@ impl App {
                 .ok_or(PhaseFailure::SubmissionUnavailable)?;
             let sink = self.sink.as_ref().ok_or(PhaseFailure::MissingConnection)?;
             let intent = request.intent();
-            self.logo.watch.intent(&intent);
+            self.logo.watch.intent(&intent, std::time::Instant::now());
             let id = sink.submit(intent).map_err(|error| {
                 tracing::warn!(%error, "form request could not be submitted");
                 PhaseFailure::SubmissionUnavailable

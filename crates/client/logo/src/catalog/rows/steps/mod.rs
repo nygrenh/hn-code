@@ -9,19 +9,12 @@ use crate::timeline::Effect;
 
 use super::super::Ctx;
 
-const fn yes_no(answer: Answer) -> &'static str {
-    match answer {
-        Answer::Yes => "y",
-        Answer::No => "n",
-    }
-}
-
 pub(super) fn still(_: &Ctx<'_>) -> Vec<Step> {
     Vec::new()
 }
 
-pub(super) fn answered(echo: &'static str) -> Vec<Step> {
-    vec![Step::Echo(echo), Step::Wait(ms(550)), Step::Feed]
+pub(super) fn answered(answer: Answer) -> Vec<Step> {
+    vec![Step::Echo(answer), Step::Wait(ms(550)), Step::Feed]
 }
 
 pub(super) fn ask(arrival: Arrival) -> Vec<Step> {
@@ -35,7 +28,7 @@ pub(super) fn ask(arrival: Arrival) -> Vec<Step> {
 
 pub(super) fn ask_next(ctx: &Ctx<'_>) -> Vec<Step> {
     let mut steps = if let Event::AskedNext(Some(answer)) = ctx.event {
-        vec![Step::Echo(yes_no(answer)), Step::Wait(ms(400))]
+        vec![Step::Echo(answer), Step::Wait(ms(400))]
     } else {
         Vec::new()
     };

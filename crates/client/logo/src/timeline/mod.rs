@@ -43,7 +43,7 @@ pub struct Sample<'a> {
 }
 
 /// An immutable sequence. Past its end it shows the landing frame, so skipping is safe.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Timeline {
     segments: Vec<Segment>,
     duration: Duration,

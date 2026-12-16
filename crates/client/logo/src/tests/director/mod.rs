@@ -1,10 +1,11 @@
 //! Scheduling: priority, preemption, damping, sight and the queue.
 use crate::prelude::*;
 
+use crate::catalog::Family;
 use crate::director::Viewing;
 use crate::{
-    Action, Activity, Cue, Director, Link, Moment, Motion, Object, Stage, State, Toggle, Trust,
-    Visibility,
+    Action, Activity, Cue, Director, Link, Memory, Moment, Motion, Object, SessionKey, Stage,
+    State, Toggle, Trust, Visibility,
 };
 
 use super::support::{FULL, at, memory, pending, show};
@@ -143,6 +144,54 @@ fn lifecycle_waits_behind_attention_briefly() {
     director.wake(now);
     // The question ran for seconds, so the waiting finish expired.
     assert!(!director.memory().recent.contains_key(&Moment::WorkDone));
+}
+
+#[test]
+fn a_changed_state_cuts_a_stale_sequence() {
+    let mut director = director(Viewing::default());
+    director.observe(State::default(), &[Cue::Launched], at(1));
+    director.observe(
+        State {
+            session: SessionKey(2),
+            link: Link::Down,
+            ..State::default()
+        },
+        &[],
+        at(1),
+    );
+    assert!(!playing(&director));
+    assert_eq!(landing(&director), "› hn-code▯");
+}
+
+#[test]
+fn each_session_is_left_the_way_it_was_entered() {
+    let root = |session| State {
+        session: SessionKey(session),
+        trust: Trust::Root,
+        ..State::default()
+    };
+    let logged_in = (0..200).find_map(|seed| {
+        let rooted = Memory {
+            rooted: true,
+            ..memory(seed)
+        };
+        let mut director = Director::new(root(1), rooted, Viewing::default(), at(0));
+        director.observe(
+            State {
+                trust: Trust::Ask,
+                ..root(1)
+            },
+            &[],
+            at(1),
+        );
+        director.observe(root(1), &[Cue::ByUser(Toggle::Trust)], at(2));
+        (director.entered() == Family::Login).then_some(director)
+    });
+    let mut director = logged_in.expect("some seed logs in");
+    director.observe(root(2), &[], at(3));
+    assert_eq!(director.entered(), Family::Command);
+    director.observe(root(1), &[], at(4));
+    assert_eq!(director.entered(), Family::Login);
 }
 
 #[test]

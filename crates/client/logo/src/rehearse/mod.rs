@@ -21,6 +21,7 @@ struct Sample {
     to: State,
     event: Event,
     memory: Memory,
+    entered: Family,
 }
 
 fn asking(command: &str) -> State {
@@ -41,8 +42,8 @@ fn samples(moment: Moment) -> Vec<Sample> {
         activity: Activity::Working,
         ..ready()
     };
-    let root = |family| Memory {
-        root: Some(family),
+    let rooted = || Memory {
+        rooted: true,
         ..Memory::default()
     };
     let one = |from, to, event| {
@@ -51,6 +52,7 @@ fn samples(moment: Moment) -> Vec<Sample> {
             to,
             event,
             memory: Memory::default(),
+            entered: Family::Command,
         }]
     };
     match moment {
@@ -64,6 +66,7 @@ fn samples(moment: Moment) -> Vec<Sample> {
                     launched: Some(Day::default()),
                     ..Memory::default()
                 },
+                entered: Family::Command,
             });
             samples
         }
@@ -98,13 +101,14 @@ fn samples(moment: Moment) -> Vec<Sample> {
                 trust: Trust::Root,
                 ..ready()
             };
-            [Memory::default(), root(Family::Command)]
+            [Memory::default(), rooted()]
                 .into_iter()
                 .map(|memory| Sample {
                     from: ready(),
                     to: entered.clone(),
                     event: Event::EnteredRoot,
                     memory,
+                    entered: Family::Command,
                 })
                 .collect()
         }
@@ -119,7 +123,8 @@ fn samples(moment: Moment) -> Vec<Sample> {
                     from: entered.clone(),
                     to: ready(),
                     event: Event::LeftRoot,
-                    memory: root(family),
+                    memory: rooted(),
+                    entered: family,
                 })
                 .collect()
         }
@@ -161,6 +166,7 @@ fn allowed(variant: &Variant, sample: &Sample, from: &Scene, to: &Scene) -> bool
         to,
         state: &sample.to,
         memory: &sample.memory,
+        entered: sample.entered,
         now: Now::default(),
     })
 }
@@ -192,9 +198,12 @@ pub fn rehearse(id: VariantId, cells: Cells, motion: Motion, seed: Seed) -> Opti
         to: &to,
         state: &sample.to,
         memory: &sample.memory,
+        entered: sample.entered,
         now: Now::default(),
     };
     let mut rng = Rng::new(seed.0);
-    let steps = variant.script(&ctx, &mut rng);
-    Some(compile(&steps, &from, &to, cells, &mut rng))
+    let script = variant.script(&ctx, &mut rng);
+    // Too narrow for the sequence: show where it would land.
+    let timeline = compile(&script, &from, &to, cells, &mut rng);
+    Some(timeline.unwrap_or_else(|| Timeline::still(resting(&to, cells, motion))))
 }

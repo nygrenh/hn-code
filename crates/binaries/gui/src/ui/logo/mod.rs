@@ -27,14 +27,6 @@ const MOTION_TICK: Duration = Duration::from_millis(16);
 /// Line height as a share of the text size.
 const LINE: f32 = 1.9;
 
-/// The width of one monospace cell, as a share of the text size.
-const CELL_SHARE: f32 = 0.6;
-
-/// The cells that fit `width`, for choosing sequences before anything is measured.
-pub(crate) fn cells_in(width: f32, text_size: f32) -> Cells {
-    whole_cells(width, text_size * CELL_SHARE, Cells::SIDEBAR)
-}
-
 /// Whole cells in `width`, at most `most`.
 fn whole_cells(width: f32, cell: f32, most: Cells) -> Cells {
     let mut cells = 0;
@@ -46,6 +38,12 @@ fn whole_cells(width: f32, cell: f32, most: Cells) -> Cells {
     Cells::new(cells)
 }
 
+#[derive(Clone, Copy)]
+struct Measure {
+    known: Option<Cells>,
+    message: fn(Cells) -> Message,
+}
+
 pub(crate) struct Logo {
     pal: Pal,
     text_size: f32,
@@ -53,6 +51,8 @@ pub(crate) struct Logo {
     epoch: Instant,
     cells: Option<Cells>,
     on_wake: Option<Message>,
+    /// The width the host has, and how to tell it another.
+    on_measure: Option<Measure>,
 }
 
 #[derive(Debug, Default)]
@@ -73,6 +73,7 @@ impl Logo {
             epoch,
             cells: None,
             on_wake: None,
+            on_measure: None,
         }
     }
 
@@ -94,9 +95,20 @@ impl Logo {
         self
     }
 
+    /// Published when the cells that fit differ from `known`.
+    pub(crate) fn on_measure(
+        mut self,
+        known: Option<Cells>,
+        message: fn(Cells) -> Message,
+    ) -> Self {
+        self.on_measure = Some(Measure { known, message });
+        self
+    }
+
     fn fitting(&self, width: f32, cell: f32) -> Cells {
-        // Half a pixel of slack for rounding in layout.
-        whole_cells(width + 0.5, cell, self.cells.unwrap_or(Cells::SIDEBAR))
+        // A cursor past the text needs its gap; half a pixel absorbs layout rounding.
+        let room = width - self.text_size * paint::CURSOR_GAP + 0.5;
+        whole_cells(room, cell, self.cells.unwrap_or(Cells::SIDEBAR))
     }
 }
 
@@ -139,7 +151,10 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
             state.measured = self.text_size;
         }
         let width = match self.cells {
-            Some(cells) => (f32::from(cells.get()) * state.cell).min(limits.max().width),
+            Some(cells) => {
+                let gap = self.text_size * paint::CURSOR_GAP;
+                (f32::from(cells.get()) * state.cell + gap).min(limits.max().width)
+            }
             None => limits.max().width,
         };
         layout::Node::new(Size::new(width, self.text_size * LINE))
@@ -206,6 +221,12 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Logo {
             } else if state.woken != Some(wake) {
                 state.woken = Some(wake);
                 shell.publish(message.clone());
+            }
+        }
+        if let Some(Measure { known, message }) = self.on_measure {
+            let cells = self.fitting(layout.bounds().width, state.cell);
+            if known != Some(cells) {
+                shell.publish(message(cells));
             }
         }
         // Off screen there is nothing to animate.

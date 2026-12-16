@@ -3,8 +3,9 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
-use crate::catalog::{Ctx, Family};
+use crate::catalog::Ctx;
 use crate::event::{Event, Moment, Priority};
+use crate::line::Line;
 use crate::rng::Rng;
 use crate::scene::Scene;
 use crate::select::choose;
@@ -36,9 +37,7 @@ pub(crate) fn verdict(playing: Option<Moment>, incoming: Moment) -> Verdict {
     let Some(current) = playing else {
         return Verdict::Play;
     };
-    let answers = matches!(current, Moment::Ask | Moment::AskNext)
-        && matches!(incoming, Moment::Answer | Moment::Interrupt);
-    if answers || incoming.priority() >= current.priority() {
+    if incoming.priority() >= current.priority() {
         Verdict::Play
     } else if incoming.priority() >= Priority::Lifecycle {
         Verdict::Queue
@@ -102,12 +101,9 @@ impl Director {
         if moment.priority() == Priority::Connection {
             self.queued = None;
         }
-        if !self.start(event, from, now)
-            && event == Event::EnteredRoot
-            && self.memory.root.is_some()
-        {
+        if !self.start(event, from, now) && event == Event::EnteredRoot {
             // A quiet entry is left with `exit`.
-            self.memory.root = Some(Family::Command);
+            self.entered.remove(&self.state.session);
         }
     }
 
@@ -116,11 +112,7 @@ impl Director {
         let moment = event.moment();
         let viewing = self.viewing;
         let damped = moment.priority() == Priority::Echo && now.tick < self.damped_until;
-        if viewing.visibility == Visibility::Unseen
-            || viewing.motion == Motion::Reduced
-            || viewing.cells.is_collapsed()
-            || damped
-        {
+        if viewing.visibility == Visibility::Unseen || viewing.motion == Motion::Reduced || damped {
             return false;
         }
         let to = self.scene();
@@ -130,6 +122,7 @@ impl Director {
             to: &to,
             state: &self.state,
             memory: &self.memory,
+            entered: self.entered(),
             now,
         };
         let salt = self.memory.plays.wrapping_mul(0x2545_f491_4f6c_dd1d);
@@ -140,18 +133,18 @@ impl Director {
         self.memory
             .record(variant.id, moment, variant.tier, now.stamp);
         if let Some(family) = variant.family() {
-            self.memory.root = Some(family);
+            self.memory.rooted = true;
+            self.entered.insert(self.state.session, family);
         }
         if moment == Moment::Launch {
             self.memory.launched = Some(now.day);
         }
         if !timeline.duration().is_zero() {
-            let asks = matches!(to, Scene::Asking(_));
             self.playing = Some(Playing {
                 moment,
                 timeline: Arc::new(timeline),
                 started: now.tick,
-                question: self.state.pending.as_ref().map(|p| p.key).filter(|_| asks),
+                target: to,
             });
         }
         true
@@ -180,9 +173,11 @@ impl Director {
         let ready = self.playing.is_none()
             && self.viewing.visibility == Visibility::Seen
             && self.viewing.motion == Motion::Full
-            && !self.viewing.cells.is_collapsed()
             && self.activity_is_idle()
-            && matches!(self.scene(), Scene::Ready(_));
+            && matches!(self.scene(), Scene::Ready(_))
+            && Line::resting(&self.scene(), self.viewing.cells)
+                .fitted(self.viewing.cells)
+                .is_some();
         ready.then(|| {
             self.quiet_since
                 .after(AMBIENT_QUIET)

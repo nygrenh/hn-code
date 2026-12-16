@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use crate::{
     Action, Activity, ApprovalKey, Cells, CursorShape, Day, Failure, Frame, Link, Memory, Mode,
-    Motion, Now, Object, Pending, Seed, Stamp, State, Tick, Timeline, Trust,
+    Motion, Now, Object, Pending, Seed, SessionKey, Stamp, State, Tick, Timeline, Trust,
 };
 
 /// The frame as the mockup draws it; a covered character is bracketed.
@@ -71,6 +71,7 @@ pub(super) fn states() -> Vec<State> {
                     for failure in [Failure::Clear, Failure::Unseen] {
                         for activity in [Activity::Idle, Activity::Working] {
                             states.push(State {
+                                session: SessionKey::default(),
                                 link,
                                 trust,
                                 mode,
@@ -86,9 +87,6 @@ pub(super) fn states() -> Vec<State> {
     }
     states
 }
-
-/// The widths the design is checked at.
-pub(super) const WIDTHS: [Cells; 3] = [Cells::new(22), Cells::new(20), Cells::new(16)];
 
 /// Clocks `secs` after an arbitrary start.
 pub(super) fn at(secs: u64) -> Now {

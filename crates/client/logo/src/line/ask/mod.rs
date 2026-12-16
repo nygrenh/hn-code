@@ -2,6 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::event::Answer;
 use crate::frame::{Cursor, CursorShape, Frame, Tone};
 use crate::question::Question;
 use crate::units::Cells;
@@ -14,7 +15,7 @@ pub(crate) enum Reply {
     /// The blink's off phase.
     Dark,
     /// The real answer, echoed after `[y/N]`.
-    Echo(&'static str),
+    Echo(Answer),
 }
 
 #[derive(Clone, Debug)]
@@ -27,6 +28,13 @@ pub(crate) struct AskLine {
 const HINT: &str = "[y/N]";
 const HINT_DARK: &str = "     ";
 
+const fn typed(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Yes => "y",
+        Answer::No => "n",
+    }
+}
+
 impl AskLine {
     pub(crate) fn new(question: &Question, cells: Cells) -> Self {
         Self {
@@ -35,18 +43,22 @@ impl AskLine {
         }
     }
 
-    pub(crate) fn paint(&self, cells: Cells) -> Frame {
+    /// The hint alone.
+    pub(crate) fn collapsed() -> Frame {
         let mut frame = Frame::default();
-        if cells.is_collapsed() {
-            frame.push("y/N", Tone::Caution);
-            return frame;
-        }
+        frame.push("y/N", Tone::Caution);
+        frame
+    }
+
+    pub(crate) fn fitted(&self, cells: Cells) -> Option<Frame> {
+        let mut frame = Frame::default();
         frame.push(self.question.clone(), Tone::Text);
         frame.push(" ", Tone::Text);
         match self.reply {
             Reply::Waiting => frame.push(HINT, Tone::Caution),
             Reply::Dark => frame.push(HINT_DARK, Tone::Caution),
             Reply::Echo(answer) => {
+                let answer = typed(answer);
                 // The echo replaces the hint when both do not fit with the cursor.
                 let both = usize::from(frame.text_width()) + HINT.len() + answer.len() + 2;
                 if both <= usize::from(cells.get()) {
@@ -60,6 +72,6 @@ impl AskLine {
             column: frame.text_width(),
             shape: CursorShape::Block,
         });
-        frame
+        Some(frame).filter(|frame| frame.width() <= cells)
     }
 }

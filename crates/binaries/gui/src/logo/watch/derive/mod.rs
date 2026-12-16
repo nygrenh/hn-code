@@ -1,7 +1,9 @@
 //! Pure readings of the app model in the logo's vocabulary.
 use crate::prelude::*;
 
-use client_logo::{Action, Answer, ApprovalKey, Link, Mode, Object, Pending, Reason, Trust};
+use client_logo::{
+    Action, Answer, ApprovalKey, Link, Mode, Object, Pending, Reason, SessionKey, Trust,
+};
 use client_present::ToolKind;
 use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{
@@ -10,6 +12,10 @@ use client_state::view::{
 };
 
 use crate::app::{App, LinkDown};
+
+pub(super) fn session_key(session: Q<SessionId>) -> SessionKey {
+    SessionKey(u128::from_be_bytes(*session.id().as_bytes()))
+}
 
 /// Down once a master the focused session depends on gave up; connecting keeps `last`.
 pub(super) fn link(app: &App, last: Link) -> Link {

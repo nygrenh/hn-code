@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::Path;
 
-use client_logo::{Ambient, Day, Family, Memory, Moment, Seed, Seen, Stamp, Tier, VariantId};
+use client_logo::{Ambient, Day, Memory, Moment, Seed, Seen, Stamp, Tier, VariantId};
 use serde::{Deserialize, Serialize};
 
 const VERSION: u16 = 1;
@@ -30,7 +30,7 @@ struct StoredLogo {
     ambient_count: u8,
     launched: Option<i64>,
     denied: Option<u64>,
-    root: Option<String>,
+    rooted: bool,
 }
 
 impl From<&Memory> for StoredLogo {
@@ -65,7 +65,7 @@ impl From<&Memory> for StoredLogo {
             ambient_count: memory.ambient.count,
             launched: memory.launched.map(Day::number),
             denied: memory.denied.map(Stamp::secs),
-            root: memory.root.map(|family| family.name().to_owned()),
+            rooted: memory.rooted,
         }
     }
 }
@@ -109,9 +109,7 @@ impl From<&StoredLogo> for Memory {
             },
             launched: stored.launched.map(Day::new),
             denied: stored.denied.map(Stamp::new),
-            root: [Family::Command, Family::Login]
-                .into_iter()
-                .find(|family| stored.root.as_deref() == Some(family.name())),
+            rooted: stored.rooted,
         }
     }
 }

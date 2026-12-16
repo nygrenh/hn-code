@@ -32,7 +32,7 @@ pub(crate) use inputs::{
     select, select_chip, switch,
 };
 pub(crate) use line::Line;
-pub(crate) use logo::{Logo, cells_in as logo_cells};
+pub(crate) use logo::Logo;
 pub(crate) use look::Look;
 pub(crate) use markdown::{markdown, markdown_hugging, openable};
 pub(crate) use menu::Menu;

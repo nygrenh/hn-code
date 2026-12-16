@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use crate::cadence::Pace;
-use crate::event::Moment;
+use crate::event::{Answer, Moment};
 use crate::step::{Arrival, Step};
 use crate::timeline::Effect;
 
@@ -90,8 +90,8 @@ pub(super) static ROWS: &[Variant] = &[
     script("A1", Moment::Ask, Tier::Base, |_| ask(Arrival::Printed)).weighted(3),
     script("A2", Moment::Ask, Tier::Common, |_| ask(Arrival::Machine)),
     script("A4", Moment::AskNext, Tier::Base, ask_next),
-    script("Y1", Moment::Answer, Tier::Base, |_| answered("y")).when(said_yes),
-    script("N1", Moment::Answer, Tier::Base, |_| answered("n")).when(said_no),
+    script("Y1", Moment::Answer, Tier::Base, |_| answered(Answer::Yes)).when(said_yes),
+    script("N1", Moment::Answer, Tier::Base, |_| answered(Answer::No)).when(said_no),
     script("X-fail", Moment::Fail, Tier::Base, fail_line)
         .when(idle)
         .prints(),

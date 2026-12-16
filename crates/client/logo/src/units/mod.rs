@@ -10,9 +10,6 @@ impl Cells {
     pub const SIDEBAR: Self = Self(22);
     /// Room for the collapsed forms only.
     pub const COLLAPSED: Self = Self(3);
-    /// The narrowest width that holds `› hn-code` and its cursor.
-    const FULL: u16 = 10;
-
     /// A width of `cells`.
     pub const fn new(cells: u16) -> Self {
         Self(cells)
@@ -21,11 +18,6 @@ impl Cells {
     /// The number of cells.
     pub const fn get(self) -> u16 {
         self.0
-    }
-
-    /// Whether the name does not fit, so only collapsed forms are drawn.
-    pub const fn is_collapsed(self) -> bool {
-        self.0 < Self::FULL
     }
 }
 

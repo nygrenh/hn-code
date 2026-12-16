@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use client_logo::{
-    Family, Link, Memory, Moment, Seed, Seen, Stamp, Tier, Trust, VariantId, variants,
+    Cells, Link, Memory, Moment, Seed, Seen, Stamp, Tier, Trust, VariantId, variants,
 };
 use client_state::re_exports::{ApprovalId, ProjectId, Timestamp};
 use client_state::view::{AttentionEntry, AttentionState, SessionStatus};
@@ -11,13 +11,24 @@ use client_state::view::{AttentionEntry, AttentionState, SessionStatus};
 use crate::app::{App, Message};
 use crate::persist::UiState;
 
+use crate::logo::LogoMsg;
+
 use super::harness::{Harness, context, write_png};
+
+mod watch;
+mod widget;
 
 fn demo() -> App {
     let model = crate::demo::model().expect("demo snapshots");
     let mut state = UiState::default();
     state.settings.reduce_motion = true;
     App::new(model, state, true, None)
+}
+
+/// As after the logo's first draw.
+fn measured(mut app: App) -> App {
+    drop(app.update(Message::Logo(LogoMsg::Measured(Cells::SIDEBAR))));
+    app
 }
 
 /// The demo, with its active session waiting for an answer.
@@ -50,7 +61,7 @@ fn sidebar(app: &App) -> Vec<String> {
 
 #[test]
 fn the_sidebar_head_asks_what_the_model_waits_on() {
-    let mut app = asking();
+    let mut app = measured(asking());
     drop(app.logo_sync());
     let text = sidebar(&app);
     assert!(text.iter().any(|t| t.contains("[y/N]")), "{text:?}");
@@ -59,7 +70,7 @@ fn the_sidebar_head_asks_what_the_model_waits_on() {
 
 #[test]
 fn a_quiet_model_reads_as_the_plain_prompt() {
-    let mut app = demo();
+    let mut app = measured(demo());
     let model = std::sync::Arc::make_mut(&mut app.model);
     for session in &mut model.list.sessions {
         session.status = SessionStatus::Idle;
@@ -78,7 +89,7 @@ fn a_quiet_model_reads_as_the_plain_prompt() {
 
 #[test]
 fn every_message_leaves_the_logo_in_step_with_the_model() {
-    let mut app = asking();
+    let mut app = measured(asking());
     drop(app.update(Message::Noop));
     assert!(app.logo.director().state().pending.is_some());
     std::sync::Arc::make_mut(&mut app.model)
@@ -97,7 +108,7 @@ fn memory_round_trips_through_its_file() {
     let mut memory = Memory {
         seed: Seed(7),
         plays: 3,
-        root: Some(Family::Login),
+        rooted: true,
         denied: Some(Stamp::new(9)),
         ..Memory::default()
     };

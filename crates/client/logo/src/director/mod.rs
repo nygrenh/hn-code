@@ -2,15 +2,17 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use std::collections::BTreeMap;
 use std::mem::{Discriminant, discriminant};
 use std::sync::Arc;
 
+use crate::catalog::Family;
 use crate::event::{Cue, Event, Moment, derive};
 use crate::memory::Memory;
 use crate::question::{Action, ApprovalKey, Phrasing};
 use crate::rng::Rng;
 use crate::scene::Scene;
-use crate::state::{Activity, State};
+use crate::state::{Activity, SessionKey, State};
 use crate::timeline::Timeline;
 use crate::units::{Cells, Motion, Now, Tick};
 
@@ -82,8 +84,8 @@ struct Playing {
     moment: Moment,
     timeline: Arc<Timeline>,
     started: Tick,
-    /// The approval it shows, so it can be dropped when that approval leaves.
-    question: Option<ApprovalKey>,
+    /// The scene it lands on; once that changes, it is stale.
+    target: Scene,
 }
 
 impl Playing {
@@ -104,6 +106,8 @@ pub struct Director {
     state: State,
     viewing: Viewing,
     memory: Memory,
+    /// Sessions whose root entry was acted out, for the matching exit.
+    entered: BTreeMap<SessionKey, Family>,
     phrasing: Phrasing,
     /// The last question's kind, so its wording is not repeated.
     asked: Option<(Discriminant<Action>, Phrasing)>,
@@ -124,6 +128,7 @@ impl Director {
             state,
             viewing,
             memory,
+            entered: BTreeMap::new(),
             phrasing: Phrasing::default(),
             asked: None,
             playing: None,
@@ -167,13 +172,9 @@ impl Director {
         self.word(&next);
         let changed = self.state != next;
         self.state = next;
-        // A sequence about a question that left would lie.
-        let question = self.state.pending.as_ref().map(|p| p.key);
-        if self
-            .playing
-            .as_ref()
-            .is_some_and(|p| p.question.is_some_and(|key| Some(key) != question))
-        {
+        // A sequence landing on anything else would show what is no longer so.
+        let scene = self.scene();
+        if self.playing.as_ref().is_some_and(|p| p.target != scene) {
             self.playing = None;
         }
         if changed {
@@ -255,6 +256,14 @@ impl Director {
         }
         self.asked = Some((kind, phrasing));
         self.phrasing = phrasing;
+    }
+
+    /// How root mode was entered in the shown session.
+    pub(crate) fn entered(&self) -> Family {
+        self.entered
+            .get(&self.state.session)
+            .copied()
+            .unwrap_or_default()
     }
 
     fn activity_is_idle(&self) -> bool {

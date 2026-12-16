@@ -18,6 +18,13 @@ pub(crate) enum CursorAt {
     Home,
 }
 
+/// Whether `^C` shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Caret {
+    Hidden,
+    Shown,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct PromptLine {
     pub(crate) sign: Sign,
@@ -27,26 +34,20 @@ pub(crate) struct PromptLine {
     pub(crate) mode: Mode,
     /// The mode flag as typed so far, without its leading space.
     pub(crate) flag: String,
-    /// `^C`.
-    pub(crate) caret: &'static str,
+    pub(crate) caret: Caret,
     pub(crate) failure: Failure,
     pub(crate) link: Link,
     pub(crate) cursor: CursorAt,
     pub(crate) shape: CursorShape,
 }
 
-/// The longest form of a mode's flag that fits `room` cells with its space.
-fn flag_form(mode: Mode, room: usize) -> &'static str {
-    let forms: &[&str] = match mode {
+/// A mode's flag, longest form first.
+const fn flag_forms(mode: Mode) -> &'static [&'static str] {
+    match mode {
         Mode::Agent => &[],
         Mode::Plan => &["--plan", "-p"],
         Mode::ReadOnly => &["--read-only", "--ro", "-r"],
-    };
-    forms
-        .iter()
-        .find(|form| form.len() < room)
-        .copied()
-        .unwrap_or("")
+    }
 }
 
 impl PromptLine {
@@ -57,7 +58,7 @@ impl PromptLine {
             name: NAME.to_owned(),
             mode: parts.mode,
             flag: String::new(),
-            caret: "",
+            caret: Caret::Hidden,
             failure,
             link,
             cursor: CursorAt::End,
@@ -65,15 +66,15 @@ impl PromptLine {
         }
     }
 
-    /// The resting flag: what is left once everything that never shrinks is placed.
-    pub(crate) fn resting_flag(&self, cells: Cells) -> &'static str {
-        let status = match self.failure {
-            Failure::Clear => 0,
-            Failure::Unseen => " [1]".len(),
-        };
-        // Sign and space, name, status and the cursor.
-        let fixed = "> ".len() + NAME.len() + status + 1;
-        flag_form(self.mode, usize::from(cells.get()).saturating_sub(fixed))
+    /// Sets the longest resting flag that fits, or none.
+    pub(crate) fn rest_flag(&mut self, cells: Cells) {
+        for form in flag_forms(self.mode) {
+            (*form).clone_into(&mut self.flag);
+            if self.full().width() <= cells {
+                return;
+            }
+        }
+        self.flag.clear();
     }
 
     fn tone(&self, tone: Tone) -> Tone {
@@ -90,10 +91,19 @@ impl PromptLine {
         })
     }
 
-    pub(crate) fn paint(&self, cells: Cells) -> Frame {
-        if cells.is_collapsed() {
-            return self.collapsed();
-        }
+    /// The whole line, or without its flag, whichever fits first.
+    pub(crate) fn fitted(&self, cells: Cells) -> Option<Frame> {
+        let fits = |frame: &Frame| frame.width() <= cells;
+        Some(self.full()).filter(fits).or_else(|| {
+            let bare = Self {
+                flag: String::new(),
+                ..self.clone()
+            };
+            Some(bare.full()).filter(fits)
+        })
+    }
+
+    fn full(&self) -> Frame {
         let text = self.tone(Tone::Text);
         let mut frame = Frame::default();
         frame.push(sign_text(self.sign), self.sign_tone());
@@ -105,7 +115,9 @@ impl PromptLine {
             frame.push(" ", text);
             frame.push(self.flag.clone(), text);
         }
-        frame.push(self.caret, text);
+        if self.caret == Caret::Shown {
+            frame.push("^C", text);
+        }
         if self.failure == Failure::Unseen {
             frame.push(" ", text);
             frame.push("[1]", self.tone(Tone::Failure));
@@ -122,7 +134,7 @@ impl PromptLine {
     }
 
     /// Sign and cursor, or sign and `1` for an unseen failure.
-    fn collapsed(&self) -> Frame {
+    pub(crate) fn collapsed(&self) -> Frame {
         let mut frame = Frame::default();
         frame.push(sign_text(self.sign), self.sign_tone());
         if self.failure == Failure::Unseen {

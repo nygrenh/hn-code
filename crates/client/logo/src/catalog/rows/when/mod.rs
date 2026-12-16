@@ -20,7 +20,7 @@ pub(super) fn launched_today(ctx: &Ctx<'_>) -> bool {
 }
 
 pub(super) fn root_before(ctx: &Ctx<'_>) -> bool {
-    ctx.memory.root.is_some()
+    ctx.memory.rooted
 }
 
 pub(super) fn first_root(ctx: &Ctx<'_>) -> bool {
@@ -54,7 +54,7 @@ pub(super) fn said_no(ctx: &Ctx<'_>) -> bool {
 }
 
 pub(super) fn login_shell(ctx: &Ctx<'_>) -> bool {
-    ctx.memory.root == Some(Family::Login)
+    ctx.entered == Family::Login
 }
 
 pub(super) fn plain_shell(ctx: &Ctx<'_>) -> bool {

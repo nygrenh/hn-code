@@ -56,9 +56,15 @@ pub enum Activity {
     Working,
 }
 
+/// Tells sessions apart; the host picks the value.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub struct SessionKey(pub u128);
+
 /// Everything the logo can show, as the host knows it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct State {
+    /// The session the sign and flags belong to.
+    pub session: SessionKey,
     /// Connection.
     pub link: Link,
     /// Permissions of the focused session.

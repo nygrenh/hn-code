@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use crate::{Cells, Motion, Seed, VariantId, rehearse, variants};
 
-use super::support::{WIDTHS, show, story};
+use super::support::{show, story};
 
 fn play(name: &str) -> Vec<String> {
     let id = VariantId::find(name).unwrap();
@@ -94,21 +94,18 @@ fn the_refusal_prints_three_lines_and_still_lands_root() {
 #[test]
 fn every_variant_rehearses_within_the_wide_sidebar_and_never_asks_for_a_password() {
     for info in variants() {
-        for cells in WIDTHS {
+        for cells in (3..=22).map(Cells::new) {
             let timeline = rehearse(info.id, cells, Motion::Full, Seed(3)).unwrap();
             let story = story(&timeline);
             assert!(
                 story.iter().all(|line| !line.contains("assword")),
                 "{story:?}"
             );
-            // The refusal's longest line needs 18 cells; narrower widths skip it.
-            if info.id.name() != "R-incident" {
-                assert!(
-                    timeline.fits(cells),
-                    "{} {cells:?} {story:?}",
-                    info.id.name()
-                );
-            }
+            assert!(
+                timeline.fits(cells),
+                "{} {cells:?} {story:?}",
+                info.id.name()
+            );
         }
         let still = rehearse(info.id, Cells::SIDEBAR, Motion::Reduced, Seed(3)).unwrap();
         assert!(still.duration().is_zero());

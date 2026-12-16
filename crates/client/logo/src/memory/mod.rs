@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::collections::BTreeMap;
 
-use crate::catalog::{Family, Tier, VariantId};
+use crate::catalog::{Tier, VariantId};
 use crate::event::Moment;
 use crate::units::{Day, Seed, Stamp};
 
@@ -44,8 +44,8 @@ pub struct Memory {
     pub launched: Option<Day>,
     /// The last denied approval.
     pub denied: Option<Stamp>,
-    /// How root mode was last entered; decides the exit word.
-    pub root: Option<Family>,
+    /// Whether a root entry has ever been acted out.
+    pub rooted: bool,
 }
 
 impl Memory {

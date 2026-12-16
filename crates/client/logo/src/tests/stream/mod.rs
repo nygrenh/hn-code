@@ -1,19 +1,25 @@
 //! Invariants over long seeded streams of everything that can happen.
 use crate::prelude::*;
 
+use crate::catalog::Family;
 use crate::director::Viewing;
 use crate::rng::Rng;
 use crate::{
-    Action, Activity, Answer, Cells, Cue, Director, Failure, Family, Link, Memory, Mode, Moment,
-    Motion, Now, Object, Reason, Stage, State, Tier, Toggle, Tone, Trust, VariantId, Visibility,
+    Action, Activity, Answer, Cells, Cue, Director, Failure, Link, Memory, Mode, Moment, Motion,
+    Now, Object, Reason, Stage, State, Tier, Toggle, Tone, Trust, VariantId, Visibility, frame,
     resting, variants,
 };
 
-use super::support::{WIDTHS, at, memory, pending, story};
+use super::support::{at, memory, pending, story};
 
 fn pick<T: Copy>(rng: &mut Rng, items: &[T]) -> T {
     let index = usize::try_from(rng.below(items.len() as u64)).unwrap();
     items.iter().copied().nth(index).unwrap()
+}
+
+/// Any width the sidebar can have.
+fn width(rng: &mut Rng) -> Cells {
+    Cells::new(3 + u16::try_from(rng.below(20)).unwrap())
 }
 
 /// Changes one thing about the world.
@@ -76,6 +82,8 @@ fn check_stage(director: &Director) {
     assert_eq!(director.viewing().motion, Motion::Full);
     assert_eq!(director.viewing().visibility, Visibility::Seen);
     assert!(timeline.fits(cells), "{:?}", story(&timeline));
+    // Never lands on a frame the state has left behind.
+    assert_eq!(timeline.landing(), &frame(&director.scene(), cells));
     let printed = timeline
         .frames()
         .any(|(_, f, _)| f.spans.iter().any(|s| s.tone == Tone::Dim));
@@ -93,7 +101,7 @@ fn check_stage(director: &Director) {
 fn streams_keep_the_invariants() {
     for seed in 0..40 {
         let mut rng = Rng::new(seed);
-        let cells = pick(&mut rng, &[WIDTHS[0], Cells::new(20), Cells::new(16)]);
+        let mut cells = width(&mut rng);
         let viewing = Viewing {
             cells,
             ..Viewing::default()
@@ -103,23 +111,27 @@ fn streams_keep_the_invariants() {
         let mut denied: Option<u64> = None;
         for _ in 0..600 {
             secs += pick(&mut rng, &[0, 1, 2, 20, 700, 90_000]);
+            if rng.below(20) == 0 {
+                cells = width(&mut rng);
+                director.view(Viewing { cells, ..viewing }, at(secs));
+            }
             let cues = step(&mut rng, &mut state, &mut key);
             if cues.contains(&Cue::Answered(Answer::No)) {
                 denied = Some(secs);
             }
-            let (before, landed) = (director.memory().clone(), director.memory().root);
+            let (before, rooted) = (director.memory().clone(), director.memory().rooted);
+            let login = director.entered() == Family::Login;
             let busy = state.activity == Activity::Working || state.pending.is_some();
             let now: Now = at(secs);
             director.observe(state.clone(), &cues, now);
             check_stage(&director);
             match played(&director, &before) {
                 Some((Moment::RootIn, id)) if id.name() == "R-incident" => {
-                    assert!(landed.is_some(), "refused the first root");
+                    assert!(rooted, "refused the first root");
                     assert!(denied.is_none_or(|at| secs - at > 600));
                     assert!(!busy);
                 }
                 Some((Moment::RootOut, id)) => {
-                    let login = landed == Some(Family::Login);
                     assert_eq!(id.name() == "Q-logout", login);
                 }
                 Some(_) | None => {}

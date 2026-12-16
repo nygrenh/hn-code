@@ -3,26 +3,17 @@ use crate::prelude::*;
 
 use crate::cadence::Pace;
 use crate::rng::Rng;
-use crate::step::{Flourish, Step};
+use crate::step::{Flourish, Script, Step};
 use crate::text::OutputLine;
 
 /// How root mode was entered, which decides how it is left.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Family {
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Family {
     /// A command ahead of the name: `exit`.
+    #[default]
     Command,
     /// A login shell: `logout`.
     Login,
-}
-
-impl Family {
-    /// A stable name.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Command => "command",
-            Self::Login => "login",
-        }
-    }
 }
 
 /// A one-word command that can be typed ahead of the name.
@@ -89,7 +80,7 @@ impl Route {
     }
 
     /// The steps up to where the `#` lands.
-    pub(crate) fn script(self, rng: &mut Rng) -> Vec<Step> {
+    pub(crate) fn script(self, rng: &mut Rng) -> Script {
         let front = |prefix: Prefix| {
             vec![
                 Step::Home,
@@ -99,7 +90,7 @@ impl Route {
                 Step::Feed,
             ]
         };
-        let mut steps = match self {
+        let steps = match self {
             Self::Front(prefix) => front(prefix),
             Self::Typo(prefix) => {
                 let (_, slip, fix) = prefix.words();
@@ -126,7 +117,7 @@ impl Route {
             Self::Lecture(prefix) => {
                 let mut steps = front(prefix);
                 steps.extend([Step::Print(OutputLine::GREAT_POWER, ms(900)), Step::Feed]);
-                return steps;
+                return steps.into();
             }
             Self::Incident(prefix) => {
                 let mut steps = front(prefix);
@@ -138,12 +129,12 @@ impl Route {
                     Step::Print(OutputLine::REPORTED, ms(950)),
                     Step::Feed,
                 ]);
-                return steps;
+                return steps.into();
             }
         };
-        if let Some((flourish, _)) = rng.weighted(&FLOURISHES, |(_, weight)| *weight) {
-            steps.push(Step::Land(*flourish));
-        }
-        steps
+        let flourish = rng
+            .weighted(&FLOURISHES, |(_, weight)| *weight)
+            .map_or(Flourish::Plain, |(flourish, _)| *flourish);
+        Script { steps, flourish }
     }
 }

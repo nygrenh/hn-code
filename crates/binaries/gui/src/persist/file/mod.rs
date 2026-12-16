@@ -69,26 +69,26 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> Result<(), Error> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent)
-        .map_err(|error| gui_err!(LocalState, "ui state directory could not be created", error))?;
+        .map_err(|error| gui_err!(LocalState, "state directory could not be created", error))?;
     let (temporary_path, mut file) = create_temporary(parent).map_err(|error| {
         gui_err!(
             LocalState,
-            "ui state temporary file could not be created",
+            "temporary state file could not be created",
             error
         )
     })?;
     let mut temporary = TemporaryFile::new(temporary_path.clone());
     if let Err(error) = file.write_all(bytes) {
         drop(file);
-        return Err(temporary.failure("ui state file could not be written", error));
+        return Err(temporary.failure("state file could not be written", error));
     }
     if let Err(error) = file.sync_all() {
         drop(file);
-        return Err(temporary.failure("ui state file could not be flushed", error));
+        return Err(temporary.failure("state file could not be flushed", error));
     }
     drop(file);
     if let Err(error) = std::fs::rename(&temporary_path, path) {
-        return Err(temporary.failure("ui state file could not be replaced", error));
+        return Err(temporary.failure("state file could not be replaced", error));
     }
     Ok(())
 }
@@ -117,7 +117,7 @@ fn create_temporary(parent: &Path) -> std::io::Result<(PathBuf, std::fs::File)> 
         }
     }
     Err(std::io::Error::other(
-        "no unique ui state temporary file name was available",
+        "no unique temporary state file name was available",
     ))
 }
 

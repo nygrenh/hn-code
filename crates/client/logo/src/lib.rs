@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::use_debug)]
 
-pub use catalog::{Family, Tier, VariantId, VariantInfo, variants};
+pub use catalog::{Tier, VariantId, VariantInfo, variants};
 pub use director::{Director, Show, Stage, Viewing, Visibility};
 pub use event::{Answer, Cue, Event, Moment, Priority, Toggle};
 pub use frame::{Cursor, CursorShape, Frame, Span, Tone};
@@ -17,7 +17,7 @@ pub use object::Object;
 pub use question::{Action, ApprovalKey, Pending, Phrasing, Question};
 pub use rehearse::rehearse;
 pub use scene::{Prompt, Scene, Sign};
-pub use state::{Activity, Failure, Link, Mode, State, Trust};
+pub use state::{Activity, Failure, Link, Mode, SessionKey, State, Trust};
 pub use text::Reason;
 pub use timeline::{Effect, Sample, Timeline};
 pub use units::{Cells, Day, Motion, Now, Seed, Stamp, Tick};

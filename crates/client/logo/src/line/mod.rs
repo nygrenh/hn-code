@@ -5,10 +5,11 @@ use crate::prelude::*;
 use crate::frame::{CursorShape, Frame};
 use crate::scene::{Prompt, Scene, Sign};
 use crate::state::{Activity, Failure, Link};
+use crate::text::OutputLine;
 use crate::units::{Cells, Motion};
 
 pub(crate) use ask::{AskLine, Reply};
-pub(crate) use prompt::{CursorAt, PromptLine};
+pub(crate) use prompt::{Caret, CursorAt, PromptLine};
 
 mod ask;
 mod prompt;
@@ -21,7 +22,7 @@ pub(crate) const NAME: &str = "hn-code";
 pub(crate) enum Line {
     Prompt(PromptLine),
     Ask(AskLine),
-    Output(&'static str),
+    Output(OutputLine),
     Blank,
 }
 
@@ -35,7 +36,7 @@ impl Line {
                 (Link::Up, Activity::Idle) => CursorShape::Block,
             };
             let mut line = PromptLine::new(*parts, link, failure, shape);
-            line.resting_flag(cells).clone_into(&mut line.flag);
+            line.rest_flag(cells);
             Self::Prompt(line)
         };
         match scene {
@@ -47,18 +48,27 @@ impl Line {
         }
     }
 
-    /// Draws the line into `cells`.
-    pub(crate) fn paint(&self, cells: Cells) -> Frame {
+    /// The line in its widest form that fits `cells`, short of collapsing.
+    pub(crate) fn fitted(&self, cells: Cells) -> Option<Frame> {
         match self {
-            Self::Prompt(line) => line.paint(cells),
-            Self::Ask(line) => line.paint(cells),
+            Self::Prompt(line) => line.fitted(cells),
+            Self::Ask(line) => line.fitted(cells),
             Self::Output(text) => {
                 let mut frame = Frame::default();
-                frame.push(*text, crate::frame::Tone::Dim);
-                frame
+                frame.push(text.get(), crate::frame::Tone::Dim);
+                Some(frame).filter(|frame| frame.width() <= cells)
             }
-            Self::Blank => Frame::default(),
+            Self::Blank => Some(Frame::default()),
         }
+    }
+
+    /// Draws the line into `cells`, collapsing it if no longer form fits.
+    pub(crate) fn paint(&self, cells: Cells) -> Frame {
+        self.fitted(cells).unwrap_or_else(|| match self {
+            Self::Prompt(line) => line.collapsed(),
+            Self::Ask(_) => AskLine::collapsed(),
+            Self::Output(_) | Self::Blank => Frame::default(),
+        })
     }
 }
 

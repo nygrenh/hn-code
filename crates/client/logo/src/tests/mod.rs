@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use crate::{Director, Memory, Stage, Timeline};
 
+mod catalog;
 mod director;
 mod frames;
 mod stream;

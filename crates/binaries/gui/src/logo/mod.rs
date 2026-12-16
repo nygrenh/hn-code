@@ -11,9 +11,8 @@ use client_logo::{
 };
 use iced::{Element, Task};
 
-use crate::app::{App, Layer, Message};
-use crate::theme::{Control, Spacing, Type};
-use crate::ui::{Ctx, SizeClass};
+use crate::app::{App, Message};
+use crate::ui::Ctx;
 
 pub(crate) use memory::MemoryFile;
 pub(crate) use watch::Watch;
@@ -25,6 +24,8 @@ mod watch;
 pub(crate) enum LogoMsg {
     /// Something is due.
     Wake,
+    /// The cells the drawn logo has room for.
+    Measured(Cells),
     Saved(Result<(), Arc<Error>>),
     /// The gallery's controls.
     Lab(crate::gallery::LabMsg),
@@ -37,6 +38,8 @@ pub(crate) struct LogoHost {
     epoch: Instant,
     pub(crate) watch: Watch,
     file: MemoryFile,
+    /// As last measured by the drawn logo; until then nothing plays.
+    cells: Option<Cells>,
 }
 
 /// A seed for a first run; only variety depends on it.
@@ -69,6 +72,7 @@ impl LogoHost {
             epoch: Instant::now(),
             watch: Watch::launched(),
             file,
+            cells: None,
         }
     }
 
@@ -93,31 +97,10 @@ impl LogoHost {
 }
 
 impl App {
-    /// Whether the sidebar, and with it the full logo, is on screen.
-    fn sidebar_shown(&self) -> bool {
-        if self.view_ctx().size == SizeClass::Compact {
-            self.layers
-                .iter()
-                .any(|layer| matches!(layer, Layer::Sidebar))
-        } else {
-            self.sidebar
-        }
-    }
-
-    fn logo_viewing(&self) -> Viewing {
-        let cells = if self.sidebar_shown() {
-            let l = self.view_ctx();
-            let free = self.settings.sidebar_width
-                - 2.0 * l.space(Spacing::Md)
-                - l.space(Spacing::Md)
-                - l.control(Control::Md);
-            crate::ui::logo_cells(free, l.text_size(Type::Body))
-        } else {
-            Cells::COLLAPSED
-        };
+    fn logo_viewing(&self) -> Option<Viewing> {
         let seen = self.notify.focused() && self.gallery.is_none() && !self.setup_needed();
-        Viewing {
-            cells,
+        Some(Viewing {
+            cells: self.logo.cells?,
             motion: if self.settings.reduce_motion {
                 Motion::Reduced
             } else {
@@ -128,14 +111,17 @@ impl App {
             } else {
                 Visibility::Unseen
             },
-        }
+        })
     }
 
     /// Brings the logo up to date with the model; call after every change.
     pub(crate) fn logo_sync(&mut self) -> Task<Message> {
-        let viewing = self.logo_viewing();
+        // Cues wait for the first measure, so the launch is not lost.
+        let Some(viewing) = self.logo_viewing() else {
+            return Task::none();
+        };
         let mut watch = std::mem::take(&mut self.logo.watch);
-        let (state, cues) = watch.observe(self);
+        let (state, cues) = watch.observe(self, Instant::now());
         self.logo.watch = watch;
         let now = self.logo.now(self.clock.offset);
         self.logo.director.view(viewing, now);
@@ -149,6 +135,7 @@ impl App {
                 let now = self.logo.now(self.clock.offset);
                 self.logo.director.wake(now);
             }
+            LogoMsg::Measured(cells) => self.logo.cells = Some(cells),
             LogoMsg::Saved(result) => self.logo.file.saved(result),
             LogoMsg::Lab(message) => {
                 if let Some(gallery) = &mut self.gallery {
@@ -168,7 +155,10 @@ impl App {
     /// The logo as the director wants it; `cells` pins the width.
     pub(crate) fn logo_view<'a>(&'a self, l: Ctx, cells: Option<Cells>) -> Element<'a, Message> {
         let logo = crate::ui::Logo::new(l, self.logo.director.show(), self.logo.epoch)
-            .on_wake(Message::Logo(LogoMsg::Wake));
+            .on_wake(Message::Logo(LogoMsg::Wake))
+            .on_measure(self.logo.cells, |cells| {
+                Message::Logo(LogoMsg::Measured(cells))
+            });
         match cells {
             Some(cells) => logo.cells(cells).into(),
             None => logo.into(),

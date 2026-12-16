@@ -6,11 +6,10 @@ use crate::memory::Memory;
 use crate::rng::Rng;
 use crate::scene::Scene;
 use crate::state::State;
-use crate::step::Step;
+use crate::step::{Script, Step};
 use crate::units::Now;
 
-pub use root::Family;
-pub(crate) use root::{Login, Prefix, Route};
+pub(crate) use root::{Family, Login, Prefix, Route};
 
 mod root;
 mod rows;
@@ -107,6 +106,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) to: &'a Scene,
     pub(crate) state: &'a State,
     pub(crate) memory: &'a Memory,
+    /// How root mode was entered in this session; decides the exit word.
+    pub(crate) entered: Family,
     pub(crate) now: Now,
 }
 
@@ -129,9 +130,9 @@ pub(crate) struct Variant {
 }
 
 impl Variant {
-    pub(crate) fn script(&self, ctx: &Ctx<'_>, rng: &mut Rng) -> Vec<Step> {
+    pub(crate) fn script(&self, ctx: &Ctx<'_>, rng: &mut Rng) -> Script {
         match &self.play {
-            Play::Script(script) => script(ctx),
+            Play::Script(script) => script(ctx).into(),
             Play::Root(route) => route.script(rng),
         }
     }

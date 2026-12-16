@@ -3,11 +3,11 @@ use crate::prelude::*;
 
 use crate::cadence::{self, Pace};
 use crate::frame::{CursorShape, Frame};
-use crate::line::{AskLine, CursorAt, Line, NAME, PromptLine, Reply, frame};
+use crate::line::{AskLine, Caret, CursorAt, Line, NAME, PromptLine, Reply};
 use crate::rng::Rng;
 use crate::scene::{Prompt, Scene, Sign};
 use crate::state::{Failure, Link, Mode};
-use crate::step::{Arrival, Flourish, Step};
+use crate::step::{Arrival, Flourish, Script, Step};
 use crate::timeline::{Effect, Timeline};
 use crate::units::Cells;
 
@@ -24,20 +24,26 @@ struct Compiler<'a> {
     /// The next recorded frame slides in.
     entering: bool,
     timeline: Timeline,
+    /// A line had to collapse, so the sequence does not fit.
+    overflowed: bool,
     to: &'a Scene,
     cells: Cells,
     rng: &'a mut Rng,
 }
 
 /// Compiles `script`, which starts on `from` and always lands on `to`.
+///
+/// `None` if any line of it would have to collapse to fit `cells`.
 pub(crate) fn compile(
-    script: &[Step],
+    script: &Script,
     from: &Scene,
     to: &Scene,
     cells: Cells,
     rng: &mut Rng,
-) -> Timeline {
+) -> Option<Timeline> {
     let mut line = Line::resting(from, cells);
+    line.fitted(cells)?;
+    let landing = Line::resting(to, cells).fitted(cells)?;
     if let Line::Prompt(prompt) = &mut line
         && prompt.shape == CursorShape::Blinking
     {
@@ -47,32 +53,35 @@ pub(crate) fn compile(
     let mut compiler = Compiler {
         line,
         entering: false,
-        timeline: Timeline::still(frame(to, cells)),
+        timeline: Timeline::still(landing),
+        overflowed: false,
         to,
         cells,
         rng,
     };
-    for step in script {
+    for step in &script.steps {
         compiler.run(*step);
     }
     compiler.arrive();
-    compiler.timeline
+    compiler.accent(script.flourish);
+    (!compiler.overflowed).then_some(compiler.timeline)
 }
 
 impl Compiler<'_> {
-    fn painted(&self) -> Frame {
-        let painted = self.line.paint(self.cells);
-        match &self.line {
-            // A flag gives way to what is being typed.
-            Line::Prompt(prompt) if painted.width() > self.cells && !prompt.flag.is_empty() => {
-                PromptLine {
-                    flag: String::new(),
-                    ..prompt.clone()
-                }
-                .paint(self.cells)
-            }
-            Line::Prompt(_) | Line::Ask(_) | Line::Output(_) | Line::Blank => painted,
-        }
+    fn painted(&mut self) -> Frame {
+        self.overflowed |= self.line.fitted(self.cells).is_none();
+        self.line.paint(self.cells)
+    }
+
+    /// Accents the landing frame.
+    fn accent(&mut self, flourish: Flourish) {
+        let effect = match flourish {
+            Flourish::Plain => return,
+            Flourish::Bell => Effect::Invert,
+            Flourish::Stamp => Effect::Stamp,
+        };
+        let frame = self.timeline.landing().clone();
+        self.timeline.push(FLASH, frame, Some(effect));
     }
 
     fn record(&mut self, length: Duration, effect: Option<Effect>) {
@@ -135,9 +144,9 @@ impl Compiler<'_> {
             Step::Home => self.prompt(|p| p.cursor = CursorAt::Home),
             Step::Front(text, pace) => self.type_front(text, pace),
             Step::EraseFront(keep) => self.erase_front(keep),
-            Step::Caret => self.prompt(|p| p.caret = "^C"),
+            Step::Caret => self.prompt(|p| p.caret = Caret::Shown),
             Step::Print(text, length) => {
-                self.line = Line::Output(text.get());
+                self.line = Line::Output(text);
                 self.record(length, None);
             }
             Step::Question(arrival) => self.question(arrival),
@@ -147,16 +156,6 @@ impl Compiler<'_> {
                 }
             }
             Step::Scramble => self.scramble(),
-            Step::Land(flourish) => {
-                self.arrive();
-                let effect = match flourish {
-                    Flourish::Plain => return,
-                    Flourish::Bell => Effect::Invert,
-                    Flourish::Stamp => Effect::Stamp,
-                };
-                let frame = self.timeline.landing().clone();
-                self.timeline.push(FLASH, frame, Some(effect));
-            }
         }
     }
 

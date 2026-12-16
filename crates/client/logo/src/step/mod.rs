@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use crate::cadence::Pace;
+use crate::event::Answer;
 use crate::text::OutputLine;
 use crate::timeline::Effect;
 
@@ -56,9 +57,23 @@ pub(crate) enum Step {
     /// Shows the landing question and blinks its hint.
     Question(Arrival),
     /// Echoes the real answer on the question line.
-    Echo(&'static str),
+    Echo(Answer),
     /// The name decrypts into place.
     Scramble,
-    /// Accents the landing frame; last step if present.
-    Land(Flourish),
+}
+
+/// A sequence: what happens, then how it lands.
+#[derive(Clone, Debug)]
+pub(crate) struct Script {
+    pub(crate) steps: Vec<Step>,
+    pub(crate) flourish: Flourish,
+}
+
+impl From<Vec<Step>> for Script {
+    fn from(steps: Vec<Step>) -> Self {
+        Self {
+            steps,
+            flourish: Flourish::Plain,
+        }
+    }
 }

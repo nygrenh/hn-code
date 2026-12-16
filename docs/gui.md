@@ -58,7 +58,7 @@ The head of the sidebar is a small terminal prompt, `› hn-code`. It is still u
 
 - While any session works, a block cursor blinks at the end.
 - A waiting approval asks on a new line (`run cargo? [y/N]`); the answer is echoed there. It only shows the question; answer on the approval card.
-- A failed turn prints why and leaves `[1]` until that session is opened.
+- A failed turn prints why. A failure you were not looking at also leaves `[1]` until you look at that session.
 - The sign is a red `#` whenever edits and commands run without asking, in every mode. `--plan` and `--read-only` show those modes.
 - A lost master turns it into a stopped shell.
 

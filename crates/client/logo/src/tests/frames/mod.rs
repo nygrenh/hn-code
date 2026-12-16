@@ -6,14 +6,14 @@ use crate::{
     Scene, State, Tone, Trust, frame, resting,
 };
 
-use super::support::{WIDTHS, pending, show, states};
+use super::support::{pending, show, states};
 
 #[test]
 fn every_state_fits_every_width_and_never_varies() {
     for state in states() {
         for phrasing in 0..3 {
             let scene = Scene::new(&state, Phrasing(phrasing));
-            for cells in WIDTHS.into_iter().chain([Cells::COLLAPSED]) {
+            for cells in (3..=22).map(Cells::new) {
                 let drawn = frame(&scene, cells);
                 assert!(drawn.width() <= cells, "{} at {cells:?}", show(&drawn));
                 assert_eq!(drawn, frame(&scene, cells));
@@ -57,7 +57,21 @@ fn flags_shrink_and_the_name_never_does() {
     assert_eq!(at(26), "# hn-code --read-only [1]█");
     assert_eq!(at(22), "# hn-code --ro [1]█");
     assert_eq!(at(16), "# hn-code [1]█");
+    assert_eq!(at(14), "# hn-code [1]█");
+    assert_eq!(at(13), "#1");
     assert_eq!(at(3), "#1");
+}
+
+#[test]
+fn a_question_too_wide_collapses_to_its_hint() {
+    let state = State {
+        pending: Some(pending(1, Action::Other)),
+        ..State::default()
+    };
+    let at = |cells| show(&frame(&Scene::new(&state, Phrasing(0)), Cells::new(cells)));
+    assert_eq!(at(16), "continue? [y/N]█");
+    assert_eq!(at(10), "ok? [y/N]█");
+    assert_eq!(at(9), "y/N");
 }
 
 #[test]

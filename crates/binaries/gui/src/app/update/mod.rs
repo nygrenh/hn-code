@@ -111,7 +111,7 @@ impl App {
         let focus = self.layers.focus_key();
         let frame = matches!(message, Message::Frame(_));
         self.queue_observe(&message);
-        self.logo.watch.message(&message);
+        self.logo.watch.message(&message, std::time::Instant::now());
         if matches!(message, Message::Key(..)) {
             self.logo_touch();
         }

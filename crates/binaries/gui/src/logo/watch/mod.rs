@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use client_logo::{Activity, Cue, Failure, State, Toggle, Trust};
+use client_logo::{Activity, Cue, Failure, SessionKey, State, Toggle, Trust};
 use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{Intent, Mutation, Q, SessionStatus};
 
@@ -33,7 +33,8 @@ pub(crate) struct Watch {
     /// Changes the user asked for and the model has yet to show.
     expected: Vec<(Toggle, Instant)>,
     stopping: Option<Q<SessionId>>,
-    creating: bool,
+    /// Until when a focus change is the session the user just asked for.
+    creating: Option<Instant>,
     dark: Option<bool>,
     /// Failures older than this run are old news.
     since_millis: i64,
@@ -52,26 +53,24 @@ impl Watch {
     }
 
     /// Notes what a message means before the model changes.
-    pub(crate) fn message(&mut self, message: &Message) {
-        if let Message::SelectSession(id) = message {
-            self.unseen.retain(|(session, _)| session != id);
-        } else if let Message::Catalog(crate::projects::CatalogMsg::PickMode(..)) = message {
-            self.expect(Toggle::Mode);
+    pub(crate) fn message(&mut self, message: &Message, now: Instant) {
+        if let Message::Catalog(crate::projects::CatalogMsg::PickMode(..)) = message {
+            self.expect(Toggle::Mode, now);
         }
     }
 
     /// Notes an intent on its way to a master.
-    pub(crate) fn intent(&mut self, intent: &Intent) {
+    pub(crate) fn intent(&mut self, intent: &Intent, now: Instant) {
         let Intent::Mutate(mutation) = intent else {
             return;
         };
         if let Mutation::Stop { session, .. } = mutation {
             self.stopping = Some(*session);
         } else if matches!(mutation, Mutation::CreateSession { .. }) {
-            self.creating = true;
+            self.creating = Some(now + OWN_CHANGE);
         } else if matches!(mutation, Mutation::SetPolicy { .. }) {
-            self.expect(Toggle::Trust);
-            self.expect(Toggle::Mode);
+            self.expect(Toggle::Trust, now);
+            self.expect(Toggle::Mode, now);
         } else if let Mutation::RespondApproval {
             approval,
             decision,
@@ -81,24 +80,24 @@ impl Watch {
         {
             self.own = Some((*approval, derive::decided(decision)));
             if remember.is_some() {
-                self.expect(Toggle::Trust);
+                self.expect(Toggle::Trust, now);
             }
         }
     }
 
-    fn expect(&mut self, toggle: Toggle) {
+    fn expect(&mut self, toggle: Toggle, now: Instant) {
         self.expected.retain(|(expected, _)| *expected != toggle);
-        self.expected.push((toggle, Instant::now() + OWN_CHANGE));
+        self.expected.push((toggle, now + OWN_CHANGE));
     }
 
     /// The state the model shows now, with what led to it.
-    pub(crate) fn observe(&mut self, app: &App) -> (State, Vec<Cue>) {
+    pub(crate) fn observe(&mut self, app: &App, now: Instant) -> (State, Vec<Cue>) {
         let mut cues = std::mem::take(&mut self.cues);
         let focus_moved = self.focused != app.active;
         if focus_moved {
             self.focused = app.active;
             self.expected.clear();
-            if std::mem::take(&mut self.creating) {
+            if self.creating.take().is_some_and(|until| until > now) {
                 cues.push(Cue::NewSession);
             }
         }
@@ -121,7 +120,14 @@ impl Watch {
             .active
             .and_then(|id| self.trust.get(&id).copied())
             .unwrap_or_default();
+        // The focused session's failure is on screen, so it is not unseen.
+        if app.notify.focused()
+            && let Some(active) = app.active
+        {
+            self.unseen.retain(|(session, _)| *session != active);
+        }
         let state = State {
+            session: app.active.map(derive::session_key).unwrap_or_default(),
             link: self.link,
             trust,
             mode: derive::mode(app),
@@ -148,7 +154,7 @@ impl Watch {
             (Toggle::Trust, shown.trust != state.trust),
             (Toggle::Mode, shown.mode != state.mode),
         ];
-        self.expected.retain(|(_, until)| *until > Instant::now());
+        self.expected.retain(|(_, until)| *until > now);
         for (toggle, changed) in changed {
             if changed && self.expected.iter().any(|(e, _)| *e == toggle) {
                 self.expected.retain(|(e, _)| *e != toggle);
