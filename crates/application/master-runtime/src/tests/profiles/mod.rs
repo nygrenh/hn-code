@@ -8,7 +8,7 @@ use std::{
 
 use catalog::{PageLimit, Precondition};
 use key_store::{KeyAlias, KeyStore};
-use tracing_subscriber::{fmt::MakeWriter, util::SubscriberInitExt};
+use tracing_subscriber::fmt::MakeWriter;
 
 use super::fixtures::{
     Env, add_profile, create, device, enqueue, key, profile_command, register, shutdown,
@@ -91,16 +91,43 @@ impl<'a> MakeWriter<'a> for Captured {
     }
 }
 
-// Current-thread runtime: every task logs on this thread, under the default subscriber.
-#[tokio::test]
-async fn secrets_are_absent_from_debug_and_tracing_output() {
+/// Set in the child process that runs [`leak_check`].
+const LEAK_CHECK_CHILD: &str = "HN_CODE_LEAK_CHECK_CHILD";
+
+// Its own process: tracing caches callsite interest process-wide, so parallel tests would
+// disable callsites under a thread-local subscriber.
+#[test]
+fn secrets_are_absent_from_debug_and_tracing_output() {
+    if std::env::var_os(LEAK_CHECK_CHILD).is_some() {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(leak_check());
+    }
+    let (_crate, module) = module_path!().split_once("::").expect("module path");
+    let name = format!("{module}::secrets_are_absent_from_debug_and_tracing_output");
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([name.as_str(), "--exact", "--nocapture"])
+        .env(LEAK_CHECK_CHILD, "1")
+        .output()
+        .expect("child test run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+async fn leak_check() {
     let captured = Captured::default();
-    let subscriber = tracing_subscriber::fmt()
+    // Global, so blocking-pool threads log here too.
+    tracing_subscriber::fmt()
         .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
         .with_writer(captured.clone())
         .with_ansi(false)
-        .finish();
-    let _guard = subscriber.set_default();
+        .init();
     let env = Env::new(vec![text_round("ok")]);
     let runtime = env.start().await;
     let project = register(&runtime, &env).await;
