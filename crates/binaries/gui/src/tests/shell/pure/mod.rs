@@ -5,6 +5,18 @@ use crate::args::{Content, Parsed, parse};
 use crate::session_ui::{NEAR, SessionUi, follow_after};
 
 #[test]
+fn clear_runs_the_live_app_and_excludes_other_modes() {
+    let args = |values: &[&str]| parse(values.iter().map(|value| (*value).to_owned()));
+    let Ok(Parsed::Run(options)) = args(&["--clear"]) else {
+        panic!("--clear should run");
+    };
+    assert!(options.clear);
+    for other in ["--demo", "--gallery", "--reset-db"] {
+        args(&["--clear", other]).unwrap_err();
+    }
+}
+
+#[test]
 fn reset_arguments_select_maintenance_and_reject_demo() {
     let args = |values: &[&str]| parse(values.iter().map(|value| (*value).to_owned()));
     assert_eq!(args(&["--reset-db"]).unwrap(), Parsed::ResetDb(None));

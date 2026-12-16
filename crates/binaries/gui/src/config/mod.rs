@@ -52,6 +52,14 @@ pub(crate) fn config_dir(explicit: Option<&Path>) -> Option<PathBuf> {
         .or_else(|| from("HOME").map(|home| home.join(".config").join("hn-code")))
 }
 
+/// The local master's data directory: `HN_CODE_DATA_DIR`, then the master's default.
+pub(crate) fn data_dir() -> Option<PathBuf> {
+    std::env::var_os("HN_CODE_DATA_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| process_base::default_master_data_dir().ok())
+}
+
 /// The UI state file inside `dir`.
 pub(crate) fn state_path(dir: &Path) -> PathBuf {
     dir.join(STATE_FILE)

@@ -29,6 +29,7 @@ mod anim;
 mod app;
 mod approvals;
 mod args;
+mod clear;
 mod config;
 mod connection;
 mod conversation;
@@ -88,6 +89,12 @@ fn main() -> ExitCode {
         }
     };
     process_base::init_tracing(0);
+    if options.clear
+        && let Err(error) = clear_local_state(options.config_dir.as_deref())
+    {
+        process_base::report_error(&error);
+        return ExitCode::FAILURE;
+    }
     match app::run(options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -95,4 +102,24 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Runs `--clear` over the directories this run would use.
+fn clear_local_state(explicit: Option<&std::path::Path>) -> Result<(), Error> {
+    let config = config::config_dir(explicit).ok_or_else(|| {
+        gui_err!(
+            LocalState,
+            "no config directory: set HN_CODE_CONFIG_DIR or --config-dir"
+        )
+    })?;
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    clear::clear(
+        config::data_dir().as_deref(),
+        &config,
+        home.as_deref(),
+        &process_base::LocalMaster::locate(),
+        &mut |line| println!("{line}"),
+    )
 }

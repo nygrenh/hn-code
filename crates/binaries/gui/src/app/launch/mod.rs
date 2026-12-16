@@ -51,10 +51,7 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
         app.gallery = matches!(content, Content::Gallery).then(crate::gallery::Gallery::new);
         std::sync::Arc::make_mut(&mut app.model).label_sessions(clock.offset);
         if matches!(content, Content::Live) {
-            app.connection.local_data_dir = std::env::var_os("HN_CODE_DATA_DIR")
-                .filter(|value| !value.is_empty())
-                .map(std::path::PathBuf::from)
-                .or_else(|| process_base::default_master_data_dir().ok());
+            app.connection.local_data_dir = config::data_dir();
         }
         let start = match (content, dir.clone()) {
             (Content::Demo | Content::Gallery, _) => Task::none(),
