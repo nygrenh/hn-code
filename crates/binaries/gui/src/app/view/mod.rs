@@ -53,7 +53,8 @@ impl App {
             .and_then(|row| self.model.project_of(row))
             .map(|project| crate::folder_pick::shorten(std::path::Path::new(&project.repo_path)));
         let mut actions = Vec::new();
-        if !self.sidebar || l.size == SizeClass::Compact {
+        let compact = l.size == SizeClass::Compact;
+        if !self.sidebar || compact {
             actions.push(self.command_action(CommandId::ToggleSidebar, false, Bottom));
         }
         actions.extend([
@@ -71,9 +72,18 @@ impl App {
                 self.command_action(CommandId::TogglePane(pane), self.vis(pane), Bottom)
             }),
         );
-        let mut header = crate::ui::PaneHeader::new(title)
-            .leading(crate::ui::Wordmark::Dot.view(l))
-            .actions(actions);
+        let mut header = crate::ui::PaneHeader::new(title).actions(actions);
+        // The open sidebar carries the name itself.
+        let sidebar_open = if compact {
+            self.layers
+                .iter()
+                .any(|layer| matches!(layer, Layer::Sidebar))
+        } else {
+            self.sidebar
+        };
+        if !sidebar_open {
+            header = header.leading(crate::ui::Wordmark::Dot.view(l));
+        }
         if let Some(path) = path {
             header = header.subtitle(path);
         }

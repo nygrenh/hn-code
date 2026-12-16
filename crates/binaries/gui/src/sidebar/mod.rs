@@ -155,15 +155,13 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
 pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     use crate::ui::TipPosition::{Bottom, Top};
     let p = l.pal;
+    let name = container(crate::ui::Wordmark::Dot.view(l))
+        .padding(iced::padding::left(l.space(Spacing::Md)));
     let header = row![
-        container(icon(Icon::Sparkles, l.icon_size(IconSize::Sm), p.on_accent))
-            .padding(l.space(Spacing::Sm))
-            .style(theme::pill(p.accent, 7.0)),
-        l.label("hn-code", Type::Prose, p.text).font(SEMIBOLD),
+        name,
         Space::new().width(Fill),
         app.command_icon(crate::app::CommandId::ToggleSidebar, l, false, Bottom),
     ]
-    .spacing(l.space(Spacing::Md))
     .align_y(Center);
     let search = Field::new(
         l,
