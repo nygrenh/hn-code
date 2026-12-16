@@ -6,6 +6,7 @@ use crate::event::{Answer, Event, Moment};
 use crate::scene::Scene;
 use crate::state::{Activity, Mode};
 use crate::step::{Arrival, Step};
+use crate::text::Reason;
 use crate::timeline::Effect;
 
 use super::{Ctx, Disruption, Family, Login, Play, Prefix, Route, Tier, Variant, VariantId};
@@ -166,18 +167,20 @@ fn ask(arrival: Arrival) -> Vec<Step> {
 }
 
 fn ask_next(ctx: &Ctx<'_>) -> Vec<Step> {
-    let mut steps = match ctx.event {
-        Event::AskedNext(Some(answer)) => vec![Step::Echo(yes_no(answer)), Step::Wait(ms(400))],
-        _ => Vec::new(),
+    let mut steps = if let Event::AskedNext(Some(answer)) = ctx.event {
+        vec![Step::Echo(yes_no(answer)), Step::Wait(ms(400))]
+    } else {
+        Vec::new()
     };
     steps.extend([Step::Feed, Step::Question(Arrival::Printed)]);
     steps
 }
 
 fn fail_line(ctx: &Ctx<'_>) -> Vec<Step> {
-    let reason = match ctx.event {
-        Event::Failed(reason) => reason,
-        _ => crate::text::Reason::Unknown,
+    let reason = if let Event::Failed(reason) = ctx.event {
+        reason
+    } else {
+        Reason::Unknown
     };
     vec![
         Step::Bell,

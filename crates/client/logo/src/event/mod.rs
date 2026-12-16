@@ -229,9 +229,12 @@ impl Moment {
 
 /// The most urgent thing that happened between `previous` and `next`.
 pub(crate) fn derive(previous: &State, next: &State, cues: &[Cue]) -> Option<Event> {
-    let answer = cues.iter().find_map(|cue| match cue {
-        Cue::Answered(answer) => Some(*answer),
-        _ => None,
+    let answer = cues.iter().find_map(|cue| {
+        if let Cue::Answered(answer) = cue {
+            Some(*answer)
+        } else {
+            None
+        }
     });
     let by_user = |toggle| cues.contains(&Cue::ByUser(toggle));
     let asked = match (&previous.pending, &next.pending) {
@@ -249,7 +252,10 @@ pub(crate) fn derive(previous: &State, next: &State, cues: &[Cue]) -> Option<Eve
     let trust = match (previous.trust, next.trust) {
         (Trust::Ask, Trust::Root) if by_user(Toggle::Trust) => Some(Event::EnteredRoot),
         (Trust::Root, Trust::Ask) if by_user(Toggle::Trust) => Some(Event::LeftRoot),
-        _ => None,
+        (Trust::Ask, Trust::Root)
+        | (Trust::Root, Trust::Ask)
+        | (Trust::Ask, Trust::Ask)
+        | (Trust::Root, Trust::Root) => None,
     };
     let mode = (previous.mode != next.mode && by_user(Toggle::Mode)).then_some(Event::ChangedMode);
     let activity = match (previous.activity, next.activity) {
