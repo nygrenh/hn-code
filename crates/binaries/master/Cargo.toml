@@ -36,6 +36,8 @@ session-sqlite = { workspace = true }
 tools-workspace = { workspace = true }
 # The git change tracking adapter.
 folder-git = { workspace = true }
+# The background master's random listener port.
+getrandom = { workspace = true }
 clap = { workspace = true, features = [
   "derive",
   "std",
