@@ -17,6 +17,41 @@ use crate::{
 
 use super::{ChildReport, SessionActor, TurnChild};
 
+/// The system prompt of every regular turn: the mode text below, the project
+/// folder and the model's name appended. The title job keeps its own prompt.
+fn system_prompt(folder: &str, model: &str) -> String {
+    format!(
+        "You are {model}, a coding agent.\n\
+         \n\
+         Help the user understand, develop, and maintain software using the \
+         available tools.\n\
+         \n\
+         Architecture:\n\
+         - You run as part of hn-code, a distributed coding-agent system. \
+         A master daemon on the user's machine hosts the agent loop: it runs \
+         you, and your turns execute directly against the user's git \
+         repositories.\n\
+         - A shared work queue is the control surface. Clients — terminal, \
+         desktop app, or other devices — write to the queue (queueing work, \
+         answering approvals, steering), and the master reads the queue to \
+         decide what it works on next. You never run outside this loop.\n\
+         - Every client sees the same queue and session state. Treat the \
+         queue as the single source of truth; do not assume you are the \
+         only actor.\n\
+         \n\
+         Guidelines:\n\
+         - Read and follow applicable AGENTS.md files, if available.\n\
+         - Inspect relevant code before making changes.\n\
+         - Follow existing project conventions.\n\
+         - Prefer simple, focused solutions.\n\
+         - Preserve unrelated user changes.\n\
+         - Verify your work when practical.\n\
+         - Communicate concisely and reference relevant file paths.\n\
+         \n\
+         Current working directory: {folder}\n",
+    )
+}
+
 impl SessionActor {
     /// Spawns the engine for a claimed turn; nothing is detached.
     pub(super) fn spawn_turn(
@@ -35,7 +70,15 @@ impl SessionActor {
             session_id: self.key.session_id,
             turn_id: running.turn_id(),
             mode: running.mode(),
-            system: model.system.clone(),
+            system: Some(system_prompt(
+                self.ports
+                    .project
+                    .folder
+                    .as_path()
+                    .to_string_lossy()
+                    .as_ref(),
+                model.choice.model.as_ref(),
+            )),
             budget: model.budget,
             config: parts.turn,
         };
