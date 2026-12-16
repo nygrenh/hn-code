@@ -20,8 +20,8 @@ use tokio::time::timeout;
 use work_queue::{FailureClass, ItemState};
 
 use super::fixtures::{
-    Fault, Harness, Rule, Target, WAIT, config, device, enqueue, events, finished, hanging_round,
-    idempotency_key, key, text_round, turn_command,
+    Fault, Harness, Rule, Target, WAIT, config, device, enqueue, events, exit_of, finished,
+    hanging_round, idempotency_key, key, text_round, turn_command,
 };
 use crate::{EnqueueRequest, ErrorKind, Inbox, RuntimeEntity, StopRequest};
 
@@ -50,6 +50,41 @@ async fn crash_during_open(harness: &Harness, rule: &Rule) {
         opened = harness.try_open() => panic!("open finished: {:?}", opened.map(drop)),
         () = timeout(WAIT, rule.hit.notified()).map(|hit| hit.expect("fault in time")) => {}
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_actor_with_queued_work_closes_cleanly() {
+    let mut harness = Harness::new(vec![hanging_round(&["half"])], config(|_| {})).await;
+    let (handle, _exit) = harness.start().await;
+    enqueue(&handle, "go").await;
+    let queued = enqueue(&handle, "later").await;
+    harness.crash().await;
+    let (actor, _handle) = harness.try_open().await.expect("open actor");
+    harness.owner.cancel();
+    let ended = timeout(WAIT, Box::pin(actor.run()))
+        .await
+        .expect("run in time");
+    ended.expect("clean close");
+    assert_eq!(harness.item(queued).await.state(), &ItemState::Queued);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_during_a_claim_interrupts_the_item() {
+    let mut harness = Harness::new(vec![text_round("unused")], config(|_| {})).await;
+    let (handle, exit) = harness.start().await;
+    let token = harness.owner.token().clone();
+    harness
+        .store
+        .arm(Rule::new(Target::TurnStarted, Fault::Cancel(token)));
+    let item = enqueue(&handle, "go").await;
+    assert_eq!(exit_of(exit).await, Ok(()));
+    assert_eq!(
+        harness.item(item).await.state(),
+        &ItemState::Interrupted {
+            effects: Effects::None,
+            reason: InterruptReason::Shutdown
+        }
+    );
 }
 
 async fn assert_recovered_once(harness: &mut Harness, item: session::re_exports::ItemId) {

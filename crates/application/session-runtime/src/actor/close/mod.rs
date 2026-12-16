@@ -36,11 +36,9 @@ impl SessionActor {
         if let Some(job) = self.job.as_ref() {
             job.owner.cancel();
         }
-        let mut interrupted = false;
         // A title job has no outcome worth draining for: it is interrupted.
         if let Some(mut job) = self.background.take() {
             let _joined = job.owner.shutdown(deadline.into_std()).await;
-            interrupted = true;
         }
         if let Some(child) = self.turn.as_ref() {
             let deadline = child.drain_deadline.unwrap_or(deadline);
@@ -48,15 +46,12 @@ impl SessionActor {
             if let Some(mut child) = self.turn.take() {
                 let _joined = child.owner.shutdown(Instant::now().into_std()).await;
                 let stopped = child.stop.is_some();
-                match report {
-                    // A real end, or a user Stop that drained, is recorded as such.
-                    Some(report)
-                        if stopped || !matches!(report.turn.outcome, Outcome::Stopped { .. }) =>
-                    {
-                        let ended = self.ended_of(&child, report);
-                        self.complete(&child, ended).await?;
-                    }
-                    _ => interrupted = true,
+                // A real end, or a user Stop that drained, is recorded as such.
+                if let Some(report) = report
+                    && (stopped || !matches!(report.turn.outcome, Outcome::Stopped { .. }))
+                {
+                    let ended = self.ended_of(&child, report);
+                    self.complete(&child, ended).await?;
                 }
             }
         }
@@ -73,16 +68,12 @@ impl SessionActor {
                         self.finish_job(&job, report).await?;
                     }
                     // Kept until the interruption names its attempt.
-                    _ => {
-                        self.job = Some(job);
-                        interrupted = true;
-                    }
+                    _ => self.job = Some(job),
                 }
             }
         }
-        if interrupted {
-            self.interrupt().await?;
-        }
+        // Covers an item claimed whose child never started.
+        self.interrupt().await?;
         self.job = None;
         self.active = None;
         bounded_store(

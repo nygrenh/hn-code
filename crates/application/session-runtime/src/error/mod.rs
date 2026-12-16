@@ -65,6 +65,13 @@ impl Error {
     }
 
     /// Returns `true` when the actor must stop: its state may be behind the store.
+    /// Whether a cancelled task owner refused to spawn a child.
+    pub(crate) fn is_spawn_refused(&self) -> bool {
+        std::error::Error::source(self)
+            .and_then(|source| source.downcast_ref::<runtime_base::Error>())
+            .is_some_and(|source| source.kind() == runtime_base::ErrorKind::ShuttingDown)
+    }
+
     pub(crate) fn is_fatal(&self) -> bool {
         matches!(
             self.kind(),

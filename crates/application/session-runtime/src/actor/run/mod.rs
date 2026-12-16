@@ -34,6 +34,10 @@ impl SessionActor {
         self.collect_on_open().await;
         match self.drive().await {
             Ok(waiters) => self.close(waiters).await,
+            // A cancel racing a step refuses the next child: a shutdown, not a fault.
+            Err(error) if self.token.is_cancelled() && error.is_spawn_refused() => {
+                self.close(Vec::new()).await
+            }
             Err(error) => self.fail(error).await,
         }
     }

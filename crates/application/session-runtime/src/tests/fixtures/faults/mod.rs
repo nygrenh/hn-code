@@ -11,6 +11,7 @@ use std::{
 
 use agent::re_exports::BoxFuture;
 use event_records::EventBody;
+use runtime_base::CancellationToken;
 use session::{
     ActorInstance, ApprovalRecord, BranchLimits, BranchView, CommitReceipt, EventPage,
     IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenMode, QueueRead, QueueSnapshot,
@@ -30,6 +31,8 @@ pub(crate) enum Target {
     Recovery,
     /// The commit holding `BlockCompleted`.
     BlockCompleted,
+    /// The commit holding `TurnStarted`.
+    TurnStarted,
 }
 
 /// What happens to the targeted commit.
@@ -39,6 +42,8 @@ pub(crate) enum Fault {
     HangBefore,
     /// Commits, then never answers: the process dies after `COMMIT`.
     HangAfter,
+    /// Cancels the token, then commits: a shutdown landing during the commit.
+    Cancel(CancellationToken),
     /// Fails with this store error and writes nothing.
     Fail(session::ErrorKind),
 }
@@ -69,6 +74,7 @@ impl Rule {
                 (self.target, event.record.record().decode_body()),
                 (Target::Recovery, Ok(EventBody::Recovered(_)))
                     | (Target::BlockCompleted, Ok(EventBody::BlockCompleted(_)))
+                    | (Target::TurnStarted, Ok(EventBody::TurnStarted(_)))
             )
         })
     }
@@ -207,6 +213,10 @@ impl SessionDb for FaultyDb {
                     self.inner.commit(lease, commit).await?;
                     rule.hit.notify_one();
                     std::future::pending().await
+                }
+                Fault::Cancel(token) => {
+                    token.cancel();
+                    self.inner.commit(lease, commit).await
                 }
                 Fault::Fail(kind) => {
                     rule.hit.notify_one();
