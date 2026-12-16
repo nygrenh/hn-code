@@ -2,14 +2,20 @@
 use crate::prelude::*;
 
 use crate::cadence::Pace;
-use crate::event::{Answer, Event, Moment};
-use crate::scene::Scene;
-use crate::state::{Activity, Mode};
+use crate::event::Moment;
 use crate::step::{Arrival, Step};
-use crate::text::Reason;
 use crate::timeline::Effect;
 
-use super::{Ctx, Disruption, Family, Login, Play, Prefix, Route, Tier, Variant, VariantId};
+use super::{Ctx, Disruption, Login, Play, Prefix, Route, Tier, Variant, VariantId};
+
+use steps::{answered, ask, ask_next, crt_on, decrypt, degauss, fail_line, leave_root, still};
+use when::{
+    always, first_root, first_today, flag_added, flag_removed, flag_switched, idle, launched_today,
+    login_shell, may_refuse, plain_shell, root_before, said_no, said_yes, working,
+};
+
+mod steps;
+mod when;
 
 const fn row(id: &'static str, moment: Moment, tier: Tier, play: Play) -> Variant {
     Variant {
@@ -64,151 +70,6 @@ impl Variant {
             ..self
         }
     }
-}
-
-fn always(_: &Ctx<'_>) -> bool {
-    true
-}
-
-fn first_today(ctx: &Ctx<'_>) -> bool {
-    ctx.memory.launched != Some(ctx.now.day)
-}
-
-fn launched_today(ctx: &Ctx<'_>) -> bool {
-    !first_today(ctx)
-}
-
-fn root_before(ctx: &Ctx<'_>) -> bool {
-    ctx.memory.root.is_some()
-}
-
-fn first_root(ctx: &Ctx<'_>) -> bool {
-    !root_before(ctx)
-}
-
-/// Never right after a real refusal.
-fn may_refuse(ctx: &Ctx<'_>) -> bool {
-    const QUIET: Duration = Duration::from_secs(10 * 60);
-    root_before(ctx)
-        && ctx
-            .memory
-            .denied
-            .is_none_or(|at| ctx.now.stamp.since(at) > QUIET)
-}
-
-fn idle(ctx: &Ctx<'_>) -> bool {
-    ctx.state.activity == Activity::Idle
-}
-
-fn working(ctx: &Ctx<'_>) -> bool {
-    !idle(ctx)
-}
-
-fn said_yes(ctx: &Ctx<'_>) -> bool {
-    matches!(ctx.event, Event::Answered(Answer::Yes))
-}
-
-fn said_no(ctx: &Ctx<'_>) -> bool {
-    matches!(ctx.event, Event::Answered(Answer::No))
-}
-
-fn login_shell(ctx: &Ctx<'_>) -> bool {
-    ctx.memory.root == Some(Family::Login)
-}
-
-fn plain_shell(ctx: &Ctx<'_>) -> bool {
-    !login_shell(ctx)
-}
-
-fn flags(ctx: &Ctx<'_>) -> (bool, bool) {
-    let flagged = |scene: &Scene| match scene {
-        Scene::Disconnected(p) | Scene::Failed(p, _) | Scene::Working(p) | Scene::Ready(p) => {
-            p.mode != Mode::Agent
-        }
-        Scene::Asking(_) => false,
-    };
-    (flagged(ctx.from), flagged(ctx.to))
-}
-
-fn flag_added(ctx: &Ctx<'_>) -> bool {
-    flags(ctx) == (false, true)
-}
-
-fn flag_removed(ctx: &Ctx<'_>) -> bool {
-    flags(ctx) == (true, false)
-}
-
-fn flag_switched(ctx: &Ctx<'_>) -> bool {
-    flags(ctx) == (true, true)
-}
-
-const fn yes_no(answer: Answer) -> &'static str {
-    match answer {
-        Answer::Yes => "y",
-        Answer::No => "n",
-    }
-}
-
-fn still(_: &Ctx<'_>) -> Vec<Step> {
-    Vec::new()
-}
-
-fn answered(echo: &'static str) -> Vec<Step> {
-    vec![Step::Echo(echo), Step::Wait(ms(550)), Step::Feed]
-}
-
-fn ask(arrival: Arrival) -> Vec<Step> {
-    vec![
-        Step::Bell,
-        Step::Wait(ms(150)),
-        Step::Feed,
-        Step::Question(arrival),
-    ]
-}
-
-fn ask_next(ctx: &Ctx<'_>) -> Vec<Step> {
-    let mut steps = if let Event::AskedNext(Some(answer)) = ctx.event {
-        vec![Step::Echo(yes_no(answer)), Step::Wait(ms(400))]
-    } else {
-        Vec::new()
-    };
-    steps.extend([Step::Feed, Step::Question(Arrival::Printed)]);
-    steps
-}
-
-fn fail_line(ctx: &Ctx<'_>) -> Vec<Step> {
-    let reason = if let Event::Failed(reason) = ctx.event {
-        reason
-    } else {
-        Reason::Unknown
-    };
-    vec![
-        Step::Bell,
-        Step::Feed,
-        Step::Print(reason.line(), ms(1000)),
-        Step::Feed,
-    ]
-}
-
-fn leave_root(word: &'static str) -> Vec<Step> {
-    vec![
-        Step::Feed,
-        Step::Type(word, Pace::Fast),
-        Step::Wait(Pace::Fast.enter()),
-        Step::Feed,
-    ]
-}
-
-fn degauss(_: &Ctx<'_>) -> Vec<Step> {
-    vec![Step::Fx(Effect::Degauss, ms(420))]
-}
-
-fn decrypt(_: &Ctx<'_>) -> Vec<Step> {
-    vec![Step::Scramble]
-}
-
-fn crt_on(_: &Ctx<'_>) -> Vec<Step> {
-    vec![Step::Fx(Effect::PowerOn, ms(260))]
 }
 
 pub(super) static ROWS: &[Variant] = &[

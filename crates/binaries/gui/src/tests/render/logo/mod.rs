@@ -137,7 +137,7 @@ fn the_lab_and_the_sidebar_head_draw_in_both_themes() {
     for dark in [false, true] {
         let ctx = context(iced::Size::new(900.0, 1400.0), dark, 1.0);
         let theme = if dark { "dark" } else { "light" };
-        let mut harness = Harness::new(lab.view(ctx), 900, 1400);
+        let mut harness = Harness::new(crate::gallery::logo_lab(&lab, ctx), 900, 1400);
         let text: Vec<_> = harness.measure().text().map(str::to_owned).collect();
         for info in variants() {
             assert!(

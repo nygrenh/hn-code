@@ -9,7 +9,7 @@ use crate::app::Message;
 use crate::theme::{self, Extent, Type};
 use crate::ui::{Ctx, Scroll, Spacing, section};
 
-pub(crate) use logo::{Lab, LabMsg};
+pub(crate) use logo::{Lab, LabMsg, view as logo_lab};
 
 mod agent;
 mod controls;
@@ -47,7 +47,7 @@ impl Gallery {
             controls::view(ctx, &self.editor),
             agent::view(ctx),
             surfaces::view(ctx),
-            self.logo.view(ctx),
+            logo::view(&self.logo, ctx),
             self.flows.view(ctx),
         ]
         .spacing(ctx.space(Spacing::Xxl))

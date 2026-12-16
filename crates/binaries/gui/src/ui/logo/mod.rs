@@ -2,10 +2,9 @@
 //! at the next frame, blink or wake, so an idle logo costs nothing.
 use crate::prelude::*;
 
-use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
-use client_logo::{Cells, CursorShape, Effect, Frame, Show, Stage, Tick};
+use client_logo::{Cells, Show, Tick};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::Paragraph as _;
@@ -18,12 +17,11 @@ use crate::theme::{Pal, Type};
 
 use super::Ctx;
 
+use moment::Moment;
+
+mod moment;
 mod paint;
 
-/// Half of one working blink.
-const BLINK: Duration = Duration::from_millis(530);
-/// The first "off" comes early, so a start of work reads at once.
-const BLINK_LEAD: Duration = Duration::from_millis(265);
 /// Redraw interval while an effect moves.
 const MOTION_TICK: Duration = Duration::from_millis(16);
 /// Line height as a share of the text size.
@@ -66,15 +64,6 @@ struct State {
     woken: Option<Tick>,
 }
 
-/// What one instant shows.
-struct Moment<'a> {
-    frame: Cow<'a, Frame>,
-    effect: Option<(Effect, f32)>,
-    cursor_shown: bool,
-    /// Until this changes; `None` while it stays.
-    next: Option<Duration>,
-}
-
 impl Logo {
     pub(crate) fn new(ctx: Ctx, show: Show, epoch: Instant) -> Self {
         Self {
@@ -109,49 +98,12 @@ impl Logo {
         // Half a pixel of slack for rounding in layout.
         whole_cells(width + 0.5, cell, self.cells.unwrap_or(Cells::SIDEBAR))
     }
+}
 
+impl Logo {
     fn moment(&self, cells: Cells, now: Instant) -> Moment<'_> {
         let now = Tick::new(now.saturating_duration_since(self.epoch));
-        let (frame, effect, next, since) = match &self.show.stage {
-            Stage::Resting {
-                scene,
-                motion,
-                since,
-            } => {
-                let frame = client_logo::resting(scene, cells, *motion);
-                (Cow::Owned(frame), None, None, *since)
-            }
-            Stage::Playing { timeline, started } => {
-                let sample = timeline.sample(now.since(*started));
-                let landed = started.after(timeline.duration());
-                (
-                    Cow::Borrowed(sample.frame),
-                    sample.effect,
-                    sample.next,
-                    landed,
-                )
-            }
-        };
-        let blinking = frame
-            .cursor
-            .is_some_and(|c| c.shape == CursorShape::Blinking);
-        let (cursor_shown, blink) = if blinking {
-            let into = now.since(since).saturating_add(BLINK_LEAD);
-            let halves = into.as_millis() / BLINK.as_millis();
-            let left = into.as_millis() % BLINK.as_millis();
-            let left = BLINK.saturating_sub(Duration::from_millis(
-                u64::try_from(left).unwrap_or_default(),
-            ));
-            (halves.is_multiple_of(2), Some(left))
-        } else {
-            (true, None)
-        };
-        Moment {
-            frame,
-            effect,
-            cursor_shown,
-            next: [next, blink].into_iter().flatten().min(),
-        }
+        Moment::at(&self.show, cells, now)
     }
 }
 
