@@ -38,7 +38,12 @@ const MASTER: Layout = Layout {
 };
 
 const CLIENT: Layout = Layout {
-    markers: &["client.db", "client.db.lock", "gui-state.json"],
+    markers: &[
+        "client.db",
+        "client.db.lock",
+        "gui-state.json",
+        "gui-logo.json",
+    ],
     others: &[
         "client.db-wal",
         "client.db-shm",

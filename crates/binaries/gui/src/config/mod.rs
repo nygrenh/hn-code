@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 /// UI state file inside the config directory.
 const STATE_FILE: &str = "gui-state.json";
+/// Also known to `--clear`.
+const LOGO_FILE: &str = "gui-logo.json";
 
 /// Deletes the client database before starting the window or opening device keys.
 /// Blocks on filesystem calls; keys and UI state are preserved.
@@ -58,6 +60,11 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| process_base::default_master_data_dir().ok())
+}
+
+/// The logo's memory inside `dir`.
+pub(crate) fn logo_path(dir: &Path) -> PathBuf {
+    dir.join(LOGO_FILE)
 }
 
 /// The UI state file inside `dir`.

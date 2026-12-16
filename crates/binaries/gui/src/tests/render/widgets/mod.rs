@@ -691,36 +691,3 @@ fn an_overflow_trigger_loses_press_and_focus_when_its_menu_is_replaced() {
     let mut harness = harness.rebuild(bar(105.0, "sidebar-b"));
     assert!(harness.send(&[release, enter], cursor).is_empty());
 }
-
-#[test]
-fn wordmarks_fit_the_top_bar_in_both_themes_and_widths() {
-    use crate::ui::Wordmark;
-    let output = std::env::var_os("HN_CODE_RENDER_PNG_DIR").map(std::path::PathBuf::from);
-    let mut renderer = super::harness::software_renderer();
-    for (width, scale) in [(360_u16, 1.5), (900, 1.0)] {
-        for dark in [false, true] {
-            let ctx = context(Size::new(f32::from(width), 40.0), dark, scale);
-            let marks = [Wordmark::Hyphen, Wordmark::Dot, Wordmark::Tile].map(|mark| {
-                iced::widget::container(mark.view(ctx))
-                    .padding(8)
-                    .center_y(40)
-            });
-            let strip =
-                iced::widget::column(marks.map(iced::Element::<Message>::from)).width(Length::Fill);
-            let mut harness = Harness::with_renderer(strip, width, 120, renderer);
-            let bounds = iced::Rectangle::with_size(Size::new(f32::from(width), 120.0));
-            let probe = harness.measure();
-            assert!(
-                probe
-                    .text_regions(bounds, None)
-                    .all(|(b, _)| within(b, bounds))
-            );
-            let pixmap = harness.draw(ctx.pal, mouse::Cursor::Unavailable);
-            if let Some(directory) = &output {
-                let theme = if dark { "dark" } else { "light" };
-                super::harness::write_png(&pixmap, directory, &format!("wordmark-{width}-{theme}"));
-            }
-            renderer = harness.into_renderer();
-        }
-    }
-}

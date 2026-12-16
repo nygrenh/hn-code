@@ -13,11 +13,13 @@ use crate::settings::Settings;
 #[cfg(test)]
 pub(crate) use codec::{parse, render};
 pub(crate) use file::{load, save};
+pub(crate) use logo::{load as load_logo, save as save_logo};
 pub(crate) use workspace::{
     ComposerDraft, ComposerOverride, LocalRecoveryId, RecoveredMessage, WorkspaceState,
 };
 mod codec;
 mod file;
+mod logo;
 mod stored;
 mod workspace;
 

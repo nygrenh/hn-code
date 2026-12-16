@@ -32,6 +32,7 @@ pub(crate) use inputs::{
     select, select_chip, switch,
 };
 pub(crate) use line::Line;
+pub(crate) use logo::{Logo, cells_in as logo_cells};
 pub(crate) use look::Look;
 pub(crate) use markdown::{markdown, markdown_hugging, openable};
 pub(crate) use menu::Menu;
@@ -49,7 +50,6 @@ pub(crate) use swatch::{Swatch, swatches};
 pub(crate) use thought::Thought;
 pub(crate) use tone::Tone;
 pub(crate) use tool_row::{ToolResult, ToolRow};
-pub(crate) use wordmark::Wordmark;
 
 mod action;
 mod approval;
@@ -65,6 +65,7 @@ mod feedback;
 mod folder;
 mod inputs;
 mod line;
+mod logo;
 mod look;
 mod markdown;
 mod menu;
@@ -82,7 +83,6 @@ mod swatch;
 mod thought;
 mod tone;
 mod tool_row;
-mod wordmark;
 
 /// Monospace face.
 pub(crate) const MONO: Font = Font::MONOSPACE;

@@ -73,7 +73,7 @@ impl App {
             }),
         );
         let mut header = crate::ui::PaneHeader::new(title).actions(actions);
-        // The open sidebar carries the name itself.
+        // The open sidebar carries the logo itself.
         let sidebar_open = if compact {
             self.layers
                 .iter()
@@ -82,7 +82,7 @@ impl App {
             self.sidebar
         };
         if !sidebar_open {
-            header = header.leading(crate::ui::Wordmark::Dot.view(l));
+            header = header.leading(self.logo_view(l, Some(client_logo::Cells::COLLAPSED)));
         }
         if let Some(path) = path {
             header = header.subtitle(path);

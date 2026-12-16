@@ -52,6 +52,20 @@ Panes are moved by dragging their headers, resized by dragging the dividers, and
 | `Escape`                | close the topmost overlay         |
 | `Enter` / `Shift Enter` | in the composer: send / new line  |
 
+### The prompt logo
+
+The head of the sidebar is a small terminal prompt, `› hn-code`. It is still unless something happens:
+
+- While any session works, a block cursor blinks at the end.
+- A waiting approval asks on a new line (`run cargo? [y/N]`); the answer is echoed there. It only shows the question; answer on the approval card.
+- A failed turn prints why and leaves `[1]` until that session is opened.
+- The sign is a red `#` whenever edits and commands run without asking, in every mode. `--plan` and `--read-only` show those modes.
+- A lost master turns it into a stopped shell.
+
+Rarely, it does something on its own while the window is focused. With the sidebar closed it shrinks to the sign and cursor in the top bar. **Reduce motion** in Settings swaps frames without any animation. What it has already shown is kept in `gui-logo.json` in the client config directory, so rare things stay rare.
+
+`--gallery` fires each event and forces each variant.
+
 ## Masters and pairing
 
 Open the masters pane from **Manage** in the sidebar's masters list. It shows every paired master with its connection state.

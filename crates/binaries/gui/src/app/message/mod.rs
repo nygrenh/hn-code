@@ -28,6 +28,8 @@ use crate::settings::SettingsMsg;
 /// A UI event or a message from the client runtime.
 #[derive(Clone, Debug)]
 pub(crate) enum Message {
+    /// The prompt logo's own events.
+    Logo(crate::logo::LogoMsg),
     Noop,
     CopyText(String),
     /// A clicked transcript link.

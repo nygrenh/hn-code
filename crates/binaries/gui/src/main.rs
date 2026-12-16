@@ -46,6 +46,7 @@ mod labels;
 mod launch;
 mod layouts;
 mod live;
+mod logo;
 mod model;
 mod new_session;
 mod notify;

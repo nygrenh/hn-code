@@ -51,12 +51,19 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, Error> {
 /// This blocks on filesystem I/O. Callers must keep it off async executor workers.
 ///
 /// # Errors
-/// [`ErrorKind::LocalState`] when rendering is oversized, the directory or
-/// temporary file cannot be created, the temporary contents cannot be flushed,
-/// temporary cleanup fails, or replacement fails. Before rename, errors leave
-/// the existing file intact and remove the temporary file when possible.
+/// [`ErrorKind::LocalState`] when rendering is oversized, or as [`replace`].
 pub(crate) fn save(path: &Path, state: &UiState) -> Result<(), Error> {
-    let bytes = render(state)?;
+    replace(path, &render(state)?)
+}
+
+/// Atomically replaces the file at `path` with `bytes`. Blocking.
+///
+/// # Errors
+/// [`ErrorKind::LocalState`] when the directory or temporary file cannot be
+/// created, the temporary contents cannot be flushed, temporary cleanup fails,
+/// or replacement fails. Before rename, errors leave the existing file intact
+/// and remove the temporary file when possible.
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -71,7 +78,7 @@ pub(crate) fn save(path: &Path, state: &UiState) -> Result<(), Error> {
         )
     })?;
     let mut temporary = TemporaryFile::new(temporary_path.clone());
-    if let Err(error) = file.write_all(&bytes) {
+    if let Err(error) = file.write_all(bytes) {
         drop(file);
         return Err(temporary.failure("ui state file could not be written", error));
     }

@@ -1992,6 +1992,7 @@ name = "hn-code-gui"
 version = "0.1.0"
 dependencies = [
  "hn-code-client-cache-sqlite",
+ "hn-code-client-logo",
  "hn-code-client-present",
  "hn-code-client-runtime",
  "hn-code-client-state",

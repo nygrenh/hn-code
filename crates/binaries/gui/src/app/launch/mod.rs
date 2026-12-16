@@ -48,6 +48,10 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
             app.notice(Severity::Warning, Cause::State(warning.clone()), None);
         }
         app.clock = clock;
+        if let Some(path) = dir.as_deref().map(config::logo_path) {
+            let memory = persist::load_logo(&path, crate::logo::seed());
+            app.logo = crate::logo::LogoHost::stored(memory, path);
+        }
         app.gallery = matches!(content, Content::Gallery).then(crate::gallery::Gallery::new);
         std::sync::Arc::make_mut(&mut app.model).label_sessions(clock.offset);
         if matches!(content, Content::Live) {

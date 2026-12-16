@@ -218,6 +218,7 @@ impl App {
     /// Sends an intent and returns its identity for the open flow, if needed.
     pub(crate) fn submit_id(&mut self, intent: Intent) -> Option<IntentId> {
         let sink = self.sink.as_ref()?;
+        self.logo.watch.intent(&intent);
         match sink.submit(intent) {
             Ok(id) => Some(id),
             Err(error) => {

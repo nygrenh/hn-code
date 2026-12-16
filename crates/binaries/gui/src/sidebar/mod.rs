@@ -155,11 +155,11 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
 pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     use crate::ui::TipPosition::{Bottom, Top};
     let p = l.pal;
-    let name = container(crate::ui::Wordmark::Dot.view(l))
-        .padding(iced::padding::left(l.space(Spacing::Md)));
+    let name = container(app.logo_view(l, None))
+        .padding(iced::padding::left(l.space(Spacing::Md)))
+        .width(Fill);
     let header = row![
         name,
-        Space::new().width(Fill),
         app.command_icon(crate::app::CommandId::ToggleSidebar, l, false, Bottom),
     ]
     .align_y(Center);

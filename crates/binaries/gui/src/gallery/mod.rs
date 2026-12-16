@@ -9,9 +9,12 @@ use crate::app::Message;
 use crate::theme::{self, Extent, Type};
 use crate::ui::{Ctx, Scroll, Spacing, section};
 
+pub(crate) use logo::{Lab, LabMsg};
+
 mod agent;
 mod controls;
 mod flows;
+mod logo;
 mod surfaces;
 
 /// The id of the action the screenshots focus.
@@ -21,6 +24,7 @@ pub(crate) const FOCUS_ID: &str = "gallery-focus";
 pub(crate) struct Gallery {
     editor: text_editor::Content,
     flows: flows::Flows,
+    pub(crate) logo: Lab,
 }
 
 impl std::fmt::Debug for Gallery {
@@ -34,6 +38,7 @@ impl Gallery {
         Self {
             editor: text_editor::Content::with_text("A draft that is being written"),
             flows: flows::Flows::new(),
+            logo: Lab::new(),
         }
     }
 
@@ -42,6 +47,7 @@ impl Gallery {
             controls::view(ctx, &self.editor),
             agent::view(ctx),
             surfaces::view(ctx),
+            self.logo.view(ctx),
             self.flows.view(ctx),
         ]
         .spacing(ctx.space(Spacing::Xxl))

@@ -90,6 +90,8 @@ pub(crate) struct App {
     pub(crate) follow: bool,
     pub(crate) scroll: f32,
     pub(crate) restore: bool,
+    /// The prompt logo and its director.
+    pub(crate) logo: crate::logo::LogoHost,
     pub(crate) collapsed: HashSet<Q<ProjectId>>,
     pub(crate) search: String,
     /// Expanded transcript rows, by stable key.
@@ -186,6 +188,7 @@ impl App {
             follow: true,
             scroll: 0.0,
             restore: false,
+            logo: crate::logo::LogoHost::new(),
             collapsed: HashSet::new(),
             search: String::new(),
             toggled: HashSet::new(),

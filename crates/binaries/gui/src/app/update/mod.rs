@@ -111,6 +111,10 @@ impl App {
         let focus = self.layers.focus_key();
         let frame = matches!(message, Message::Frame(_));
         self.queue_observe(&message);
+        self.logo.watch.message(&message);
+        if matches!(message, Message::Key(..)) {
+            self.logo_touch();
+        }
         let task = self.update_inner(message);
         if !self.close.frozen {
             self.queue_sync();
@@ -122,6 +126,11 @@ impl App {
             Task::none()
         };
         let task = Task::batch([task, pair]);
+        let task = if frame || self.close.frozen {
+            task
+        } else {
+            Task::batch([task, self.logo_sync()])
+        };
         let task = if persist {
             Task::batch([task, self.save()])
         } else {
@@ -137,6 +146,7 @@ impl App {
     fn update_inner(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Noop => {}
+            Message::Logo(message) => return self.logo_update(message),
             Message::UiStateSaved(result) => return self.ui_state_saved(result),
             Message::CopyText(text) => return iced::clipboard::write(text),
             Message::OpenLink(url) => return crate::conversation::link::open(url),

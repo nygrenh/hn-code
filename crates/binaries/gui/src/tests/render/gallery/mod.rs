@@ -77,8 +77,8 @@ fn every_component_renders_in_both_themes() {
                 "Allowed without asking",
                 "Commands are not sandboxed",
                 "Start coding",
-                "Wordmark",
                 "Messages",
+                "Prompt logo",
             ] {
                 assert!(
                     probe.text().any(|text| text == label),

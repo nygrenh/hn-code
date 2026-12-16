@@ -13,6 +13,7 @@ mod chat;
 mod composer;
 mod gallery;
 mod harness;
+mod logo;
 mod markdown;
 mod matrix;
 mod sidebar;

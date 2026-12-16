@@ -151,7 +151,6 @@ impl Notifier {
     }
 
     /// Whether the window has focus, as last reported.
-    #[cfg(test)]
     pub(crate) const fn focused(&self) -> bool {
         self.focused
     }
