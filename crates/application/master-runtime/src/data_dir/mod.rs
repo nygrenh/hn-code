@@ -29,8 +29,18 @@ pub struct DataDir {
 
 struct Inner {
     root: PathBuf,
-    // Held for its advisory lock; never read.
-    _lock: File,
+    // Holds the advisory lock.
+    lock: File,
+}
+
+impl Drop for Inner {
+    // Closing is not enough: a child being spawned briefly shares the descriptor.
+    fn drop(&mut self) {
+        // A failed unlock still releases once every descriptor closes.
+        match self.lock.unlock() {
+            Ok(()) | Err(_) => {}
+        }
+    }
 }
 
 impl fmt::Debug for DataDir {
@@ -74,7 +84,7 @@ impl DataDir {
         check_private_dir(&root, owner)?;
         let lock = take_lock(&root)?;
         let dir = Self {
-            inner: Arc::new(Inner { root, _lock: lock }),
+            inner: Arc::new(Inner { root, lock }),
         };
         for path in [
             dir.sessions_dir(),
@@ -202,4 +212,21 @@ fn take_lock(root: &Path) -> Result<File, Error> {
         .and_then(|()| writeln!(file, "{}", std::process::id()))
         .map_err(|source| Error::io(source, "master lock not written"))?;
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_releases_the_lock_while_the_descriptor_is_shared() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let path = root.path().join("data");
+        let dir = DataDir::open(&path).expect("open");
+        // As a forked child holds it until exec.
+        let shared = dir.inner.lock.try_clone().expect("duplicate");
+        drop(dir);
+        DataDir::open(&path).expect("reopen");
+        drop(shared);
+    }
 }
