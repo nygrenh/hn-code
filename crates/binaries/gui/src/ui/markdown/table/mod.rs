@@ -58,7 +58,7 @@ fn line(
                 Align::Center => Horizontal::Center,
                 Align::End => Horizontal::Right,
             };
-            let text = rich(ctx, cell, size, color, font, align);
+            let text = rich(ctx, cell, size, color, font, (align, Length::Fill));
             container(text)
                 .width(Length::FillPortion(*share))
                 .padding([ctx.space(Spacing::Sm), ctx.space(Spacing::Md)])

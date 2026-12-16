@@ -11,8 +11,8 @@ use crate::theme::Type;
 use crate::ui::{SizeClass, Spacing};
 
 use client_state::view::{SessionView, SyncState};
-use iced::widget::{Space, column, container, keyed_column, row, stack};
-use iced::{Center, Element, Fill};
+use iced::widget::{Space, column, container, keyed_column, responsive, row, stack};
+use iced::{Center, Element, Fill, Length};
 
 use crate::anim::{ease_out, reveal};
 use crate::app::{App, Message, layers::gate};
@@ -41,16 +41,6 @@ pub(crate) const LIST_ID: &str = "transcript";
 pub(crate) const INPUT_ID: &str = "composer";
 /// Edit-and-resend editor id.
 pub(crate) const EDIT_ID: &str = "edit-resend";
-
-fn copy_action(label: &'static str, text: &str) -> Option<Action> {
-    (!text.is_empty()).then(|| {
-        Action::new(
-            label,
-            ActionKind::Ghost,
-            ActionState::Enabled(Message::CopyText(text.to_owned())),
-        )
-    })
-}
 
 fn empty<'a>(l: Ctx, title: &'a str, hint: &'a str) -> Element<'a, Message> {
     let p = l.pal;
@@ -171,21 +161,7 @@ fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     .placeholder(client_present::composer_hint(started, working))
     .height(EditorHeight::Composer)
     .submit(Submit::Enter, crate::app::CommandId::Send.press());
-    let mut toolbar = row![
-        pickers::view(app, l),
-        Space::new().width(Fill),
-        Line::new(l, app.composer_status())
-            .size(Type::Caption)
-            .color(p.muted),
-    ]
-    .spacing(l.space(Spacing::Sm))
-    .align_y(Center);
-    if app.show_stop() {
-        toolbar =
-            toolbar.push(app.command_icon(crate::app::CommandId::Stop, l, false, TipPosition::Top));
-    }
-    toolbar =
-        toolbar.push(app.command_icon(crate::app::CommandId::Send, l, false, TipPosition::Top));
+    let toolbar = responsive(move |size| toolbar(app, l, size.width)).height(Length::Shrink);
     let body = container(column![input, toolbar].spacing(l.space(Spacing::Sm)))
         .padding(l.space(Spacing::Md))
         .style(theme::composer(p, true, l.radius(Radius::Xxl)));
@@ -194,6 +170,41 @@ fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         .max_width(l.extent(Extent::Column))
         .padding(iced::padding::horizontal(l.space(gutter(l))))
         .into()
+}
+
+/// Chips, status and Send in `width`; Send stays pinned and the chips give way.
+fn toolbar<'a>(app: &'a App, l: Ctx, width: f32) -> Element<'a, Message> {
+    let (status, routine) = app.composer_note();
+    let status = Line::new(l, status).size(Type::Caption).color(l.pal.muted);
+    let roomy = width >= l.extent(Extent::ComposerStatus);
+    // The labelled Stop takes room the chips would otherwise have.
+    let stop = if app.show_stop() {
+        l.control(Control::Md) * 2.0
+    } else {
+        0.0
+    };
+    let room = width - stop;
+    let chips = pickers::view(
+        app,
+        l,
+        room < l.extent(Extent::ChipLabels),
+        room < l.extent(Extent::PermissionLabel),
+    );
+    let mut line = row![container(chips).width(Fill).clip(true)]
+        .spacing(l.space(Spacing::Sm))
+        .align_y(Center);
+    // Without room, news still shows above the row and routine status goes.
+    let above = if roomy {
+        line = line.push(status);
+        None
+    } else {
+        (!routine).then_some(status)
+    };
+    if app.show_stop() {
+        line = line.push(app.command_icon(crate::app::CommandId::Stop, l, false, TipPosition::Top));
+    }
+    line = line.push(app.command_icon(crate::app::CommandId::Send, l, false, TipPosition::Top));
+    column![above, line].spacing(l.space(Spacing::Xs)).into()
 }
 
 /// The pane body for the active session.

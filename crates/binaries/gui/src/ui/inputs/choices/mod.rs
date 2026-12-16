@@ -11,25 +11,26 @@ use crate::app::layers::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 use crate::theme::{IconSize, Radius, Type};
 
 use super::super::action::{Focus, Ring};
-use super::super::{Action, ActionKind, ActionState, Chip, ChoiceRow, Ctx, Mark, Spacing, para};
+use super::super::{
+    Action, ActionKind, ActionState, Chip, ChoiceRow, Ctx, Mark, Spacing, Spot, para,
+};
 
-/// The picked option's label and the state that opens the choice list.
+/// The picked option's label, its index and the list to choose from; no list when empty.
 fn picker<T: PartialEq>(
     title: &str,
     options: impl IntoIterator<Item = T>,
     current: Option<&T>,
     label: impl Fn(&T) -> String,
     pick: impl Fn(T) -> Message,
-    empty: Wording,
-) -> (String, ActionState) {
+) -> (String, Option<usize>, Option<Choices>) {
     let selected_label = current.map_or_else(|| title.to_owned(), &label);
-    let mut selected = 0;
+    let mut selected = None;
     let entries: Vec<_> = options
         .into_iter()
         .enumerate()
         .map(|(index, option)| {
             if current == Some(&option) {
-                selected = index;
+                selected = Some(index);
             }
             ChoiceEntry {
                 label: label(&option),
@@ -37,14 +38,15 @@ fn picker<T: PartialEq>(
             }
         })
         .collect();
-    let state = if entries.is_empty() {
-        ActionState::Disabled(empty)
-    } else {
-        ActionState::Enabled(Message::Choices(ChoiceMsg::Open(Box::new(Choices::new(
-            title, entries, selected,
-        )))))
-    };
-    (selected_label, state)
+    let choices =
+        (!entries.is_empty()).then(|| Choices::new(title, entries, selected.unwrap_or_default()));
+    (selected_label, selected, choices)
+}
+
+fn opens(choices: Option<Choices>, empty: Wording) -> ActionState {
+    choices.map_or(ActionState::Disabled(empty), |choices| {
+        ActionState::Enabled(Message::Choices(ChoiceMsg::Open(Box::new(choices))))
+    })
 }
 
 pub(crate) fn select<'a, T: PartialEq>(
@@ -56,11 +58,16 @@ pub(crate) fn select<'a, T: PartialEq>(
     pick: impl Fn(T) -> Message,
     empty: Wording,
 ) -> Element<'a, Message> {
-    let (shown, state) = picker(title, options, current, label, pick, empty);
-    Action::new(format!("{shown} ▾"), ActionKind::Secondary, state).view(ctx)
+    let (shown, _, choices) = picker(title, options, current, label, pick);
+    Action::new(
+        format!("{shown} ▾"),
+        ActionKind::Secondary,
+        opens(choices, empty),
+    )
+    .view(ctx)
 }
 
-/// A compact chip that opens the same list as [`select`]; its face is `shown`.
+/// A compact chip that opens the choices as a dropdown above itself; its face is `shown`.
 pub(crate) fn select_chip<T: PartialEq>(
     title: &str,
     options: impl IntoIterator<Item = T>,
@@ -71,8 +78,17 @@ pub(crate) fn select_chip<T: PartialEq>(
     empty: Wording,
 ) -> Chip {
     let face = current.map_or_else(|| title.to_owned(), shown);
-    let (_, state) = picker(title, options, current, label, pick, empty);
-    Chip::new(face, state).menu(false)
+    let (_, selected, choices) = picker(title, options, current, label, pick);
+    let spot = Spot::default();
+    // An index past the end ticks nothing.
+    let choices = choices.map(|choices| {
+        choices
+            .dropdown(selected.unwrap_or(usize::MAX))
+            .above(spot.clone())
+    });
+    Chip::new(face, opens(choices, empty))
+        .menu(false)
+        .mark(spot)
 }
 
 pub(crate) enum SwitchState<'a> {

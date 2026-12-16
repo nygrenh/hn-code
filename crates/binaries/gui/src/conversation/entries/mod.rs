@@ -25,8 +25,8 @@ use crate::icons::{Icon, icon};
 use crate::projects::{CatalogMsg, EditDraft};
 use crate::theme;
 use crate::ui::{
-    Action, ActionBar, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line,
-    Submit, Thought, markdown,
+    Action, ActionBar, ActionKind, ActionState, BubbleAction, Ctx, Editor, EditorHeight,
+    EditorState, Line, Reveal, Slot, Submit, Thought, bubble, markdown, markdown_hugging,
 };
 
 use super::branch;
@@ -111,9 +111,9 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
     let (body, cut) = content_text(&m.content);
     let key = format!("{}:{}", cx.session.id(), m.message_id);
     let mut col =
-        column![markdown(l, body, &key, Type::Prose, p.text)].spacing(l.space(Spacing::Sm));
+        column![markdown_hugging(l, body, &key, Type::Prose, p.text)].spacing(l.space(Spacing::Sm));
     if cut {
-        col = col.push(l.label("Showing a preview of the message", Type::Caption, p.faint));
+        col = col.push(l.label("Showing a preview of the message", Type::Caption, p.muted));
     }
     for a in &m.attachments {
         col = col.push(
@@ -124,23 +124,21 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
             .spacing(l.space(Spacing::Sm)),
         );
     }
-    let copy = super::copy_action(if cut { "Copy preview" } else { "Copy" }, body).map(|action| {
-        action.id(format!(
+    let copy = (!body.is_empty()).then(|| BubbleAction {
+        icon: Icon::Copy,
+        tip: client_present::copy_message(cut),
+        state: ActionState::Enabled(Message::CopyText(body.to_owned())),
+        id: Some(format!(
             "copy-message:{}:{}:{}",
             cx.session.master(),
             cx.session.id(),
             m.message_id
-        ))
+        )),
     });
     let controls = copy
         .into_iter()
         .chain(opening.then(|| branch::edit_action(cx, turn)));
-    col = col.push(ActionBar::new(l, Line::new(l, ""), controls));
-    container(col)
-        .padding([l.space(Spacing::Md), l.space(Spacing::Lg)])
-        .width(Fill)
-        .style(theme::card(p, 12.0))
-        .into()
+    bubble(l, col, controls)
 }
 
 fn thinking<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView, body: &'a str) -> Element<'a, Message> {
@@ -154,8 +152,8 @@ fn thinking<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView, body: &'a str) -> Eleme
 fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
-    let (body, live, preview, note) = match &b.state {
-        BlockState::Open(o) => (o.text.as_str(), true, false, None),
+    let (body, note) = match &b.state {
+        BlockState::Open(o) => (o.text.as_str(), None),
         BlockState::Completed { content, partial } => {
             let (s, cut) = content_text(content);
             let note = match (cut, *partial) {
@@ -163,7 +161,7 @@ fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
                 (false, true) => Some("cut short"),
                 (false, false) => None,
             };
-            (s, false, cut, note)
+            (s, note)
         }
         BlockState::Aborted { reason } => {
             return l
@@ -181,14 +179,8 @@ fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
     col = col.push(match b.kind {
         BlockKind::Thinking => thinking(cx, b, body),
         BlockKind::Text | BlockKind::Unknown(_) => {
-            let copy = super::copy_action(if preview { "Copy preview" } else { "Copy" }, body)
-                .filter(|_| !live);
             let key = format!("{}:{}", cx.session.id(), b.id);
-            column![
-                markdown(l, body, &key, Type::Prose, p.text),
-                copy.map(|action| row![Space::new().width(Fill), action.view(l)]),
-            ]
-            .into()
+            markdown(l, body, &key, Type::Prose, p.text)
         }
     });
     if let Some(note) = note {
@@ -262,8 +254,19 @@ pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a,
             gate(footer, cx.layers.inline().is_none()),
         ));
     }
-    keyed_column(rows)
-        .spacing(l.space(Spacing::Sm))
-        .width(Fill)
-        .into()
+    let column = keyed_column(rows).spacing(l.space(Spacing::Sm)).width(Fill);
+    match (live.is_none())
+        .then(|| branch::actions(cx, turn))
+        .flatten()
+    {
+        Some(actions) => Reveal::new(
+            column,
+            gate(actions, cx.layers.inline().is_none()),
+            Slot::Corner {
+                band: l.control(Control::Md),
+            },
+        )
+        .into(),
+        None => column.into(),
+    }
 }

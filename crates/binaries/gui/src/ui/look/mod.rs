@@ -23,6 +23,7 @@ pub(crate) struct Look {
     pub(super) compact: bool,
     /// Height of the window; bounds what a modal may claim.
     pub(super) viewport_height: f32,
+    viewport_width: f32,
     /// Whether animations are effectively instant.
     pub(crate) reduce: bool,
 }
@@ -37,6 +38,7 @@ impl Look {
             code_scale: settings.code_font / CODE_FONT,
             compact: false,
             viewport_height: f32::INFINITY,
+            viewport_width: f32::INFINITY,
             reduce: settings.reduce_motion,
         }
     }
@@ -54,8 +56,14 @@ impl Look {
         Self {
             compact: SizeClass::of(viewport) == SizeClass::Compact,
             viewport_height: viewport.height,
+            viewport_width: viewport.width,
             ..self
         }
+    }
+
+    /// The window's size.
+    pub(crate) fn window(&self) -> iced::Size {
+        iced::Size::new(self.viewport_width, self.viewport_height)
     }
 
     /// A layout dimension; grows half as fast as text, and not at all in compact windows.

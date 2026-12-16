@@ -195,6 +195,34 @@ pub const fn composer_hint(started: bool, working: bool) -> &'static str {
     }
 }
 
+/// The tip of the icon that copies a message; a stored blob offers its preview.
+pub const fn copy_message(preview: bool) -> &'static str {
+    if preview {
+        "Copy preview"
+    } else {
+        "Copy message"
+    }
+}
+
+/// The tip of the icon that copies a turn's reply.
+pub const fn copy_reply(preview: bool) -> &'static str {
+    if preview {
+        "Copy preview"
+    } else {
+        "Copy response"
+    }
+}
+
+/// The tip of the icon that edits a message and sends it again.
+pub const fn edit_message() -> &'static str {
+    "Edit and resend"
+}
+
+/// The tip of the icon that asks for another response.
+pub const fn regenerate() -> &'static str {
+    "Regenerate response"
+}
+
 /// The model chip when the session's own model is in use.
 pub const fn session_model() -> &'static str {
     "Session model"
@@ -318,6 +346,13 @@ mod tests {
             said(ToolKind::Read, ToolStatus::Denied, None).as_deref(),
             Some("Denied")
         );
+    }
+
+    #[test]
+    fn message_actions_say_what_they_copy() {
+        assert_eq!(copy_message(false), "Copy message");
+        assert_eq!(copy_reply(false), "Copy response");
+        assert_eq!(copy_message(true), copy_reply(true));
     }
 
     #[test]

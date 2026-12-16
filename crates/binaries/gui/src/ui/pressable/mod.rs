@@ -9,7 +9,7 @@ use crate::app::Message;
 use crate::theme::HAIRLINE;
 
 use super::action::{Focus, Ring};
-use super::{ActionState, Ctx, Tip};
+use super::{ActionState, Ctx, Spot, Tip};
 
 /// How a surface paints at rest and under the pointer.
 #[derive(Clone, Copy, Debug)]
@@ -40,15 +40,26 @@ impl Pressable {
     }
 
     /// Like [`Self::view`], with an id that keyboard focus can target.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "implements focusable rows and chips"
-    )]
     pub(super) fn view_as<'a>(
         self,
         ctx: Ctx,
         content: impl Into<Element<'a, Message>>,
         id: Option<iced::advanced::widget::Id>,
+    ) -> Element<'a, Message> {
+        self.view_at(ctx, content, id, None)
+    }
+
+    /// Like [`Self::view_as`], recording where the surface is drawn in `spot`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "implements focusable rows and chips"
+    )]
+    pub(super) fn view_at<'a>(
+        self,
+        ctx: Ctx,
+        content: impl Into<Element<'a, Message>>,
+        id: Option<iced::advanced::widget::Id>,
+        spot: Option<Spot>,
     ) -> Element<'a, Message> {
         let face = self.face;
         let (press, tip) = match self.state {
@@ -83,14 +94,11 @@ impl Pressable {
             })
             .on_press_maybe(press.clone());
         let ring = Ring::on(face.under, ctx.pal.text);
-        let focus = Element::new(Focus::new(
-            control.into(),
-            press,
-            ring,
-            face.radius,
-            id,
-            self.label,
-        ));
+        let mut focus = Focus::new(control.into(), press, ring, face.radius, id, self.label);
+        if let Some(spot) = spot {
+            focus = focus.mark(spot);
+        }
+        let focus = Element::new(focus);
         match tip {
             Some(tip) => tip.wrap(ctx, focus),
             None => focus,

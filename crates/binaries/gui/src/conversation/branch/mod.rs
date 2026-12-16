@@ -3,21 +3,22 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::theme::Type;
+use crate::theme::{Control, Type};
 
 use crate::ui::Spacing;
 
 use client_state::re_exports::TurnId;
 use client_state::view::{
-    ContentView, MessageOrigin, SessionView, TranscriptEntry, TurnState, TurnView,
+    BlockKind, BlockState, ContentView, MessageOrigin, SessionView, TranscriptEntry, TurnState,
+    TurnView,
 };
-use iced::widget::{Space, row};
-use iced::{Center, Element};
+use iced::widget::{Space, column, container, row};
+use iced::{Center, Element, Fill};
 
 use crate::app::Message;
 use crate::icons::Icon;
 use crate::projects::CatalogMsg;
-use crate::ui::{Action, ActionKind, ActionState, MONO, Tip};
+use crate::ui::{Action, ActionKind, ActionState, BubbleAction, MONO, Tip, TipPosition};
 
 use super::entries::TranscriptCtx;
 
@@ -105,45 +106,108 @@ pub(super) fn nav<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<
     )
 }
 
-/// The row under a turn: branch navigation and, on the last turn, Regenerate.
-pub(super) fn footer<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<'a, Message>> {
+/// Under a finished turn: branch navigation and what the turn cost.
+///
+/// Its last line is as tall as the icon row that [`actions`] floats over its end.
+pub(super) fn footer<'a>(
+    cx: TranscriptCtx<'a>,
+    turn: &'a TurnView,
+) -> Option<Element<'a, Message>> {
     let l = cx.look;
     let nav = nav(cx, turn);
-    let last = cx.regenerate == Some(turn.id);
-    if nav.is_none() && !last {
+    let (line, served) =
+        super::ending::meta(l, turn).map_or((None, None), |meta| (Some(meta.line), meta.served));
+    if nav.is_none() && line.is_none() {
         return None;
     }
-    let mut line = row![].spacing(l.space(Spacing::Md)).align_y(Center);
-    if let Some(nav) = nav {
-        line = line.push(nav);
+    let band = container(
+        row![nav, line, Space::new().width(Fill)]
+            .spacing(l.space(Spacing::Md))
+            .align_y(Center),
+    )
+    .height(l.control(Control::Md))
+    .center_y(l.control(Control::Md));
+    Some(column![served, band].into())
+}
+
+/// A turn's reply as one text: its text blocks in order, and whether any is only a preview.
+pub(crate) fn reply_text(turn: &TurnView) -> (String, bool) {
+    let mut parts = Vec::new();
+    let mut preview = false;
+    for entry in &turn.entries {
+        if let TranscriptEntry::Block(block) = entry
+            && matches!(block.kind, BlockKind::Text | BlockKind::Unknown(_))
+            && let BlockState::Completed { content, .. } = &block.state
+        {
+            let (text, cut) = match content {
+                ContentView::Inline(text) => (text, false),
+                ContentView::Blob { preview, .. } => (preview, true),
+            };
+            preview |= cut;
+            parts.push(text.as_str());
+        }
     }
-    if last {
+    (parts.join("\n\n"), preview)
+}
+
+/// Copy and, on the last turn, Regenerate: icons that show on hover or focus.
+pub(super) fn actions<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<'a, Message>> {
+    let l = cx.look;
+    let (text, preview) = reply_text(turn);
+    let copy = (!text.is_empty()).then(|| {
+        Action::icon_only(
+            Icon::Copy,
+            Tip::new(client_present::copy_reply(preview)).position(TipPosition::Top),
+            ActionKind::Ghost,
+            ActionState::Enabled(Message::CopyText(text)),
+        )
+        .id(format!(
+            "copy-reply:{}:{}:{}",
+            cx.session.master(),
+            cx.session.id(),
+            turn.id
+        ))
+    });
+    let regenerate = (cx.regenerate == Some(turn.id)).then(|| {
         let on = cx
             .connected
             .then_some(Message::Catalog(CatalogMsg::Regenerate(
                 cx.session, turn.id,
             )));
-        line = line.push(
-            Action::new(
-                "Regenerate",
-                ActionKind::Secondary,
-                state(on, "Connect hn-code to regenerate this response"),
-            )
-            .icon(Icon::Refresh)
-            .view(l),
-        );
-    }
-    Some(line.push(Space::new()).into())
+        Action::icon_only(
+            Icon::Refresh,
+            Tip::new(client_present::regenerate()).position(TipPosition::Top),
+            ActionKind::Ghost,
+            state(on, "Connect hn-code to regenerate this response"),
+        )
+        .id(format!(
+            "regenerate:{}:{}:{}",
+            cx.session.master(),
+            cx.session.id(),
+            turn.id
+        ))
+    });
+    let buttons: Vec<_> = copy.into_iter().chain(regenerate).collect();
+    (!buttons.is_empty()).then(|| {
+        row(buttons.into_iter().map(|button| button.view(l)))
+            .spacing(l.space(Spacing::Xxs))
+            .into()
+    })
 }
 
-/// The Edit button of a turn's opening message.
-pub(super) fn edit_action(cx: TranscriptCtx<'_>, turn: TurnId) -> Action {
+/// The Edit icon of a turn's opening message.
+pub(super) fn edit_action(cx: TranscriptCtx<'_>, turn: TurnId) -> BubbleAction {
     let on = cx
         .connected
         .then_some(Message::Catalog(CatalogMsg::EditStart(cx.session, turn)));
-    Action::new(
-        "Edit",
-        ActionKind::Ghost,
-        state(on, "Connect hn-code to edit and resend"),
-    )
+    BubbleAction {
+        icon: Icon::Pencil,
+        tip: client_present::edit_message(),
+        state: state(on, "Connect hn-code to edit and resend"),
+        id: Some(format!(
+            "edit-message:{}:{}:{turn}",
+            cx.session.master(),
+            cx.session.id()
+        )),
+    }
 }

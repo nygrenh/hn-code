@@ -3,7 +3,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::theme::IconSize;
+use crate::theme::{IconSize, Radius};
 
 use crate::theme::{Control, Type};
 
@@ -17,7 +17,7 @@ use crate::app::Message;
 use crate::errors::ending_lines;
 use crate::icons::{Icon, icon};
 use crate::theme;
-use crate::ui::{Ctx, Line, MEDIUM};
+use crate::ui::{Ctx, Line, MEDIUM, Tip, TipPosition};
 use crate::units::tokens;
 
 /// `in 12.3k · out 1.1k · reason 800 · cache 4k · $0.0042`; `None` without usage.
@@ -45,32 +45,37 @@ pub(crate) fn served_instead(turn: &TurnView) -> Option<&str> {
     turn.served_model().filter(|served| *served != turn.model)
 }
 
-fn usage_row<'a>(l: Ctx, turn: &'a TurnView, lead: Option<String>) -> Option<Element<'a, Message>> {
+/// What a finished turn cost: a quiet line, and the served model when routing picked another.
+pub(super) struct Meta<'a> {
+    pub(super) line: Element<'a, Message>,
+    pub(super) served: Option<Element<'a, Message>>,
+}
+
+/// Model and time, with the usage in a tip; `None` while the turn runs.
+pub(super) fn meta<'a>(l: Ctx, turn: &'a TurnView) -> Option<Meta<'a>> {
     let p = l.pal;
-    let text = [lead, usage_line(&turn.usage)]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let chip = served_instead(turn).map(|served| {
+    let TurnState::Finished(f) = &turn.state else {
+        return None;
+    };
+    let line: Element<'a, Message> = Line::new(l, model_and_duration(turn, f.active_ms))
+        .size(Type::Caption)
+        .color(p.muted)
+        .into();
+    let line = match usage_line(&turn.usage) {
+        Some(usage) => Tip::new(usage).position(TipPosition::Top).wrap(l, line),
+        None => line,
+    };
+    let served = served_instead(turn).map(|served| {
         container(
             Line::new(l, format!("served by {served}"))
                 .size(Type::Caption)
                 .color(p.muted),
         )
         .padding([l.space(Spacing::Xxs), l.space(Spacing::Sm)])
-        .style(theme::pill(p.raised, 100.0))
+        .style(theme::pill(p.raised, l.radius(Radius::Full)))
+        .into()
     });
-    if text.is_empty() && chip.is_none() {
-        return None;
-    }
-    Some(
-        column![]
-            .push((!text.is_empty()).then(|| Line::new(l, text).size(Type::Caption).color(p.faint)))
-            .push(chip)
-            .spacing(l.space(Spacing::Xxs))
-            .into(),
-    )
+    Some(Meta { line, served })
 }
 
 fn model_and_duration(turn: &TurnView, active_ms: u64) -> String {
@@ -108,7 +113,7 @@ pub(super) fn ending<'a>(
         return None;
     };
     if f.outcome == TurnOutcome::Completed && f.effects.is_none() && !f.cleanup_incomplete {
-        return usage_row(l, turn, Some(model_and_duration(turn, f.active_ms)));
+        return None;
     }
     let (text, details) = ending_lines(f);
     let head = row![
@@ -143,11 +148,6 @@ pub(super) fn ending<'a>(
         column![head]
             .extend(details)
             .push(replacement)
-            .push(usage_row(
-                l,
-                turn,
-                Some(model_and_duration(turn, f.active_ms)),
-            ))
             .spacing(l.space(Spacing::Sm))
             .into(),
     )

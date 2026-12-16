@@ -4,8 +4,8 @@ use crate::prelude::*;
 
 use client_state::re_exports::SessionId;
 use client_state::view::{
-    Mode, MutationKind, OutboxState, PendingState, Q, SessionStatus, SyncState, Target, TurnPhase,
-    WorkStatus,
+    MasterPhase, Mode, MutationKind, OutboxState, PendingState, Q, SessionStatus, SyncState,
+    Target, TurnPhase, WorkStatus,
 };
 
 use crate::model::phase_text;
@@ -115,10 +115,16 @@ impl App {
     }
 
     /// The composer's connection hint and current Send or Stop status.
+    #[cfg(test)]
     pub(crate) fn composer_status(&self) -> String {
+        self.composer_note().0
+    }
+
+    /// [`Self::composer_status`], and whether it only restates a healthy connection.
+    pub(crate) fn composer_note(&self) -> (String, bool) {
         if let Some(session) = self.active {
             if let Some(state) = self.composer_pending(session, ComposerAction::Stop) {
-                return ComposerAction::Stop.label(state).into();
+                return (ComposerAction::Stop.label(state).into(), false);
             }
             if self
                 .model
@@ -126,22 +132,25 @@ impl App {
                 .and_then(WorkStatus::of)
                 .is_some_and(|work| work.phase == Some(TurnPhase::Stopping))
             {
-                return ComposerAction::Stop.label(OutboxState::Sent).into();
+                return (ComposerAction::Stop.label(OutboxState::Sent).into(), false);
             }
             if let Some(state) = self.composer_pending(session, ComposerAction::Send) {
-                return ComposerAction::Send.label(state).into();
+                return (ComposerAction::Send.label(state).into(), false);
             }
         }
         match &self.link {
-            Link::Demo => "Demo content; nothing is sent".into(),
-            Link::Starting => "Starting hn-code…".into(),
-            Link::Down(reason) => reason.wording().headline.into_owned(),
+            Link::Demo => ("Demo content; nothing is sent".into(), true),
+            Link::Starting => ("Starting hn-code…".into(), false),
+            Link::Down(reason) => (reason.wording().headline.into_owned(), false),
             Link::Live(_) => self
                 .active
                 .and_then(|id| self.model.master(id.master()))
                 .map_or_else(
-                    || "No session selected".into(),
-                    |m| format!("{} · {}", m.label, phase_text(m.phase)),
+                    || ("No session selected".into(), true),
+                    |m| {
+                        let healthy = m.phase == MasterPhase::Ready;
+                        (format!("{} · {}", m.label, phase_text(m.phase)), healthy)
+                    },
                 ),
         }
     }

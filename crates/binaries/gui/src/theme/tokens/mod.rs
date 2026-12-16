@@ -164,6 +164,12 @@ pub(crate) enum Extent {
     Menu,
     Popover,
     Column,
+    /// The narrowest room for composer chips that keeps their short labels.
+    ChipLabels,
+    /// The room that also fits the long permission label.
+    PermissionLabel,
+    /// The narrowest composer toolbar that also fits the connection line.
+    ComposerStatus,
     Sidebar,
     /// The name column of a two-column summary.
     Label,
@@ -183,6 +189,9 @@ impl Extent {
             Self::Menu => 300.0,
             Self::Popover => 380.0,
             Self::Column => 760.0,
+            Self::ChipLabels => 420.0,
+            Self::PermissionLabel => 600.0,
+            Self::ComposerStatus => 680.0,
             Self::Sidebar => 264.0,
             Self::Label => 130.0,
             Self::Marker => 18.0,

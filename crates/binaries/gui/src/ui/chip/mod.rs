@@ -10,7 +10,7 @@ use crate::icons::{Icon, icon};
 use crate::theme::{self, IconSize, Radius, Type};
 
 use super::pressable::{Face, Pressable};
-use super::{ActionState, Ctx, Line, Spacing, Tone};
+use super::{ActionState, Ctx, Line, Spacing, Spot, Tip, TipPosition, Tone};
 
 /// A small value with a choice behind it, such as the model or the mode.
 pub(crate) struct Chip {
@@ -19,6 +19,8 @@ pub(crate) struct Chip {
     icon: Option<Icon>,
     tone: Tone,
     open: Option<bool>,
+    icon_only: bool,
+    spot: Option<Spot>,
 }
 
 impl Chip {
@@ -29,6 +31,8 @@ impl Chip {
             icon: None,
             tone: Tone::Neutral,
             open: None,
+            icon_only: false,
+            spot: None,
         }
     }
 
@@ -49,6 +53,18 @@ impl Chip {
         self
     }
 
+    /// Collapses to the icon, with the label in a tip, where room is short.
+    pub(crate) const fn icon_only(mut self, icon_only: bool) -> Self {
+        self.icon_only = icon_only;
+        self
+    }
+
+    /// Records where the chip is drawn, to anchor its menu.
+    pub(crate) fn mark(mut self, spot: Spot) -> Self {
+        self.spot = Some(spot);
+        self
+    }
+
     pub(crate) fn view<'a>(self, ctx: Ctx) -> Element<'a, Message> {
         let p = ctx.pal;
         let enabled = matches!(self.state, ActionState::Enabled(_));
@@ -64,20 +80,25 @@ impl Chip {
         if let Some(i) = self.icon {
             content = content.push(icon(i, ctx.icon_size(IconSize::Sm), color));
         }
-        content = content.push(
-            Line::new(ctx, self.label.clone())
-                .size(Type::Small)
-                .color(color),
-        );
-        if self.open.is_some() {
-            content = content.push(icon(Icon::ChevronDown, size, color));
+        let collapsed = self.icon_only && self.icon.is_some();
+        if !collapsed {
+            content = content.push(
+                Line::new(ctx, self.label.clone())
+                    .size(Type::Small)
+                    .color(color),
+            );
+            if self.open.is_some() {
+                content = content.push(icon(Icon::ChevronDown, size, color));
+            }
         }
         let background = match (self.open, self.tone) {
             (Some(true), _) => Some(p.active),
             (_, Tone::Neutral) => None,
             (_, tone) => Some(tone.tint(p)),
         };
-        Pressable {
+        // A disabled chip already explains itself in a tip.
+        let tip = (collapsed && enabled).then(|| Tip::new(self.label.clone()));
+        let chip = Pressable {
             label: self.label,
             state: self.state,
             face: Face {
@@ -90,7 +111,11 @@ impl Chip {
             width: Length::Shrink,
             padding: [ctx.space(Spacing::Xs), ctx.space(Spacing::Sm)].into(),
         }
-        .view(ctx, content)
+        .view_at(ctx, content, None, self.spot);
+        match tip {
+            Some(tip) => tip.position(TipPosition::Top).wrap(ctx, chip),
+            None => chip,
+        }
     }
 }
 

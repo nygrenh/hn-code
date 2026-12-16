@@ -10,6 +10,7 @@ use iced_tiny_skia::graphics::Viewport;
 
 use crate::ui::shadowed;
 mod chat;
+mod composer;
 mod gallery;
 mod harness;
 mod markdown;

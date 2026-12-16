@@ -24,6 +24,8 @@ struct View<'k> {
     key: &'k str,
     size: Type,
     codes: usize,
+    /// Fill the width, or only what the text needs.
+    width: Length,
 }
 
 impl View<'_> {
@@ -39,7 +41,7 @@ impl View<'_> {
             .collect();
         column(blocks)
             .spacing(self.ctx.space(gap))
-            .width(Length::Fill)
+            .width(self.width)
             .into()
     }
 
@@ -52,7 +54,7 @@ impl View<'_> {
                 self.size,
                 color,
                 Font::DEFAULT,
-                Horizontal::Left,
+                (Horizontal::Left, self.width),
             ),
             Block::Heading(level, runs) => {
                 let size = match level {
@@ -61,7 +63,14 @@ impl View<'_> {
                     3 => Type::Subhead,
                     _ => self.size,
                 };
-                rich(self.ctx, runs, size, color, SEMIBOLD, Horizontal::Left)
+                rich(
+                    self.ctx,
+                    runs,
+                    size,
+                    color,
+                    SEMIBOLD,
+                    (Horizontal::Left, self.width),
+                )
             }
             Block::Code { language, code } => {
                 self.codes += 1;
@@ -134,7 +143,7 @@ fn rich(
     size: Type,
     color: Color,
     base: Font,
-    align: Horizontal,
+    (align, width): (Horizontal, Length),
 ) -> Element<'static, Message> {
     let p = ctx.pal;
     let size = ctx.text_size(size);
@@ -204,7 +213,7 @@ fn rich(
     rich_text(spans)
         .on_link_click(Message::OpenLink)
         .line_height(LineHeight::Relative(Type::Prose.style().line))
-        .width(Length::Fill)
+        .width(width)
         .align_x(align)
         .into()
 }
@@ -217,6 +226,28 @@ pub(crate) fn markdown(
     size: Type,
     color: Color,
 ) -> Element<'static, Message> {
+    render(ctx, source, key, size, color, Length::Fill)
+}
+
+/// Like [`markdown`], but plain text takes only the width it needs, for a bubble.
+pub(crate) fn markdown_hugging(
+    ctx: Ctx,
+    source: &str,
+    key: &str,
+    size: Type,
+    color: Color,
+) -> Element<'static, Message> {
+    render(ctx, source, key, size, color, Length::Shrink)
+}
+
+fn render(
+    ctx: Ctx,
+    source: &str,
+    key: &str,
+    size: Type,
+    color: Color,
+    width: Length,
+) -> Element<'static, Message> {
     let doc = parse::parse(source);
     let truncated = doc.truncated;
     let mut view = View {
@@ -224,6 +255,7 @@ pub(crate) fn markdown(
         key,
         size,
         codes: 0,
+        width,
     };
     let body = view.blocks(doc.blocks, color, Spacing::Md);
     if truncated {

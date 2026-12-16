@@ -64,12 +64,16 @@ pub(crate) enum Icon {
     Pencil,
     File,
     Bell,
+    Copy,
 }
 
 impl Icon {
     /// The SVG document.
     const fn src(self) -> &'static str {
         match self {
+            Self::Copy => ic!(
+                r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
+            ),
             Self::Check => ic!(r#"<path d="M20 6 9 17l-5-5"/>"#),
             Self::ChevronDown => ic!(r#"<path d="m6 9 6 6 6-6"/>"#),
             Self::Info => ic!(r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>"#),

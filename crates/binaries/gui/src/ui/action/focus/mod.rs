@@ -15,6 +15,7 @@ use crate::app::Message;
 use crate::theme::{FOCUS_WIDTH, HAIRLINE};
 
 use super::focus_color;
+use crate::ui::Spot;
 
 /// A two-tone ring: neutral outline with a line of the surface inside, unlike selection.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +41,7 @@ pub(in crate::ui) struct Focus<'a> {
     radius: f32,
     id: Option<Id>,
     identity: Option<Identity>,
+    spot: Option<Spot>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -93,7 +95,13 @@ impl<'a> Focus<'a> {
             radius,
             id,
             identity,
+            spot: None,
         }
+    }
+
+    pub(in crate::ui) fn mark(mut self, spot: Spot) -> Self {
+        self.spot = Some(spot);
+        self
     }
 }
 
@@ -221,6 +229,10 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Focus<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        // Set before the control can publish: a relayout may have made a new spot.
+        if let Some(spot) = &self.spot {
+            spot.set(layout.bounds());
+        }
         let state = tree.state.downcast_mut::<State>();
         if let Some(message) = &self.activate {
             match event {

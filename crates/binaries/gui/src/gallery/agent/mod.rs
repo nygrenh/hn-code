@@ -11,8 +11,8 @@ use crate::diff::{DiffKind, DiffLine, stats};
 use crate::icons::Icon;
 use crate::theme::Type;
 use crate::ui::{
-    Action, ActionKind, ActionState, ApprovalCard, Chip, CodeBlock, Ctx, DiffView, Spacing,
-    Thought, Tone, ToolResult, ToolRow, markdown,
+    Action, ActionKind, ActionState, ApprovalCard, BubbleAction, Chip, CodeBlock, Ctx, DiffView,
+    Spacing, Thought, Tone, ToolResult, ToolRow, bubble, markdown, markdown_hugging,
 };
 
 use super::{group, strip};
@@ -42,6 +42,7 @@ fn edit() -> Vec<DiffLine> {
 
 pub(super) fn view<'a>(ctx: Ctx) -> Element<'a, Message> {
     column![
+        messages(ctx),
         prose(ctx),
         code(ctx),
         thoughts(ctx),
@@ -59,6 +60,34 @@ const PROSE: &str = "# A heading\n\nSome *emphasis*, **strong** text, `inline co
 [link](https://example.com) in a paragraph that is long enough to wrap onto a second line.\n\n\
 ## Lists\n\n- First\n- Second\n  - Nested\n\n1. One\n2. Two\n\n> A quote that \
 carries on.\n\n| Name | Value |\n| --- | ---: |\n| width | 12 |\n| height | 40 |\n\n---\n\n```rust\nfn main() {}\n```";
+
+fn messages<'a>(ctx: Ctx) -> Element<'a, Message> {
+    let said = markdown_hugging(
+        ctx,
+        "fix the failing test",
+        "gallery-message",
+        Type::Prose,
+        ctx.pal.text,
+    );
+    let actions = [
+        (Icon::Copy, "Copy message"),
+        (Icon::Pencil, "Edit and resend"),
+    ];
+    group(
+        ctx,
+        "Messages",
+        [bubble(
+            ctx,
+            said,
+            actions.map(|(icon, tip)| BubbleAction {
+                icon,
+                tip,
+                state: ActionState::Enabled(msg()),
+                id: Some(format!("gallery-{tip}")),
+            }),
+        )],
+    )
+}
 
 fn prose<'a>(ctx: Ctx) -> Element<'a, Message> {
     group(
@@ -240,6 +269,11 @@ fn chips<'a>(ctx: Ctx) -> Element<'a, Message> {
                 chip("qwen4-35b-a3b", Icon::Sparkles, false),
                 chip("Do the work", Icon::Pencil, false),
                 chip("Plan first", Icon::Pencil, true),
+                Chip::new("Edits allowed", ActionState::Enabled(msg()))
+                    .icon(Icon::Shield)
+                    .tone(Tone::Warning)
+                    .icon_only(true)
+                    .view(ctx),
                 Chip::new("Answer questions", ActionState::Pending)
                     .icon(Icon::Pencil)
                     .view(ctx),

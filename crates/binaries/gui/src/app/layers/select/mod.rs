@@ -4,7 +4,7 @@ use crate::prelude::*;
 use iced::widget::column;
 use iced::{Element, Fill, Task};
 
-use crate::ui::Ctx;
+use crate::ui::{Ctx, Spot};
 use crate::wizard::anchored;
 
 use super::super::{App, Layer, LayerId, Message};
@@ -16,6 +16,8 @@ pub(crate) struct Choices {
     selected: usize,
     /// An anchored dropdown with this entry ticked, instead of a modal list.
     dropdown: Option<usize>,
+    /// The control the dropdown opens above; under the top bar without one.
+    above: Option<Spot>,
 }
 
 impl Choices {
@@ -35,12 +37,19 @@ impl Choices {
             entries,
             selected,
             dropdown: None,
+            above: None,
         }
     }
 
     /// Shows the list as a dropdown under the top bar, with entry `picked` ticked.
     pub(crate) const fn dropdown(mut self, picked: usize) -> Self {
         self.dropdown = Some(picked);
+        self
+    }
+
+    /// Opens the dropdown above the control drawn at `spot`.
+    pub(crate) fn above(mut self, spot: Spot) -> Self {
+        self.above = Some(spot);
         self
     }
 }
@@ -197,7 +206,7 @@ pub(in crate::app) fn view<'a>(
     .into()
 }
 
-/// The list as a menu under the top bar; a press outside closes it.
+/// The list as a menu by its control; a press outside closes it.
 fn dropdown<'a>(
     choices: &'a Choices,
     picked: usize,
@@ -227,15 +236,24 @@ fn dropdown<'a>(
     );
     let backdrop = mouse_area(Space::new().width(Fill).height(Fill))
         .on_press(Message::Choices(ChoiceMsg::Close(id)));
-    let placed = container(menu)
-        .width(Fill)
-        .height(Fill)
-        .align_right(Fill)
-        .padding(iced::Padding {
+    let placed = container(menu).width(Fill).height(Fill);
+    let placed = match choices.above.as_ref().and_then(Spot::bounds) {
+        Some(anchor) => {
+            let window = ctx.window();
+            let margin = ctx.space(Spacing::Sm);
+            let widest = window.width - ctx.extent(Extent::Menu) - margin;
+            placed.align_bottom(Fill).padding(iced::Padding {
+                left: anchor.x.min(widest).max(margin),
+                bottom: window.height - anchor.y + margin,
+                ..iced::Padding::ZERO
+            })
+        }
+        None => placed.align_right(Fill).padding(iced::Padding {
             top: ctx.control(Control::Lg) + ctx.space(Spacing::Sm),
             right: ctx.space(Spacing::Lg),
             ..iced::Padding::ZERO
-        });
+        }),
+    };
     stack![backdrop, placed].into()
 }
 
