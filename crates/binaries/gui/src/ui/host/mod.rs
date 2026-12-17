@@ -39,6 +39,12 @@ pub(crate) trait Custom<M> {
         Inner::Keep
     }
 
+    /// Whether child `index` keeps its state undiffed; its element is then a stand-in
+    /// that must not be laid out, drawn or sent events.
+    fn parked(&self, _index: usize) -> bool {
+        false
+    }
+
     fn size(&self, children: Refs<'_, '_, M>) -> Size<Length> {
         children
             .get(0)
@@ -181,7 +187,22 @@ impl<M, W: Custom<M>> Widget<M, iced::Theme, iced::Renderer> for Host<'_, W, M> 
             .widget
             .reconcile(&mut tree.state.downcast_mut::<Held<W::State>>().0)
         {
-            Inner::Keep => tree.diff_children(&self.children),
+            Inner::Keep => {
+                if (0..self.children.len()).any(|index| self.widget.parked(index)) {
+                    let children: Vec<_> = self.children.iter().enumerate().collect();
+                    tree.diff_children_custom(
+                        &children,
+                        |tree, (index, child)| {
+                            if !self.widget.parked(*index) {
+                                tree.diff(child.as_widget());
+                            }
+                        },
+                        |(_, child)| Tree::new(child.as_widget()),
+                    );
+                } else {
+                    tree.diff_children(&self.children);
+                }
+            }
             Inner::Reset => tree.children = self.children(),
         }
     }

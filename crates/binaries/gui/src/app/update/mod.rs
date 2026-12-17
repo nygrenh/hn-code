@@ -11,6 +11,7 @@ use iced::{Task, window};
 
 use crate::connection::{ConnMsg, Routed};
 use crate::conversation;
+use crate::dock::Pane;
 use crate::session_ui::follow_after;
 
 use super::{App, Cause, Message, Severity};
@@ -87,6 +88,7 @@ impl App {
             return Task::none();
         }
         let focus = self.layers.focus_key();
+        let transcript_hidden = !self.workbench.is_visible(Pane::Conversation);
         let frame = matches!(message, Message::Frame(_));
         let undo = self.undo.as_ref().map(|undo| undo.token);
         self.queue_observe(&message);
@@ -94,7 +96,10 @@ impl App {
         if matches!(message, Message::Key(..)) {
             self.logo_touch();
         }
-        let task = self.update_inner(message);
+        let mut task = self.update_inner(message);
+        if transcript_hidden && self.workbench.is_visible(Pane::Conversation) {
+            task = task.chain(self.scroll_to_position());
+        }
         let task = Task::batch([task, self.undo_timer(undo)]);
         if !self.close.frozen {
             self.queue_sync();
@@ -347,6 +352,11 @@ impl App {
         if !std::mem::take(&mut self.restore) {
             return Task::none();
         }
+        self.scroll_to_position()
+    }
+
+    /// Puts the transcript back where the session left it.
+    fn scroll_to_position(&self) -> Task<Message> {
         if self.follow {
             operation::snap_to_end(conversation::LIST_ID)
         } else {

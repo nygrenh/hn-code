@@ -1,13 +1,15 @@
 //! The part of an arrangement that a layout undo puts back.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use crate::dock::{Node, Pane, Panes};
 
 use super::Workbench;
 
 #[derive(Clone, Debug)]
 pub(crate) struct LayoutState {
-    tree: Node,
+    tree: Arc<Node>,
     shown: Panes<bool>,
     active: Pane,
     maximized: Option<Pane>,
@@ -16,7 +18,7 @@ pub(crate) struct LayoutState {
 impl Workbench {
     pub(crate) fn layout_state(&self) -> LayoutState {
         LayoutState {
-            tree: self.tree.clone(),
+            tree: Arc::clone(&self.tree),
             shown: self.shown,
             active: self.active,
             maximized: self.maximized,

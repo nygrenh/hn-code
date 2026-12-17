@@ -179,7 +179,7 @@ impl App {
         let l = ctx;
         let p = l.pal;
         let view = DockView {
-            tree: self.workbench.tree().clone(),
+            tree: self.workbench.shared_tree(),
             version: self.workbench.revision(),
             shown: self.workbench.visible(),
             accent: p.accent,
@@ -189,7 +189,15 @@ impl App {
             drop: Box::new(Message::DropPane),
             activate: Box::new(Message::Activate),
         };
-        let grid = Dock::new(view, Panes::from_fn(|k| self.pane(l, k)), handlers)
+        let shown = view.shown;
+        let panes = Panes::from_fn(|k| {
+            if shown[k] {
+                self.pane(l, k)
+            } else {
+                Space::new().into()
+            }
+        });
+        let grid = Dock::new(view, panes, handlers)
             .with_active(self.workbench.active())
             .with_metrics(
                 l.space(Spacing::Sm),

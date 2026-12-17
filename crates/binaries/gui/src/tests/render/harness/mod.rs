@@ -13,7 +13,9 @@ use iced::advanced::widget::{
     Id, Operation,
     operation::{Focusable, Scrollable},
 };
+use iced::futures::{FutureExt, StreamExt};
 use iced::{Color, Element, Event, Font, Pixels, Rectangle, Size, Vector, mouse, window};
+use iced_runtime::Action;
 use iced_runtime::user_interface::{Cache, State, UserInterface};
 use iced_tiny_skia::graphics::Viewport;
 
@@ -152,6 +154,19 @@ impl<'a> Harness<'a> {
         );
     }
 
+    /// Runs the widget operations of a task, as the runtime would.
+    pub(in crate::tests) fn apply(&mut self, task: iced::Task<Message>) {
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            return;
+        };
+        // Widget actions are ready at once; anything still pending needs a runtime.
+        while let Some(Some(action)) = stream.next().now_or_never() {
+            if let Action::Widget(mut operation) = action {
+                self.ui.operate(&self.renderer, operation.as_mut());
+            }
+        }
+    }
+
     /// The next redraw the widgets ask for after one at `now`.
     pub(in crate::tests) fn redraw_after(&mut self, now: Instant) -> window::RedrawRequest {
         let redraw = Event::Window(window::Event::RedrawRequested(now));
@@ -168,7 +183,7 @@ impl<'a> Harness<'a> {
         }
     }
 
-    pub(super) fn measure(&mut self) -> Measure {
+    pub(in crate::tests) fn measure(&mut self) -> Measure {
         let mut measure = Measure::default();
         self.ui.operate(&self.renderer, &mut measure);
         measure
@@ -243,12 +258,12 @@ struct TextScroll {
 }
 
 #[derive(Default)]
-pub(super) struct Measure {
+pub(in crate::tests) struct Measure {
     pub(super) bars: Vec<(Rectangle, BarMeasure)>,
     pub(super) docks: Vec<crate::dock::DockMeasure>,
     pub(super) containers: HashMap<Id, Rectangle>,
-    pub(super) scrolling: HashMap<Id, (Rectangle, Vector)>,
-    pub(super) focused: Vec<Id>,
+    pub(in crate::tests) scrolling: HashMap<Id, (Rectangle, Vector)>,
+    pub(in crate::tests) focused: Vec<Id>,
     text: Vec<TextRegion>,
     pending_scroll: Option<TextScroll>,
     active_scroll: Option<TextScroll>,

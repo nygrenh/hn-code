@@ -4,12 +4,15 @@ use crate::prelude::*;
 
 use std::time::Instant;
 
+use iced::advanced::widget::Id;
 use iced::widget::text_editor::{Action, Edit};
+use iced::widget::{operation, scrollable};
 use iced::window::RedrawRequest;
 use iced::{Event, mouse};
 
 use super::{Rig, WIDTH, Work, frame, measured};
 use crate::app::Message;
+use crate::conversation::{INPUT_ID, LIST_ID};
 use crate::demo::{OPEN_TEXT, Spec};
 use crate::dock::Pane;
 use crate::notify::NotifyMsg;
@@ -49,11 +52,81 @@ fn a_rebuild_constructs_and_parses_the_whole_history() {
 }
 
 #[test]
-fn every_pane_is_built_hidden_or_not() {
+fn only_visible_panes_are_built() {
     let (mut rig, _) = open(SMALL);
     let work = rig.rebuild(WIDTH);
     assert!(rig.app.workbench.visible_count() < Pane::ALL.len());
-    assert_eq!(work.counts.panes_built, Pane::ALL.len() as u64);
+    assert_eq!(
+        work.counts.panes_built,
+        rig.app.workbench.visible_count() as u64
+    );
+}
+
+/// The transcript's scroll offset and whether the composer has focus.
+fn transcript_state(rig: &mut Rig) -> (Option<f32>, bool) {
+    rig.show(WIDTH, |harness| {
+        frame(harness, &[]);
+        let measure = harness.measure();
+        let offset = measure.scrolling.get(&Id::new(LIST_ID)).map(|(_, v)| v.y);
+        (offset, measure.focused.contains(&Id::new(INPUT_ID)))
+    })
+}
+
+/// Updates the app and runs the widget operations it asks for.
+fn act(rig: &mut Rig, message: Message) {
+    let task = rig.app.update(message);
+    rig.show(WIDTH, |harness| {
+        frame(harness, &[]);
+        harness.apply(task);
+    });
+}
+
+/// A session scrolled off its end, with a draft in the focused composer.
+fn scrolled_up() -> Rig {
+    let (mut rig, _) = open(SMALL);
+    act(&mut rig, Message::FocusPane(Pane::Queue));
+    act(&mut rig, Message::JumpLatest);
+    let up = scrollable::AbsoluteOffset { x: 0.0, y: 200.0 };
+    let messages = rig.show(WIDTH, |harness| {
+        // The first frame reports the end, the second a position above it.
+        let mut messages = frame(harness, &[]);
+        harness.apply(operation::scroll_to(LIST_ID, up));
+        messages.extend(frame(harness, &[]));
+        messages
+    });
+    for message in messages {
+        rig.update(message);
+    }
+    act(&mut rig, Message::FocusPane(Pane::Conversation));
+    rig.update(Message::Edit(Action::Edit(Edit::Insert('x'))));
+    assert!(!rig.app.follow);
+    rig
+}
+
+#[test]
+fn a_hidden_pane_keeps_its_widget_state() {
+    let mut rig = scrolled_up();
+    let before = transcript_state(&mut rig);
+    assert!(before.0.is_some_and(|offset| offset > 0.0), "{before:?}");
+    assert!(before.1, "composer focus");
+
+    rig.update(Message::TogglePane(Pane::Conversation));
+    assert_eq!(transcript_state(&mut rig), (None, false));
+
+    // Without the restore task: the tree alone kept it.
+    rig.update(Message::TogglePane(Pane::Conversation));
+    assert_eq!(transcript_state(&mut rig), before);
+    assert_eq!(rig.app.input.text(), "x");
+}
+
+#[test]
+fn showing_the_transcript_applies_a_scroll_position_set_while_hidden() {
+    let mut rig = scrolled_up();
+    act(&mut rig, Message::PaneMaximize(Pane::Queue));
+    // As a session switch leaves it.
+    rig.app.scroll = 40.0;
+    act(&mut rig, Message::PaneMaximize(Pane::Queue));
+    assert_eq!(transcript_state(&mut rig).0, Some(40.0));
 }
 
 #[test]

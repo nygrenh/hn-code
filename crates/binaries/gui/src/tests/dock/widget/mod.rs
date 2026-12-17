@@ -121,7 +121,7 @@ fn tab_selection_changes_the_real_widget_and_filters_inactive_children() {
     let calls = Panes::from_fn(|_| Rc::new(Calls::default()));
     let root = Dock::new(
         DockView {
-            tree: three_columns(),
+            tree: three_columns().into(),
             version: 0,
             shown: all(),
             accent: Color::WHITE,
@@ -204,7 +204,7 @@ fn scaled_tab_chrome_and_keyboard_selection_use_the_widget_geometry() {
 
     let root = Dock::new(
         DockView {
-            tree: three_columns(),
+            tree: three_columns().into(),
             version: 0,
             shown: all(),
             accent: Color::WHITE,

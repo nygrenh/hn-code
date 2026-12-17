@@ -1,6 +1,8 @@
 //! The dock arrangement and saved layouts; every change goes through a method here.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use crate::dock::{Dir, Node, Pane, Panes, SplitId, Target, Zone, apply};
 use crate::layouts::{self, Layout, Which};
 
@@ -12,7 +14,8 @@ mod tests;
 
 #[derive(Debug)]
 pub(crate) struct Workbench {
-    tree: Node,
+    /// Shared with the views of the dock.
+    tree: Arc<Node>,
     shown: Panes<bool>,
     maximized: Option<Pane>,
     active: Pane,
@@ -38,7 +41,7 @@ impl Workbench {
             .or_else(|| Pane::ALL.into_iter().find(|pane| shown[*pane]))
             .unwrap_or(Pane::Conversation);
         Self {
-            tree,
+            tree: Arc::new(tree),
             shown,
             maximized: None,
             active,
@@ -49,8 +52,12 @@ impl Workbench {
         }
     }
 
-    pub(crate) const fn tree(&self) -> &Node {
+    pub(crate) fn tree(&self) -> &Node {
         &self.tree
+    }
+
+    pub(crate) fn shared_tree(&self) -> Arc<Node> {
+        Arc::clone(&self.tree)
     }
 
     /// The panes of the arrangement, ignoring maximize.
@@ -146,21 +153,21 @@ impl Workbench {
                 to,
                 zone: Zone::Center,
             };
-            self.tree = apply(&self.tree, self.active, swap, self.next_split);
+            self.tree = Arc::new(apply(&self.tree, self.active, swap, self.next_split));
             self.touch();
         }
     }
 
     pub(crate) fn drop_pane(&mut self, src: Pane, target: Target) {
         self.active = src;
-        self.tree = apply(&self.tree, src, target, self.next_split);
+        self.tree = Arc::new(apply(&self.tree, src, target, self.next_split));
         self.next_split = self.next_split.next();
         self.touch();
     }
 
     /// Moves a divider; the drag lasts until `release_divider`.
     pub(crate) fn resize(&mut self, split: SplitId, ratio: f32) {
-        self.tree.set_ratio(split, ratio);
+        Arc::make_mut(&mut self.tree).set_ratio(split, ratio);
         self.dragging = true;
         self.touch();
     }
@@ -171,7 +178,7 @@ impl Workbench {
 
     /// Replaces the arrangement.
     pub(crate) fn set(&mut self, tree: Node, shown: Panes<bool>) {
-        self.tree = tree;
+        self.tree = Arc::new(tree);
         self.shown = shown;
         self.maximized = None;
         self.reserve_splits();
@@ -204,7 +211,7 @@ impl Workbench {
         let name = layouts::unique_name("Layout", taken);
         self.saved.push(Layout {
             name,
-            tree: self.tree.clone(),
+            tree: Node::clone(&self.tree),
             shown: self.shown,
         });
         self.touch();

@@ -3,6 +3,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget;
@@ -37,7 +39,7 @@ const LABEL: f32 = 13.0;
 #[derive(Clone, Debug)]
 pub(crate) struct DockView {
     /// The committed layout.
-    pub(crate) tree: Node,
+    pub(crate) tree: Arc<Node>,
     /// Bumped whenever the app commits a new tree.
     pub(crate) version: u64,
     /// Which panes are on screen.
@@ -237,6 +239,13 @@ impl<M> Custom<M> for Dock<'_, M> {
             st.preview = None;
         }
         Inner::Keep
+    }
+
+    // A hidden pane is not built, so its widget state waits untouched until it returns.
+    fn parked(&self, index: usize) -> bool {
+        Pane::ALL
+            .get(index)
+            .is_some_and(|pane| !self.view.shown[*pane])
     }
 
     fn size(&self, _: Refs<'_, '_, M>) -> Size<Length> {
