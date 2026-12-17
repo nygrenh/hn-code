@@ -100,6 +100,16 @@ impl Tween {
         }
     }
 
+    /// `run`, started at `now`.
+    pub(crate) const fn run_at(from: f32, to: f32, dur: Duration, now: Instant) -> Self {
+        Self {
+            from,
+            to,
+            start: Some(now),
+            dur,
+        }
+    }
+
     /// Share of the run done, `0..=1`.
     pub(crate) fn progress(&self) -> f32 {
         self.progress_at(Instant::now())

@@ -92,7 +92,7 @@ fn badge_opens_the_approvals_list() {
     let mut app = App::new(model, UiState::default(), true, None);
     drop(app.view());
     drop(app.update(Message::FocusPane(Pane::Activity)));
-    assert!(app.vis(Pane::Activity));
-    assert_eq!(app.active_pane, Pane::Activity);
+    assert!(app.workbench.is_visible(Pane::Activity));
+    assert_eq!(app.workbench.active(), Pane::Activity);
     drop(app.view());
 }

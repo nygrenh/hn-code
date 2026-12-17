@@ -46,11 +46,16 @@ fn controls(harness: &mut Harness<'_>) -> Vec<(Option<Id>, Rectangle)> {
 
 fn app(dark: bool) -> App {
     let (mut app, _recorder) = crate::tests::live::connected();
-    app.settings.theme = if dark {
+    let theme = if dark {
         ThemeMode::Dark
     } else {
         ThemeMode::Light
     };
+    let settings = crate::settings::Settings {
+        theme,
+        ..app.appearance.settings()
+    };
+    app.appearance = crate::app::Appearance::new(settings, true);
     let master = app.active.unwrap().master();
     let offers = app.catalog.offers.entry(master).or_default();
     offers.modes = vec![Mode::Agent, Mode::Plan];

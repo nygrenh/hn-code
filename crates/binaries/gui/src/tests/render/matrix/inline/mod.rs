@@ -69,8 +69,8 @@ pub(super) fn queue_edit(app: &mut App) {
         }),
     );
     app.sink = Some(Arc::new(FixtureSink));
-    app.maximized = Some(Pane::Queue);
-    app.active_pane = Pane::Queue;
+    app.workbench.focus(Pane::Queue);
+    app.workbench.toggle_maximize(Pane::Queue);
     app.queue_sync();
     drop(app.update(Message::Queue(QueueMsg::Edit(Target {
         session,

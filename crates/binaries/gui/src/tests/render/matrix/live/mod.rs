@@ -130,6 +130,6 @@ pub(super) fn delivery(app: &mut App) {
 }
 
 pub(super) fn show(app: &mut App, pane: Pane) {
-    app.maximized = Some(pane);
-    app.active_pane = pane;
+    app.workbench.focus(pane);
+    app.workbench.toggle_maximize(pane);
 }

@@ -46,9 +46,9 @@ fn stale_undo_token_cannot_consume_a_replacement_action() {
 
     drop(app.update(Message::Undo(stale)));
     assert_eq!(app.undo.as_ref().map(|undo| undo.token), Some(current));
-    assert!(app.saved_layouts.is_empty());
+    assert!(app.workbench.saved().is_empty());
     drop(app.update(Message::Undo(current)));
-    assert_eq!(app.saved_layouts.len(), 1);
+    assert_eq!(app.workbench.saved().len(), 1);
 }
 
 #[test]
@@ -256,42 +256,45 @@ fn scroll_reports_drive_follow() {
 fn the_last_visible_pane_cannot_be_hidden() {
     let mut app = demo_app();
     for k in Pane::ALL {
-        app.shown[k] = k == Pane::Conversation;
+        if k != Pane::Conversation && app.workbench.shown()[k] {
+            app.workbench.toggle(k);
+        }
     }
     drop(app.update(Message::TogglePane(Pane::Conversation)));
-    assert!(app.shown[Pane::Conversation]);
+    assert!(app.workbench.shown()[Pane::Conversation]);
     drop(app.update(Message::TogglePane(Pane::Queue)));
-    assert!(app.shown[Pane::Queue]);
+    assert!(app.workbench.shown()[Pane::Queue]);
     drop(app.update(Message::TogglePane(Pane::Conversation)));
-    assert!(!app.shown[Pane::Conversation]);
+    assert!(!app.workbench.shown()[Pane::Conversation]);
 }
 
 #[test]
 fn dock_messages_change_the_tree_and_bump_the_version() {
     let mut app = demo_app();
-    app.shown[Pane::Queue] = true;
-    let v = app.layout_version;
+    app.workbench.focus(Pane::Queue);
+    app.workbench.activate(Pane::Conversation);
+    let v = app.workbench.revision();
     // Conversation | (Queue over Changes): move Conversation right swaps it with Queue.
     drop(app.update(Message::MovePane(Dir::Right)));
-    assert!(app.layout_version > v);
+    assert!(app.workbench.revision() > v);
     let mut leaves = Vec::new();
-    app.layout.collect(&mut leaves);
+    app.workbench.tree().collect(&mut leaves);
     assert_eq!(leaves.first(), Some(&Pane::Queue));
-    let before = app.next_split;
+    let before = app.workbench.next_split();
     let drop_on = Target::Outer(Zone::Bottom);
     drop(app.update(Message::DropPane(Pane::Queue, drop_on)));
-    assert!(app.layout.is_valid());
-    assert!(app.next_split > before);
+    assert!(app.workbench.tree().is_valid());
+    assert!(app.workbench.next_split() > before);
 }
 
 #[test]
 fn maximize_overrides_visibility() {
     let mut app = demo_app();
     drop(app.update(Message::PaneMaximize(Pane::Queue)));
-    assert!(app.vis(Pane::Queue) && !app.vis(Pane::Conversation));
-    assert_eq!(app.visible_count(), 1);
+    assert!(app.workbench.is_visible(Pane::Queue) && !app.workbench.is_visible(Pane::Conversation));
+    assert_eq!(app.workbench.visible_count(), 1);
     drop(app.update(Message::PaneMaximize(Pane::Queue)));
-    assert!(app.vis(Pane::Conversation));
+    assert!(app.workbench.is_visible(Pane::Conversation));
 }
 
 #[test]
@@ -299,39 +302,44 @@ fn saved_layouts_get_unique_names_and_apply() {
     let mut app = demo_app();
     drop(app.update(Message::SaveLayout));
     drop(app.update(Message::SaveLayout));
-    let names: Vec<_> = app.saved_layouts.iter().map(|l| l.name.clone()).collect();
+    let names: Vec<_> = app
+        .workbench
+        .saved()
+        .iter()
+        .map(|l| l.name.clone())
+        .collect();
     assert_eq!(names, vec!["Layout", "Layout 2"]);
     drop(app.update(Message::DeleteLayout(5)));
-    assert_eq!(app.saved_layouts.len(), 2);
+    assert_eq!(app.workbench.saved().len(), 2);
 }
 
 #[test]
 fn production_delete_layout_command_restores_named_layout_once() {
     let mut app = demo_app();
     drop(app.update(Message::SaveLayout));
-    app.saved_layouts[0].name = "Review layout".into();
-    let before = app.saved_layouts.clone();
+    app.workbench.rename_saved(0, "Review layout");
+    let before = app.workbench.saved().to_vec();
 
     drop(app.update(Message::Command(CommandId::DeleteLayout(0))));
-    assert!(app.saved_layouts.is_empty());
+    assert!(app.workbench.saved().is_empty());
     assert_eq!(
         app.undo.as_ref().map(|undo| undo.label.as_str()),
         Some("Layout deleted · Review layout")
     );
     let token = app.undo.as_ref().unwrap().token;
     undo(&mut app);
-    assert_eq!(app.saved_layouts, before);
+    assert_eq!(app.workbench.saved(), before);
     drop(app.update(Message::Undo(token)));
-    assert_eq!(app.saved_layouts, before);
+    assert_eq!(app.workbench.saved(), before);
 }
 
 #[test]
 fn stale_layout_index_does_not_remove_or_offer_undo() {
     let mut app = demo_app();
     drop(app.update(Message::SaveLayout));
-    let before = app.saved_layouts.clone();
+    let before = app.workbench.saved().to_vec();
     drop(app.update(Message::Command(CommandId::DeleteLayout(8))));
-    assert_eq!(app.saved_layouts, before);
+    assert_eq!(app.workbench.saved(), before);
     assert!(app.undo.is_none());
 }
 
@@ -340,18 +348,18 @@ fn production_reset_layout_command_restores_exact_tree_and_visibility() {
     let mut app = demo_app();
     drop(app.update(Message::TogglePane(Pane::Queue)));
     drop(app.update(Message::PaneMaximize(Pane::Activity)));
-    let tree = app.layout.clone();
-    let shown = app.shown;
-    let active = app.active_pane;
-    let maximized = app.maximized;
+    let tree = app.workbench.tree().clone();
+    let shown = app.workbench.shown();
+    let active = app.workbench.active();
+    let maximized = app.workbench.maximized();
 
     drop(app.update(Message::Command(CommandId::ResetLayout)));
-    assert_eq!(app.maximized, None);
+    assert_eq!(app.workbench.maximized(), None);
     undo(&mut app);
-    assert_eq!(app.layout, tree);
-    assert_eq!(app.shown, shown);
-    assert_eq!(app.active_pane, active);
-    assert_eq!(app.maximized, maximized);
+    assert_eq!(*app.workbench.tree(), tree);
+    assert_eq!(app.workbench.shown(), shown);
+    assert_eq!(app.workbench.active(), active);
+    assert_eq!(app.workbench.maximized(), maximized);
 }
 
 #[test]
@@ -362,17 +370,17 @@ fn settings_reset_undo_is_invalidated_by_a_later_setting_edit() {
             crate::settings::Accent::Teal,
         ))),
     );
-    let before = app.settings;
+    let before = app.appearance.settings();
     drop(app.update(Message::Settings(crate::settings::SettingsMsg::Reset)));
     drop(
         app.update(Message::Settings(crate::settings::SettingsMsg::Theme(
             crate::settings::ThemeMode::Light,
         ))),
     );
-    let changed = app.settings;
+    let changed = app.appearance.settings();
     undo(&mut app);
-    assert_eq!(app.settings, changed);
-    assert_ne!(app.settings, before);
+    assert_eq!(app.appearance.settings(), changed);
+    assert_ne!(app.appearance.settings(), before);
 }
 
 #[test]
@@ -384,7 +392,7 @@ fn palette_offers_sessions_and_never_hides_the_last_pane() {
         .filter(|e| matches!(e.cmd, Cmd::Session(_)))
         .count();
     assert_eq!(sessions, app.model.list.sessions.len());
-    app.maximized = Some(Pane::Conversation);
+    app.workbench.toggle_maximize(Pane::Conversation);
     let entries = app.palette_entries();
     assert!(
         !entries
@@ -400,7 +408,7 @@ fn pane_menu_lists_only_built_panes_and_selection_opens_the_pane() {
     let id = app.layers.focus_key().unwrap();
     let built: Vec<_> = Pane::ALL.into_iter().filter(|p| p.is_built()).collect();
     drop(app.choices_update(crate::app::layers::ChoiceMsg::Pick(id, 1)));
-    assert_eq!(app.active_pane, built[1]);
+    assert_eq!(app.workbench.active(), built[1]);
 }
 
 #[test]
@@ -419,8 +427,11 @@ fn palette_runs_the_selected_command_and_remembers_it() {
 #[test]
 fn theme_toggle_switches_to_an_explicit_mode() {
     let mut app = demo_app();
-    assert!(app.dark);
+    assert!(app.appearance.dark());
     drop(app.update(Message::ToggleTheme));
-    assert!(!app.dark);
-    assert_eq!(app.settings.theme, crate::settings::ThemeMode::Light);
+    assert!(!app.appearance.dark());
+    assert_eq!(
+        app.appearance.settings().theme,
+        crate::settings::ThemeMode::Light
+    );
 }

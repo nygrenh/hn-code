@@ -106,7 +106,7 @@ impl App {
     }
 
     fn palette_open_task(&mut self) -> Task<Message> {
-        let reduce = self.settings.reduce_motion;
+        let reduce = self.appearance.settings().reduce_motion;
         if let Some(p) = self.layers.palette_mut().filter(|p| p.closing) {
             p.closing = false;
             if reduce {
@@ -143,7 +143,7 @@ impl App {
 
     /// Starts the close animation and gives focus back to what had it.
     fn palette_close(&mut self, restore: bool) -> Task<Message> {
-        let reduce = self.settings.reduce_motion;
+        let reduce = self.appearance.settings().reduce_motion;
         let Some(p) = self.layers.palette_mut().filter(|p| !p.closing) else {
             return Task::none();
         };
@@ -294,7 +294,10 @@ mod tests {
     fn reduced_motion_palette_is_opaque_on_open_and_reopen() {
         let model = crate::demo::model().unwrap();
         let mut app = App::new(model, crate::persist::UiState::default(), true, None);
-        app.settings.reduce_motion = true;
+        app.apply_settings(crate::settings::Settings {
+            reduce_motion: true,
+            ..app.appearance.settings()
+        });
 
         drop(app.palette_update(PaletteMsg::Toggle));
         let palette = app.layers.palette().unwrap();

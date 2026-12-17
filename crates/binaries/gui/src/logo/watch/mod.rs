@@ -171,8 +171,8 @@ impl Watch {
         }
         if self
             .dark
-            .replace(app.dark)
-            .is_some_and(|was| was != app.dark)
+            .replace(app.appearance.dark())
+            .is_some_and(|was| was != app.appearance.dark())
         {
             cues.push(Cue::ThemeSwitched);
         }

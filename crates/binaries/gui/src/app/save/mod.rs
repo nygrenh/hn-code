@@ -8,6 +8,7 @@ use client_state::view::TurnOverrides;
 use iced::Task;
 
 use crate::persist::{self, ComposerDraft, ComposerOverride, UiState, WorkspaceState};
+use crate::settings::Settings;
 
 use super::{App, LocalOperation, Message};
 
@@ -15,15 +16,24 @@ use super::{App, LocalOperation, Message};
 pub(super) struct StateWriter {
     pub(super) writing: bool,
     pending: bool,
-    /// The saved view as of the last change that asked for a write.
-    seen: Option<UiState>,
+    /// What was saved as of the last change that asked for a write.
+    seen: Option<Mark>,
+}
+
+/// The saved values, with the workbench ones stood in for by its revision.
+#[derive(Debug, PartialEq)]
+struct Mark {
+    workbench: u64,
+    sidebar: bool,
+    settings: Settings,
+    workspace: WorkspaceState,
 }
 
 impl App {
     /// Everything that triggers a save when it changes; drafts and recovered text ride along.
     ///
     /// The literals are exhaustive so a new persisted field has to be placed here.
-    fn saved_view(&self) -> UiState {
+    fn mark(&self) -> Mark {
         let mut collapsed_projects: Vec<_> = self.collapsed.iter().copied().collect();
         collapsed_projects.sort_unstable();
         let mut composer_overrides: Vec<_> = self
@@ -37,16 +47,15 @@ impl App {
             })
             .collect();
         composer_overrides.sort_by_key(|kept| kept.session);
-        UiState {
-            layout: self.layout.clone(),
-            shown: self.shown,
+        Mark {
+            workbench: self.workbench.revision(),
             sidebar: self.sidebar,
-            settings: self.settings,
-            layouts: self.saved_layouts.clone(),
+            settings: self.appearance.settings(),
             workspace: WorkspaceState {
                 active_session: self.active.or(self.restored_active),
                 collapsed_projects,
-                active_pane: self.shown[self.active_pane].then_some(self.active_pane),
+                active_pane: self.workbench.shown()[self.workbench.active()]
+                    .then_some(self.workbench.active()),
                 composer_drafts: Vec::new(),
                 composer_overrides,
                 recovered_messages: Vec::new(),
@@ -57,7 +66,15 @@ impl App {
 
     /// The state that is saved between runs.
     pub(crate) fn capture_ui_state(&self) -> UiState {
-        let mut state = self.saved_view();
+        let mark = self.mark();
+        let mut state = UiState {
+            layout: self.workbench.tree().clone(),
+            shown: self.workbench.shown(),
+            sidebar: mark.sidebar,
+            settings: mark.settings,
+            layouts: self.workbench.saved().to_vec(),
+            workspace: mark.workspace,
+        };
         let mut drafts: Vec<_> = self
             .session_ui
             .iter()
@@ -84,20 +101,20 @@ impl App {
 
     /// Takes the current view as already on disk.
     pub(super) fn mark_saved(&mut self) {
-        self.writer.seen = Some(self.saved_view());
+        self.writer.seen = Some(self.mark());
     }
 
     /// Writes if the saved view changed, whichever message changed it.
     pub(super) fn save_changes(&mut self) -> Task<Message> {
         // A divider drag is written once, on release.
-        if self.state_path.is_none() || self.dividing {
+        if self.state_path.is_none() || self.workbench.dragging() {
             return Task::none();
         }
-        let view = self.saved_view();
-        if self.writer.seen.as_ref() == Some(&view) {
+        let mark = self.mark();
+        if self.writer.seen.as_ref() == Some(&mark) {
             return Task::none();
         }
-        self.writer.seen = Some(view);
+        self.writer.seen = Some(mark);
         self.save()
     }
 

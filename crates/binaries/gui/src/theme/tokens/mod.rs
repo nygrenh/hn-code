@@ -240,6 +240,8 @@ pub(crate) enum Motion {
     Fast,
     /// Surfaces appearing and switching.
     Base,
+    /// The theme cross-fade.
+    Theme,
 }
 
 impl Motion {
@@ -248,6 +250,7 @@ impl Motion {
             Self::Quick => 110,
             Self::Fast => 120,
             Self::Base => 200,
+            Self::Theme => 300,
         })
     }
 }

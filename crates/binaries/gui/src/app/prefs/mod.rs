@@ -2,7 +2,9 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::settings::{Modal, Settings, SettingsMsg, ThemeMode};
+use std::time::Instant;
+
+use crate::settings::{Modal, Settings, SettingsMsg};
 
 use super::App;
 
@@ -12,33 +14,14 @@ impl App {
         self.layers.settings_ui().is_some_and(|m| !m.closing())
     }
 
-    /// Sanitises and applies `next`, animating colours towards the result.
+    /// Applies preferences, fading the colours towards the result.
     pub(crate) fn apply_settings(&mut self, next: Settings) {
-        let from = self.pal();
-        self.settings = next.sanitized();
-        self.settings_version = self.settings_version.saturating_add(1);
-        self.dark = self.settings.theme.resolve(self.system_dark);
-        if from.dark != self.dark || from.accent != self.pal_target().accent {
-            self.start_theme_fade(from);
-        }
-    }
-
-    /// Flips between explicit light and dark.
-    pub(crate) fn toggle_theme(&mut self) {
-        let theme = if self.dark {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
-        };
-        self.apply_settings(Settings {
-            theme,
-            ..self.settings
-        });
+        self.appearance.apply(next, Instant::now());
     }
 
     /// Handles a settings message.
     pub(crate) fn settings_update(&mut self, msg: SettingsMsg) {
-        let s = self.settings;
+        let s = self.appearance.settings();
         let reduce = s.reduce_motion;
         match msg {
             SettingsMsg::Toggle if self.settings_open() => self.settings_close(),
@@ -70,22 +53,15 @@ impl App {
                 });
             }
             SettingsMsg::Reset => {
-                let before = self.settings;
-                let after = Settings::default();
-                self.apply_settings(after);
-                if before != self.settings {
-                    self.set_undo(crate::app::undo::Undo::settings(
-                        before,
-                        self.settings,
-                        self.settings_version,
-                    ));
+                if let Some(undo) = self.appearance.reset(Instant::now()) {
+                    self.set_undo(undo);
                 }
             }
         }
     }
 
     fn settings_close(&mut self) {
-        let reduce = self.settings.reduce_motion;
+        let reduce = self.appearance.settings().reduce_motion;
         if reduce {
             self.layers.set_settings_ui(None);
         } else if let Some(m) = self.layers.settings_ui_mut() {

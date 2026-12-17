@@ -128,7 +128,10 @@ fn sidebar_search_leaves_registered_shortcuts_to_the_app() {
     let size = Size::new(900.0, 620.0);
     app.viewport = size;
     app.sidebar = true;
-    app.settings.reduce_motion = true;
+    app.apply_settings(crate::settings::Settings {
+        reduce_motion: true,
+        ..app.appearance.settings()
+    });
     app.search = "old".into();
 
     let mut renderer =

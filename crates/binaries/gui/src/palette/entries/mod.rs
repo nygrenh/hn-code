@@ -25,7 +25,7 @@ impl App {
         ids.extend(built.map(FocusPane));
         ids.extend([Dir::Left, Dir::Right, Dir::Up, Dir::Down].map(MovePane));
         ids.extend((0..layouts::builtin().len()).map(|i| ApplyLayout(Which::Builtin(i))));
-        for i in 0..self.saved_layouts.len() {
+        for i in 0..self.workbench.saved().len() {
             ids.extend([ApplyLayout(Which::Saved(i)), DeleteLayout(i)]);
         }
         ids.extend([

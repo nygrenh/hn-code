@@ -29,7 +29,10 @@ fn escape(app: &mut App) {
 /// A shell with the masters pane, the projects dialog and settings open.
 fn all_open() -> App {
     let mut app = App::new(Model::default(), UiState::default(), true, None);
-    app.settings.reduce_motion = true;
+    app.apply_settings(crate::settings::Settings {
+        reduce_motion: true,
+        ..app.appearance.settings()
+    });
     drop(app.update(Message::Connection(ConnMsg::Open)));
     drop(app.update(Message::Catalog(CatalogMsg::Dialog(DialogMsg::Open))));
     drop(app.update(Message::Settings(SettingsMsg::Toggle)));
@@ -72,7 +75,10 @@ fn escape_with_nothing_open_changes_nothing() {
 #[test]
 fn escape_confirms_pasted_invite_discard_and_keeps_masters_open() {
     let mut app = App::new(Model::default(), UiState::default(), true, None);
-    app.settings.reduce_motion = true;
+    app.apply_settings(crate::settings::Settings {
+        reduce_motion: true,
+        ..app.appearance.settings()
+    });
     drop(app.update(Message::Connection(ConnMsg::Open)));
     drop(app.update(Message::Connection(ConnMsg::AddOpen)));
     let pasted = crate::connection::SecretText::new("hn-code://pair?code=x".into());

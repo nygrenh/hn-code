@@ -177,12 +177,13 @@ pub(crate) fn focus_events() -> Subscription<Message> {
 impl App {
     /// Presents a runtime notification as configured.
     pub(crate) fn notification(&mut self, n: &Notification) -> Task<Message> {
-        let desktop = wants_desktop(&self.settings, self.notify.focused);
+        let desktop = wants_desktop(&self.appearance.settings(), self.notify.focused);
         let text = desktop.then(|| describe(n, &self.model).0);
         // The conversation shows its own approval card, so it needs no toast.
-        let in_view =
-            self.notify.focused && self.active == Some(n.session) && self.vis(Pane::Conversation);
-        if self.settings.toasts && !in_view {
+        let in_view = self.notify.focused
+            && self.active == Some(n.session)
+            && self.workbench.is_visible(Pane::Conversation);
+        if self.appearance.settings().toasts && !in_view {
             self.notify.push(n);
         }
         match text {

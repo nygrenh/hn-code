@@ -40,10 +40,10 @@ fn a_divider_drag_is_saved_once_on_release() {
         true,
         Some(dir.path().join("gui-state.json")),
     );
-    let crate::dock::Node::Split { id, .. } = app.layout else {
+    let &crate::dock::Node::Split { id, .. } = app.workbench.tree() else {
         panic!("the default layout is split");
     };
-    let before = app.layout.clone();
+    let before = app.workbench.tree().clone();
     for ratio in [0.3, 0.35, 0.4] {
         drop(app.update(Message::Resize(id, ratio)));
         assert!(!app.writer.writing);

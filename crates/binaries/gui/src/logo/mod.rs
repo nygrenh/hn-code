@@ -101,7 +101,7 @@ impl App {
         let seen = self.notify.focused() && self.gallery.is_none() && !self.setup_needed();
         Some(Viewing {
             cells: self.logo.cells?,
-            motion: if self.settings.reduce_motion {
+            motion: if self.appearance.settings().reduce_motion {
                 Motion::Reduced
             } else {
                 Motion::Full

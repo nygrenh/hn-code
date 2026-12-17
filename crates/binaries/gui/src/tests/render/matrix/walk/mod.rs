@@ -197,12 +197,18 @@ fn other_screens() -> Vec<(&'static str, App)> {
     screens.push(("no-transcript", unloaded));
 
     let mut moving = demo();
-    moving.settings.reduce_motion = false;
+    moving.apply_settings(crate::settings::Settings {
+        reduce_motion: false,
+        ..moving.appearance.settings()
+    });
     screens.push(("animated", moving));
 
     let mut hidden = demo();
     hidden.sidebar = false;
-    hidden.settings.reduce_motion = false;
+    hidden.apply_settings(crate::settings::Settings {
+        reduce_motion: false,
+        ..hidden.appearance.settings()
+    });
     screens.push(("sidebar-hidden", hidden));
 
     screens

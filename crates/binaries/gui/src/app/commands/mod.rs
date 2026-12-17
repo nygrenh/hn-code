@@ -222,9 +222,9 @@ impl App {
                 }
             }
             TogglePane(pane) => {
-                let shown = self.vis(pane);
+                let shown = self.workbench.is_visible(pane);
                 let state = available(
-                    !shown || self.visible_count() > 1,
+                    !shown || self.workbench.visible_count() > 1,
                     "Keep at least one pane open",
                 );
                 let title = format!("{} {}", if shown { "Hide" } else { "Show" }, pane.title());
@@ -232,7 +232,7 @@ impl App {
             }
             FocusPane(pane) => {
                 let title = format!("Focus {}", pane.title());
-                let detail = if self.active_pane == pane {
+                let detail = if self.workbench.active() == pane {
                     "active".into()
                 } else {
                     String::new()
@@ -249,7 +249,7 @@ impl App {
             MaximizePane(pane) => (
                 Glyph(Icon::Maximize),
                 Panes,
-                if self.maximized == Some(pane) {
+                if self.workbench.maximized() == Some(pane) {
                     "Restore pane size".into()
                 } else {
                     "Maximize pane".into()
@@ -264,14 +264,11 @@ impl App {
                     Dir::Up => "up",
                     Dir::Down => "down",
                 };
-                let neighbor = self
-                    .layout
-                    .neighbor(self.active_pane, direction, &self.shown)
-                    .is_some();
+                let neighbor = self.workbench.neighbor(direction).is_some();
                 (
                     Glyph(Icon::Move),
                     Layout,
-                    format!("Move {} {word}", self.active_pane.title()),
+                    format!("Move {} {word}", self.workbench.active().title()),
                     String::new(),
                     available(neighbor, "No pane in that direction"),
                 )
@@ -280,14 +277,16 @@ impl App {
                 let builtins = layouts::builtin();
                 let layout = match which {
                     Which::Builtin(i) => builtins.get(i),
-                    Which::Saved(i) => self.saved_layouts.get(i),
+                    Which::Saved(i) => self.workbench.saved().get(i),
                 };
                 let title = layout.map_or_else(
                     || "Apply layout".into(),
                     |layout| format!("Layout: {}", layout.name),
                 );
                 let detail = layout
-                    .filter(|layout| layout.is_current(&self.layout, &self.shown))
+                    .filter(|layout| {
+                        layout.is_current(self.workbench.tree(), &self.workbench.shown())
+                    })
                     .map_or("", |_| "current");
                 (
                     Glyph(Icon::Columns),
@@ -298,7 +297,11 @@ impl App {
                 )
             }
             DeleteLayout(i) => {
-                let name = self.saved_layouts.get(i).map(|layout| layout.name.as_str());
+                let name = self
+                    .workbench
+                    .saved()
+                    .get(i)
+                    .map(|layout| layout.name.as_str());
                 (
                     Glyph(Icon::Trash),
                     Layout,
@@ -325,10 +328,14 @@ impl App {
                 ok,
             ),
             ToggleTheme => (
-                Glyph(if self.dark { Icon::Sun } else { Icon::Moon }),
+                Glyph(if self.appearance.dark() {
+                    Icon::Sun
+                } else {
+                    Icon::Moon
+                }),
                 Appearance,
                 "Toggle theme".into(),
-                if self.dark {
+                if self.appearance.dark() {
                     "dark".into()
                 } else {
                     "light".into()
@@ -437,7 +444,7 @@ impl App {
         Pane::ALL
             .into_iter()
             .filter(|pane| pane.is_built())
-            .position(|pane| pane == self.active_pane)
+            .position(|pane| pane == self.workbench.active())
             .unwrap_or_default()
     }
 
@@ -659,8 +666,8 @@ mod tests {
             None,
         );
         let pane = Pane::Conversation;
-        app.set_layout(
-            app.layout.clone(),
+        app.workbench.set(
+            app.workbench.tree().clone(),
             crate::dock::Panes::from_fn(|p| p == pane),
         );
         assert!(matches!(
@@ -668,7 +675,7 @@ mod tests {
             Availability::Disabled(_)
         ));
         drop(app.run_command(CommandId::TogglePane(pane)));
-        assert!(app.vis(pane));
+        assert!(app.workbench.is_visible(pane));
         assert!(
             !app.palette_entries()
                 .iter()

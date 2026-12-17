@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::time::{Duration, Instant};
 
-use crate::dock::{Node, Pane, Panes};
+use crate::app::workbench::LayoutState;
 use crate::layouts::Layout;
 use crate::settings::Settings;
 use client_state::re_exports::{ProjectId, SessionId};
@@ -70,41 +70,6 @@ pub(crate) struct PendingArchiveState {
 enum ConfirmedArchive {
     Project(ProjectView),
     Session(SessionRow),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct LayoutState {
-    tree: Node,
-    shown: Panes<bool>,
-    active: Pane,
-    maximized: Option<Pane>,
-}
-
-impl LayoutState {
-    fn capture(app: &crate::app::App) -> Self {
-        Self {
-            tree: app.layout.clone(),
-            shown: app.shown,
-            active: app.active_pane,
-            maximized: app.maximized,
-        }
-    }
-
-    pub(crate) fn matches(&self, app: &crate::app::App) -> bool {
-        self.tree == app.layout
-            && self.shown == app.shown
-            && self.active == app.active_pane
-            && self.maximized == app.maximized
-    }
-
-    fn restore(self, app: &mut crate::app::App) {
-        app.layout = self.tree;
-        app.shown = self.shown;
-        app.active_pane = self.active;
-        app.maximized = self.maximized;
-        app.next_split = app.next_split.max(app.layout.max_id().next());
-        app.layout_version += 1;
-    }
 }
 
 impl Undo {
@@ -175,10 +140,6 @@ impl Undo {
 }
 
 impl crate::app::App {
-    pub(crate) fn undo_layout_state(&self) -> LayoutState {
-        LayoutState::capture(self)
-    }
-
     pub(crate) fn set_undo(&mut self, undo: Undo) {
         self.next_undo_token = self.next_undo_token.wrapping_add(1);
         let mut undo = undo;
@@ -195,16 +156,27 @@ impl crate::app::App {
             return;
         }
         match undo.change {
-            Change::Layout { before, after } if after.matches(self) => before.restore(self),
-            Change::Layouts { before, after } if self.saved_layouts == after => {
-                self.saved_layouts = before;
+            Change::Layout { before, after } => {
+                if !self.workbench.restore(before, &after) {
+                    self.undo_unavailable();
+                }
+            }
+            Change::Layouts { before, after } => {
+                if !self.workbench.restore_saved(before, &after) {
+                    self.undo_unavailable();
+                }
             }
             Change::Settings {
                 before,
                 after,
                 version,
-            } if self.settings == after && self.settings_version == version => {
-                self.apply_settings(before);
+            } => {
+                if !self
+                    .appearance
+                    .restore(before, after, version, Instant::now())
+                {
+                    self.undo_unavailable();
+                }
             }
             Change::UnarchiveProject { project, revision } => {
                 let current = owning_catalog(&self.model, project.master())
@@ -228,9 +200,6 @@ impl crate::app::App {
                 } else {
                     self.undo_unavailable();
                 }
-            }
-            Change::Layout { .. } | Change::Layouts { .. } | Change::Settings { .. } => {
-                self.undo_unavailable();
             }
         }
     }
@@ -435,24 +404,25 @@ mod tests {
     #[test]
     fn undo_expires_and_is_single_use() {
         let mut app = app();
-        let before = app.settings;
+        let before = app.appearance.settings();
         let after = Settings {
             accent: crate::settings::Accent::Teal,
             ..before
         };
+        app.apply_settings(before);
         app.apply_settings(after);
-        app.set_undo(Undo::settings(before, after, app.settings_version));
+        app.set_undo(Undo::settings(before, after, 2));
         app.run_undo(app.undo.as_ref().unwrap().token);
-        assert_eq!(app.settings, before);
+        assert_eq!(app.appearance.settings(), before);
         assert!(app.undo.is_none());
         app.run_undo(UndoToken(0));
-        assert_eq!(app.settings, before);
+        assert_eq!(app.appearance.settings(), before);
 
-        let mut undo = Undo::settings(after, before, app.settings_version);
+        let mut undo = Undo::settings(after, before, 3);
         undo.expires = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
         app.set_undo(undo);
         app.run_undo(app.undo.as_ref().unwrap().token);
-        assert_eq!(app.settings, before);
+        assert_eq!(app.appearance.settings(), before);
         assert!(app.undo.is_none());
     }
 }

@@ -305,7 +305,7 @@ impl App {
                 self.follow = false;
             }
             Message::ToggleSidebar => self.toggle_sidebar(),
-            Message::ToggleTheme => self.toggle_theme(),
+            Message::ToggleTheme => self.appearance.toggle_theme(Instant::now()),
             Message::Approval(m) => self.approval_update(m),
             Message::Notify(m) => self.notify_update(m),
             Message::RuntimeNotice(..)
@@ -330,11 +330,14 @@ impl App {
 
     fn frame(&mut self, now: Instant) -> Task<Message> {
         self.undo_expire(now);
-        self.step_theme_fade(now);
+        self.appearance.step(now);
         let Some(start) = self.switch_start else {
             return Task::none();
         };
-        let len = settings::motion(Motion::Base.duration(), self.settings.reduce_motion);
+        let len = settings::motion(
+            Motion::Base.duration(),
+            self.appearance.settings().reduce_motion,
+        );
         let t = now.saturating_duration_since(start).as_secs_f32() / len.as_secs_f32().max(1e-3);
         self.switch_t = t.min(1.0);
         if t >= 1.0 {

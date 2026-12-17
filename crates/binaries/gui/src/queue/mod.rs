@@ -84,7 +84,7 @@ pub(crate) struct QueueUi {
 pub(crate) fn badge(app: &crate::app::App) -> Option<crate::ui::Action> {
     use crate::ui::{Action, ActionKind, ActionState, Tip};
 
-    if app.vis(crate::dock::Pane::Queue) {
+    if app.workbench.is_visible(crate::dock::Pane::Queue) {
         return None;
     }
     let view = app.model.queue(app.active?)?;

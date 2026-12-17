@@ -222,7 +222,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         ),
     ])
     .padding(l.space(Spacing::Md))
-    .width(Length::Fixed(app.settings.sidebar_width))
+    .width(Length::Fixed(app.appearance.settings().sidebar_width))
     .height(Fill)
     .style(theme::flat(p.sidebar))
     .into()

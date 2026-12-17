@@ -154,15 +154,6 @@ impl App {
 
     pub(crate) fn restore_workspace(&mut self, workspace: &WorkspaceState) {
         self.collapsed = workspace.collapsed_projects.iter().copied().collect();
-        self.active_pane = workspace
-            .active_pane
-            .filter(|pane| self.shown[*pane])
-            .or_else(|| {
-                crate::dock::Pane::ALL
-                    .into_iter()
-                    .find(|pane| self.shown[*pane])
-            })
-            .unwrap_or(crate::dock::Pane::Conversation);
         self.session_ui = workspace
             .composer_drafts
             .iter()

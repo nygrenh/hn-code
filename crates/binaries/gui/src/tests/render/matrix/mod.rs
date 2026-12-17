@@ -208,7 +208,7 @@ fn fixture(
         Surface::Palette => drop(app.update(Message::Palette(PaletteMsg::Toggle))),
         Surface::Settings => drop(app.update(Message::Settings(SettingsMsg::Toggle))),
         Surface::Undo | Surface::SettingsUndo => {
-            app.save_layout();
+            app.workbench.save_current();
             drop(app.update(crate::app::CommandId::DeleteLayout(0).press()));
             if matches!(surface, Surface::SettingsUndo) {
                 drop(app.update(Message::Settings(SettingsMsg::Toggle)));
@@ -404,7 +404,8 @@ fn fixture(
                 .expect("demo turn")
                 .id;
             drop(app.update(Message::Catalog(CatalogMsg::EditStart(session, turn))));
-            app.maximized = Some(crate::dock::Pane::Conversation);
+            app.workbench
+                .toggle_maximize(crate::dock::Pane::Conversation);
         }
         Surface::QueueEdit => inline::queue_edit(&mut app),
         Surface::ApprovalEditor => inline::approval_editor(&mut app),

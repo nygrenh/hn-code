@@ -15,8 +15,6 @@ use iced::{Subscription, window};
 use crate::app::undo::Undo;
 use crate::connection::Connections;
 use crate::conversation::keys::RowKey;
-use crate::dock::{Node, Pane, Panes, SplitId};
-use crate::layouts::Layout;
 use crate::live::{self, IntentSink};
 use crate::model::Model;
 use crate::notify::{self, Notifier};
@@ -25,9 +23,9 @@ use crate::persist::{self, UiState, WorkspaceState};
 use crate::projects::Catalog;
 use crate::queue::QueueUi;
 use crate::session_ui::SessionUi;
-use crate::settings::{Modal, Settings, SettingsMsg};
-use crate::theme::Pal;
+use crate::settings::{Modal, SettingsMsg};
 
+pub(crate) use appearance::Appearance;
 pub(crate) use commands::{Availability, CommandId};
 #[cfg(test)]
 pub(crate) use intents::MAX_OPEN;
@@ -37,6 +35,7 @@ pub(crate) use layers::{ConfirmMsg, Confirmation, Layer, LayerId, LayerStack, Na
 pub(crate) use message::Message;
 pub(crate) use notices::{Cause, LocalOperation, Retry, Severity};
 pub(crate) use undo::{PendingArchive, PendingArchiveState, UndoToken};
+pub(crate) use workbench::Workbench;
 
 mod appearance;
 mod close;
@@ -55,6 +54,7 @@ mod undo;
 mod update;
 mod view;
 mod viewport;
+mod workbench;
 mod workspace;
 
 /// Main window title.
@@ -97,24 +97,10 @@ pub(crate) struct App {
     /// Expanded transcript rows, by stable key.
     pub(crate) toggled: HashSet<RowKey>,
     pub(crate) sidebar: bool,
-    pub(crate) layout: Node,
-    pub(crate) shown: Panes<bool>,
-    pub(crate) saved_layouts: Vec<Layout>,
-    pub(crate) maximized: Option<Pane>,
-    pub(crate) layout_version: u64,
-    pub(crate) active_pane: Pane,
-    pub(crate) next_split: SplitId,
-    /// A divider drag is in progress.
-    dividing: bool,
+    pub(crate) workbench: Workbench,
     pub(crate) layers: layers::LayerStack,
     pub(crate) recent_cmds: Vec<Cmd>,
-    pub(crate) settings: Settings,
-    pub(crate) settings_version: u64,
-    pub(crate) system_dark: bool,
-    pub(crate) dark: bool,
-    pal_from: Pal,
-    theme_start: Option<Instant>,
-    theme_t: f32,
+    pub(crate) appearance: Appearance,
     pub(crate) switch_start: Option<Instant>,
     pub(crate) switch_t: f32,
     /// Where UI state is saved; `None` disables saving.
@@ -147,8 +133,7 @@ impl std::fmt::Debug for App {
             .debug_struct("App")
             .field("active", &self.active)
             .field("link", &self.link)
-            .field("active_pane", &self.active_pane)
-            .field("shown", &self.shown)
+            .field("workbench", &self.workbench)
             .finish_non_exhaustive()
     }
 }
@@ -161,9 +146,6 @@ impl App {
         system_dark: bool,
         state_path: Option<PathBuf>,
     ) -> Self {
-        let settings = state.settings;
-        let dark = settings.theme.resolve(system_dark);
-        let next_split = state.layout.max_id().next();
         let saved_active = state.workspace.active_session;
         let restored_active = saved_active.filter(|session| model.row(*session).is_none());
         let active = if restored_active.is_some() {
@@ -173,6 +155,12 @@ impl App {
         };
         let clock = crate::connection::Clock::default();
         model.label_sessions(clock.offset);
+        let workbench = Workbench::new(
+            state.layout,
+            state.shown,
+            state.layouts,
+            state.workspace.active_pane,
+        );
         let mut app = Self {
             model: Arc::new(model),
             clock,
@@ -195,23 +183,10 @@ impl App {
             search: String::new(),
             toggled: HashSet::new(),
             sidebar: state.sidebar,
-            layout: state.layout,
-            shown: state.shown,
-            saved_layouts: state.layouts,
-            maximized: None,
-            layout_version: 0,
-            active_pane: Pane::Conversation,
-            next_split,
-            dividing: false,
+            workbench,
             layers: layers::LayerStack::default(),
             recent_cmds: Vec::new(),
-            settings,
-            settings_version: 0,
-            system_dark,
-            dark,
-            pal_from: Pal::themed(dark, settings.accent),
-            theme_start: None,
-            theme_t: 1.0,
+            appearance: Appearance::new(state.settings, system_dark),
             switch_start: None,
             switch_t: 1.0,
             state_path,
@@ -254,7 +229,7 @@ impl App {
         if modal.is_some_and(Modal::animating) {
             subs.push(window::frames().map(|_| Message::Settings(SettingsMsg::Frame)));
         }
-        if self.theme_start.is_some() || self.switch_start.is_some() || self.undo.is_some() {
+        if self.appearance.fading() || self.switch_start.is_some() || self.undo.is_some() {
             subs.push(window::frames().map(Message::Frame));
         }
         if let Some(p) = self.layers.palette()
@@ -281,7 +256,7 @@ impl App {
                 iced::time::every(DEVICE_POLL).map(|_| crate::connection::DeviceMsg::Poll.into()),
             );
         }
-        if self.dividing {
+        if self.workbench.dragging() {
             subs.push(iced::event::listen_raw(divider_end));
         }
         if let Link::Live(live) = &self.link {

@@ -1,76 +1,128 @@
-//! Theme tokens and the cross-fade between themes.
-#![expect(unused_imports, reason = "convention prelude import")]
+//! Preferences, the theme they resolve to and the cross-fade between themes.
 use crate::prelude::*;
 
 use std::time::Instant;
 
-use iced::Theme;
+use crate::anim::{Tween, ease_in_out};
+use crate::settings::{Settings, ThemeMode};
+use crate::theme::{Motion, Pal};
 
-use crate::anim::ease_in_out;
-use crate::settings;
-use crate::theme::Pal;
-use crate::ui::Look;
+use super::undo::Undo;
 
-use super::App;
+#[cfg(test)]
+mod tests;
+mod view;
 
-impl App {
-    /// Current tokens, blended mid-transition when the theme just changed.
-    pub(crate) fn pal(&self) -> Pal {
-        let target = self.pal_target();
-        if self.theme_start.is_some() {
-            self.pal_from.lerp(&target, ease_in_out(self.theme_t))
-        } else {
-            target
+#[derive(Clone, Copy, Debug)]
+struct PalFade {
+    from: Pal,
+    tween: Tween,
+}
+
+#[derive(Debug)]
+pub(crate) struct Appearance {
+    settings: Settings,
+    system_dark: bool,
+    fade: Option<PalFade>,
+    /// Moves on every apply; an undo only holds while it stands still.
+    revision: u64,
+}
+
+impl Appearance {
+    pub(crate) const fn new(settings: Settings, system_dark: bool) -> Self {
+        Self {
+            settings,
+            system_dark,
+            fade: None,
+            revision: 0,
         }
+    }
+
+    pub(crate) const fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    pub(crate) fn dark(&self) -> bool {
+        self.settings.theme.resolve(self.system_dark)
+    }
+
+    /// Current tokens, blended while a theme change fades in.
+    pub(crate) fn pal(&self, now: Instant) -> Pal {
+        let target = self.target();
+        self.fade.map_or(target, |fade| {
+            fade.from
+                .lerp(&target, fade.tween.value_at(now, ease_in_out))
+        })
     }
 
     /// Tokens the theme is heading to.
-    pub(crate) fn pal_target(&self) -> Pal {
-        Pal::themed(self.dark, self.settings.accent)
+    pub(crate) fn target(&self) -> Pal {
+        Pal::themed(self.dark(), self.settings.accent)
     }
 
-    /// Colours plus the size and motion knobs.
-    pub(crate) fn look(&self) -> Look {
-        let mut look = Look::new(self.pal(), &self.settings);
-        look.clock = self
-            .clock
-            .sample_at(client_state::re_exports::Timestamp::now().ok());
-        look
+    pub(crate) const fn fading(&self) -> bool {
+        self.fade.is_some()
     }
 
-    /// Blends from `from` to the current tokens, or jumps when motion is reduced.
-    pub(crate) fn start_theme_fade(&mut self, from: Pal) {
+    /// Sanitises and applies `next`, fading the colours towards the result.
+    pub(crate) fn apply(&mut self, next: Settings, now: Instant) {
+        let from = self.pal(now);
+        self.settings = next.sanitized();
+        self.revision = self.revision.wrapping_add(1);
+        let target = self.target();
         if self.settings.reduce_motion {
-            self.theme_start = None;
-            self.theme_t = 1.0;
-        } else {
-            self.pal_from = from;
-            self.theme_start = Some(Instant::now());
-            self.theme_t = 0.0;
+            self.fade = None;
+        } else if from.dark != target.dark || from.accent != target.accent {
+            let tween = Tween::run_at(0.0, 1.0, Motion::Theme.duration(), now);
+            self.fade = Some(PalFade { from, tween });
         }
     }
 
-    /// Advances the theme fade; returns whether it is still running.
-    pub(crate) fn step_theme_fade(&mut self, now: Instant) -> bool {
-        let Some(start) = self.theme_start else {
-            return false;
+    /// Flips between explicit light and dark.
+    pub(crate) fn toggle_theme(&mut self, now: Instant) {
+        let theme = if self.dark() {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
         };
-        let len = settings::motion(
-            std::time::Duration::from_millis(300),
-            self.settings.reduce_motion,
+        self.apply(
+            Settings {
+                theme,
+                ..self.settings
+            },
+            now,
         );
-        let t = now.saturating_duration_since(start).as_secs_f32() / len.as_secs_f32().max(1e-3);
-        if t >= 1.0 {
-            self.theme_start = None;
-            self.theme_t = 1.0;
-            false
-        } else {
-            self.theme_t = t;
-            true
-        }
     }
 
-    pub(super) fn theme(&self) -> Theme {
-        self.pal().theme()
+    /// Restores the defaults; returns the undo if that changed anything.
+    pub(crate) fn reset(&mut self, now: Instant) -> Option<Undo> {
+        let before = self.settings;
+        self.apply(Settings::default(), now);
+        (before != self.settings).then(|| Undo::settings(before, self.settings, self.revision))
+    }
+
+    /// Puts `before` back if nothing was applied since `after`.
+    pub(crate) fn restore(
+        &mut self,
+        before: Settings,
+        after: Settings,
+        revision: u64,
+        now: Instant,
+    ) -> bool {
+        let unchanged = self.settings == after && self.revision == revision;
+        if unchanged {
+            self.apply(before, now);
+        }
+        unchanged
+    }
+
+    /// Drops a finished fade.
+    pub(crate) fn step(&mut self, now: Instant) {
+        if self
+            .fade
+            .is_some_and(|fade| fade.tween.value_at(now, |t| t) >= 1.0)
+        {
+            self.fade = None;
+        }
     }
 }

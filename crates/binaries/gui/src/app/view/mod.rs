@@ -69,7 +69,11 @@ impl App {
         actions.extend(queue::badge(self));
         actions.extend(
             [Pane::Conversation, Pane::Queue, Pane::Activity].map(|pane| {
-                self.command_action(CommandId::TogglePane(pane), self.vis(pane), Bottom)
+                self.command_action(
+                    CommandId::TogglePane(pane),
+                    self.workbench.is_visible(pane),
+                    Bottom,
+                )
             }),
         );
         let mut header = crate::ui::PaneHeader::new(title).actions(actions);
@@ -138,7 +142,7 @@ impl App {
         };
         let bottom = crate::ui::TipPosition::Bottom;
         let mut actions = vec![self.command_action(CommandId::MaximizePane(pane), false, bottom)];
-        if self.visible_count() > 1 {
+        if self.workbench.visible_count() > 1 {
             actions.push(self.command_action(CommandId::TogglePane(pane), false, bottom));
         }
         let header = crate::ui::PaneHeader::new(pane.title())
@@ -173,9 +177,9 @@ impl App {
         let l = ctx;
         let p = l.pal;
         let view = DockView {
-            tree: self.layout.clone(),
-            version: self.layout_version,
-            shown: self.visible(),
+            tree: self.workbench.tree().clone(),
+            version: self.workbench.revision(),
+            shown: self.workbench.visible(),
             accent: p.accent,
         };
         let handlers = Handlers {
@@ -184,7 +188,7 @@ impl App {
             activate: Box::new(Message::Activate),
         };
         let grid = Dock::new(view, Panes::from_fn(|k| self.pane(l, k)), handlers)
-            .with_active(self.active_pane)
+            .with_active(self.workbench.active())
             .with_metrics(
                 l.space(Spacing::Sm),
                 l.control(Control::Lg),
@@ -231,7 +235,7 @@ impl App {
                 Layer::Palette(_) => Some(palette::view(self, ctx)),
                 Layer::Settings(modal) => Some(settings::view(
                     modal,
-                    self.settings,
+                    self.appearance.settings(),
                     self.undo
                         .as_ref()
                         .filter(|undo| undo.active(l.now))
