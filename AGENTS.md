@@ -51,7 +51,15 @@
   search engine, matcher hierarchy, SIMD, unsafe code, or a benchmark suite to
   hn-code. Use the practice that matches hn-code's event/protocol workload and record
   non-applicable practices as accepted exceptions.
-- The current project scope has no benchmark harness, benchmark CI job,
+- The GUI has a responsiveness requirement: per-rebuild and per-frame work is bounded by what is
+  on screen, never by history, and all unbounded or blocking work runs off the UI thread.
+  `hn-code-gui` keeps a stress fixture (`demo::stress`) and deterministic work-counter tests
+  (rebuilds, markdown parses, rows built, runs shaped, redraws) that gate CI. Wall-clock
+  budgets are recorded in the GUI performance plan, measured on the owner's reference machine
+  with the headless report, and enforced in CI only as a coarse complexity ceiling. The GUI
+  logs slow phases and UI-thread stalls at runtime; a stall or automatic degradation is shown
+  to the user. Other crates keep the deferred benchmark policy below.
+- Outside the GUI, the current project scope has no benchmark harness, benchmark CI job,
   latency budget, allocation budget, allocator change, SIMD/unsafe fast path,
   or broad “crazy optimization” effort. Do not optimize event-log clones,
   replica copies, secure-channel buffers, or history loading merely because a
@@ -254,6 +262,7 @@ blocking behavior, post-cancellation state, and cleanup guarantees.
 - Raw transports enforce message/resource limits and define peer-close,
   timeout, send/receive failure, retry, and terminal-state behavior. Higher
   layers retain protocol, synchronization, persistence, and crypto policy.
+- The GUI watchdog thread follows the same owner/stop/join rules; it never touches UI state.
 
 ## Platforms
 
