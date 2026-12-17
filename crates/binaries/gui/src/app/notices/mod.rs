@@ -48,6 +48,7 @@ pub(crate) enum Cause {
     QueueRequiresApp,
     EmptyQueueMessage,
     UndoUnavailable,
+    RendererFallback(crate::renderer::Backend),
 }
 
 #[derive(Clone, Copy, Debug)]

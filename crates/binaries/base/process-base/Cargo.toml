@@ -19,4 +19,6 @@ tracing-subscriber = { workspace = true, features = [
   "fmt",
   "env-filter",
   "registry",
+  # wgpu and iced report through `log`.
+  "tracing-log",
 ] }

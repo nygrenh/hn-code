@@ -21,7 +21,8 @@ error_base::define_error!(
         Window,
         LocalState,
         LocalStore,
-        Runtime
+        Runtime,
+        Graphics
     }
 );
 
@@ -56,6 +57,7 @@ mod prelude;
 mod profiles;
 mod projects;
 mod queue;
+mod renderer;
 mod session_ui;
 mod settings;
 mod setup;
@@ -90,15 +92,27 @@ fn main() -> ExitCode {
         }
     };
     process_base::init_tracing(0);
+    let plan = renderer::Plan::read();
+    if plan == renderer::Plan::Start {
+        // Comes back only if the exec failed; the window then opens with iced's own choice.
+        let error = renderer::exec(0);
+        tracing::warn!(%error, "renderer selection failed");
+    }
     if options.clear
         && let Err(error) = clear_local_state(options.config_dir.as_deref())
     {
         process_base::report_error(&error);
         return ExitCode::FAILURE;
     }
-    match app::run(options) {
+    match app::run(options, plan.backend()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if error.kind() == ErrorKind::Graphics
+                && let Some(next) = plan.next()
+            {
+                let error = renderer::exec(next);
+                tracing::error!(%error, "could not try another renderer");
+            }
             process_base::report_error(&error);
             ExitCode::FAILURE
         }

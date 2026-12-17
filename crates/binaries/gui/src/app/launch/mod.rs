@@ -1,6 +1,8 @@
 //! Startup: loads UI state, builds the model and runs the window.
 use crate::prelude::*;
 
+use crate::renderer::Backend;
+
 use iced::{Task, window};
 
 use crate::args::{Content, Options};
@@ -19,9 +21,10 @@ use super::{App, Cause, Link, LinkDown, Message, Severity, TITLE};
 /// directory's `client.db` and key store; a failure is shown, not fatal.
 ///
 /// # Errors
-/// [`ErrorKind::Window`] when the executor, window or graphics context cannot be created;
+/// [`ErrorKind::Graphics`] when the graphics context cannot be created;
+/// [`ErrorKind::Window`] when the executor or window cannot be created;
 /// [`ErrorKind::LocalState`] when `--demo` content cannot be built.
-pub(crate) fn run(options: Options) -> Result<(), Error> {
+pub(crate) fn run(options: Options, backend: Option<Backend>) -> Result<(), Error> {
     let dir = config::config_dir(options.config_dir.as_deref());
     let state_path = dir.as_deref().map(config::state_path);
     let loaded = state_path.as_deref().map(persist::load).unwrap_or_default();
@@ -48,6 +51,10 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
             app.notice(Severity::Warning, Cause::State(warning.clone()), None);
         }
         app.clock = clock;
+        if let Some(fallback @ (Backend::Gl | Backend::Software)) = backend {
+            tracing::warn!(?fallback, "Vulkan did not work, using a fallback renderer");
+            app.notice(Severity::Warning, Cause::RendererFallback(fallback), None);
+        }
         if let Some(path) = dir.as_deref().map(config::logo_path) {
             let memory = persist::load_logo(&path, crate::logo::seed());
             app.logo = crate::logo::LogoHost::stored(memory, path);
@@ -89,5 +96,12 @@ pub(crate) fn run(options: Options) -> Result<(), Error> {
             ..window::Settings::default()
         })
         .run()
-        .map_err(|error| gui_err!(Window, "window could not be opened", error))
+        .map_err(|error| match error {
+            // iced hides the reason from the error chain, so it is logged here.
+            iced::Error::GraphicsCreationFailed(cause) => {
+                tracing::error!(?backend, %cause, "graphics context could not be created");
+                gui_err!(Graphics, "graphics context could not be created", cause)
+            }
+            error => gui_err!(Window, "window could not be opened", error),
+        })
 }

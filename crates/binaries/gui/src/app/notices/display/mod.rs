@@ -89,6 +89,12 @@ impl Cause {
             Self::QueueRequiresApp => Wording::label("Queue changes need a running app"),
             Self::EmptyQueueMessage => Wording::label("A queued message cannot be empty"),
             Self::UndoUnavailable => Wording::label("Undo is no longer available"),
+            Self::RendererFallback(crate::renderer::Backend::Software) => {
+                Wording::label("Drawing without the GPU, so the app is slow. The log says why")
+            }
+            Self::RendererFallback(_) => Wording::label(
+                "Vulkan did not work, drawing with OpenGL. This can be slow; the log says why",
+            ),
         }
     }
 }
