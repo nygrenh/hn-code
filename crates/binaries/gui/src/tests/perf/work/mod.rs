@@ -2,14 +2,21 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use std::time::Instant;
+
 use iced::widget::text_editor::{Action, Edit};
+use iced::window::RedrawRequest;
 use iced::{Event, mouse};
 
 use super::{Rig, WIDTH, Work, frame, measured};
 use crate::app::Message;
 use crate::demo::{OPEN_TEXT, Spec};
 use crate::dock::Pane;
+use crate::notify::NotifyMsg;
+use crate::tests::render::harness::Harness;
 use crate::tests::shaping;
+use crate::theme::{Control, Motion};
+use crate::ui::Look;
 
 pub(super) const SMALL: Spec = Spec {
     turns: 10,
@@ -107,4 +114,29 @@ fn a_width_change_reshapes_no_line() {
     let (mut rig, _) = open(SMALL);
     let work = rig.rebuild(WIDTH - 100);
     assert_eq!(work.counts.lines_reshaped, 0);
+}
+
+#[test]
+fn a_pulsing_dot_redraws_slowly_and_only_in_a_focused_window() {
+    let (mut rig, _) = open(SMALL);
+    let now = Instant::now();
+    let slow = RedrawRequest::At(now + Motion::AMBIENT_FRAME);
+    // The rig reduces motion.
+    let look = |rig: &Rig| {
+        let mut look = rig.app.view_ctx().look;
+        look.reduce = false;
+        look
+    };
+    let next = |look: Look| {
+        let dot = look.status_dot(look.pal.accent, Control::Dot, true);
+        Harness::new(dot, 40, 40).redraw_after(now)
+    };
+    assert_eq!(next(look(&rig)), slow);
+
+    rig.update(Message::Notify(NotifyMsg::Focus(false)));
+    assert_eq!(next(look(&rig)), RedrawRequest::Wait);
+
+    rig.update(Message::Notify(NotifyMsg::Focus(true)));
+    let reduced = rig.app.view_ctx().look;
+    assert_eq!(next(reduced), RedrawRequest::Wait);
 }

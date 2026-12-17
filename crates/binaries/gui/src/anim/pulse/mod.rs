@@ -2,10 +2,10 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::theme::Radius;
+use crate::theme::{Motion, Radius};
 use crate::ui::host::{Custom, Kids, Refs, host};
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
@@ -39,9 +39,9 @@ pub(crate) fn dot(size: f32, color: Color) -> Pulse {
 }
 
 impl Pulse {
-    /// Breathes unless motion is reduced.
-    pub(crate) fn pulse(mut self, yes: bool, reduce: bool) -> Self {
-        self.pulse = yes && !reduce;
+    /// Breathes unless `still` is asked for.
+    pub(crate) fn pulse(mut self, yes: bool, still: bool) -> Self {
+        self.pulse = yes && !still;
         self
     }
 }
@@ -120,7 +120,7 @@ impl<M> Custom<M> for Pulse {
         _: &Rectangle,
     ) {
         if let (true, Event::Window(window::Event::RedrawRequested(now))) = (self.pulse, event) {
-            shell.request_redraw_at(*now + Duration::from_millis(33));
+            shell.request_redraw_at(*now + Motion::AMBIENT_FRAME);
         }
     }
 }

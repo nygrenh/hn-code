@@ -245,6 +245,9 @@ pub(crate) enum Motion {
 }
 
 impl Motion {
+    /// Frame interval of endless ambient animations: slow enough to cost little.
+    pub(crate) const AMBIENT_FRAME: Duration = Duration::from_millis(50);
+
     pub(crate) const fn duration(self) -> Duration {
         Duration::from_millis(match self {
             Self::Quick => 110,

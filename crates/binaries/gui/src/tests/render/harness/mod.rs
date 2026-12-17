@@ -13,8 +13,8 @@ use iced::advanced::widget::{
     Id, Operation,
     operation::{Focusable, Scrollable},
 };
-use iced::{Color, Element, Event, Font, Pixels, Rectangle, Size, Vector, mouse};
-use iced_runtime::user_interface::{Cache, UserInterface};
+use iced::{Color, Element, Event, Font, Pixels, Rectangle, Size, Vector, mouse, window};
+use iced_runtime::user_interface::{Cache, State, UserInterface};
 use iced_tiny_skia::graphics::Viewport;
 
 use crate::app::Message;
@@ -150,6 +150,22 @@ impl<'a> Harness<'a> {
             &self.renderer,
             &mut iced::advanced::widget::operation::black_box(&mut focus),
         );
+    }
+
+    /// The next redraw the widgets ask for after one at `now`.
+    pub(in crate::tests) fn redraw_after(&mut self, now: Instant) -> window::RedrawRequest {
+        let redraw = Event::Window(window::Event::RedrawRequested(now));
+        let (state, _) = self.ui.update(
+            &[redraw],
+            mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut clipboard::Null,
+            &mut Vec::new(),
+        );
+        match state {
+            State::Updated { redraw_request, .. } => redraw_request,
+            State::Outdated => window::RedrawRequest::NextFrame,
+        }
     }
 
     pub(super) fn measure(&mut self) -> Measure {

@@ -26,6 +26,8 @@ pub(crate) struct Look {
     viewport_width: f32,
     /// Whether animations are effectively instant.
     pub(crate) reduce: bool,
+    /// Whether the window has focus; endless animations stand still without it.
+    focused: bool,
 }
 
 impl Look {
@@ -40,6 +42,7 @@ impl Look {
             viewport_height: f32::INFINITY,
             viewport_width: f32::INFINITY,
             reduce: settings.reduce_motion,
+            focused: true,
         }
     }
 
@@ -59,6 +62,11 @@ impl Look {
             viewport_width: viewport.width,
             ..self
         }
+    }
+
+    /// The same look in a window that has focus or not.
+    pub(crate) fn focused(self, focused: bool) -> Self {
+        Self { focused, ..self }
     }
 
     /// The window's size.
@@ -166,7 +174,7 @@ impl Look {
         pulse: bool,
     ) -> Element<'a, Message> {
         dot(self.control(size), color)
-            .pulse(pulse, self.reduce)
+            .pulse(pulse, self.reduce || !self.focused)
             .into()
     }
 }
