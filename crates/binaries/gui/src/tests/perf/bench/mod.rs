@@ -4,6 +4,7 @@
 #![expect(clippy::use_debug, reason = "prints the timing report")]
 use crate::prelude::*;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::widget::text_editor::{Action, Edit};
@@ -12,6 +13,8 @@ use iced::{Event, mouse, window};
 use super::{HEIGHT, WIDTH, context, cursor};
 use crate::app::{App, Message};
 use crate::demo::{Spec, stress};
+use crate::live::prepare::Preparer;
+use crate::model::Model;
 use crate::perf::{FrameStats, Phase};
 use crate::persist::UiState;
 use crate::tests::render::harness::Harness;
@@ -33,11 +36,28 @@ fn timed<T>(work: impl FnOnce() -> T) -> (T, Duration) {
     (out, started.elapsed())
 }
 
+/// Makes the whole history one turn, which windowing by turns cannot narrow.
+fn merge(model: &mut Model) {
+    let view = model.transcripts.values_mut().next().expect("transcript");
+    let view = Arc::make_mut(view);
+    let entries = view.turns.iter().flat_map(|turn| turn.entries.clone());
+    let entries = entries.collect();
+    let mut last = view.turns.pop().expect("a turn");
+    Arc::make_mut(&mut last).entries = entries;
+    view.active_path = vec![last.id];
+    view.turns = vec![last];
+    model.prepared = Preparer::default().prepare(model);
+}
+
 /// Types `SAMPLES` characters into the composer of a freshly opened session.
-fn run(spec: Spec) -> Timings {
+fn run(spec: Spec, one_turn: bool) -> Timings {
     let mut state = UiState::default();
     state.settings.reduce_motion = true;
-    let mut app = App::new(stress(spec).expect("stress model"), state, true, None);
+    let mut model = stress(spec).expect("stress model");
+    if one_turn {
+        merge(&mut model);
+    }
+    let mut app = App::new(model, state, true, None);
     let pal = context(iced::Size::new(1.0, 1.0), true, 1.0).pal;
     let mut stats = FrameStats::new(SAMPLES);
     let mut key = FrameStats::new(SAMPLES);
@@ -85,12 +105,16 @@ fn p95(stats: &FrameStats, phase: Phase) -> Duration {
 #[test]
 #[ignore = "timing report, run in release"]
 fn report() {
-    for turns in [10, 100, 1_000] {
-        let timings = run(Spec {
+    let turns = [(10, false), (100, false), (1_000, false)];
+    let giants = [(10, true), (30, true), (100, true)];
+    for (turns, one_turn) in turns.into_iter().chain(giants) {
+        let spec = Spec {
             turns,
             ..Spec::default()
-        });
-        println!("turns {turns}: open {:?}", timings.open);
+        };
+        let timings = run(spec, one_turn);
+        let shape = if one_turn { " in one turn" } else { "" };
+        println!("turns {turns}{shape}: open {:?}", timings.open);
         for (phase, s) in timings.stats.summaries() {
             println!(
                 "  {phase:?}: p50 {:?} p95 {:?} max {:?}",
@@ -105,7 +129,7 @@ fn report() {
 #[test]
 #[ignore = "timing ceiling, run in release"]
 fn the_stress_session_stays_under_ten_times_its_budgets() {
-    let timings = run(Spec::default());
+    let timings = run(Spec::default(), false);
     let ms = Duration::from_millis;
     let found = [
         ("open", timings.open, ms(50)),
