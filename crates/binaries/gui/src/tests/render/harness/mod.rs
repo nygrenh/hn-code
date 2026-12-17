@@ -22,7 +22,7 @@ use crate::settings::{CODE_FONT, Settings, UI_FONT};
 use crate::theme::Pal;
 use crate::ui::{BarMeasure, Ctx, Look, SizeClass};
 
-pub(super) fn context(size: Size, dark: bool, scale: f32) -> Ctx {
+pub(in crate::tests) fn context(size: Size, dark: bool, scale: f32) -> Ctx {
     let settings = Settings {
         ui_font: UI_FONT * scale,
         code_font: CODE_FONT * scale,
@@ -36,19 +36,24 @@ pub(super) fn context(size: Size, dark: bool, scale: f32) -> Ctx {
     }
 }
 
-pub(super) struct Harness<'a> {
+pub(in crate::tests) struct Harness<'a> {
     pub(super) ui: UserInterface<'a, Message, iced::Theme, iced::Renderer>,
     pub(super) renderer: iced::Renderer,
     physical: Size<u32>,
 }
 
 pub(super) fn software_renderer() -> iced::Renderer {
-    let font = Font::with_name("Fira Sans");
+    crate::fonts::install();
+    let font = Font::DEFAULT;
     iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(font, Pixels(14.0)))
 }
 
 impl<'a> Harness<'a> {
-    pub(super) fn new(root: impl Into<Element<'a, Message>>, width: u16, height: u16) -> Self {
+    pub(in crate::tests) fn new(
+        root: impl Into<Element<'a, Message>>,
+        width: u16,
+        height: u16,
+    ) -> Self {
         Self::with_renderer(root, width, height, software_renderer())
     }
 
@@ -71,6 +76,26 @@ impl<'a> Harness<'a> {
         self.renderer
     }
 
+    /// Releases the borrow of the state behind the tree, keeping widget state.
+    pub(in crate::tests) fn suspend(self) -> (Cache, iced::Renderer) {
+        (self.ui.into_cache(), self.renderer)
+    }
+
+    pub(in crate::tests) fn resume(
+        root: impl Into<Element<'a, Message>>,
+        (cache, mut renderer): (Cache, iced::Renderer),
+        width: u16,
+        height: u16,
+    ) -> Self {
+        let size = Size::new(f32::from(width), f32::from(height));
+        let ui = UserInterface::build(root, size, cache, &mut renderer);
+        Self {
+            ui,
+            renderer,
+            physical: Size::new(u32::from(width), u32::from(height)),
+        }
+    }
+
     pub(super) fn rebuild(self, root: impl Into<Element<'a, Message>>) -> Self {
         let Self {
             ui,
@@ -86,7 +111,11 @@ impl<'a> Harness<'a> {
         }
     }
 
-    pub(super) fn send(&mut self, events: &[Event], cursor: mouse::Cursor) -> Vec<Message> {
+    pub(in crate::tests) fn send(
+        &mut self,
+        events: &[Event],
+        cursor: mouse::Cursor,
+    ) -> Vec<Message> {
         let mut messages = Vec::new();
         let _updated = self.ui.update(
             events,
@@ -116,7 +145,18 @@ impl<'a> Harness<'a> {
         self.ui.draw(&mut self.renderer, &theme, &style, cursor);
     }
 
-    pub(super) fn draw(&mut self, pal: Pal, cursor: mouse::Cursor) -> tiny_skia::Pixmap {
+    pub(in crate::tests) fn draw(&mut self, pal: Pal, cursor: mouse::Cursor) -> tiny_skia::Pixmap {
+        let viewport = Viewport::with_physical_size(self.physical, 1.0);
+        self.draw_damaged(pal, cursor, Rectangle::with_size(viewport.logical_size()))
+    }
+
+    /// Records a frame and presents only `damage`, as a caret blink does.
+    pub(in crate::tests) fn draw_damaged(
+        &mut self,
+        pal: Pal,
+        cursor: mouse::Cursor,
+        damage: Rectangle,
+    ) -> tiny_skia::Pixmap {
         self.record_frame(pal, cursor);
         let iced::Renderer::Secondary(sk) = &mut self.renderer else {
             panic!("software renderer requested");
@@ -126,12 +166,11 @@ impl<'a> Harness<'a> {
         let mut mask = tiny_skia::Mask::new(self.physical.width, self.physical.height)
             .expect("non-empty render");
         let viewport = Viewport::with_physical_size(self.physical, 1.0);
-        let bounds = Rectangle::with_size(viewport.logical_size());
         sk.draw(
             &mut pixmap.as_mut(),
             &mut mask,
             &viewport,
-            &[bounds],
+            &[damage],
             pal.bg,
         );
         pixmap

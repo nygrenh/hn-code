@@ -162,13 +162,8 @@ fn rich(
         if gap_before {
             spans.push(span(CODE_GAP).font(base).size(size));
         }
-        let mut font = if run.style.code { MONO } else { base };
-        if run.style.bold {
-            font.weight = SEMIBOLD.weight;
-        }
-        if run.style.italic {
-            font.style = iced::font::Style::Italic;
-        }
+        let face = if run.style.code { MONO } else { base };
+        let font = crate::fonts::emphasis(face, run.style.bold, run.style.italic);
         let mut hint = None;
         if let Some(url) = &run.link {
             label.push_str(&run.text);

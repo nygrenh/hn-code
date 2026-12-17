@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::fonts::Paragraphs;
+
 use std::time::Instant;
 
 use iced::{Point, Rectangle, Size, Vector};
@@ -55,6 +57,7 @@ impl iced::advanced::widget::operation::Focusable for TabFocus {
 /// Animation, drag and divider state of one dock.
 #[derive(Debug)]
 pub(crate) struct DockState {
+    pub(super) labels: Paragraphs,
     /// The actual geometry laid out with the pane children.
     pub(super) arrangement: Arrangement,
     pub(super) preferred: Panes<u64>,
@@ -104,6 +107,7 @@ impl DockState {
 
     pub(super) fn new(version: u64, active: Option<Pane>) -> Self {
         Self {
+            labels: Paragraphs::default(),
             arrangement: Arrangement::default(),
             preferred: Panes::default(),
             next_activation: 0,

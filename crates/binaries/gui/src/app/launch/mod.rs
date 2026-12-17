@@ -83,6 +83,7 @@ pub(crate) fn run(options: Options, backend: Option<Backend>) -> Result<(), Erro
         };
         (app, start)
     };
+    crate::fonts::install();
     iced::application(boot, App::update, App::view)
         .title(TITLE)
         .theme(App::theme)

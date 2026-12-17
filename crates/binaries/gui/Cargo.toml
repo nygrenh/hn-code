@@ -44,6 +44,8 @@ unicode-segmentation = { workspace = true }
 pulldown-cmark = { workspace = true }
 
 [dev-dependencies]
+# The shaping test reads cosmic-text's trace records.
+log = "0.4"
 # Smoke test: a fake OpenRouter provider for the loopback master.
 httpmock = { workspace = true }
 # Smoke test: runs `update` tasks without a window; the version iced uses.

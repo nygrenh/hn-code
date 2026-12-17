@@ -2004,6 +2004,7 @@ dependencies = [
  "iced",
  "iced_runtime",
  "iced_tiny_skia",
+ "log",
  "pulldown-cmark",
  "serde",
  "serde_json",

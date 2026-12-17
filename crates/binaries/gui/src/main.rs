@@ -40,6 +40,7 @@ mod diff;
 mod dock;
 mod errors;
 mod folder_pick;
+mod fonts;
 mod form;
 mod gallery;
 mod icons;

@@ -2,9 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use iced::font::Style;
 use iced::widget::row;
-use iced::{Color, Element, Font, Length};
+use iced::{Color, Element, Length};
 
 use crate::app::Message;
 use crate::icons::{Icon, icon};
@@ -30,19 +29,15 @@ impl Thought {
 
     pub(crate) fn view<'a>(self, ctx: Ctx) -> Element<'a, Message> {
         let p = ctx.pal;
-        let italic = Font {
-            style: Style::Italic,
-            ..Font::DEFAULT
-        };
         let body: Element<'a, Message> = if self.open {
             para(ctx, self.text, Type::Small, p.muted)
-                .font(italic)
+                .font(crate::fonts::ITALIC)
                 .width(Length::Fill)
                 .into()
         } else {
             let first = self.text.lines().find(|line| !line.trim().is_empty());
             Line::new(ctx, first.unwrap_or_default().trim())
-                .font(italic)
+                .font(crate::fonts::ITALIC)
                 .size(Type::Small)
                 .color(p.muted)
                 .width(Length::Fill)

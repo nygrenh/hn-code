@@ -10,6 +10,7 @@ mod catalog;
 mod device;
 mod dock;
 mod errors;
+mod fonts;
 mod labels;
 mod live;
 mod prefs;

@@ -1,7 +1,7 @@
 //! Draws and activates the tab entries in the fitted dock.
 use crate::prelude::*;
 
-use iced::advanced::text::{self, Renderer as _};
+use iced::advanced::text;
 use iced::advanced::{Layout, Shell, layout, renderer};
 use iced::{Color, Font, Pixels, Rectangle, alignment};
 use iced::{Length, Size, Theme, mouse};
@@ -10,6 +10,7 @@ use super::super::pane::{Pane, Panes};
 use super::Dock;
 use super::draw::{fill, outline};
 use super::state::{DockState, TabFocus};
+use crate::fonts::Paragraphs;
 use crate::ui::host::{Custom, Kids, Refs};
 
 /// Largest label size, as a share of the tab height.
@@ -49,6 +50,7 @@ pub(super) fn paint_skin(
 }
 
 pub(super) fn paint_label(
+    shaped: &Paragraphs,
     renderer: &mut iced::Renderer,
     area: Rectangle,
     pane: Pane,
@@ -67,9 +69,10 @@ pub(super) fn paint_label(
     } else {
         pane.title()
     };
-    renderer.fill_text(
-        text::Text {
-            content: label.into(),
+    shaped.fill(
+        renderer,
+        &text::Text {
+            content: label,
             bounds: area.size(),
             size: Pixels(label_size.min(area.height * LABEL_SHARE)),
             font: Font::DEFAULT,
@@ -89,9 +92,11 @@ pub(super) fn paint_label(
 pub(super) struct Label(pub(super) Pane);
 
 impl<M> Custom<M> for Label {
-    type State = ();
+    type State = Paragraphs;
 
-    fn state(&self) {}
+    fn state(&self) -> Paragraphs {
+        Paragraphs::default()
+    }
 
     fn size(&self, _: Refs<'_, '_, M>) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
@@ -99,7 +104,7 @@ impl<M> Custom<M> for Label {
 
     fn layout(
         &mut self,
-        (): &mut (),
+        _: &mut Paragraphs,
         _: Kids<'_, '_, M>,
         _: &iced::Renderer,
         limits: &layout::Limits,
@@ -109,7 +114,7 @@ impl<M> Custom<M> for Label {
 
     fn draw(
         &self,
-        (): &(),
+        shaped: &Paragraphs,
         _: Refs<'_, '_, M>,
         renderer: &mut iced::Renderer,
         _: &Theme,
@@ -118,6 +123,14 @@ impl<M> Custom<M> for Label {
         _: mouse::Cursor,
         _: &Rectangle,
     ) {
-        paint_label(renderer, layout.bounds(), self.0, style.text_color, 13.0);
+        shaped.trim();
+        paint_label(
+            shaped,
+            renderer,
+            layout.bounds(),
+            self.0,
+            style.text_color,
+            13.0,
+        );
     }
 }

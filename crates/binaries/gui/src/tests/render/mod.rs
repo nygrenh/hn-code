@@ -12,7 +12,7 @@ use crate::ui::shadowed;
 mod chat;
 mod composer;
 mod gallery;
-mod harness;
+pub(super) mod harness;
 mod logo;
 mod markdown;
 mod matrix;

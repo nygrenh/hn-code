@@ -4,12 +4,11 @@ use crate::prelude::*;
 use client_logo::{CursorShape, Effect, Frame, Tone};
 use iced::advanced::Renderer as _;
 use iced::advanced::renderer::Quad;
-use iced::advanced::text::{self, Renderer as _};
-use iced::{Border, Color, Font, Pixels, Point, Rectangle, Size, Vector, alignment, font};
+use iced::advanced::text;
+use iced::{Border, Color, Font, Pixels, Point, Rectangle, Size, Vector, alignment};
 
+use crate::fonts::{MONO_BOLD, Paragraphs};
 use crate::theme::{HAIRLINE, Pal};
-
-pub(super) type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
 
 /// Cursor height as a share of the text size.
 const CURSOR_HEIGHT: f32 = 1.15;
@@ -23,11 +22,6 @@ const CELL_CENTRE: f32 = 0.3;
 /// Sideways reach of the degauss wobble.
 const WOBBLE: f32 = 5.0;
 
-const FONT: Font = Font {
-    weight: font::Weight::Bold,
-    ..Font::MONOSPACE
-};
-
 /// A single unwrapped line of the logo's face.
 pub(super) fn text<Content>(content: Content, size: f32) -> text::Text<Content, Font> {
     text::Text {
@@ -35,7 +29,7 @@ pub(super) fn text<Content>(content: Content, size: f32) -> text::Text<Content, 
         bounds: Size::INFINITE,
         size: Pixels(size),
         line_height: text::LineHeight::Relative(1.0),
-        font: FONT,
+        font: MONO_BOLD,
         align_x: text::Alignment::Left,
         align_y: alignment::Vertical::Center,
         shaping: text::Shaping::Advanced,
@@ -64,7 +58,8 @@ pub(super) fn line<Content>(
     }
 }
 
-pub(super) struct Painter {
+pub(super) struct Painter<'a> {
+    pub(super) shaped: &'a Paragraphs,
     pub(super) pal: Pal,
     pub(super) bounds: Rectangle,
     pub(super) visible: Rectangle,
@@ -72,7 +67,7 @@ pub(super) struct Painter {
     pub(super) text_size: f32,
 }
 
-impl Painter {
+impl Painter<'_> {
     const fn colour(&self, tone: Tone) -> Color {
         match tone {
             Tone::Text => self.pal.text,
@@ -150,8 +145,9 @@ impl Painter {
         let size = glyph_size(content, self.text_size);
         // A larger glyph stays centred on its cell.
         let grown = (size - self.text_size) * CELL_CENTRE;
-        renderer.fill_text(
-            line(content.to_owned(), at.size(), self.cell, size),
+        self.shaped.fill(
+            renderer,
+            &line(content, at.size(), self.cell, size),
             Point::new(at.x - grown, at.center_y()),
             colour,
             clip,

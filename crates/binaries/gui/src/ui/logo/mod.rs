@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use client_logo::{Cells, Show, Tick};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
-use iced::advanced::text::Paragraph as _;
 use iced::advanced::widget;
 use iced::advanced::{Clipboard, Shell};
 use iced::{Element, Event, Length, Rectangle, Size, mouse, window};
@@ -58,6 +57,7 @@ pub(crate) struct Logo {
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
+    shaped: crate::fonts::Paragraphs,
     /// Width of one cell, and the text size it was measured at.
     cell: f32,
     measured: f32,
@@ -145,8 +145,7 @@ impl Custom<Message> for Logo {
     ) -> layout::Node {
         if state.measured.to_bits() != self.text_size.to_bits() {
             const SAMPLE: &str = "0000000000";
-            let paragraph = paint::Paragraph::with_text(paint::text(SAMPLE, self.text_size));
-            state.cell = paragraph.min_width() / 10.0;
+            state.cell = state.shaped.width(&paint::text(SAMPLE, self.text_size)) / 10.0;
             state.measured = self.text_size;
         }
         let width = match self.cells {
@@ -176,7 +175,9 @@ impl Custom<Message> for Logo {
             return;
         };
         let moment = self.moment(self.fitting(bounds.width, cell), Instant::now());
+        state.shaped.trim();
         paint::Painter {
+            shaped: &state.shaped,
             pal: self.pal,
             bounds,
             visible,

@@ -163,6 +163,7 @@ impl<M> Dock<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        st.labels.trim();
         let bounds = layout.bounds();
         let origin = Vector::new(bounds.x, bounds.y);
         let geo = &st.arrangement;
@@ -236,7 +237,14 @@ impl<M> Dock<'_, M> {
             if let Some(clip) = at.intersection(viewport) {
                 renderer.with_layer(clip, |r| {
                     tabs::paint_skin(r, at, self.view.accent, true, false);
-                    tabs::paint_label(r, at, tab.pane, style.text_color, self.label_size);
+                    tabs::paint_label(
+                        &st.labels,
+                        r,
+                        at,
+                        tab.pane,
+                        style.text_color,
+                        self.label_size,
+                    );
                 });
             }
             self.draw_zones(st, renderer, origin, viewport);

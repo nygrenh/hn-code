@@ -7,6 +7,8 @@ use iced::{Color, Font, Padding};
 
 use crate::theme::Type;
 
+pub(crate) use crate::fonts::{MEDIUM, MONO, SEMIBOLD};
+
 pub(crate) use crate::theme::Spacing;
 pub(crate) use action::{
     Action, ActionKind, ActionState, Tip, TipPosition, contrast, focus_control, focus_step,
@@ -86,19 +88,6 @@ mod swatch;
 mod thought;
 mod tone;
 mod tool_row;
-
-/// Monospace face.
-pub(crate) const MONO: Font = Font::MONOSPACE;
-/// Semibold default face.
-pub(crate) const SEMIBOLD: Font = Font {
-    weight: iced::font::Weight::Semibold,
-    ..Font::DEFAULT
-};
-/// Medium default face.
-pub(crate) const MEDIUM: Font = Font {
-    weight: iced::font::Weight::Medium,
-    ..Font::DEFAULT
-};
 
 /// Padding from four sides.
 pub(crate) const fn pad(top: f32, right: f32, bottom: f32, left: f32) -> Padding {
