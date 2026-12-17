@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use crate::args::{Content, Parsed, parse};
+use crate::conversation::window::ScrollState;
 use crate::session_ui::{NEAR, SessionUi, follow_after};
 
 #[test]
@@ -59,11 +60,13 @@ fn sub_pixel_jitter_does_not_unfollow() {
 #[test]
 fn session_state_roundtrips_independently() {
     let (mut a, mut b) = (SessionUi::default(), SessionUi::default());
-    a.save("draft a".into(), 120.0, false);
-    b.save(String::new(), 0.0, true);
+    let mut away = ScrollState::default();
+    away.place(120.0);
+    a.save("draft a".into(), away);
+    b.save(String::new(), ScrollState::default());
     assert_eq!(a.draft, "draft a");
-    assert_eq!(a.scroll, 120.0);
-    assert!(!a.follow && b.follow);
+    assert_eq!(a.scroll.offset(), 120.0);
+    assert!(!a.scroll.follow() && b.scroll.follow());
     assert_ne!(a, b);
 }
 

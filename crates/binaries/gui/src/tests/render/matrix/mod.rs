@@ -145,6 +145,8 @@ fn fixture(
         app.viewport = size;
         app.active = Some(session);
         live::delivery(&mut app);
+        // The expected rows are read from the top of the transcript.
+        app.scroll.place(0.0);
         if matches!(surface, Surface::DiscardFailedDraft) {
             let draft = app
                 .model

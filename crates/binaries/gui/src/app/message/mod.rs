@@ -44,8 +44,6 @@ pub(crate) enum Message {
     },
     FormCancel(super::LayerId),
     Frame(Instant),
-    /// The newly shown session is laid out, so its scroll can be restored.
-    SwitchShown,
     /// An undo window may have ended.
     UndoExpired,
     ClockTick,
@@ -112,7 +110,8 @@ pub(crate) enum Message {
     ToggleProject(Q<ProjectId>),
     SearchChanged(String),
     Edit(text_editor::Action),
-    ChatScrolled(f32, f32),
+    /// The transcript moved past what its view shows.
+    ChatScrolled,
     JumpLatest,
     ToggleRow(RowKey),
     UiStateSaved(Result<(), Arc<Error>>),

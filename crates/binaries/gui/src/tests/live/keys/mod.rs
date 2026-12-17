@@ -86,13 +86,13 @@ fn opening_a_row_stops_following_the_end() {
     let (mut app, _recorder) = connected();
     let session = app.active.unwrap();
     let tool = running_turn(&app).tool_calls().next().unwrap().id;
-    app.follow = true;
+    app.scroll.jump_to_end();
     let key = RowKey {
         session,
         row: RowId::Tool(tool),
     };
     drop(app.update(Message::ToggleRow(key)));
-    assert!(!app.follow);
+    assert!(!app.scroll.follow());
 }
 
 #[test]

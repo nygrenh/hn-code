@@ -11,7 +11,7 @@ use iced::advanced::clipboard;
 use iced::advanced::renderer;
 use iced::advanced::widget::{
     Id, Operation,
-    operation::{Focusable, Scrollable},
+    operation::{Focusable, Outcome, Scrollable},
 };
 use iced::futures::{FutureExt, StreamExt};
 use iced::{Color, Element, Event, Font, Pixels, Rectangle, Size, Vector, mouse, window};
@@ -162,8 +162,18 @@ impl<'a> Harness<'a> {
         // Widget actions are ready at once; anything still pending needs a runtime.
         while let Some(Some(action)) = stream.next().now_or_never() {
             if let Action::Widget(mut operation) = action {
-                self.ui.operate(&self.renderer, operation.as_mut());
+                self.operate(operation.as_mut());
             }
+        }
+    }
+
+    /// Runs `operation` and whatever it chains, as the runtime would.
+    pub(in crate::tests) fn operate(&mut self, operation: &mut dyn Operation) {
+        self.ui.operate(&self.renderer, operation);
+        let mut outcome = operation.finish();
+        while let Outcome::Chain(mut next) = outcome {
+            self.ui.operate(&self.renderer, next.as_mut());
+            outcome = next.finish();
         }
     }
 
@@ -264,6 +274,8 @@ pub(in crate::tests) struct Measure {
     pub(super) containers: HashMap<Id, Rectangle>,
     pub(in crate::tests) scrolling: HashMap<Id, (Rectangle, Vector)>,
     pub(in crate::tests) focused: Vec<Id>,
+    /// Built turns, unscrolled.
+    pub(in crate::tests) turns: Vec<(client_state::re_exports::TurnId, Rectangle)>,
     text: Vec<TextRegion>,
     pending_scroll: Option<TextScroll>,
     active_scroll: Option<TextScroll>,
@@ -361,6 +373,9 @@ impl Operation for Measure {
     }
 
     fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, data: &mut dyn Any) {
+        if let Some(mark) = data.downcast_ref::<crate::conversation::window::TurnMark>() {
+            self.turns.push((mark.0, bounds));
+        }
         if let Some(bar) = data.downcast_ref::<BarMeasure>() {
             self.bars.push((bounds, bar.clone()));
         }

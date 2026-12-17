@@ -54,7 +54,7 @@ impl App {
             edit.sending = id;
         }
         if id.is_some() {
-            self.follow = true;
+            self.scroll.jump_to_end();
         }
     }
 }

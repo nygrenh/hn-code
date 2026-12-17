@@ -243,13 +243,12 @@ fn restoring_a_local_copy_keeps_it_and_targets_its_session() {
 #[test]
 fn scroll_reports_drive_follow() {
     let mut app = demo_app();
-    app.restore = false;
-    drop(app.update(Message::ChatScrolled(500.0, 900.0)));
-    assert!(app.follow);
-    drop(app.update(Message::ChatScrolled(300.0, 900.0)));
-    assert!(!app.follow);
-    drop(app.update(Message::ChatScrolled(900.0, 900.0)));
-    assert!(app.follow);
+    app.scroll.scrolled(0.0, 500.0, 900.0);
+    assert!(app.scroll.follow());
+    app.scroll.scrolled(500.0, 300.0, 900.0);
+    assert!(!app.scroll.follow());
+    app.scroll.scrolled(300.0, 900.0, 900.0);
+    assert!(app.scroll.follow());
 }
 
 #[test]

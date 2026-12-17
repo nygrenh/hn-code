@@ -123,7 +123,7 @@ impl App {
                     overrides: self.turn_overrides(session),
                 };
                 if self.mutate(regenerate) {
-                    self.follow = true;
+                    self.scroll.jump_to_end();
                 }
             }
             CatalogMsg::EditStart(session, turn) => return self.edit_start(session, turn),

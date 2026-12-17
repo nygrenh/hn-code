@@ -14,32 +14,27 @@ use crate::ui::host::{Custom, Kids, Refs, host};
 
 use super::{ease_out, redraw_requested};
 
-struct Veil<M> {
+struct Veil {
     color: Color,
     started: Option<Instant>,
     len: Duration,
-    on_shown: Option<M>,
 }
 
 /// `color` over the whole area, gone `len` after `started`.
-///
-/// `on_shown` is sent on each drawn frame, so the app can act once the content is laid out.
-pub(crate) fn veil<'a, M: Clone + 'a>(
+pub(crate) fn veil<'a, M: 'a>(
     color: Color,
     started: Option<Instant>,
     len: Duration,
-    on_shown: Option<M>,
 ) -> Element<'a, M> {
     let veil = Veil {
         color,
         started,
         len,
-        on_shown,
     };
     host(veil, Vec::new())
 }
 
-impl<M> Veil<M> {
+impl Veil {
     /// How much of the fade is left, `0..=1`.
     fn left(&self) -> f32 {
         let Some(started) = self.started else {
@@ -50,7 +45,7 @@ impl<M> Veil<M> {
     }
 }
 
-impl<M: Clone> Custom<M> for Veil<M> {
+impl<M> Custom<M> for Veil {
     type State = ();
 
     fn state(&self) {}
@@ -104,9 +99,6 @@ impl<M: Clone> Custom<M> for Veil<M> {
     ) {
         if !redraw_requested(event) {
             return;
-        }
-        if let Some(message) = &self.on_shown {
-            shell.publish(message.clone());
         }
         if self.left() > 0.0 {
             shell.request_redraw();

@@ -183,6 +183,8 @@ fn copying_a_user_message_keeps_the_exact_unicode_and_existing_composer() {
     user.content = ContentView::Inline(MESSAGE.into());
     super::type_text(&mut app, "existing composer");
 
+    // Control bounds are reported unscrolled.
+    app.scroll.place(0.0);
     let mut renderer = renderer();
     let mut ui = UserInterface::build(
         crate::conversation::view(&app, app.view_ctx()),

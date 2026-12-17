@@ -10,12 +10,12 @@ use crate::theme::Type;
 
 use crate::ui::{SizeClass, Spacing};
 
-use client_state::view::{SessionView, SyncState};
+use client_state::view::{SessionView, SyncState, TranscriptEntry, TurnView};
 use iced::widget::{Space, column, container, responsive, row, stack};
 use iced::{Center, Element, Fill, Length};
 
 use crate::anim::{reveal, veil};
-use crate::app::{App, Message, layers::gate};
+use crate::app::{App, Layer, Message, layers::gate};
 use crate::icons::{Icon, icon};
 use crate::theme::{self, Motion};
 use crate::ui::Submit;
@@ -23,6 +23,7 @@ use crate::ui::{
     Action, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line, SEMIBOLD,
     TipPosition, keyed_column,
 };
+use prepared::Estimate;
 
 pub(crate) mod branch;
 mod changes;
@@ -35,6 +36,7 @@ pub(crate) mod pending;
 mod pickers;
 pub(crate) mod prepared;
 pub(crate) mod tool;
+pub(crate) mod window;
 
 /// Transcript scrollable id.
 pub(crate) const LIST_ID: &str = "transcript";
@@ -89,15 +91,29 @@ fn transcript<'a>(
             edit: app.layers.resend(),
         };
         let positions = view.branch_positions();
-        keyed_column(view.active_turns().map(|t| {
+        let active: Vec<_> = view.active_turns().collect();
+        let frame = frame(app, l, view, &active);
+        let rows = active.iter().enumerate().map(|(index, &t)| {
             let key = keys::TurnKey {
                 session: view.session,
                 turn: t.id,
             };
-            (key, entries::turn(cx, t, positions.get(&t.id).copied()))
-        }))
-        .spacing(l.space(Spacing::Xl))
+            let position = positions.get(&t.id).copied();
+            let row = window::slot(&frame, index, move || entries::turn(cx, t, position));
+            (key, row)
+        });
+        let rows = keyed_column(rows).spacing(l.space(Spacing::Xl));
+        (frame, rows)
     });
+    let (frame, turns) = turns.map_or_else(
+        || {
+            (
+                app.scroll.frame(Vec::new(), |_| 0.0, span(app, l), []),
+                None,
+            )
+        },
+        |(frame, rows)| (frame, Some(rows)),
+    );
     let content = column![turns, delivery, Space::new().height(l.space(Spacing::Xl))]
         .spacing(l.space(Spacing::Xl));
     let margin = l.space(gutter(l));
@@ -111,18 +127,14 @@ fn transcript<'a>(
         .center_x(Fill),
     )
     .id(LIST_ID)
-    .on_scroll(|v| {
-        let max = (v.content_bounds().height - v.bounds().height).max(0.0);
-        Message::ChatScrolled(v.absolute_offset().y, max)
-    })
     .height(Fill);
-    let mut layers: Vec<Element<'a, Message>> = vec![list.into()];
+    let list = window::keeper(frame, Message::ChatScrolled, list);
+    let mut layers: Vec<Element<'a, Message>> = vec![list];
     // Session switch: the new transcript fades in from the background.
     layers.push(veil(
         p.bg,
         app.switch_start,
         crate::settings::motion(Motion::Base.duration(), l.reduce),
-        app.restore.then_some(Message::SwitchShown),
     ));
     let pill = Action::new(
         "Jump to latest",
@@ -133,7 +145,7 @@ fn transcript<'a>(
     .view(l);
     let live = view.is_some_and(|view| view.sync == SyncState::Live);
     layers.push(gate(
-        container(reveal(pill, live && !app.follow, l.reduce))
+        container(reveal(pill, live && !app.scroll.follow(), l.reduce))
             .width(Fill)
             .height(Fill)
             .align_x(Center)
@@ -143,6 +155,48 @@ fn transcript<'a>(
         app.layers.inline().is_none(),
     ));
     stack(layers).into()
+}
+
+fn span(app: &App, l: Ctx) -> window::Span {
+    // Until the first layout the window is at least as tall as the transcript.
+    let viewport = app.viewport.height;
+    window::Span {
+        base: l.space(gutter(l)),
+        spacing: l.space(Spacing::Xl),
+        viewport,
+        overscan: viewport,
+    }
+}
+
+/// Plans which of `turns` to build.
+fn frame(app: &App, l: Ctx, view: &SessionView, turns: &[&TurnView]) -> std::rc::Rc<window::Frame> {
+    // A turn with an open editor stays built wherever it is scrolled to.
+    let edited = |turn: &TurnView| match app.layers.inline() {
+        Some(Layer::Resend(edit)) => edit.session == view.session && edit.turn == turn.id,
+        Some(Layer::ApprovalEditor(edit)) => turn.entries.iter().any(|entry| {
+            matches!(entry, TranscriptEntry::Tool(tool) if tool
+                .approval
+                .as_ref()
+                .is_some_and(|approval| (view.session, approval.id) == edit.0))
+        }),
+        _ => false,
+    };
+    let pinned = app
+        .layers
+        .inline()
+        .and_then(|_| turns.iter().position(|turn| edited(turn)));
+    let prepared = app.model.prepared.get(&view.session);
+    let width = app.viewport.width.min(l.extent(Extent::Column));
+    let estimate = |index: usize| {
+        turns.get(index).map_or(0.0, |turn| {
+            prepared
+                .and_then(|prepared| prepared.turn(turn))
+                .map_or_else(|| Estimate::of(turn), |turn| turn.estimate())
+                .height(l, width)
+        })
+    };
+    let ids = turns.iter().map(|turn| turn.id).collect();
+    app.scroll.frame(ids, estimate, span(app, l), pinned)
 }
 
 fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {

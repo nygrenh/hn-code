@@ -12,6 +12,10 @@ use client_state::view::{
 
 use crate::ui::{Doc, parse_markdown};
 
+pub(crate) use estimate::Estimate;
+
+mod estimate;
+
 /// Which markdown text of a turn.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum TextKey {
@@ -35,6 +39,7 @@ pub(crate) struct PreparedTurn {
     texts: HashMap<TextKey, PreparedText>,
     /// What opens under each finished tool call.
     outputs: HashMap<ToolCallId, Arc<str>>,
+    estimate: Estimate,
 }
 
 impl PreparedTurn {
@@ -75,7 +80,12 @@ impl PreparedTurn {
             source: Arc::clone(turn),
             texts,
             outputs,
+            estimate: Estimate::of(turn),
         }
+    }
+
+    pub(crate) const fn estimate(&self) -> Estimate {
+        self.estimate
     }
 
     pub(crate) fn text(&self, key: TextKey) -> Option<&PreparedText> {

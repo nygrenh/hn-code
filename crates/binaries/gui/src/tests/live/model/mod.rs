@@ -148,15 +148,10 @@ fn an_offline_master_with_cached_rows_says_so_until_it_is_ready() {
 }
 
 #[test]
-fn new_output_scrolls_to_the_end_only_while_following() {
+fn new_output_leaves_a_scrolled_up_transcript_unfollowed() {
     let (mut app, _recorder) = super::connected();
-    // The switch positions the list itself until its first frame.
-    app.restore = false;
     let model = std::sync::Arc::clone(&app.model);
-    let followed = app.update(crate::app::Message::Snapshot(std::sync::Arc::clone(&model)));
-    assert_eq!(followed.units(), 1);
-    drop(app.update(crate::app::Message::ChatScrolled(100.0, 400.0)));
-    drop(app.update(crate::app::Message::ChatScrolled(20.0, 400.0)));
-    assert!(!app.follow);
-    assert_eq!(app.update(crate::app::Message::Snapshot(model)).units(), 0);
+    app.scroll.scrolled(400.0, 100.0, 400.0);
+    drop(app.update(crate::app::Message::Snapshot(model)));
+    assert!(!app.scroll.follow());
 }

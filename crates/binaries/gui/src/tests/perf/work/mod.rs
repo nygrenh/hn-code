@@ -29,8 +29,6 @@ pub(super) const SMALL: Spec = Spec {
     output_lines: 5,
 };
 
-const DOUBLE: Spec = Spec { turns: 20, ..SMALL };
-
 fn open(spec: Spec) -> (Rig, Work) {
     let mut rig = Rig::new(spec);
     let work = rig.rebuild(WIDTH);
@@ -39,17 +37,23 @@ fn open(spec: Spec) -> (Rig, Work) {
 }
 
 #[test]
-fn a_rebuild_constructs_the_whole_history_and_parses_none_of_it() {
-    for (spec, rows) in [(SMALL, 41), (DOUBLE, 81)] {
+fn a_rebuild_constructs_only_the_turns_near_the_viewport() {
+    let long = Spec { turns: 80, ..SMALL };
+    let longer = Spec {
+        turns: 160,
+        ..SMALL
+    };
+    let [short, long] = [long, longer].map(|spec| {
         let (mut rig, opened) = open(spec);
         assert_eq!(opened.counts.markdown_parses, 0);
         let work = rig.rebuild(WIDTH);
         assert_eq!(work.counts.rebuilds, 1);
-        // Rows grow with history until the transcript is windowed.
-        assert_eq!(work.counts.rows_built, rows);
         assert_eq!(work.counts.markdown_parses, 0);
         assert_eq!(work.counts.prepared_misses, 0);
-    }
+        work.counts.rows_built
+    });
+    assert_eq!(short, long);
+    assert!(short < 60, "{short}");
 }
 
 #[test]
@@ -144,7 +148,7 @@ fn scrolled_up() -> Rig {
     }
     act(&mut rig, Message::FocusPane(Pane::Conversation));
     rig.update(Message::Edit(Action::Edit(Edit::Insert('x'))));
-    assert!(!rig.app.follow);
+    assert!(!rig.app.scroll.follow());
     rig
 }
 
@@ -169,7 +173,7 @@ fn showing_the_transcript_applies_a_scroll_position_set_while_hidden() {
     let mut rig = scrolled_up();
     act(&mut rig, Message::PaneMaximize(Pane::Queue));
     // As a session switch leaves it.
-    rig.app.scroll = 40.0;
+    rig.app.scroll.place(40.0);
     act(&mut rig, Message::PaneMaximize(Pane::Queue));
     assert_eq!(transcript_state(&mut rig).0, Some(40.0));
 }
@@ -185,14 +189,14 @@ fn an_unchanged_rebuild_reshapes_nothing() {
 #[test]
 fn a_wheel_tick_sends_a_message_and_shapes_nothing() {
     let (mut rig, _) = open(SMALL);
-    let delta = mouse::ScrollDelta::Lines { x: 0.0, y: -3.0 };
+    let delta = mouse::ScrollDelta::Lines { x: 0.0, y: 3.0 };
     let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
     rig.show(WIDTH, |harness| {
         frame(harness, &[]);
         let (messages, work) = measured(|| frame(harness, &[wheel]));
         let scrolled = messages
             .iter()
-            .filter(|message| matches!(message, Message::ChatScrolled(..)));
+            .filter(|message| matches!(message, Message::ChatScrolled));
         assert_eq!(scrolled.count(), 1, "{messages:?}");
         assert_eq!(work.counts.rebuilds, 0);
         assert_eq!(work.shaped, Vec::<String>::new());

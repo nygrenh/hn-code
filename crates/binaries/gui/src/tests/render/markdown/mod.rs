@@ -26,7 +26,7 @@ fn page<'a>(ctx: Ctx, source: &str) -> Element<'a, Message> {
         ]
         .padding(ctx.space(Spacing::Lg)),
     )
-    .on_scroll(|viewport| Message::ChatScrolled(viewport.absolute_offset().y, 0.0))
+    .id("page")
     .height(iced::Fill)
     .into()
 }
@@ -82,11 +82,10 @@ fn a_wide_code_block_does_not_trap_the_transcript_wheel() {
     };
     let sideways = harness.send(&[wheel(-40.0, 0.0)], over_code);
     assert!(sideways.is_empty(), "{sideways:?}");
-    let down = harness.send(&[wheel(0.0, -40.0)], over_code);
-    assert!(
-        matches!(down.as_slice(), [Message::ChatScrolled(y, _)] if *y > 0.0),
-        "{down:?}"
-    );
+    harness.send(&[wheel(0.0, -40.0)], over_code);
+    let measure = harness.measure();
+    let (_, translation) = measure.scrolling[&iced::advanced::widget::Id::new("page")];
+    assert!(translation.y > 0.0, "{translation:?}");
 }
 
 #[test]

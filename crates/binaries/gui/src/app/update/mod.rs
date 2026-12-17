@@ -6,13 +6,11 @@ use std::time::{Duration, Instant};
 
 use client_state::re_exports::SessionId;
 use client_state::view::{ClientEvent, Q};
-use iced::widget::{operation, scrollable, text_editor};
+use iced::widget::{operation, text_editor};
 use iced::{Task, window};
 
 use crate::connection::{ConnMsg, Routed};
-use crate::conversation;
 use crate::dock::Pane;
-use crate::session_ui::follow_after;
 
 use super::{App, Cause, Message, Severity};
 
@@ -59,7 +57,6 @@ impl App {
                     | Message::RuntimeStopped
                     | Message::Started(_)
                     | Message::UiStateSaved(_)
-                    | Message::SwitchShown
                     | Message::UndoExpired
                     | Message::Client(
                         ClientEvent::Intent { .. }
@@ -88,7 +85,6 @@ impl App {
             return Task::none();
         }
         let focus = self.layers.focus_key();
-        let transcript_hidden = !self.workbench.is_visible(Pane::Conversation);
         let frame = matches!(message, Message::Frame(_));
         let undo = self.undo.as_ref().map(|undo| undo.token);
         self.queue_observe(&message);
@@ -96,10 +92,7 @@ impl App {
         if matches!(message, Message::Key(..)) {
             self.logo_touch();
         }
-        let mut task = self.update_inner(message);
-        if transcript_hidden && self.workbench.is_visible(Pane::Conversation) {
-            task = task.chain(self.scroll_to_position());
-        }
+        let task = self.update_inner(message);
         let task = Task::batch([task, self.undo_timer(undo)]);
         if !self.close.frozen {
             self.queue_sync();
@@ -273,7 +266,7 @@ impl App {
                 self.connection_snapshot();
                 self.catalog_snapshot(&previous);
                 self.edit_sync();
-                return self.follow_output();
+                self.scroll.stick();
             }
             Message::Started(result) => {
                 self.live_update(Message::Started(result));
@@ -284,7 +277,6 @@ impl App {
             Message::Undo(token) => self.run_undo(token),
             Message::RetryNotice(id) => self.retry_notice(id),
             Message::Frame(now) => self.appearance.step(now),
-            Message::SwitchShown => return self.restore_scroll(),
             Message::UndoExpired => self.undo_expire(Instant::now()),
             Message::ReplaceProfileKey(profile) => {
                 self.profiles_open();
@@ -306,22 +298,15 @@ impl App {
             }
             Message::SearchChanged(s) => self.search = s,
             Message::Edit(action) => self.input.perform(action),
-            Message::ChatScrolled(off, max) => {
-                if !self.restore {
-                    self.follow = follow_after(self.follow, self.scroll, off, max);
-                    self.scroll = off;
-                }
-            }
-            Message::JumpLatest => {
-                self.follow = true;
-                return operation::snap_to_end(conversation::LIST_ID);
-            }
+            // The widgets already hold the new position; this only rebuilds the view.
+            Message::ChatScrolled => {}
+            Message::JumpLatest => self.scroll.jump_to_end(),
             Message::ToggleRow(key) => {
                 if !self.toggled.remove(&key) {
                     self.toggled.insert(key);
                 }
                 // Following would snap away from the row the person just opened.
-                self.follow = false;
+                self.scroll.unfollow();
             }
             Message::ToggleSidebar => self.toggle_sidebar(),
             Message::ToggleTheme => self.appearance.toggle_theme(Instant::now()),
@@ -337,37 +322,6 @@ impl App {
         Task::none()
     }
 
-    /// Keeps the transcript at its end while the user is there.
-    fn follow_output(&self) -> Task<Message> {
-        // A pending restore positions the list itself.
-        if self.follow && !self.restore && self.active.is_some() {
-            operation::snap_to_end(conversation::LIST_ID)
-        } else {
-            Task::none()
-        }
-    }
-
-    /// Puts the shown session's transcript where it was left.
-    fn restore_scroll(&mut self) -> Task<Message> {
-        if !std::mem::take(&mut self.restore) {
-            return Task::none();
-        }
-        self.scroll_to_position()
-    }
-
-    /// Puts the transcript back where the session left it.
-    fn scroll_to_position(&self) -> Task<Message> {
-        if self.follow {
-            operation::snap_to_end(conversation::LIST_ID)
-        } else {
-            let to = scrollable::AbsoluteOffset {
-                x: 0.0,
-                y: self.scroll,
-            };
-            operation::scroll_to(conversation::LIST_ID, to)
-        }
-    }
-
     /// Saves the outgoing session's draft and scroll, then shows `id` with a fade.
     pub(crate) fn switch_to(&mut self, id: Q<SessionId>) {
         self.restored_active = None;
@@ -376,19 +330,15 @@ impl App {
         }
         if let Some(old) = self.active {
             let draft = self.input.text();
-            self.session_ui
-                .entry(old)
-                .or_default()
-                .save(draft, self.scroll, self.follow);
+            let scroll = std::mem::take(&mut self.scroll);
+            self.session_ui.entry(old).or_default().save(draft, scroll);
         }
         self.active = Some(id);
-        let ui = self.session_ui.get(&id).cloned().unwrap_or_default();
+        let ui = self.session_ui.entry(id).or_default();
         self.input = text_editor::Content::with_text(&ui.draft);
+        self.scroll = std::mem::take(&mut ui.scroll);
         self.input
             .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
-        self.scroll = ui.scroll;
-        self.follow = ui.follow;
-        self.restore = true;
         self.switch_start = Some(Instant::now());
     }
 }

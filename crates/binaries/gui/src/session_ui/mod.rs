@@ -2,6 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use crate::conversation::window::ScrollState;
 use crate::theme::Spacing;
 
 /// Distance from the bottom (px) that still counts as "at the end".
@@ -20,30 +21,15 @@ pub(crate) fn follow_after(follow: bool, prev: f32, off: f32, max: f32) -> bool 
 }
 
 /// What a session remembers while another one is shown.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SessionUi {
     pub(crate) draft: String,
-    pub(crate) scroll: f32,
-    pub(crate) follow: bool,
-}
-
-impl Default for SessionUi {
-    fn default() -> Self {
-        Self {
-            draft: String::new(),
-            scroll: 0.0,
-            follow: true,
-        }
-    }
+    pub(crate) scroll: ScrollState,
 }
 
 impl SessionUi {
     /// Replaces the remembered state.
-    pub(crate) fn save(&mut self, draft: String, scroll: f32, follow: bool) {
-        *self = Self {
-            draft,
-            scroll,
-            follow,
-        };
+    pub(crate) fn save(&mut self, draft: String, scroll: ScrollState) {
+        *self = Self { draft, scroll };
     }
 }

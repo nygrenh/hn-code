@@ -9,7 +9,7 @@ use super::{Rig, WIDTH, context, cursor, frame};
 use crate::app::Message;
 
 #[test]
-fn the_veil_fades_by_itself_and_asks_for_the_scroll_restore() {
+fn the_veil_fades_by_itself() {
     let mut rig = Rig::new(SMALL);
     let mut settings = rig.app.appearance.settings();
     settings.reduce_motion = false;
@@ -22,25 +22,15 @@ fn the_veil_fades_by_itself_and_asks_for_the_scroll_restore() {
     let pal = context(iced::Size::new(1.0, 1.0), true, 1.0).pal;
     // Held at the start, so a slow machine cannot finish the fade first.
     rig.app.switch_start = Some(Instant::now() + Duration::from_secs(60));
-    let (veiled, sent) = rig.show(WIDTH, |harness| {
-        let sent = frame(harness, &[]);
-        (harness.draw(pal, cursor()), sent)
+    let veiled = rig.show(WIDTH, |harness| {
+        frame(harness, &[]);
+        harness.draw(pal, cursor())
     });
-    assert!(
-        sent.iter().any(|m| matches!(m, Message::SwitchShown)),
-        "{sent:?}"
-    );
-    rig.update(Message::SwitchShown);
-    assert!(!rig.app.restore);
 
     rig.app.switch_start = Instant::now().checked_sub(Duration::from_secs(60));
-    let (clear, sent) = rig.show(WIDTH, |harness| {
-        let sent = frame(harness, &[]);
-        (harness.draw(pal, cursor()), sent)
+    let clear = rig.show(WIDTH, |harness| {
+        frame(harness, &[]);
+        harness.draw(pal, cursor())
     });
-    assert!(
-        !sent.iter().any(|m| matches!(m, Message::SwitchShown)),
-        "{sent:?}"
-    );
     assert!(veiled.data() != clear.data());
 }

@@ -242,7 +242,7 @@ impl App {
         });
         if self.submit(intent) {
             self.input = text_editor::Content::new();
-            self.follow = true;
+            self.scroll.jump_to_end();
         }
     }
 

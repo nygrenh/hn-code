@@ -20,6 +20,7 @@ mod keys;
 mod probe;
 mod switch;
 mod watchdog;
+mod windowed;
 mod work;
 
 const WIDTH: u16 = 1100;
