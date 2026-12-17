@@ -29,7 +29,7 @@ impl log::Log for Shaping {
 }
 
 /// Starts recording; only text with non-ASCII characters is traced.
-pub(super) fn trace() {
+pub(crate) fn trace() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         log::set_logger(&Shaping).expect("the only logger");
@@ -38,12 +38,12 @@ pub(super) fn trace() {
 }
 
 /// Takes the runs shaped on this thread since the last call.
-pub(super) fn shaped() -> Vec<String> {
+pub(crate) fn shaped() -> Vec<String> {
     SHAPED.take()
 }
 
 /// The text of a run record.
-pub(super) fn text(run: &str) -> &str {
+pub(crate) fn text(run: &str) -> &str {
     run.split_once(": '")
         .map_or("", |(_, rest)| rest)
         .trim_end_matches('\'')

@@ -2,12 +2,12 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::cell::RefCell;
 use std::time::Instant;
 
 use iced::{Element, Event, Point, mouse, window};
 
 use super::render::harness::{Harness, context};
+use super::shaping::{self, shaped};
 use crate::app::Message;
 use crate::ui::{CodeBlock, Ctx};
 
@@ -74,35 +74,9 @@ fn chunks_paint_the_same_pixels_as_one_text() {
     }
 }
 
-thread_local! {
-    /// The runs cosmic-text shaped on this thread.
-    static SHAPED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-struct Shaping;
-
-impl log::Log for Shaping {
-    fn enabled(&self, data: &log::Metadata<'_>) -> bool {
-        data.target().starts_with("cosmic_text::shape")
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        let line = record.args().to_string();
-        if self.enabled(record.metadata())
-            && let Some(run) = line.trim_start().strip_prefix("Run ")
-        {
-            SHAPED.with_borrow_mut(|runs| runs.push(run.to_owned()));
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-/// Needs a process of its own, as nextest gives it: there is one global logger.
 #[test]
 fn an_append_reshapes_only_the_last_chunk() {
-    log::set_logger(&Shaping).expect("the only logger");
-    log::set_max_level(log::LevelFilter::Trace);
+    shaping::trace();
     let ctx = context(
         iced::Size::new(f32::from(WIDTH), f32::from(HEIGHT)),
         true,
@@ -114,7 +88,7 @@ fn an_append_reshapes_only_the_last_chunk() {
     let mut harness = Harness::new(block(ctx, &lines.join("\n"), false), WIDTH, HEIGHT);
     let _pixels = frame(&mut harness, ctx, &[]);
     assert!(
-        SHAPED.take().iter().any(|run| run.contains("é000")),
+        shaped().iter().any(|run| run.contains("é000")),
         "first frame"
     );
 
@@ -122,9 +96,9 @@ fn an_append_reshapes_only_the_last_chunk() {
     lines.push("é400".into());
     let mut harness = Harness::resume(block(ctx, &lines.join("\n"), false), kept, WIDTH, HEIGHT);
     let _pixels = frame(&mut harness, ctx, &[]);
-    let shaped = SHAPED.take();
-    assert!(shaped.iter().any(|run| run.contains("é400")), "{shaped:#?}");
-    for run in &shaped {
+    let again = shaped();
+    assert!(again.iter().any(|run| run.contains("é400")), "{again:#?}");
+    for run in &again {
         let number = run.split_once("'é").and_then(|(_, rest)| rest.get(..3));
         let number: usize = number.and_then(|n| n.parse().ok()).expect("a code line");
         assert!(number >= last, "{run}");

@@ -17,7 +17,7 @@ mod live;
 mod perf;
 mod prefs;
 mod render;
-mod shaping;
+pub(crate) mod shaping;
 mod shell;
 mod smoke;
 mod units;
