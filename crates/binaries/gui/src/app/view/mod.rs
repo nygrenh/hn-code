@@ -119,6 +119,7 @@ impl App {
     }
 
     fn pane(&self, l: Ctx, pane: Pane) -> Element<'_, Message> {
+        crate::perf::count(|c| c.panes_built += 1);
         let p = l.pal;
         let body: Element<'_, Message> = match pane {
             Pane::Conversation => conversation::view(self, l),
@@ -170,6 +171,7 @@ impl App {
 
     /// The whole window.
     pub(crate) fn view(&self) -> Element<'_, Message> {
+        crate::perf::count(|c| c.rebuilds += 1);
         let ctx = self.view_ctx();
         if let Some(gallery) = &self.gallery {
             return gallery.view(ctx);

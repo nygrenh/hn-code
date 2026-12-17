@@ -21,6 +21,14 @@ use super::{App, Message};
 impl App {
     /// Applies one message, then saves whatever persisted state it changed.
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
+        // Timing changes no state the reconcilers below watch.
+        let message = match message {
+            Message::Perf(message) => {
+                self.perf.absorb(message);
+                return Task::none();
+            }
+            message => message,
+        };
         let close_navigation = self.layers.close_consent().is_some()
             && matches!(
                 &message,
@@ -250,6 +258,7 @@ impl App {
                 return self.connection_producers_settled();
             }
             Message::Snapshot(model) => {
+                crate::perf::count(|c| c.snapshots_applied += 1);
                 let previous = std::sync::Arc::clone(&self.model);
                 self.live_update(Message::Snapshot(model));
                 self.refresh_masters();

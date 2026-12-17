@@ -30,6 +30,8 @@ use crate::settings::SettingsMsg;
 pub(crate) enum Message {
     /// The prompt logo's own events.
     Logo(crate::logo::LogoMsg),
+    /// Timing from the root probe.
+    Perf(crate::perf::PerfMsg),
     Noop,
     CopyText(String),
     /// A clicked transcript link.

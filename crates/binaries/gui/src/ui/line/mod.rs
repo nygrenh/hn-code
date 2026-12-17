@@ -98,6 +98,7 @@ impl<'a> Line<'a> {
     }
 
     fn make_shape(&self, width: f32) -> Shaped {
+        crate::perf::count(|c| c.lines_reshaped += 1);
         let text = if !self.has_text() {
             Cow::Borrowed("")
         } else if self.source.contains(['\n', '\r']) {

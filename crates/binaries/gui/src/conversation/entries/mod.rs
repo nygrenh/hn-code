@@ -255,6 +255,7 @@ pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a,
             gate(footer, cx.layers.inline().is_none()),
         ));
     }
+    crate::perf::count(|c| c.rows_built += rows.len() as u64);
     let column = keyed_column(rows).spacing(l.space(Spacing::Sm)).width(Fill);
     match (live.is_none())
         .then(|| branch::actions(cx, turn))

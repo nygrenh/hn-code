@@ -53,6 +53,7 @@ mod model;
 mod new_session;
 mod notify;
 mod palette;
+mod perf;
 mod persist;
 mod prelude;
 mod profiles;

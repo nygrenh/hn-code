@@ -319,6 +319,7 @@ fn bounded(source: &str) -> (&str, bool) {
 
 /// Parses `source`; line breaks are kept as written.
 pub(crate) fn parse(source: &str) -> Doc {
+    crate::perf::count(|c| c.markdown_parses += 1);
     let (source, truncated) = bounded(source);
     let mut builder = Builder {
         truncated,

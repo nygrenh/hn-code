@@ -19,6 +19,7 @@ use crate::live::{self, IntentSink};
 use crate::model::Model;
 use crate::notify::{self, Notifier};
 use crate::palette::{Cmd, PaletteMsg};
+use crate::perf::Perf;
 use crate::persist::{self, UiState, WorkspaceState};
 use crate::projects::Catalog;
 use crate::queue::QueueUi;
@@ -50,6 +51,7 @@ mod notices;
 mod panes;
 mod prefs;
 mod save;
+mod timing;
 mod undo;
 mod update;
 mod view;
@@ -125,6 +127,8 @@ pub(crate) struct App {
         HashMap<(Q<SessionId>, client_state::view::IntentId), persist::LocalRecoveryId>,
     /// An active session restored after its owning master list is authoritative.
     restored_active: Option<Q<SessionId>>,
+    /// How long the UI thread's work takes.
+    pub(crate) perf: Perf,
 }
 
 impl std::fmt::Debug for App {
@@ -202,6 +206,7 @@ impl App {
             workspace: state.workspace.clone(),
             recovery_sources: HashMap::new(),
             restored_active,
+            perf: Perf::default(),
         };
         let workspace = app.workspace.clone();
         app.restore_workspace(&workspace);
