@@ -382,9 +382,13 @@ fn fixture(
             app.layers.set_sidebar(true);
             match surface {
                 Surface::SessionMenu => app.layers.set_session_menu(Some(session)),
-                Surface::SessionRename => app
-                    .layers
-                    .set_session_rename(Some((session, "A new title".into()))),
+                Surface::SessionRename => {
+                    app.layers
+                        .set_session_rename(Some(crate::app::NameEdit::new(
+                            session,
+                            "A new title".into(),
+                        )))
+                }
                 Surface::DeleteSession => app.layers.set_delete_session(Some(session)),
                 _ => {}
             }

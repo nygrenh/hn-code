@@ -11,7 +11,7 @@ use crate::projects::{CatalogMsg, DialogMsg, wizard::WizardMsg};
 use crate::settings::SettingsMsg;
 use crate::wizard::Nav;
 
-use super::layers::{ChoiceMsg, Confirmation};
+use super::layers::{ChoiceMsg, Confirmation, Unsaved};
 use super::{App, CommandId, Layer, LayerId, Message};
 
 impl App {
@@ -87,34 +87,13 @@ impl App {
             let (window, attempt, consent) = (prompt.window, prompt.attempt, prompt.consent);
             return self.close_consent(window, attempt, consent, false);
         }
-        let dirty = match self.layers.top() {
-            Some(Layer::SessionRename(rename)) => self
-                .model
-                .row(rename.0)
-                .is_some_and(|row| row.title != rename.1),
-            Some(Layer::Resend(edit)) => edit.content.text().trim() != edit.original.trim(),
-            Some(Layer::QueueEdit(edit)) => edit.content.text().trim() != edit.original.trim(),
-            Some(Layer::Profiles(form)) if form.submitting_request() => return Task::none(),
-            Some(Layer::Profiles(form)) => form.dirty(),
-            Some(Layer::DeviceRename(edit)) if edit.busy() => return Task::none(),
-            Some(Layer::DeviceRename(edit)) => edit.dirty(),
-            Some(Layer::ProjectRename(edit)) => edit.dirty(),
-            Some(Layer::ApprovalEditor(edit)) => match &edit.1 {
-                crate::approvals::Draft::Deny(reason) => !reason.trim().is_empty(),
-                crate::approvals::Draft::Remember(_) => true,
-            },
-            Some(Layer::ConnectForm(_))
-                if self.connection.starting_local || self.connection.pairing.is_some() =>
-            {
+        match self.layers.top().map(|layer| self.unsaved(layer)) {
+            Some(Unsaved::Busy) => return Task::none(),
+            Some(Unsaved::Dirty) => {
+                self.ask_discard();
                 return Task::none();
             }
-            Some(Layer::ConnectForm(form)) => form.dirty(),
-            Some(Layer::CloseConsent(_)) => false,
-            Some(_) | None => false,
-        };
-        if dirty {
-            self.ask_discard();
-            return Task::none();
+            Some(Unsaved::Clean) | None => {}
         }
         match self.layers.top() {
             Some(Layer::Palette(_)) => self.palette_update(PaletteMsg::Close),
@@ -143,10 +122,8 @@ impl App {
                 self.layers.set_folder_picker(None);
                 Task::none()
             }
-            Some(Layer::NewSession(screen)) => {
-                if screen.launch.as_ref().is_none_or(|launch| !launch.busy()) {
-                    self.layers.set_new_session(None);
-                }
+            Some(Layer::NewSession(_)) => {
+                self.layers.set_new_session(None);
                 Task::none()
             }
             Some(Layer::Defaults(_)) => {

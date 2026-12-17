@@ -32,7 +32,7 @@ fn rename_sends_the_trimmed_title_and_an_empty_one_sends_nothing() {
     let session = app.model.list.sessions[1].id;
     cat(&mut app, CatalogMsg::StartRename(session));
     assert_eq!(
-        app.layers.session_rename().map(|(_, t)| t.as_str()),
+        app.layers.session_rename().map(|edit| edit.name.as_str()),
         Some("Explain the session actor"),
         "rename starts from the current title"
     );

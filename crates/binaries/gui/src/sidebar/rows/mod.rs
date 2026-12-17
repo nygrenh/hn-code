@@ -154,9 +154,12 @@ pub(crate) fn session<'a>(
     render_editor: bool,
 ) -> Element<'a, Message> {
     if render_editor
-        && let Some((_, value)) = app.layers.session_rename().filter(|(id, _)| *id == s.id)
+        && let Some(edit) = app
+            .layers
+            .session_rename()
+            .filter(|edit| edit.target == s.id)
     {
-        return app.layers.inline_widget(rename(l, value, indent));
+        return app.layers.inline_widget(rename(l, &edit.name, indent));
     }
     let selected = app.active == Some(s.id);
     let shown = crate::labels::session_label(&app.model, s, false);

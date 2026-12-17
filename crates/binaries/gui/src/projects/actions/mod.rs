@@ -8,7 +8,7 @@ use client_state::view::{Intent, Mutation, Q, TurnOverrides};
 use iced::Task;
 use iced::widget::operation;
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, NameEdit};
 use crate::conversation::branch;
 
 use super::state::CatalogMsg;
@@ -56,12 +56,13 @@ impl App {
                     .map(|row| row.title.clone())
                     .unwrap_or_default();
                 self.layers.set_session_menu(None);
-                self.layers.set_session_rename(Some((session, title)));
+                self.layers
+                    .set_session_rename(Some(NameEdit::new(session, title)));
                 return operation::focus(RENAME_ID);
             }
             CatalogMsg::RenameInput(text) => {
-                if let Some((_, title)) = self.layers.session_rename_mut() {
-                    *title = text;
+                if let Some(edit) = self.layers.session_rename_mut() {
+                    edit.name = text;
                 }
             }
             CatalogMsg::RenameSubmit => self.rename(),
@@ -138,10 +139,11 @@ impl App {
     }
 
     fn rename(&mut self) {
-        let Some((session, title)) = self.layers.take_session_rename() else {
+        let Some(edit) = self.layers.take_session_rename() else {
             return;
         };
-        let title = title.trim().to_owned();
+        let session = edit.target;
+        let title = edit.name.trim().to_owned();
         let unchanged = self
             .model
             .row(session)

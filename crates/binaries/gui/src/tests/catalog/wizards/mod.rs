@@ -113,6 +113,28 @@ fn read_id(recorder: &super::Recorder) -> IntentId {
 }
 
 #[test]
+fn a_submitting_wizard_survives_escape_and_counts_at_close() {
+    let (mut app, recorder) = demo();
+    ready(&mut app);
+    let session = app.active.unwrap();
+    send(&mut app, WizardMsg::Open(session));
+    let id = read_id(&recorder);
+    let detail = detail_with(&app, session, Vec::new());
+    reply(&mut app, id, detail);
+    send(&mut app, WizardMsg::Wait(Wait::Seconds));
+    send(&mut app, WizardMsg::WaitSeconds("60".into()));
+    go(&mut app, Nav::Primary);
+    assert!(app.layers.wizard().unwrap().busy());
+    let owner = app.layers.focus_key();
+    drop(app.update(Message::DismissLayer));
+    assert_eq!(app.layers.focus_key(), owner);
+    assert_eq!(
+        app.unsaved(app.layers.top().unwrap()),
+        crate::app::layers::Unsaved::Busy
+    );
+}
+
+#[test]
 fn settings_wizard_lists_existing_rules_and_removes_the_marked_ones() {
     let (mut app, recorder) = demo();
     ready(&mut app);

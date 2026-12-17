@@ -79,6 +79,8 @@ impl App {
         self.close.active = Some((window, attempt));
         self.close.deadline = Some(deadline);
         self.close.frozen = true;
+        // The release may arrive while frozen and be dropped.
+        self.dividing = false;
         self.close.phase = Some(Phase::WaitingBarrier);
         self.close.prior_sink = self.sink.clone();
         self.close.dirty_layers = drafts::count(self);

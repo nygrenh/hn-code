@@ -136,7 +136,11 @@ impl App {
                     Some(k)
                 };
             }
-            Message::Resize(id, r) => self.layout.set_ratio(id, r),
+            Message::Resize(id, r) => {
+                self.layout.set_ratio(id, r);
+                self.dividing = true;
+            }
+            Message::DividerReleased => self.dividing = false,
             Message::Activate(k) => self.active_pane = k,
             Message::MovePane(dir) => {
                 if let Some(t) = self.layout.neighbor(self.active_pane, dir, &self.shown) {

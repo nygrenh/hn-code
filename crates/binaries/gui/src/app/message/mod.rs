@@ -95,6 +95,7 @@ pub(crate) enum Message {
     TogglePane(Pane),
     PaneMaximize(Pane),
     Resize(SplitId, f32),
+    DividerReleased,
     DropPane(Pane, Target),
     Activate(Pane),
     MovePane(Dir),

@@ -16,6 +16,7 @@ use crate::projects::{Dialog, EditDraft, wizard::Wizard};
 use crate::queue::Editing;
 use crate::settings::Modal;
 
+pub(crate) use behavior::Unsaved;
 pub(super) use confirm::view as confirm_view;
 pub(crate) use confirm::{ConfirmMsg, Confirmation, Destructive, named_session};
 
@@ -24,6 +25,7 @@ pub(crate) use input::{gate, item_gate};
 pub(super) use select::view as choices_view;
 pub(crate) use select::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 
+mod behavior;
 mod confirm;
 mod input;
 mod select;
@@ -54,7 +56,7 @@ pub(crate) enum Layer {
     RemoveMaster(Box<RemoveAsk>),
     Sidebar,
     SessionMenu(Box<Q<SessionId>>),
-    SessionRename(Box<(Q<SessionId>, String)>),
+    SessionRename(Box<NameEdit<SessionId>>),
     DeleteSession(Box<Q<SessionId>>),
     Resend(Box<EditDraft>),
     ApprovalEditor(Box<(Key, Draft)>),
@@ -479,7 +481,7 @@ surface!(
 );
 surface!(
     SessionRename,
-    (Q<SessionId>, String),
+    NameEdit<SessionId>,
     [session_rename],
     [session_rename_mut],
     set_session_rename,

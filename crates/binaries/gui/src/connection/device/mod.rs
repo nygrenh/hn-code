@@ -122,7 +122,7 @@ impl DeviceWizard {
             .map(|(_, state)| state)
     }
 
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         matches!(
             self.state(),
             Some(

@@ -4,9 +4,10 @@ use crate::prelude::*;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use client_state::view::TurnOverrides;
 use iced::Task;
 
-use crate::persist::{self, UiState};
+use crate::persist::{self, ComposerDraft, ComposerOverride, UiState, WorkspaceState};
 
 use super::{App, LocalOperation, Message};
 
@@ -14,9 +15,92 @@ use super::{App, LocalOperation, Message};
 pub(super) struct StateWriter {
     pub(super) writing: bool,
     pending: bool,
+    /// The saved view as of the last change that asked for a write.
+    seen: Option<UiState>,
 }
 
 impl App {
+    /// Everything that triggers a save when it changes; drafts and recovered text ride along.
+    ///
+    /// The literals are exhaustive so a new persisted field has to be placed here.
+    fn saved_view(&self) -> UiState {
+        let mut collapsed_projects: Vec<_> = self.collapsed.iter().copied().collect();
+        collapsed_projects.sort_unstable();
+        let mut composer_overrides: Vec<_> = self
+            .catalog
+            .overrides
+            .iter()
+            .filter(|(_, overrides)| **overrides != TurnOverrides::default())
+            .map(|(session, overrides)| ComposerOverride {
+                session: *session,
+                overrides: *overrides,
+            })
+            .collect();
+        composer_overrides.sort_by_key(|kept| kept.session);
+        UiState {
+            layout: self.layout.clone(),
+            shown: self.shown,
+            sidebar: self.sidebar,
+            settings: self.settings,
+            layouts: self.saved_layouts.clone(),
+            workspace: WorkspaceState {
+                active_session: self.active.or(self.restored_active),
+                collapsed_projects,
+                active_pane: self.shown[self.active_pane].then_some(self.active_pane),
+                composer_drafts: Vec::new(),
+                composer_overrides,
+                recovered_messages: Vec::new(),
+                next_recovery_id: None,
+            },
+        }
+    }
+
+    /// The state that is saved between runs.
+    pub(crate) fn capture_ui_state(&self) -> UiState {
+        let mut state = self.saved_view();
+        let mut drafts: Vec<_> = self
+            .session_ui
+            .iter()
+            .filter(|(session, ui)| Some(**session) != self.active && !ui.draft.is_empty())
+            .map(|(session, ui)| ComposerDraft {
+                session: *session,
+                text: ui.draft.clone(),
+            })
+            .collect();
+        if let Some(session) = self.active {
+            let text = self.input.text();
+            if !text.is_empty() {
+                drafts.push(ComposerDraft { session, text });
+            }
+        }
+        state.workspace.composer_drafts = drafts;
+        state
+            .workspace
+            .recovered_messages
+            .clone_from(&self.workspace.recovered_messages);
+        state.workspace.next_recovery_id = self.workspace.next_recovery_id;
+        state
+    }
+
+    /// Takes the current view as already on disk.
+    pub(super) fn mark_saved(&mut self) {
+        self.writer.seen = Some(self.saved_view());
+    }
+
+    /// Writes if the saved view changed, whichever message changed it.
+    pub(super) fn save_changes(&mut self) -> Task<Message> {
+        // A divider drag is written once, on release.
+        if self.state_path.is_none() || self.dividing {
+            return Task::none();
+        }
+        let view = self.saved_view();
+        if self.writer.seen.as_ref() == Some(&view) {
+            return Task::none();
+        }
+        self.writer.seen = Some(view);
+        self.save()
+    }
+
     /// Schedules a preference write. An in-flight write finishes before the latest one.
     pub(crate) fn save(&mut self) -> Task<Message> {
         let Some(path) = self.state_path.clone() else {

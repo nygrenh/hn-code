@@ -104,6 +104,8 @@ pub(crate) struct App {
     pub(crate) layout_version: u64,
     pub(crate) active_pane: Pane,
     pub(crate) next_split: SplitId,
+    /// A divider drag is in progress.
+    dividing: bool,
     pub(crate) layers: layers::LayerStack,
     pub(crate) recent_cmds: Vec<Cmd>,
     pub(crate) settings: Settings,
@@ -200,6 +202,7 @@ impl App {
             layout_version: 0,
             active_pane: Pane::Conversation,
             next_split,
+            dividing: false,
             layers: layers::LayerStack::default(),
             recent_cmds: Vec::new(),
             settings,
@@ -227,61 +230,8 @@ impl App {
         };
         let workspace = app.workspace.clone();
         app.restore_workspace(&workspace);
+        app.mark_saved();
         app
-    }
-
-    /// The state that is saved between runs.
-    pub(crate) fn capture_ui_state(&self) -> UiState {
-        let mut workspace = self.workspace.clone();
-        workspace.active_session = self.active.or(self.restored_active);
-        workspace.collapsed_projects = self.collapsed.iter().copied().collect();
-        workspace.collapsed_projects.sort_unstable();
-        workspace.active_pane = self.shown[self.active_pane].then_some(self.active_pane);
-        workspace.composer_drafts = self
-            .session_ui
-            .iter()
-            .filter(|(_, ui)| !ui.draft.is_empty())
-            .map(|(session, ui)| persist::ComposerDraft {
-                session: *session,
-                text: ui.draft.clone(),
-            })
-            .collect();
-        if let Some(session) = self.active {
-            let text = self.input.text();
-            if !text.is_empty() {
-                workspace
-                    .composer_drafts
-                    .retain(|draft| draft.session != session);
-                workspace
-                    .composer_drafts
-                    .push(persist::ComposerDraft { session, text });
-            } else {
-                workspace
-                    .composer_drafts
-                    .retain(|draft| draft.session != session);
-            }
-        }
-        workspace.composer_overrides = self
-            .catalog
-            .overrides
-            .iter()
-            .filter(|(_, overrides)| **overrides != client_state::view::TurnOverrides::default())
-            .map(|(session, overrides)| persist::ComposerOverride {
-                session: *session,
-                overrides: *overrides,
-            })
-            .collect();
-        workspace
-            .composer_overrides
-            .sort_by_key(|kept| kept.session);
-        UiState {
-            layout: self.layout.clone(),
-            shown: self.shown,
-            sidebar: self.sidebar,
-            settings: self.settings,
-            layouts: self.saved_layouts.clone(),
-            workspace,
-        }
     }
 
     /// Records a palette command as most recent.
@@ -331,11 +281,29 @@ impl App {
                 iced::time::every(DEVICE_POLL).map(|_| crate::connection::DeviceMsg::Poll.into()),
             );
         }
+        if self.dividing {
+            subs.push(iced::event::listen_raw(divider_end));
+        }
         if let Link::Live(live) = &self.link {
             subs.push(Subscription::run_with(live.clone(), live::feed));
         }
         Subscription::batch(subs)
     }
+}
+
+/// The release that ends a divider drag, seen even when a layer gates the dock.
+fn divider_end(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: window::Id,
+) -> Option<Message> {
+    matches!(
+        event,
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+            iced::mouse::Button::Left
+        )) | iced::Event::Window(window::Event::Unfocused)
+    )
+    .then_some(Message::DividerReleased)
 }
 
 fn key_event(

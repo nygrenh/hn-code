@@ -14,12 +14,12 @@ use iced::{Task, window};
 use crate::connection::{ConnMsg, Routed};
 use crate::conversation;
 use crate::session_ui::follow_after;
-use crate::settings::{self, SettingsMsg};
+use crate::settings;
 
 use super::{App, Message};
 
 impl App {
-    /// Applies one message; layout and preference changes are saved.
+    /// Applies one message, then saves whatever persisted state it changed.
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         let close_navigation = self.layers.close_consent().is_some()
             && matches!(
@@ -77,37 +77,6 @@ impl App {
             self.close.deferred_snapshot = Some(std::sync::Arc::clone(model));
             return Task::none();
         }
-        let persist = matches!(
-            message,
-            Message::DropPane(..)
-                | Message::MovePane(_)
-                | Message::TogglePane(_)
-                | Message::ResetLayout
-                | Message::ApplyLayout(_)
-                | Message::SaveLayout
-                | Message::DeleteLayout(_)
-                | Message::FocusPane(_)
-                | Message::ToggleTheme
-                | Message::ToggleSidebar
-                | Message::SelectSession(_)
-                | Message::Catalog(
-                    crate::projects::CatalogMsg::PickMode(..)
-                        | crate::projects::CatalogMsg::PickProfile(..),
-                )
-                | Message::ToggleProject(_)
-                | Message::Activate(_)
-                | Message::Settings(
-                    SettingsMsg::Theme(_)
-                        | SettingsMsg::Accent(_)
-                        | SettingsMsg::UiFont(_)
-                        | SettingsMsg::CodeFont(_)
-                        | SettingsMsg::Sidebar(_)
-                        | SettingsMsg::Reduce(_)
-                        | SettingsMsg::Toasts(_)
-                        | SettingsMsg::DesktopNotify(_)
-                        | SettingsMsg::Reset
-                )
-        );
         let focus = self.layers.focus_key();
         let frame = matches!(message, Message::Frame(_));
         self.queue_observe(&message);
@@ -131,10 +100,11 @@ impl App {
         } else {
             Task::batch([task, self.logo_sync()])
         };
-        let task = if persist {
-            Task::batch([task, self.save()])
-        } else {
+        // The close protocol writes its own checkpoint.
+        let task = if self.close.frozen {
             task
+        } else {
+            Task::batch([task, self.save_changes()])
         };
         if self.layers.focus_key() != focus {
             task.chain(self.restore_layer_focus())
@@ -294,13 +264,7 @@ impl App {
                 return Task::batch([autostart, self.connection_producers_settled()]);
             }
             Message::DismissNotice(id) => self.notices.dismiss(id),
-            Message::Undo(token) => {
-                let matched = self.undo.as_ref().is_some_and(|undo| undo.token == token);
-                self.run_undo(token);
-                if matched {
-                    return self.save();
-                }
-            }
+            Message::Undo(token) => self.run_undo(token),
             Message::RetryNotice(id) => self.retry_notice(id),
             Message::Frame(now) => return self.frame(now),
             Message::ReplaceProfileKey(profile) => {

@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
-use crate::app::App;
+use crate::app::{App, Message};
 use crate::persist::{self, UiState};
 
 use super::write_ui_state;
@@ -29,6 +29,51 @@ fn preference_requests_during_a_write_coalesce_into_one_next_write() {
     assert!(!app.writer.pending);
     drop(app.ui_state_saved(Ok(())));
     assert!(!app.writer.writing);
+}
+
+#[test]
+fn a_divider_drag_is_saved_once_on_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(
+        crate::demo::model().unwrap(),
+        UiState::default(),
+        true,
+        Some(dir.path().join("gui-state.json")),
+    );
+    let crate::dock::Node::Split { id, .. } = app.layout else {
+        panic!("the default layout is split");
+    };
+    let before = app.layout.clone();
+    for ratio in [0.3, 0.35, 0.4] {
+        drop(app.update(Message::Resize(id, ratio)));
+        assert!(!app.writer.writing);
+    }
+    drop(app.update(Message::DividerReleased));
+    assert!(app.writer.writing);
+    assert!(!app.writer.pending);
+    assert_ne!(app.capture_ui_state().layout, before);
+}
+
+#[test]
+fn only_a_changed_saved_value_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(
+        crate::demo::model().unwrap(),
+        UiState::default(),
+        true,
+        Some(dir.path().join("gui-state.json")),
+    );
+    drop(app.update(Message::Noop));
+    drop(
+        app.update(Message::Edit(iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Insert('a'),
+        ))),
+    );
+    assert!(!app.writer.writing);
+    // No message names this change; the next one still saves it.
+    app.sidebar = !app.sidebar;
+    drop(app.update(Message::Noop));
+    assert!(app.writer.writing);
 }
 
 #[tokio::test]
