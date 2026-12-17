@@ -11,7 +11,7 @@ use iced::advanced::graphics::text::{cosmic_text, font_system};
 use iced::advanced::text::{self, Paragraph as _, Renderer as _};
 use iced::alignment::Vertical;
 use iced::font::{Style, Weight};
-use iced::{Color, Font, Point, Rectangle};
+use iced::{Color, Font, Pixels, Point, Rectangle, Size};
 
 use cosmic_text::fontdb;
 
@@ -133,6 +133,35 @@ pub(crate) fn curated(system: &fontdb::Database) -> fontdb::Database {
 }
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
+
+/// `content` shaped on one unbounded line.
+pub(crate) fn single_line(content: &str, font: Font, pixels: f32, line: f32) -> Paragraph {
+    Paragraph::with_text(text::Text {
+        content,
+        bounds: Size::INFINITE,
+        font,
+        size: Pixels(pixels),
+        line_height: text::LineHeight::Relative(line),
+        // An explicit alignment leaves right-to-left glyphs at infinity in iced 0.14.
+        align_x: text::Alignment::Default,
+        align_y: Vertical::Top,
+        shaping: text::Shaping::Advanced,
+        wrapping: text::Wrapping::None,
+    })
+}
+
+thread_local! {
+    static ELLIPSES: RefCell<HashMap<(Font, u32, u32), Paragraph>> = RefCell::default();
+}
+
+/// The `…` of one text style, shaped once.
+pub(crate) fn ellipsis(font: Font, pixels: f32, line: f32) -> Paragraph {
+    ELLIPSES.with_borrow_mut(|kept| {
+        kept.entry((font, pixels.to_bits(), line.to_bits()))
+            .or_insert_with(|| single_line("…", font, pixels, line))
+            .clone()
+    })
+}
 
 /// Paragraphs of painted strings, kept in widget state so a frame reshapes nothing.
 #[derive(Default)]

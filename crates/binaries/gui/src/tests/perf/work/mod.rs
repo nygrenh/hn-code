@@ -103,8 +103,8 @@ fn a_streamed_delta_reshapes_only_its_paragraph() {
 }
 
 #[test]
-fn a_width_change_reshapes_truncated_lines() {
+fn a_width_change_reshapes_no_line() {
     let (mut rig, _) = open(SMALL);
     let work = rig.rebuild(WIDTH - 100);
-    assert_eq!(work.counts.lines_reshaped, 55);
+    assert_eq!(work.counts.lines_reshaped, 0);
 }

@@ -14,7 +14,7 @@ pub(crate) struct Counters {
     pub(crate) rows_built: u64,
     pub(crate) panes_built: u64,
     pub(crate) snapshots_applied: u64,
-    /// `Line` truncations computed.
+    /// `Line` texts shaped.
     pub(crate) lines_reshaped: u64,
     /// Redraws the probe saw.
     pub(crate) redraws: u64,

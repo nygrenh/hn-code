@@ -1,26 +1,25 @@
-//! Single-line text shaped at grapheme boundaries.
+//! Single-line text, shaped once and cut at grapheme boundaries.
 use crate::prelude::*;
-
-use std::borrow::Cow;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self, Paragraph as _, Renderer as _};
 use iced::advanced::widget;
 use iced::advanced::{Clipboard, Shell, overlay};
-use iced::{
-    Color, Element, Event, Font, Length, Pixels, Rectangle, Size, Vector, alignment, mouse,
-};
-use unicode_segmentation::UnicodeSegmentation;
+use iced::{Color, Element, Event, Font, Length, Point, Rectangle, Size, Vector, mouse};
 
 use crate::app::Message;
+use crate::fonts;
 
 use super::Ctx;
 use super::action::tip_body;
 use super::host::{Custom, Kids, Refs, host};
 use crate::theme::Type;
+use shaped::{Shaped, baseline};
 use tip::PassiveTip;
 
+mod cut;
+mod shaped;
 mod tip;
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -40,17 +39,6 @@ pub(crate) struct Line<'a> {
 pub(crate) struct State {
     cache: Option<Shaped>,
     hovered: bool,
-}
-
-struct Shaped {
-    source: String,
-    font: Font,
-    pixels: f32,
-    line: f32,
-    width: f32,
-    prefix: String,
-    paragraph: Paragraph,
-    truncated: bool,
 }
 
 impl<'a> Line<'a> {
@@ -96,79 +84,6 @@ impl<'a> Line<'a> {
     pub(super) fn has_text(&self) -> bool {
         !self.source.trim().is_empty()
     }
-
-    fn make_shape(&self, width: f32) -> Shaped {
-        crate::perf::count(|c| c.lines_reshaped += 1);
-        let text = if !self.has_text() {
-            Cow::Borrowed("")
-        } else if self.source.contains(['\n', '\r']) {
-            Cow::Owned(self.source.replace(['\n', '\r'], " "))
-        } else {
-            Cow::Borrowed(self.source.as_str())
-        };
-        let (prefix, paragraph, truncated) = fit(&text, self.font, self.pixels, self.line, width);
-        Shaped {
-            source: self.source.clone(),
-            font: self.font,
-            pixels: self.pixels,
-            line: self.line,
-            width,
-            prefix,
-            paragraph,
-            truncated,
-        }
-    }
-}
-
-fn shape(value: &str, font: Font, pixels: f32, line: f32) -> Paragraph {
-    Paragraph::with_text(text::Text {
-        content: value,
-        bounds: Size::INFINITE,
-        font,
-        size: Pixels(pixels),
-        line_height: text::LineHeight::Relative(line),
-        align_x: text::Alignment::Left,
-        align_y: alignment::Vertical::Top,
-        shaping: text::Shaping::Advanced,
-        wrapping: text::Wrapping::None,
-    })
-}
-
-fn fit(value: &str, font: Font, pixels: f32, line: f32, width: f32) -> (String, Paragraph, bool) {
-    let full = shape(value, font, pixels, line);
-    if value.is_empty() || full.min_width() <= width {
-        return (value.to_owned(), full, false);
-    }
-    let ellipsis = shape("…", font, pixels, line);
-    if ellipsis.min_width() > width || width <= 0.0 {
-        return (String::new(), shape("", font, pixels, line), true);
-    }
-    let mut best = ("…".to_owned(), ellipsis, true);
-    let ends: Vec<_> = value
-        .grapheme_indices(true)
-        .skip(1)
-        .map(|(index, _)| index)
-        .collect();
-    let mut low = 0;
-    let mut high = ends.len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let Some(end) = ends.get(middle).copied() else {
-            break;
-        };
-        let Some(prefix) = value.get(..end) else {
-            break;
-        };
-        let candidate = format!("{prefix}…");
-        let paragraph = shape(&candidate, font, pixels, line);
-        if paragraph.min_width() <= width {
-            best = (candidate, paragraph, true);
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    best
 }
 
 impl<'a> From<Line<'a>> for Element<'a, Message> {
@@ -199,20 +114,17 @@ impl Custom<Message> for Line<'_> {
     ) -> layout::Node {
         let limits = limits.width(self.width);
         let width = limits.max().width;
-        let cached = state.cache.get_or_insert_with(|| self.make_shape(width));
-        if cached.source != self.source
-            || cached.font != self.font
-            || cached.width.to_bits() != width.to_bits()
-            || cached.pixels.to_bits() != self.pixels.to_bits()
-            || cached.line.to_bits() != self.line.to_bits()
-        {
-            *cached = self.make_shape(width);
-        }
-        let measured = cached.paragraph.min_bounds();
+        let cached = self.arrange(&mut state.cache, width);
+        let measured = cached.full.min_bounds();
+        let shown = cached
+            .fit
+            .cut
+            .as_ref()
+            .map_or(measured.width, |cut| cut.width);
         let size = limits.resolve(
             self.width,
             Length::Shrink,
-            Size::new(measured.width.min(width), measured.height.max(self.pixels)),
+            Size::new(shown.min(width), measured.height.max(self.pixels)),
         );
         layout::Node::new(size)
     }
@@ -228,10 +140,33 @@ impl Custom<Message> for Line<'_> {
         _: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if let Some(shaped) = &state.cache
-            && let Some(bounds) = layout.bounds().intersection(viewport)
-        {
-            renderer.fill_paragraph(&shaped.paragraph, layout.position(), self.color, bounds);
+        let Some(shaped) = &state.cache else { return };
+        let Some(bounds) = layout.bounds().intersection(viewport) else {
+            return;
+        };
+        let origin = layout.position();
+        let Some(cut) = &shaped.fit.cut else {
+            renderer.fill_paragraph(&shaped.full, origin, self.color, bounds);
+            return;
+        };
+        let mut x = origin.x + cut.start;
+        for span in &cut.spans {
+            let range = Rectangle {
+                x,
+                width: span.to - span.from,
+                ..bounds
+            };
+            if let Some(clip) = bounds.intersection(&range) {
+                let at = Point::new(x - span.from, origin.y);
+                renderer.fill_paragraph(&shaped.full, at, self.color, clip);
+            }
+            x += range.width;
+        }
+        if cut.width > 0.0 {
+            // Fallback faces can move the line's baseline.
+            let drop = baseline(&shaped.full) - baseline(&shaped.ellipsis);
+            let at = Point::new(origin.x + cut.ellipsis, origin.y + drop);
+            renderer.fill_paragraph(&shaped.ellipsis, at, self.color, bounds);
         }
     }
 
@@ -244,7 +179,7 @@ impl Custom<Message> for Line<'_> {
         operation: &mut dyn widget::Operation,
     ) {
         if let Some(cached) = &state.cache {
-            operation.text(None, layout.bounds(), &cached.prefix);
+            operation.text(None, layout.bounds(), &cached.fit.visible);
         }
     }
 
@@ -260,7 +195,10 @@ impl Custom<Message> for Line<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let hovered = state.cache.as_ref().is_some_and(|cached| cached.truncated)
+        let hovered = state
+            .cache
+            .as_ref()
+            .is_some_and(|cached| cached.fit.cut.is_some())
             && cursor.is_over(layout.bounds())
             && cursor.is_over(*viewport);
         if hovered != state.hovered {
@@ -290,7 +228,12 @@ impl Custom<Message> for Line<'_> {
         _: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        if !state.hovered || !state.cache.as_ref().is_some_and(|cached| cached.truncated) {
+        if !state.hovered
+            || !state
+                .cache
+                .as_ref()
+                .is_some_and(|cached| cached.fit.cut.is_some())
+        {
             return None;
         }
         Some(overlay::Element::new(Box::new(PassiveTip {
