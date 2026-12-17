@@ -35,8 +35,8 @@ iced = { workspace = true, features = [
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde-base = { workspace = true }
-# select! over runtime events and snapshots; blocking file I/O off the executor.
-tokio = { workspace = true, features = ["macros", "rt"] }
+# select! and pacing of runtime events and snapshots; blocking file I/O off the executor.
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 tracing = { workspace = true }
 time = { workspace = true, features = ["local-offset"] }
 unicode-segmentation = { workspace = true }
@@ -58,5 +58,7 @@ tokio = { workspace = true, features = [
   "macros",
   "process",
   "rt-multi-thread",
+  "sync",
+  "test-util",
   "time",
 ] }

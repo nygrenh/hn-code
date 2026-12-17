@@ -4,19 +4,57 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
-use client_runtime::{ClientSnapshot, LocalStoreOperation, RuntimeEvent};
+use client_runtime::{
+    ClientHandle, ClientSnapshot, EventStream, LocalStoreOperation, RuntimeEvent,
+};
+use client_state::view::ClientEvent;
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream};
 
 use crate::app::{Cause, Message};
 
 use super::Live;
+use super::pace::{Events, Pacer, Published, Step};
 use super::prepare::Preparer;
 use super::snapshot;
 
 /// Messages buffered towards the UI; the runtime never waits on it because
 /// snapshots coalesce and events have their own bounded stream.
 const BUFFER: usize = 64;
+
+impl Published for ClientHandle {
+    type State = Arc<ClientSnapshot>;
+
+    async fn changed(&mut self) -> bool {
+        Self::changed(self).await.is_ok()
+    }
+
+    fn latest(&self) -> (u64, Self::State) {
+        let snapshot = self.snapshot();
+        (snapshot.version(), snapshot)
+    }
+}
+
+impl Events for EventStream {
+    type Event = RuntimeEvent;
+
+    async fn next(&mut self) -> Option<RuntimeEvent> {
+        Self::next(self).await
+    }
+}
+
+/// Whether the UI reads the snapshot to handle `event`; the rest only announce a change.
+fn reads_state(event: &RuntimeEvent) -> bool {
+    !matches!(
+        event,
+        RuntimeEvent::Client(
+            ClientEvent::Session { .. }
+                | ClientEvent::SessionListChanged { .. }
+                | ClientEvent::Attention { .. }
+                | ClientEvent::QueueChanged { .. }
+        )
+    )
+}
 
 /// Converts a published snapshot and parses its transcripts off the UI thread.
 fn snapshot_message(preparer: &mut Preparer, snapshot: Arc<ClientSnapshot>) -> Message {
@@ -69,30 +107,27 @@ fn event_message(
 
 /// Snapshot changes and runtime events of `live`, until the runtime stops.
 ///
-/// Starts with the current snapshot. Cancelled when the subscription is
+/// Starts with the current snapshot, then sends the latest at most once per
+/// [`SNAPSHOT_INTERVAL`](super::pace::SNAPSHOT_INTERVAL), or ahead of an event that
+/// reads it. Events keep their order. Cancelled when the subscription is
 /// dropped; that only stops reading, the runtime keeps running.
 pub(crate) fn feed(live: &Live) -> impl Stream<Item = Message> + use<> {
-    let mut handle = live.handle().clone();
-    let mut events = live.take_first_events();
+    let handle = live.handle().clone();
+    let events = live.take_first_events();
     iced::stream::channel(BUFFER, async move |mut out: mpsc::Sender<Message>| {
+        let latest = handle.clone();
+        let mut pacer = Pacer::new(handle, events, reads_state);
         let mut preparer = Preparer::default();
-        let first = snapshot_message(&mut preparer, handle.snapshot());
-        if out.send(first).await.is_err() {
-            return;
-        }
         loop {
-            let message = tokio::select! {
-                changed = handle.changed() => match changed {
-                    Ok(snapshot) => snapshot_message(&mut preparer, snapshot),
-                    Err(_stopped) => Message::RuntimeStopped,
-                },
-                event = events.next() => match event {
-                    Some(event) => match event_message(&mut preparer, event, handle.snapshot()) {
+            let message = match pacer.next().await {
+                Step::State(snapshot) => snapshot_message(&mut preparer, snapshot),
+                Step::Event(event) => {
+                    match event_message(&mut preparer, event, latest.snapshot()) {
                         Some(message) => message,
                         None => continue,
-                    },
-                    None => Message::RuntimeStopped,
-                },
+                    }
+                }
+                Step::Stopped => Message::RuntimeStopped,
             };
             let stopped = matches!(message, Message::RuntimeStopped);
             if out.send(message).await.is_err() || stopped {
