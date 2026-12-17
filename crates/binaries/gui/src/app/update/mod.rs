@@ -2,8 +2,6 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::theme::Motion;
-
 use std::time::{Duration, Instant};
 
 use client_state::re_exports::SessionId;
@@ -14,7 +12,6 @@ use iced::{Task, window};
 use crate::connection::{ConnMsg, Routed};
 use crate::conversation;
 use crate::session_ui::follow_after;
-use crate::settings;
 
 use super::{App, Cause, Message, Severity};
 
@@ -61,6 +58,8 @@ impl App {
                     | Message::RuntimeStopped
                     | Message::Started(_)
                     | Message::UiStateSaved(_)
+                    | Message::SwitchShown
+                    | Message::UndoExpired
                     | Message::Client(
                         ClientEvent::Intent { .. }
                             | ClientEvent::Paired { .. }
@@ -89,12 +88,14 @@ impl App {
         }
         let focus = self.layers.focus_key();
         let frame = matches!(message, Message::Frame(_));
+        let undo = self.undo.as_ref().map(|undo| undo.token);
         self.queue_observe(&message);
         self.logo.watch.message(&message, std::time::Instant::now());
         if matches!(message, Message::Key(..)) {
             self.logo_touch();
         }
         let task = self.update_inner(message);
+        let task = Task::batch([task, self.undo_timer(undo)]);
         if !self.close.frozen {
             self.queue_sync();
         }
@@ -277,7 +278,9 @@ impl App {
             Message::DismissNotice(id) => self.notices.dismiss(id),
             Message::Undo(token) => self.run_undo(token),
             Message::RetryNotice(id) => self.retry_notice(id),
-            Message::Frame(now) => return self.frame(now),
+            Message::Frame(now) => self.appearance.step(now),
+            Message::SwitchShown => return self.restore_scroll(),
+            Message::UndoExpired => self.undo_expire(Instant::now()),
             Message::ReplaceProfileKey(profile) => {
                 self.profiles_open();
                 let _ = self.refresh_offers(profile.master());
@@ -339,21 +342,8 @@ impl App {
         }
     }
 
-    fn frame(&mut self, now: Instant) -> Task<Message> {
-        self.undo_expire(now);
-        self.appearance.step(now);
-        let Some(start) = self.switch_start else {
-            return Task::none();
-        };
-        let len = settings::motion(
-            Motion::Base.duration(),
-            self.appearance.settings().reduce_motion,
-        );
-        let t = now.saturating_duration_since(start).as_secs_f32() / len.as_secs_f32().max(1e-3);
-        self.switch_t = t.min(1.0);
-        if t >= 1.0 {
-            self.switch_start = None;
-        }
+    /// Puts the shown session's transcript where it was left.
+    fn restore_scroll(&mut self) -> Task<Message> {
         if !std::mem::take(&mut self.restore) {
             return Task::none();
         }
@@ -390,6 +380,5 @@ impl App {
         self.follow = ui.follow;
         self.restore = true;
         self.switch_start = Some(Instant::now());
-        self.switch_t = 0.0;
     }
 }

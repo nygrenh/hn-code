@@ -14,10 +14,10 @@ use client_state::view::{SessionView, SyncState};
 use iced::widget::{Space, column, container, responsive, row, stack};
 use iced::{Center, Element, Fill, Length};
 
-use crate::anim::{ease_out, reveal};
+use crate::anim::{reveal, veil};
 use crate::app::{App, Message, layers::gate};
 use crate::icons::{Icon, icon};
-use crate::theme::{self, alpha};
+use crate::theme::{self, Motion};
 use crate::ui::Submit;
 use crate::ui::{
     Action, ActionKind, ActionState, Ctx, Editor, EditorHeight, EditorState, Line, SEMIBOLD,
@@ -116,16 +116,12 @@ fn transcript<'a>(
     .height(Fill);
     let mut layers: Vec<Element<'a, Message>> = vec![list.into()];
     // Session switch: the new transcript fades in from the background.
-    if app.switch_t < 1.0 {
-        let veil = alpha(p.bg, 1.0 - ease_out(app.switch_t));
-        layers.push(
-            container(Space::new())
-                .width(Fill)
-                .height(Fill)
-                .style(theme::flat(veil))
-                .into(),
-        );
-    }
+    layers.push(veil(
+        p.bg,
+        app.switch_start,
+        crate::settings::motion(Motion::Base.duration(), l.reduce),
+        app.restore.then_some(Message::SwitchShown),
+    ));
     let pill = Action::new(
         "Jump to latest",
         ActionKind::Secondary,

@@ -104,8 +104,8 @@ pub(crate) struct App {
     pub(crate) layers: layers::LayerStack,
     pub(crate) recent_cmds: Vec<Cmd>,
     pub(crate) appearance: Appearance,
+    /// When the shown session last changed; its transcript fades in from then.
     pub(crate) switch_start: Option<Instant>,
-    pub(crate) switch_t: f32,
     /// Where UI state is saved; `None` disables saving.
     state_path: Option<PathBuf>,
     writer: save::StateWriter,
@@ -193,7 +193,6 @@ impl App {
             recent_cmds: Vec::new(),
             appearance: Appearance::new(state.settings, system_dark),
             switch_start: None,
-            switch_t: 1.0,
             state_path,
             writer: save::StateWriter::default(),
             close: close::CloseState::default(),
@@ -222,7 +221,7 @@ impl App {
         self.recent_cmds.truncate(MAX_RECENT_CMDS);
     }
 
-    fn subscription(&self) -> Subscription<Message> {
+    pub(crate) fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             iced::event::listen_raw(key_event),
             window::open_events().map(Message::WindowOpened),
@@ -235,7 +234,7 @@ impl App {
         if modal.is_some_and(Modal::animating) {
             subs.push(window::frames().map(|_| Message::Settings(SettingsMsg::Frame)));
         }
-        if self.appearance.fading() || self.switch_start.is_some() || self.undo.is_some() {
+        if self.appearance.fading() {
             subs.push(window::frames().map(Message::Frame));
         }
         if let Some(p) = self.layers.palette()

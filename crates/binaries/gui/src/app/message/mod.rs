@@ -44,6 +44,10 @@ pub(crate) enum Message {
     },
     FormCancel(super::LayerId),
     Frame(Instant),
+    /// The newly shown session is laid out, so its scroll can be restored.
+    SwitchShown,
+    /// An undo window may have ended.
+    UndoExpired,
     ClockTick,
     ClockChanged(crate::connection::Clock),
     Key(keyboard::Event, iced::event::Status),

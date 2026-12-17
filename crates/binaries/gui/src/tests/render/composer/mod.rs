@@ -72,8 +72,6 @@ fn app(dark: bool) -> App {
         has_secret: true,
         revision: 1,
     }];
-    // Past the fade of a session switch.
-    app.switch_t = 1.0;
     for c in "hi".chars() {
         drop(app.update(Message::Edit(Edit::Edit(Change::Insert(c)))));
     }

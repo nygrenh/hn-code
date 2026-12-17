@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 
 use iced::{Color, Event, window};
 
+pub(crate) use fade::veil;
 pub(crate) use pulse::dot;
 pub(crate) use reveal::reveal;
 
+mod fade;
 mod pulse;
 mod reveal;
 

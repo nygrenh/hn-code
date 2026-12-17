@@ -3,6 +3,9 @@ use crate::prelude::*;
 
 use std::time::{Duration, Instant};
 
+use iced::Task;
+
+use crate::app::Message;
 use crate::app::workbench::LayoutState;
 use crate::layouts::Layout;
 use crate::settings::Settings;
@@ -145,6 +148,18 @@ impl crate::app::App {
         let mut undo = undo;
         undo.token = UndoToken(self.next_undo_token);
         self.undo = Some(undo);
+    }
+
+    /// Wakes the app when an undo offered since `before` runs out.
+    pub(super) fn undo_timer(&self, before: Option<UndoToken>) -> Task<Message> {
+        match &self.undo {
+            Some(undo) if Some(undo.token) != before => {
+                Task::perform(async { tokio::time::sleep(UNDO_WINDOW).await }, |()| {
+                    Message::UndoExpired
+                })
+            }
+            _ => Task::none(),
+        }
     }
 
     pub(crate) fn run_undo(&mut self, token: UndoToken) {
@@ -391,6 +406,7 @@ mod tests {
     use crate::prelude::*;
 
     use super::*;
+    use crate::dock::Pane;
 
     fn app() -> crate::app::App {
         crate::app::App::new(
@@ -399,6 +415,29 @@ mod tests {
             true,
             None,
         )
+    }
+
+    #[test]
+    fn an_offered_undo_starts_one_timer_that_clears_it_once_due() {
+        let mut app = app();
+        drop(app.update(Message::TogglePane(Pane::Queue)));
+        assert_eq!(app.update(Message::ResetLayout).units(), 1);
+        assert_eq!(app.update(Message::ToggleSidebar).units(), 0);
+        drop(app.update(Message::UndoExpired));
+        assert!(app.undo.is_some(), "an early timer leaves a newer offer");
+        app.undo.as_mut().unwrap().expires = Instant::now();
+        drop(app.update(Message::UndoExpired));
+        assert!(app.undo.is_none());
+    }
+
+    #[test]
+    fn a_showing_undo_adds_no_subscription() {
+        let mut app = app();
+        drop(app.update(Message::TogglePane(Pane::Queue)));
+        let idle = app.subscription().units();
+        drop(app.update(Message::ResetLayout));
+        assert!(app.undo.is_some());
+        assert_eq!(app.subscription().units(), idle);
     }
 
     #[test]
