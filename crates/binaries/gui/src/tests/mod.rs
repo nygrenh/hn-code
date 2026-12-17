@@ -7,6 +7,7 @@
 use crate::prelude::*;
 
 mod catalog;
+mod code_chunks;
 mod device;
 mod dock;
 mod errors;

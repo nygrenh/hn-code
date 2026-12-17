@@ -2,12 +2,12 @@
 use crate::prelude::*;
 
 use iced::widget::{Space, column, container, row, text};
-use iced::{Center, Element, Length};
+use iced::{Center, Color, Element, Length};
 
 use crate::app::Message;
 use crate::theme::{self, Radius, Type};
 
-use super::{Action, ActionKind, ActionState, Ctx, Line, MONO, Spacing};
+use super::{Action, ActionKind, ActionState, Ctx, Line, MONO, Spacing, keyed_column};
 
 mod sideways;
 
@@ -17,6 +17,8 @@ pub(crate) const MAX_LINES: usize = 500;
 pub(crate) const MAX_COLUMNS: usize = 2_000;
 /// Lines of a folded block.
 pub(crate) const FOLDED_LINES: usize = 10;
+/// Lines per text widget, so an append reshapes only the last one.
+const CODE_CHUNK_LINES: usize = 32;
 
 struct Fold {
     open: bool,
@@ -29,9 +31,14 @@ pub(crate) struct CodeBlock {
     id: String,
     language: Option<String>,
     fold: Option<Fold>,
+    #[cfg(test)]
+    whole: bool,
 }
 
 impl CodeBlock {
+    #[cfg(test)]
+    pub(crate) const CHUNK_LINES: usize = CODE_CHUNK_LINES;
+
     /// `id` must be unique among the code blocks on screen.
     pub(crate) fn new(ctx: Ctx, code: impl Into<String>, id: impl Into<String>) -> Self {
         Self {
@@ -40,7 +47,16 @@ impl CodeBlock {
             id: id.into(),
             language: None,
             fold: None,
+            #[cfg(test)]
+            whole: false,
         }
+    }
+
+    /// The body as one text, the reference for how chunks must look.
+    #[cfg(test)]
+    pub(crate) fn unchunked(mut self) -> Self {
+        self.whole = true;
+        self
     }
 
     pub(crate) fn language(mut self, language: Option<String>) -> Self {
@@ -73,6 +89,71 @@ fn visible(code: &str, max: usize) -> (String, usize) {
         }
     }
     (shown, lines.count())
+}
+
+fn right_to_left(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{200f}' | '\u{202b}' | '\u{202e}' | '\u{2067}'
+        | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
+        | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+}
+
+/// Every line break the shaper knows ("\r", "\r\n", "\n\r") written as "\n".
+fn unify_breaks(text: &str) -> String {
+    let mut unified = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '\r' | '\n') {
+            chars.next_if(|&next| matches!(next, '\r' | '\n') && next != c);
+            unified.push('\n');
+        } else {
+            unified.push(c);
+        }
+    }
+    unified
+}
+
+/// `text` cut every [`CODE_CHUNK_LINES`] lines, without the newline between chunks.
+fn chunks(text: &str) -> Vec<&str> {
+    // Right-to-left lines align to their text's width, so such a block stays whole.
+    if text.contains(right_to_left) {
+        return vec![text];
+    }
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while let Some((end, _)) = rest.match_indices('\n').nth(CODE_CHUNK_LINES - 1) {
+        let (head, tail) = rest.split_at(end);
+        chunks.push(head);
+        rest = tail.get(1..).unwrap_or_default();
+    }
+    chunks.push(rest);
+    chunks
+}
+
+/// The code as stacked chunks that look like one text.
+fn body<'a>(ctx: Ctx, shown: &str, color: Color) -> Element<'a, Message> {
+    // Chosen for the whole block: basic shaping draws tabs differently.
+    let shaping = if shown.is_ascii() {
+        text::Shaping::Basic
+    } else {
+        text::Shaping::Advanced
+    };
+    let shown = unify_breaks(shown);
+    keyed_column(
+        chunks(&shown)
+            .into_iter()
+            .enumerate()
+            .map(|(index, chunk)| (index, paragraph(ctx, chunk, color).shaping(shaping).into())),
+    )
+    .into()
+}
+
+fn paragraph<'a>(ctx: Ctx, code: &str, color: Color) -> text::Text<'a> {
+    text(code.to_owned())
+        .font(MONO)
+        .size(ctx.text_size(Type::Code))
+        .color(color)
+        .line_height(Type::Code.style().line)
+        .wrapping(text::Wrapping::None)
 }
 
 impl<'a> From<CodeBlock> for Element<'a, Message> {
@@ -108,12 +189,14 @@ impl<'a> From<CodeBlock> for Element<'a, Message> {
             .id(format!("copy-code:{}", block.id))
             .view(ctx),
         );
-        let body = text(shown)
-            .font(MONO)
-            .size(ctx.text_size(Type::Code))
-            .color(p.text)
-            .line_height(Type::Code.style().line)
-            .wrapping(text::Wrapping::None);
+        #[cfg(not(test))]
+        let body = body(ctx, &shown, p.text);
+        #[cfg(test)]
+        let body = if block.whole {
+            paragraph(ctx, &shown, p.text).into()
+        } else {
+            body(ctx, &shown, p.text)
+        };
         let mut content = column![
             container(header).padding(
                 iced::padding::left(ctx.space(Spacing::Lg))
