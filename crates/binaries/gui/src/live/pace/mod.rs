@@ -37,8 +37,8 @@ pub(super) enum Step<S, E> {
 pub(super) struct Pacer<P, E: Events> {
     published: P,
     events: E,
-    /// Whether handling an event reads the state, which then has to go first.
-    reads_state: fn(&E::Event) -> bool,
+    /// Events the UI does nothing with; every other one reads the state.
+    ignored: fn(&E::Event) -> bool,
     /// The version last sent.
     sent: Option<u64>,
     /// Earliest time of the next paced state.
@@ -53,11 +53,11 @@ pub(super) struct Pacer<P, E: Events> {
 }
 
 impl<P: Published, E: Events> Pacer<P, E> {
-    pub(super) fn new(published: P, events: E, reads_state: fn(&E::Event) -> bool) -> Self {
+    pub(super) fn new(published: P, events: E, ignored: fn(&E::Event) -> bool) -> Self {
         Self {
             published,
             events,
-            reads_state,
+            ignored,
             sent: None,
             due: Instant::now(),
             waiting: false,
@@ -104,10 +104,9 @@ impl<P: Published, E: Events> Pacer<P, E> {
                     self.closed = !open;
                 }
                 event = self.events.next() => match event {
+                    Some(event) if (self.ignored)(&event) => {}
                     Some(event) => {
-                        if (self.reads_state)(&event)
-                            && let Some(state) = self.unsent()
-                        {
+                        if let Some(state) = self.unsent() {
                             self.held = Some(event);
                             return Step::State(state);
                         }

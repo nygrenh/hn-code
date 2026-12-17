@@ -43,9 +43,9 @@ impl Events for EventStream {
     }
 }
 
-/// Whether the UI reads the snapshot to handle `event`; the rest only announce a change.
-fn reads_state(event: &RuntimeEvent) -> bool {
-    !matches!(
+/// Whether `event` only announces a change the snapshot carries, so the UI gets no message.
+pub(super) fn only_announces(event: &RuntimeEvent) -> bool {
+    matches!(
         event,
         RuntimeEvent::Client(
             ClientEvent::Session { .. }
@@ -108,15 +108,15 @@ fn event_message(
 /// Snapshot changes and runtime events of `live`, until the runtime stops.
 ///
 /// Starts with the current snapshot, then sends the latest at most once per
-/// [`SNAPSHOT_INTERVAL`](super::pace::SNAPSHOT_INTERVAL), or ahead of an event that
-/// reads it. Events keep their order. Cancelled when the subscription is
+/// [`SNAPSHOT_INTERVAL`](super::pace::SNAPSHOT_INTERVAL), or ahead of an event the UI
+/// acts on. Those keep their order; [`only_announces`] ones are skipped. Cancelled when the subscription is
 /// dropped; that only stops reading, the runtime keeps running.
 pub(crate) fn feed(live: &Live) -> impl Stream<Item = Message> + use<> {
     let handle = live.handle().clone();
     let events = live.take_first_events();
     iced::stream::channel(BUFFER, async move |mut out: mpsc::Sender<Message>| {
         let latest = handle.clone();
-        let mut pacer = Pacer::new(handle, events, reads_state);
+        let mut pacer = Pacer::new(handle, events, only_announces);
         let mut preparer = Preparer::default();
         loop {
             let message = match pacer.next().await {
