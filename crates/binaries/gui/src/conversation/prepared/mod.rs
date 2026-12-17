@@ -1,7 +1,7 @@
 //! Transcript texts parsed ahead of the view, reused while their turn is unchanged.
 use crate::prelude::*;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use client_state::re_exports::{BlockId, MessageId, ToolCallId, TurnId};
@@ -40,16 +40,21 @@ pub(crate) struct PreparedTurn {
     /// What opens under each finished tool call.
     outputs: HashMap<ToolCallId, Arc<str>>,
     estimate: Estimate,
+    /// The non-ASCII characters of those texts.
+    unusual: HashSet<char>,
 }
 
 impl PreparedTurn {
     fn new(turn: &Arc<TurnView>) -> Self {
         let mut texts = HashMap::new();
         let mut outputs = HashMap::new();
+        let mut unusual = HashSet::new();
+        let mut note = |text: &str| unusual.extend(text.chars().filter(|c| !c.is_ascii()));
         for entry in &turn.entries {
             match entry {
                 TranscriptEntry::User(message) => {
                     let (body, _) = content_text(&message.content);
+                    note(body);
                     let text = PreparedText {
                         doc: parse_markdown(body),
                         copy: Some(body.into()),
@@ -62,6 +67,7 @@ impl PreparedTurn {
                         BlockState::Completed { content, .. } => content_text(content).0,
                         BlockState::Aborted { .. } => continue,
                     };
+                    note(body);
                     let text = PreparedText {
                         doc: parse_markdown(body),
                         copy: None,
@@ -71,6 +77,7 @@ impl PreparedTurn {
                 TranscriptEntry::Block(_) => {}
                 TranscriptEntry::Tool(call) => {
                     if let ToolCallState::Completed(result) = &call.state {
+                        note(tool_output(result));
                         outputs.insert(call.id, tool_output(result).into());
                     }
                 }
@@ -81,6 +88,7 @@ impl PreparedTurn {
             texts,
             outputs,
             estimate: Estimate::of(turn),
+            unusual,
         }
     }
 
@@ -118,6 +126,18 @@ impl PreparedSession {
             })
             .collect();
         Self { turns }
+    }
+
+    /// Non-ASCII characters of the turns not shared with `previous`.
+    pub(crate) fn new_characters<'a>(
+        &'a self,
+        previous: Option<&'a Self>,
+    ) -> impl Iterator<Item = char> + 'a {
+        let fresh = self.turns.iter().filter(move |(id, turn)| {
+            let kept = previous.and_then(|previous| previous.turns.get(id));
+            !kept.is_some_and(|kept| Arc::ptr_eq(kept, turn))
+        });
+        fresh.flat_map(|(_, turn)| turn.unusual.iter().copied())
     }
 
     /// The preparation of exactly `turn`; `None` if it changed or was never prepared.

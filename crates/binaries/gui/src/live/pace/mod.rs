@@ -74,6 +74,12 @@ impl<P: Published, E: Events> Pacer<P, E> {
         if self.sent.is_some_and(|sent| version <= sent) {
             return None;
         }
+        let skipped = self
+            .sent
+            .map_or(0, |sent| version.saturating_sub(sent).saturating_sub(1));
+        if skipped > 0 {
+            tracing::debug!(target: "hn_code_gui::perf", skipped, "published states not sent");
+        }
         self.sent = Some(version);
         self.due = Instant::now() + SNAPSHOT_INTERVAL;
         Some(state)

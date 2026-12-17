@@ -47,6 +47,7 @@ impl App {
             rows,
             self.perf.budgets(),
             self.perf.beat().clone(),
+            self.perf.launched(),
         )
     }
 }

@@ -72,11 +72,22 @@ pub(crate) struct Perf {
     beat: Heartbeat,
     degrade: degrade::Degrade,
     watchdog: Option<watchdog::Watchdog>,
+    /// When the program started, until the first frame reports it.
+    launched: Option<Instant>,
 }
 
 impl Perf {
     pub(crate) const fn budgets(&self) -> Budgets {
         self.budgets
+    }
+
+    /// Times the first frame from `at`.
+    pub(crate) const fn launched_at(&mut self, at: Instant) {
+        self.launched = Some(at);
+    }
+
+    pub(crate) const fn launched(&self) -> Option<Instant> {
+        self.launched
     }
 
     /// Whether effects are turned down because the window stays slow.

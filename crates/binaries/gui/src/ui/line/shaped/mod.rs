@@ -50,6 +50,7 @@ impl Line<'_> {
             Cow::Borrowed(self.source.as_str())
         };
         let full = fonts::single_line(&text, self.font, self.pixels, self.line);
+        fonts::note_painted(&full, self.font);
         let ellipsis = fonts::ellipsis(self.font, self.pixels, self.line);
         let units = Units::new(&text, &full);
         let text = text.into_owned();

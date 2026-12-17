@@ -46,6 +46,8 @@ struct Log {
     /// The last redraw, if a widget asked for the next frame.
     animating: Option<Instant>,
     sent: Option<Instant>,
+    /// Program start, until the first frame is drawn.
+    launched: Option<Instant>,
 }
 
 impl Log {
@@ -73,6 +75,7 @@ struct Probe {
     built: Built,
     budgets: Budgets,
     beat: Heartbeat,
+    launched: Option<Instant>,
 }
 
 /// Times `root`, which took `view` to build with `rows_built` transcript rows.
@@ -82,6 +85,7 @@ pub(crate) fn probe(
     rows_built: u64,
     budgets: Budgets,
     beat: Heartbeat,
+    launched: Option<Instant>,
 ) -> Element<'_, Message> {
     let built = Built {
         took: view,
@@ -91,6 +95,7 @@ pub(crate) fn probe(
         built,
         budgets,
         beat,
+        launched,
     };
     host(probe, vec![root])
 }
@@ -101,6 +106,7 @@ impl Custom<Message> for Probe {
     fn state(&self) -> Self::State {
         RefCell::new(Log {
             pending: Some(self.built),
+            launched: self.launched,
             ..Log::default()
         })
     }
@@ -157,9 +163,15 @@ impl Custom<Message> for Probe {
         if let Some(child) = children.get(0) {
             child.draw(renderer, theme, style, layout, cursor, viewport);
         }
-        state
-            .borrow_mut()
-            .record(self.budgets, Phase::Draw, started.elapsed());
+        let mut log = state.borrow_mut();
+        log.record(self.budgets, Phase::Draw, started.elapsed());
+        if let Some(launched) = log.launched.take() {
+            tracing::info!(
+                target: "hn_code_gui::perf",
+                ms = launched.elapsed().as_millis(),
+                "first frame drawn"
+            );
+        }
     }
 
     fn update(

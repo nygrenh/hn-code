@@ -219,3 +219,16 @@ fn unchanged_text_is_never_reshaped() {
         assert!(changed.contains(shaping::text(run)), "streaming: {run}");
     }
 }
+
+#[test]
+fn a_character_without_a_glyph_is_counted_once() {
+    crate::fonts::install();
+    let mut coverage = crate::fonts::Coverage::default();
+    let mut check = || {
+        let before = crate::perf::Counters::now();
+        coverage.check("plain é \u{10FFFD}".chars());
+        crate::perf::Counters::now().since(before).missing_glyphs
+    };
+    assert_eq!(check(), 1);
+    assert_eq!(check(), 0);
+}

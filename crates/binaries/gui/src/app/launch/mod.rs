@@ -25,6 +25,7 @@ use super::{App, Cause, Link, LinkDown, Message, Severity, TITLE};
 /// [`ErrorKind::Window`] when the executor or window cannot be created;
 /// [`ErrorKind::LocalState`] when `--demo` content cannot be built.
 pub(crate) fn run(options: Options, backend: Option<Backend>) -> Result<(), Error> {
+    let launched = std::time::Instant::now();
     let dir = config::config_dir(options.config_dir.as_deref());
     let state_path = dir.as_deref().map(config::state_path);
     let loaded = state_path.as_deref().map(persist::load).unwrap_or_default();
@@ -81,6 +82,7 @@ pub(crate) fn run(options: Options, backend: Option<Backend>) -> Result<(), Erro
                 Task::none()
             }
         };
+        app.perf.launched_at(launched);
         let watch = app.perf.watch();
         (app, Task::batch([watch, start]))
     };

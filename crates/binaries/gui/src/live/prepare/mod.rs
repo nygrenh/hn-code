@@ -9,12 +9,14 @@ use client_state::re_exports::SessionId;
 use client_state::view::Q;
 
 use crate::conversation::prepared::PreparedSession;
+use crate::fonts::Coverage;
 use crate::model::Model;
 
 /// Remembers the last preparation, so only changed turns are parsed again.
 #[derive(Debug, Default)]
 pub(crate) struct Preparer {
     last: HashMap<Q<SessionId>, Arc<PreparedSession>>,
+    coverage: Coverage,
 }
 
 impl Preparer {
@@ -25,7 +27,9 @@ impl Preparer {
             .iter()
             .map(|(id, view)| {
                 let previous = self.last.get(id).map(Arc::as_ref);
-                (*id, Arc::new(PreparedSession::new(view, previous)))
+                let prepared = PreparedSession::new(view, previous);
+                self.coverage.check(prepared.new_characters(previous));
+                (*id, Arc::new(prepared))
             })
             .collect();
         self.last.clone()

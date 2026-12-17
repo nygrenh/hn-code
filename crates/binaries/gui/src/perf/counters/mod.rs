@@ -18,6 +18,8 @@ pub(crate) struct Counters {
     pub(crate) snapshots_applied: u64,
     /// `Line` texts shaped.
     pub(crate) lines_reshaped: u64,
+    /// Shaped characters drawn as boxes for lack of a font.
+    pub(crate) missing_glyphs: u64,
     /// Redraws the probe saw.
     pub(crate) redraws: u64,
 }
@@ -49,6 +51,7 @@ impl Counters {
                 .snapshots_applied
                 .saturating_sub(earlier.snapshots_applied),
             lines_reshaped: self.lines_reshaped.saturating_sub(earlier.lines_reshaped),
+            missing_glyphs: self.missing_glyphs.saturating_sub(earlier.missing_glyphs),
             redraws: self.redraws.saturating_sub(earlier.redraws),
         }
     }

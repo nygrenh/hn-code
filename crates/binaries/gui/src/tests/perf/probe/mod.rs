@@ -26,6 +26,7 @@ fn samples_are_published_in_one_batch_per_second() {
         0,
         Budgets::default(),
         Heartbeat::default(),
+        None,
     );
     let mut harness = Harness::new(root, 200, 100);
     let start = Instant::now();

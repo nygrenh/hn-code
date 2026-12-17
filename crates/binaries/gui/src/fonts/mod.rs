@@ -15,6 +15,10 @@ use iced::{Color, Font, Pixels, Point, Rectangle, Size};
 
 use cosmic_text::fontdb;
 
+pub(crate) use missing::{Coverage, note_painted};
+
+mod missing;
+
 /// The interface family; [`Font::DEFAULT`] resolves to it.
 pub(crate) const UI_FAMILY: &str = "Open Sans";
 /// The code family.
@@ -189,10 +193,11 @@ impl Paragraphs {
     fn with<T>(&self, text: &text::Text<&str, Font>, use_it: impl FnOnce(&Paragraph) -> T) -> T {
         let key = (text.content.to_owned(), text.size.0.to_bits(), text.font);
         let mut kept = self.0.borrow_mut();
-        use_it(
-            kept.entry(key)
-                .or_insert_with(|| Paragraph::with_text(*text)),
-        )
+        use_it(kept.entry(key).or_insert_with(|| {
+            let paragraph = Paragraph::with_text(*text);
+            note_painted(&paragraph, text.font);
+            paragraph
+        }))
     }
 
     /// The width of `text` on one line.
