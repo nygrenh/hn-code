@@ -134,7 +134,7 @@ impl App {
             Message::Noop => {}
             Message::Logo(message) => return self.logo_update(message),
             Message::UiStateSaved(result) => return self.ui_state_saved(result),
-            Message::CopyText(text) => return iced::clipboard::write(text),
+            Message::CopyText(text) => return iced::clipboard::write(text.to_string()),
             Message::OpenLink(url) => return crate::conversation::link::open(url),
             Message::LinkOpened(result) => {
                 if let Err(error) = result {

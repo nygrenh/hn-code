@@ -37,7 +37,10 @@ pub(crate) use keyed::keyed_column;
 pub(crate) use line::Line;
 pub(crate) use logo::Logo;
 pub(crate) use look::Look;
-pub(crate) use markdown::{markdown, markdown_hugging, openable};
+pub(crate) use markdown::{
+    Doc, document as markdown_document, markdown, openable, parse as parse_markdown,
+    parsed as markdown_parsed,
+};
 pub(crate) use menu::Menu;
 pub(crate) use pane_header::PaneHeader;
 #[cfg(test)]

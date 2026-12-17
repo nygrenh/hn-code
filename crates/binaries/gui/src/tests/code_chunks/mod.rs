@@ -37,7 +37,7 @@ fn awkward() -> String {
 }
 
 fn block(ctx: Ctx, code: &str, whole: bool) -> Element<'static, Message> {
-    let block = CodeBlock::new(ctx, code, "chunks").fold(true, Message::CopyText(String::new()));
+    let block = CodeBlock::new(ctx, code, "chunks").fold(true, Message::CopyText("".into()));
     if whole { block.unchunked() } else { block }.into()
 }
 

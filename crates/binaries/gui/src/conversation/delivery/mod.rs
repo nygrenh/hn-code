@@ -106,7 +106,7 @@ impl DeliveryRow<'_> {
                 Action::new(
                     "Copy message",
                     ActionKind::Secondary,
-                    ActionState::Enabled(Message::CopyText(recovery.text.to_string())),
+                    ActionState::Enabled(Message::CopyText(recovery.text.to_string().into())),
                 )
                 .id(action_id("copy-failed-draft")),
             );

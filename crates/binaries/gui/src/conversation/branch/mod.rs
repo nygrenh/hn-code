@@ -159,7 +159,7 @@ pub(super) fn actions<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Elem
             Icon::Copy,
             Tip::new(client_present::copy_reply(preview)).position(TipPosition::Top),
             ActionKind::Ghost,
-            ActionState::Enabled(Message::CopyText(text)),
+            ActionState::Enabled(Message::CopyText(text.into())),
         )
         .id(format!(
             "copy-reply:{}:{}:{}",

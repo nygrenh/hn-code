@@ -11,14 +11,15 @@ use crate::theme::{Control, Type};
 use crate::ui::Spacing;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use client_state::re_exports::{SessionId, TurnId};
 use client_state::view::{
-    BlockKind, BlockState, BlockView, ContentView, MessageOrigin, Q, SessionView, TranscriptEntry,
-    TurnView, UserMessageView,
+    BlockKind, BlockState, BlockView, MessageOrigin, Q, SessionView, TranscriptEntry, TurnView,
+    UserMessageView,
 };
 use iced::widget::{Space, column, container, row};
-use iced::{Element, Fill};
+use iced::{Element, Fill, Length};
 
 use crate::app::{Layer, Message, layers::gate};
 use crate::icons::{Icon, icon};
@@ -26,12 +27,13 @@ use crate::projects::{CatalogMsg, EditDraft};
 use crate::theme;
 use crate::ui::{
     Action, ActionBar, ActionKind, ActionState, BubbleAction, Ctx, Editor, EditorHeight,
-    EditorState, Line, Reveal, Slot, Submit, Thought, bubble, keyed_column, markdown,
-    markdown_hugging,
+    EditorState, Line, Reveal, Slot, Submit, Thought, bubble, keyed_column, markdown_document,
+    markdown_parsed,
 };
 
 use super::branch;
 use super::keys::{RowId, RowKey, row_id};
+use super::prepared::{PreparedSession, PreparedTurn, TextKey, content_text};
 use super::tool;
 
 /// What the rows need besides the turn.
@@ -48,6 +50,8 @@ pub(super) struct TranscriptCtx<'a> {
     pub(super) connected: bool,
     /// The session's transcript, for branch positions.
     pub(super) view: &'a SessionView,
+    /// Its texts, parsed ahead.
+    pub(super) prepared: Option<&'a PreparedSession>,
     pub(super) work: Option<client_state::view::WorkStatus>,
     /// The turn Regenerate acts on.
     pub(super) regenerate: Option<TurnId>,
@@ -55,10 +59,22 @@ pub(super) struct TranscriptCtx<'a> {
     pub(super) edit: Option<&'a EditDraft>,
 }
 
-fn content_text(c: &ContentView) -> (&str, bool) {
-    match c {
-        ContentView::Inline(s) => (s, false),
-        ContentView::Blob { preview, .. } => (preview, true),
+/// The text `key` names, borrowed when prepared and else parsed here from `source`.
+fn prose<'a>(
+    l: Ctx,
+    prepared: Option<&'a PreparedTurn>,
+    (key, source): (TextKey, &str),
+    id: &str,
+    width: Length,
+) -> Element<'a, Message> {
+    let (size, color) = (Type::Prose, l.pal.text);
+    match prepared.and_then(|turn| turn.text(key)) {
+        Some(text) => markdown_document(l, &text.doc, id, size, color, width),
+        None => {
+            crate::perf::count(|c| c.prepared_misses += 1);
+            tracing::debug!(?key, "transcript text was not prepared");
+            markdown_parsed(l, source, id, size, color, width)
+        }
     }
 }
 
@@ -98,7 +114,12 @@ fn editor<'a>(l: Ctx, edit: &'a EditDraft) -> Element<'a, Message> {
         .into()
 }
 
-fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Element<'a, Message> {
+fn user<'a>(
+    cx: TranscriptCtx<'a>,
+    turn: TurnId,
+    prepared: Option<&'a PreparedTurn>,
+    m: &'a UserMessageView,
+) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
     let opening = m.origin == MessageOrigin::TurnStart;
@@ -111,8 +132,9 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
     }
     let (body, cut) = content_text(&m.content);
     let key = format!("{}:{}", cx.session.id(), m.message_id);
-    let mut col =
-        column![markdown_hugging(l, body, &key, Type::Prose, p.text)].spacing(l.space(Spacing::Sm));
+    let text = TextKey::Message(m.message_id);
+    let mut col = column![prose(l, prepared, (text, body), &key, Length::Shrink)]
+        .spacing(l.space(Spacing::Sm));
     if cut {
         col = col.push(l.label("Showing a preview of the message", Type::Caption, p.muted));
     }
@@ -128,7 +150,12 @@ fn user<'a>(cx: TranscriptCtx<'a>, turn: TurnId, m: &'a UserMessageView) -> Elem
     let copy = (!body.is_empty()).then(|| BubbleAction {
         icon: Icon::Copy,
         tip: client_present::copy_message(cut),
-        state: ActionState::Enabled(Message::CopyText(body.to_owned())),
+        state: ActionState::Enabled(Message::CopyText(
+            prepared
+                .and_then(|turn| turn.text(text))
+                .and_then(|text| text.copy.clone())
+                .unwrap_or_else(|| Arc::from(body)),
+        )),
         id: Some(format!(
             "copy-message:{}:{}:{}",
             cx.session.master(),
@@ -150,7 +177,11 @@ fn thinking<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView, body: &'a str) -> Eleme
     Thought::new(body, cx.toggled.contains(&key), Message::ToggleRow(key)).view(cx.look)
 }
 
-fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
+fn block<'a>(
+    cx: TranscriptCtx<'a>,
+    prepared: Option<&'a PreparedTurn>,
+    b: &'a BlockView,
+) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
     let (body, note) = match &b.state {
@@ -181,7 +212,7 @@ fn block<'a>(cx: TranscriptCtx<'a>, b: &'a BlockView) -> Element<'a, Message> {
         BlockKind::Thinking => thinking(cx, b, body),
         BlockKind::Text | BlockKind::Unknown(_) => {
             let key = format!("{}:{}", cx.session.id(), b.id);
-            markdown(l, body, &key, Type::Prose, p.text)
+            prose(l, prepared, (TextKey::Block(b.id), body), &key, Fill)
         }
     });
     if let Some(note) = note {
@@ -198,11 +229,12 @@ pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a,
         row,
     };
     let mut rows: Vec<(RowKey, Element<'a, Message>)> = Vec::new();
+    let prepared = cx.prepared.and_then(|session| session.turn(turn));
     for entry in &turn.entries {
         let element = match entry {
-            TranscriptEntry::User(m) => user(cx, turn.id, m),
-            TranscriptEntry::Block(b) => block(cx, b),
-            TranscriptEntry::Tool(t) => tool::view(cx, t),
+            TranscriptEntry::User(m) => user(cx, turn.id, prepared, m),
+            TranscriptEntry::Block(b) => block(cx, prepared, b),
+            TranscriptEntry::Tool(t) => tool::view(cx, prepared, t),
         };
         if let Some(id) = row_id(entry) {
             let active = match (cx.layers.inline(), entry) {

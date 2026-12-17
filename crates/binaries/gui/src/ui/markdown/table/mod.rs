@@ -10,7 +10,7 @@ use crate::theme::{self, HAIRLINE, Radius, Type};
 
 use super::super::{Ctx, SEMIBOLD, Spacing};
 use super::parse::{Align, Run, Table};
-use super::rich;
+use super::{Lend, rich};
 
 /// Bounds of a column's share of the width, in characters.
 const SHARE: (usize, usize) = (4, 40);
@@ -34,22 +34,22 @@ fn shares(table: &Table) -> Vec<u16> {
         .collect()
 }
 
-fn line(
+fn line<'d, 'a>(
     ctx: Ctx,
-    cells: Vec<Vec<Run>>,
+    cells: &'d [Vec<Run>],
     shares: &[u16],
     align: &[Align],
     size: Type,
     color: Color,
-    header: bool,
-) -> Element<'static, Message> {
+    (header, lend): (bool, Lend<'d, 'a>),
+) -> Element<'a, Message> {
     let font = if header {
         SEMIBOLD
     } else {
         iced::Font::DEFAULT
     };
     let cells = cells
-        .into_iter()
+        .iter()
         .zip(shares)
         .enumerate()
         .map(|(column, (cell, share))| {
@@ -58,7 +58,7 @@ fn line(
                 Align::Center => Horizontal::Center,
                 Align::End => Horizontal::Right,
             };
-            let text = rich(ctx, cell, size, color, font, (align, Length::Fill));
+            let text = rich(ctx, cell, size, color, font, (align, Length::Fill), lend);
             container(text)
                 .width(Length::FillPortion(*share))
                 .padding([ctx.space(Spacing::Sm), ctx.space(Spacing::Md)])
@@ -67,7 +67,7 @@ fn line(
     row(cells).into()
 }
 
-fn divider(ctx: Ctx) -> Element<'static, Message> {
+fn divider<'a>(ctx: Ctx) -> Element<'a, Message> {
     container(column![])
         .width(Length::Fill)
         .height(HAIRLINE)
@@ -75,18 +75,24 @@ fn divider(ctx: Ctx) -> Element<'static, Message> {
         .into()
 }
 
-pub(super) fn view(ctx: Ctx, table: Table, size: Type, color: Color) -> Element<'static, Message> {
-    let shares = shares(&table);
+pub(super) fn view<'d, 'a>(
+    ctx: Ctx,
+    table: &'d Table,
+    size: Type,
+    color: Color,
+    lend: Lend<'d, 'a>,
+) -> Element<'a, Message> {
+    let shares = shares(table);
     let mut lines = column![line(
         ctx,
-        table.header,
+        &table.header,
         &shares,
         &table.align,
         size,
         color,
-        true
+        (true, lend)
     )];
-    for cells in table.rows {
+    for cells in &table.rows {
         lines = lines.push(divider(ctx)).push(line(
             ctx,
             cells,
@@ -94,7 +100,7 @@ pub(super) fn view(ctx: Ctx, table: Table, size: Type, color: Color) -> Element<
             &table.align,
             size,
             color,
-            false,
+            (false, lend),
         ));
     }
     container(lines)

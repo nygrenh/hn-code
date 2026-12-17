@@ -1,6 +1,8 @@
 //! One box of code or command output: language, copy, sideways scroll and optional folding.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use iced::widget::{Space, column, container, row, text};
 use iced::{Center, Color, Element, Length};
 
@@ -27,7 +29,7 @@ struct Fold {
 
 pub(crate) struct CodeBlock {
     ctx: Ctx,
-    code: String,
+    code: Arc<str>,
     id: String,
     language: Option<String>,
     fold: Option<Fold>,
@@ -40,7 +42,7 @@ impl CodeBlock {
     pub(crate) const CHUNK_LINES: usize = CODE_CHUNK_LINES;
 
     /// `id` must be unique among the code blocks on screen.
-    pub(crate) fn new(ctx: Ctx, code: impl Into<String>, id: impl Into<String>) -> Self {
+    pub(crate) fn new(ctx: Ctx, code: impl Into<Arc<str>>, id: impl Into<String>) -> Self {
         Self {
             ctx,
             code: code.into(),

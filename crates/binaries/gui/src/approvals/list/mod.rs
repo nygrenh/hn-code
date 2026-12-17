@@ -131,7 +131,7 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
             Action::new(
                 "Copy details",
                 ActionKind::Ghost,
-                ActionState::Enabled(Message::CopyText(detail.clone())),
+                ActionState::Enabled(Message::CopyText(detail.as_str().into())),
             )
             .id(format!(
                 "attention-copy-details:{}:{}:{identity}",

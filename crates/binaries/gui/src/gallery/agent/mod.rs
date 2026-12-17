@@ -12,7 +12,7 @@ use crate::icons::Icon;
 use crate::theme::Type;
 use crate::ui::{
     Action, ActionKind, ActionState, ApprovalCard, BubbleAction, Chip, CodeBlock, Ctx, DiffView,
-    Spacing, Thought, Tone, ToolResult, ToolRow, bubble, markdown, markdown_hugging,
+    Spacing, Thought, Tone, ToolResult, ToolRow, bubble, markdown, markdown_parsed,
 };
 
 use super::{group, strip};
@@ -62,12 +62,13 @@ const PROSE: &str = "# A heading\n\nSome *emphasis*, **strong** text, `inline co
 carries on.\n\n| Name | Value |\n| --- | ---: |\n| width | 12 |\n| height | 40 |\n\n---\n\n```rust\nfn main() {}\n```";
 
 fn messages<'a>(ctx: Ctx) -> Element<'a, Message> {
-    let said = markdown_hugging(
+    let said = markdown_parsed(
         ctx,
         "fix the failing test",
         "gallery-message",
         Type::Prose,
         ctx.pal.text,
+        iced::Length::Shrink,
     );
     let actions = [
         (Icon::Copy, "Copy message"),

@@ -79,7 +79,7 @@ fn a_failed_send_can_be_copied_exactly_while_offline_with_an_occupied_composer()
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
         cursor,
     );
-    assert!(matches!(messages.as_slice(), [Message::CopyText(text)] if text == &original));
+    assert!(matches!(messages.as_slice(), [Message::CopyText(text)] if **text == *original));
     drop(ui);
     for message in messages {
         drop(app.update(message));

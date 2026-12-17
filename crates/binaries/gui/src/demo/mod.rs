@@ -10,6 +10,7 @@ use client_state::view::{
     TitleSource, ViewSource,
 };
 
+use crate::live::prepare::Preparer;
 use crate::model::{MasterRow, Model};
 
 #[cfg(test)]
@@ -88,7 +89,7 @@ pub(crate) fn model() -> Result<Model, Error> {
     if let Some(first) = first {
         transcripts.insert(first, Arc::new(transcript(first)?));
     }
-    Ok(Model {
+    let mut model = Model {
         list: SessionListView {
             projects,
             sessions,
@@ -106,5 +107,7 @@ pub(crate) fn model() -> Result<Model, Error> {
             max_blob_chunk: Some(32 * 1024),
         }],
         ..Model::default()
-    })
+    };
+    model.prepared = Preparer::default().prepare(&model);
+    Ok(model)
 }

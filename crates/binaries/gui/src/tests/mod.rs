@@ -16,6 +16,7 @@ mod labels;
 mod live;
 mod perf;
 mod prefs;
+mod prepared;
 mod render;
 pub(crate) mod shaping;
 mod shell;

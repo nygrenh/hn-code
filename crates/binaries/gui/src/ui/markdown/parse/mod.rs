@@ -1,6 +1,8 @@
 //! Markdown to a bounded block tree. Pure; input is untrusted and may be cut mid-stream.
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 /// Source bytes parsed; the rest is dropped and reported.
@@ -31,7 +33,7 @@ pub(crate) enum Block {
     Heading(u8, Vec<Run>),
     Code {
         language: Option<String>,
-        code: String,
+        code: Arc<str>,
     },
     Quote(Vec<Block>),
     List {
@@ -278,6 +280,7 @@ impl Builder {
             if code.ends_with('\n') {
                 code.pop();
             }
+            let code = code.into();
             self.push(Block::Code { language, code });
         }
     }

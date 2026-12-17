@@ -16,6 +16,8 @@ use client_state::view::{
 pub(crate) use client_state::view::MasterListPart as MasterPart;
 pub(crate) use client_state::view::MasterRow;
 
+use crate::conversation::prepared::PreparedSession;
+
 /// Snapshots of every master; replaced whole as the runtime publishes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Model {
@@ -25,6 +27,8 @@ pub(crate) struct Model {
     pub(crate) session_labels: HashMap<Q<SessionId>, String>,
     /// Opened transcripts.
     pub(crate) transcripts: HashMap<Q<SessionId>, Arc<SessionView>>,
+    /// The transcripts' texts parsed ahead; a view parses whatever is missing.
+    pub(crate) prepared: HashMap<Q<SessionId>, Arc<PreparedSession>>,
     /// Followed queues.
     pub(crate) queues: HashMap<Q<SessionId>, Arc<QueueView>>,
     /// Registered masters, by label.

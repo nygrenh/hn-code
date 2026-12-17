@@ -33,7 +33,7 @@ pub(crate) enum Message {
     /// Timing from the root probe.
     Perf(crate::perf::PerfMsg),
     Noop,
-    CopyText(String),
+    CopyText(Arc<str>),
     /// A clicked transcript link.
     OpenLink(String),
     LinkOpened(Result<(), Arc<Error>>),

@@ -28,7 +28,7 @@ fn text_of(blocks: &[Block]) -> String {
         .iter()
         .map(|block| match block {
             Block::Paragraph(r) | Block::Heading(_, r) => runs(r),
-            Block::Code { code, .. } => code.clone(),
+            Block::Code { code, .. } => code.to_string(),
             Block::Quote(inner) => text_of(inner),
             Block::List { items, .. } => items.iter().map(|item| text_of(item)).collect(),
             Block::Table(table) => table

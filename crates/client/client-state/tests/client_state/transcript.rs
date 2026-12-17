@@ -1,5 +1,6 @@
 //! Durable events plus ephemeral deltas, snapshots, gaps, resets and resume.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use event_records::{
@@ -106,6 +107,20 @@ fn overlay(harness: &Harness) -> OpenBlock {
         BlockState::Open(open) => open.clone(),
         other => panic!("open block, got {other:?}"),
     }
+}
+
+#[test]
+fn a_snapshot_shares_every_turn_that_did_not_change() {
+    let (mut harness, sub, mut chain) = streaming();
+    let next = TurnId::from_bytes([40; 16]);
+    let started = chain.event(turn_started(next, Some(TURN), None));
+    feed(&mut harness, sub, vec![started]);
+    let before = harness.session_view();
+    harness.push(sub, delta(1, "more"));
+    let after = harness.session_view();
+    // UIs cache per turn by `Arc` identity.
+    assert!(!Arc::ptr_eq(&before.turns[0], &after.turns[0]));
+    assert!(Arc::ptr_eq(&before.turns[1], &after.turns[1]));
 }
 
 #[test]

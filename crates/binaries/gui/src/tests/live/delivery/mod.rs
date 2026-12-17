@@ -213,7 +213,7 @@ fn copying_a_user_message_keeps_the_exact_unicode_and_existing_composer() {
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
         cursor,
     );
-    assert!(matches!(messages.as_slice(), [Message::CopyText(text)] if text == MESSAGE));
+    assert!(matches!(messages.as_slice(), [Message::CopyText(text)] if &**text == MESSAGE));
     drop(ui);
     for message in messages {
         drop(app.update(message));

@@ -42,7 +42,7 @@ fn view<'a>(
     let actions = actions.into_iter().chain(std::iter::once(Action::new(
         "Copy",
         ActionKind::Ghost,
-        ActionState::Enabled(Message::CopyText(copy)),
+        ActionState::Enabled(Message::CopyText(copy.into())),
     )));
     let mut problem = Problem::new(severity, headline).actions(actions);
     if let Some(detail) = &wording.detail {

@@ -2,6 +2,8 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use client_present::ToolKind;
 use client_state::view::{
     ContentView, LiveOutput, ToolCallState, ToolCallView, ToolResultView, ToolStatus,
@@ -17,6 +19,7 @@ use crate::ui::{CodeBlock, Ctx, DiffView, Spacing, Tone, ToolResult, ToolRow};
 
 use super::entries::TranscriptCtx;
 use super::keys::{RowId, RowKey};
+use super::prepared::{PreparedTurn, tool_output};
 
 /// Output lines shown while a tool runs.
 pub(crate) const LIVE_LINES: usize = 12;
@@ -90,7 +93,7 @@ fn details<'a>(
     t: &ToolCallView,
     r: &ToolResultView,
     lines: &[DiffLine],
-    more: RowKey,
+    (more, prepared): (RowKey, Option<&PreparedTurn>),
 ) -> Option<Element<'a, Message>> {
     let l = cx.look;
     let showing_all = cx.toggled.contains(&more);
@@ -103,12 +106,11 @@ fn details<'a>(
         };
         return Some(view.view(l));
     }
-    let text = if r.output_preview.is_empty() && r.status != ToolStatus::Ok {
-        r.summary.as_str()
-    } else {
-        r.output_preview.as_str()
-    };
+    let text = tool_output(r);
     (!text.is_empty()).then(|| {
+        let text = prepared
+            .and_then(|turn| turn.output(t.id))
+            .map_or_else(|| Arc::from(text), Arc::clone);
         CodeBlock::new(l, text, format!("{}:{}", cx.session.id(), t.id))
             .fold(showing_all, Message::ToggleRow(more))
             .into()
@@ -116,7 +118,11 @@ fn details<'a>(
 }
 
 /// One tool call: its disclosure row, or the approval card while it is asked.
-pub(super) fn view<'a>(cx: TranscriptCtx<'a>, t: &'a ToolCallView) -> Element<'a, Message> {
+pub(super) fn view<'a>(
+    cx: TranscriptCtx<'a>,
+    prepared: Option<&PreparedTurn>,
+    t: &'a ToolCallView,
+) -> Element<'a, Message> {
     let l = cx.look;
     let card = CardCx {
         look: l,
@@ -175,7 +181,7 @@ pub(super) fn view<'a>(cx: TranscriptCtx<'a>, t: &'a ToolCallView) -> Element<'a
                 Some(result) => head.result(result),
                 None => head,
             };
-            match details(cx, t, r, &lines, more) {
+            match details(cx, t, r, &lines, (more, prepared)) {
                 Some(body) => head
                     .disclosure(cx.toggled.contains(&toggle), Message::ToggleRow(toggle))
                     .body(crate::app::layers::gate(body, cx.layers.inline().is_none()))

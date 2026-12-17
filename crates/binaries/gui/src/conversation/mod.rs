@@ -33,6 +33,7 @@ pub(crate) mod keys;
 pub(crate) mod link;
 pub(crate) mod pending;
 mod pickers;
+pub(crate) mod prepared;
 pub(crate) mod tool;
 
 /// Transcript scrollable id.
@@ -83,6 +84,7 @@ fn transcript<'a>(
             model: &app.model,
             connected: app.sink.is_some(),
             view,
+            prepared: app.model.prepared.get(&view.session).map(AsRef::as_ref),
             work: client_state::view::WorkStatus::of(view),
             regenerate: branch::regenerate_target(view),
             edit: app.layers.resend(),

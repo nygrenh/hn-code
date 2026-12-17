@@ -1,6 +1,9 @@
 //! Block Markdown for transcript text.
 use crate::prelude::*;
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use iced::alignment::Horizontal;
 use iced::widget::text::{LineHeight, Span};
 use iced::widget::{column, container, rich_text, row, span};
@@ -13,12 +16,17 @@ use super::{CodeBlock, Ctx, MONO, SEMIBOLD, Spacing};
 use parse::{Block, Run};
 
 pub(crate) use link::openable;
+pub(crate) use parse::{Doc, parse};
 
 mod link;
 mod parse;
 mod table;
 
-struct View<'k> {
+/// How text reaches the widgets: lent by a kept document, copied from a passing one.
+type Lend<'d, 'a> = fn(&'d str) -> Cow<'a, str>;
+
+struct View<'k, 'd, 'a> {
+    lend: Lend<'d, 'a>,
     ctx: Ctx,
     /// Distinguishes this text's code copy actions from others.
     key: &'k str,
@@ -28,15 +36,10 @@ struct View<'k> {
     width: Length,
 }
 
-impl View<'_> {
-    fn blocks(
-        &mut self,
-        blocks: Vec<Block>,
-        color: Color,
-        gap: Spacing,
-    ) -> Element<'static, Message> {
+impl<'d, 'a> View<'_, 'd, 'a> {
+    fn blocks(&mut self, blocks: &'d [Block], color: Color, gap: Spacing) -> Element<'a, Message> {
         let blocks: Vec<_> = blocks
-            .into_iter()
+            .iter()
             .map(|block| self.block(block, color))
             .collect();
         column(blocks)
@@ -45,7 +48,7 @@ impl View<'_> {
             .into()
     }
 
-    fn block(&mut self, block: Block, color: Color) -> Element<'static, Message> {
+    fn block(&mut self, block: &'d Block, color: Color) -> Element<'a, Message> {
         let p = self.ctx.pal;
         match block {
             Block::Paragraph(runs) => rich(
@@ -55,9 +58,10 @@ impl View<'_> {
                 color,
                 Font::DEFAULT,
                 (Horizontal::Left, self.width),
+                self.lend,
             ),
             Block::Heading(level, runs) => {
-                let size = match level {
+                let size = match *level {
                     1 => Type::Title,
                     2 => Type::Heading,
                     3 => Type::Subhead,
@@ -70,13 +74,18 @@ impl View<'_> {
                     color,
                     SEMIBOLD,
                     (Horizontal::Left, self.width),
+                    self.lend,
                 )
             }
             Block::Code { language, code } => {
                 self.codes += 1;
-                CodeBlock::new(self.ctx, code, format!("{}:{}", self.key, self.codes))
-                    .language(language)
-                    .into()
+                CodeBlock::new(
+                    self.ctx,
+                    Arc::clone(code),
+                    format!("{}:{}", self.key, self.codes),
+                )
+                .language(language.clone())
+                .into()
             }
             Block::Quote(blocks) => {
                 let bar = self.ctx.space(Spacing::Xs);
@@ -92,13 +101,14 @@ impl View<'_> {
                 .into()
             }
             Block::List { start, items } => {
+                let start = *start;
                 let last = start.map_or(0, |s| s.saturating_add(items.len() as u64));
                 // Room for the longest number.
                 let digits = u16::try_from(last.to_string().len()).unwrap_or(1);
                 let width = self.ctx.extent(Extent::Marker)
                     + self.ctx.extent(Extent::MarkerDigit) * f32::from(digits.saturating_sub(1));
-                let items: Vec<Element<'static, Message>> = items
-                    .into_iter()
+                let items: Vec<Element<'a, Message>> = items
+                    .iter()
                     .zip(0u64..)
                     .map(|(item, index)| {
                         let marker = start.map_or_else(
@@ -115,7 +125,7 @@ impl View<'_> {
                     .collect();
                 column(items).spacing(self.ctx.space(Spacing::Xs)).into()
             }
-            Block::Table(table) => table::view(self.ctx, table, Type::Body, color),
+            Block::Table(table) => table::view(self.ctx, table, Type::Body, color, self.lend),
             Block::Rule => container(column![])
                 .width(Length::Fill)
                 .height(HAIRLINE)
@@ -137,18 +147,19 @@ fn code_gaps(before: Option<char>, after: Option<char>) -> (bool, bool) {
 }
 
 /// One paragraph of styled runs; web links report clicks and nothing else.
-fn rich(
+fn rich<'d, 'a>(
     ctx: Ctx,
-    runs: Vec<Run>,
+    runs: &'d [Run],
     size: Type,
     color: Color,
     base: Font,
     (align, width): (Horizontal, Length),
-) -> Element<'static, Message> {
+    lend: Lend<'d, 'a>,
+) -> Element<'a, Message> {
     let p = ctx.pal;
     let size = ctx.text_size(size);
-    let mut spans: Vec<Span<'static, String, Font>> = Vec::with_capacity(runs.len());
-    let mut runs = runs.into_iter().peekable();
+    let mut spans: Vec<Span<'a, String, Font>> = Vec::with_capacity(runs.len());
+    let mut runs = runs.iter().peekable();
     let mut label = String::new();
     let mut before = None;
     while let Some(run) = runs.next() {
@@ -172,7 +183,7 @@ fn rich(
                 label.clear();
             }
         }
-        let mut part = span(run.text)
+        let mut part = span(lend(&run.text))
             .font(font)
             .size(size)
             .color(color)
@@ -189,8 +200,8 @@ fn rich(
                 )
                 .padding([0.0, ctx.space(Spacing::Xs)]);
         }
-        if let Some(url) = run.link.filter(|url| link::openable(url)) {
-            part = part.color(p.accent).underline(true).link(url);
+        if let Some(url) = run.link.as_ref().filter(|url| link::openable(url)) {
+            part = part.color(p.accent).underline(true).link(url.clone());
         }
         spans.push(part);
         if gap_after {
@@ -213,7 +224,7 @@ fn rich(
         .into()
 }
 
-/// Renders `source`, which may still be streaming.
+/// Parses and renders `source`, which may still be streaming.
 pub(crate) fn markdown(
     ctx: Ctx,
     source: &str,
@@ -221,21 +232,11 @@ pub(crate) fn markdown(
     size: Type,
     color: Color,
 ) -> Element<'static, Message> {
-    render(ctx, source, key, size, color, Length::Fill)
+    parsed(ctx, source, key, size, color, Length::Fill)
 }
 
-/// Like [`markdown`], but plain text takes only the width it needs, for a bubble.
-pub(crate) fn markdown_hugging(
-    ctx: Ctx,
-    source: &str,
-    key: &str,
-    size: Type,
-    color: Color,
-) -> Element<'static, Message> {
-    render(ctx, source, key, size, color, Length::Shrink)
-}
-
-fn render(
+/// [`markdown`] at `width`; `Length::Shrink` takes only what plain text needs.
+pub(crate) fn parsed(
     ctx: Ctx,
     source: &str,
     key: &str,
@@ -243,17 +244,43 @@ fn render(
     color: Color,
     width: Length,
 ) -> Element<'static, Message> {
-    let doc = parse::parse(source);
-    let truncated = doc.truncated;
+    let doc = parse(source);
+    render(ctx, &doc, key, (size, color, width), |text| {
+        Cow::Owned(text.to_owned())
+    })
+}
+
+/// Like [`parsed`], borrowing an already parsed document.
+pub(crate) fn document<'a>(
+    ctx: Ctx,
+    doc: &'a Doc,
+    key: &str,
+    size: Type,
+    color: Color,
+    width: Length,
+) -> Element<'a, Message> {
+    render(ctx, doc, key, (size, color, width), |text| {
+        Cow::Borrowed(text)
+    })
+}
+
+fn render<'d, 'a>(
+    ctx: Ctx,
+    doc: &'d Doc,
+    key: &str,
+    (size, color, width): (Type, Color, Length),
+    lend: Lend<'d, 'a>,
+) -> Element<'a, Message> {
     let mut view = View {
+        lend,
         ctx,
         key,
         size,
         codes: 0,
         width,
     };
-    let body = view.blocks(doc.blocks, color, Spacing::Md);
-    if truncated {
+    let body = view.blocks(&doc.blocks, color, Spacing::Md);
+    if doc.truncated {
         let note = ctx.label("Too long to show in full", Type::Caption, ctx.pal.muted);
         column![body, note].spacing(ctx.space(Spacing::Sm)).into()
     } else {

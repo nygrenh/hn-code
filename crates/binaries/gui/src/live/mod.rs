@@ -18,6 +18,7 @@ use key_store::FileKeyStore;
 pub(crate) use feed::feed;
 
 mod feed;
+pub(crate) mod prepare;
 mod snapshot;
 
 /// The client database inside the config directory, shared with the CLI.

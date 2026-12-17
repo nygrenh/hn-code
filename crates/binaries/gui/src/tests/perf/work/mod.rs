@@ -2,6 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use iced::advanced::widget::Id;
@@ -10,7 +11,7 @@ use iced::widget::{operation, scrollable};
 use iced::window::RedrawRequest;
 use iced::{Event, mouse};
 
-use super::{Rig, WIDTH, Work, frame, measured};
+use super::{Rig, WIDTH, Work, context, cursor, frame, measured};
 use crate::app::Message;
 use crate::conversation::{INPUT_ID, LIST_ID};
 use crate::demo::{OPEN_TEXT, Spec};
@@ -38,17 +39,61 @@ fn open(spec: Spec) -> (Rig, Work) {
 }
 
 #[test]
-fn a_rebuild_constructs_and_parses_the_whole_history() {
-    for (spec, rows, parses) in [(SMALL, 41, 20), (DOUBLE, 81, 40)] {
-        let (mut rig, _) = open(spec);
+fn a_rebuild_constructs_the_whole_history_and_parses_none_of_it() {
+    for (spec, rows) in [(SMALL, 41), (DOUBLE, 81)] {
+        let (mut rig, opened) = open(spec);
+        assert_eq!(opened.counts.markdown_parses, 0);
         let work = rig.rebuild(WIDTH);
         assert_eq!(work.counts.rebuilds, 1);
-        // Both grow with history until the transcript is windowed and prepared.
-        assert_eq!(
-            (work.counts.rows_built, work.counts.markdown_parses),
-            (rows, parses)
-        );
+        // Rows grow with history until the transcript is windowed.
+        assert_eq!(work.counts.rows_built, rows);
+        assert_eq!(work.counts.markdown_parses, 0);
+        assert_eq!(work.counts.prepared_misses, 0);
     }
+}
+
+#[test]
+fn a_streamed_delta_parses_only_its_turn_and_not_in_the_view() {
+    let (mut rig, _) = open(SMALL);
+    let ((), prepare) = measured(|| rig.stream(" more"));
+    // The running turn's question and open block.
+    assert_eq!(prepare.counts.markdown_parses, 2);
+    let work = rig.rebuild(WIDTH);
+    assert_eq!(work.counts.markdown_parses, 0);
+    assert_eq!(work.counts.prepared_misses, 0);
+}
+
+#[test]
+fn a_stale_preparation_is_parsed_in_the_view_and_counted() {
+    let (mut rig, _) = open(SMALL);
+    rig.append(" néw");
+    let work = rig.rebuild(WIDTH);
+    assert_eq!(work.counts.prepared_misses, 2);
+    assert_eq!(work.counts.markdown_parses, 2);
+    let changed = format!("{OPEN_TEXT} néw");
+    assert!(
+        work.shaped
+            .iter()
+            .any(|run| changed.contains(shaping::text(run)))
+    );
+}
+
+#[test]
+fn prepared_and_parsed_on_the_spot_draw_the_same() {
+    let pixels = |rig: &mut Rig| {
+        rig.show(WIDTH, |harness| {
+            frame(harness, &[]);
+            let pal = context(iced::Size::new(1.0, 1.0), true, 1.0).pal;
+            harness.draw(pal, cursor()).data().to_vec()
+        })
+    };
+    let (mut rig, _) = open(SMALL);
+    let prepared = pixels(&mut rig);
+    Arc::make_mut(&mut rig.app.model).prepared.clear();
+    rig.kept = None;
+    let (parsed, work) = measured(|| pixels(&mut rig));
+    assert!(work.counts.prepared_misses > 0);
+    assert!(prepared == parsed, "the two paths draw different pixels");
 }
 
 #[test]
@@ -156,7 +201,7 @@ fn a_wheel_tick_sends_a_message_and_shapes_nothing() {
 
 #[test]
 fn a_typed_character_shapes_only_itself() {
-    let (mut rig, opened) = open(SMALL);
+    let (mut rig, _) = open(SMALL);
     let (work, _) = measured(|| {
         rig.update(Message::Edit(Action::Edit(Edit::Insert('ü'))));
         rig.rebuild(WIDTH)
@@ -167,7 +212,7 @@ fn a_typed_character_shapes_only_itself() {
         work.shaped
     );
     assert_eq!(work.counts.rebuilds, 1);
-    assert_eq!(work.counts.markdown_parses, opened.counts.markdown_parses);
+    assert_eq!(work.counts.markdown_parses, 0);
 }
 
 #[test]

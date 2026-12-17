@@ -8,6 +8,7 @@ use client_state::view::{
     BlockKind, BlockState, OpenBlock, StreamState, TurnFinish, TurnOutcome, TurnState, TurnView,
 };
 
+use crate::live::prepare::Preparer;
 use crate::model::Model;
 
 use super::transcript::{block, tool_row, turn, user};
@@ -129,5 +130,6 @@ pub(crate) fn stress(spec: Spec) -> Result<Model, Error> {
     view.active_path = turns.iter().map(|turn| turn.id).collect();
     view.active_leaf = view.active_path.last().copied();
     view.turns = turns;
+    model.prepared = Preparer::default().prepare(&model);
     Ok(model)
 }

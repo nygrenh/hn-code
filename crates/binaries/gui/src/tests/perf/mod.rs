@@ -11,6 +11,7 @@ use super::render::harness::{Harness, context};
 use super::shaping::{self, shaped};
 use crate::app::{App, Message};
 use crate::demo::{Spec, stress};
+use crate::live::prepare::Preparer;
 use crate::perf::Counters;
 use crate::persist::UiState;
 
@@ -46,6 +47,8 @@ fn measured<T>(work: impl FnOnce() -> T) -> (T, Work) {
 /// The app over a stress session, keeping widget state between views as a window does.
 struct Rig {
     app: App,
+    /// Stands in for the feed's, which prepares every published model.
+    preparer: Preparer,
     kept: Option<(iced_runtime::user_interface::Cache, iced::Renderer)>,
 }
 
@@ -54,8 +57,15 @@ impl Rig {
         shaping::trace();
         let mut state = UiState::default();
         state.settings.reduce_motion = true;
-        let app = App::new(stress(spec).expect("stress model"), state, true, None);
-        Self { app, kept: None }
+        let model = stress(spec).expect("stress model");
+        let mut preparer = Preparer::default();
+        preparer.prepare(&model);
+        let app = App::new(model, state, true, None);
+        Self {
+            app,
+            preparer,
+            kept: None,
+        }
     }
 
     fn update(&mut self, message: Message) {
@@ -85,8 +95,15 @@ impl Rig {
         .1
     }
 
-    /// Appends to the open block, as a streamed delta does.
+    /// Appends to the open block and prepares the result, as a streamed delta does.
     fn stream(&mut self, more: &str) {
+        self.append(more);
+        let model = Arc::make_mut(&mut self.app.model);
+        model.prepared = self.preparer.prepare(model);
+    }
+
+    /// Appends to the open block of the model alone, leaving its preparation stale.
+    fn append(&mut self, more: &str) {
         let session = self.app.active.expect("stress session");
         let view = Arc::make_mut(&mut self.app.model)
             .transcripts

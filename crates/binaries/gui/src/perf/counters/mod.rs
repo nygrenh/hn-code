@@ -10,6 +10,8 @@ pub(crate) struct Counters {
     /// `App::view` calls.
     pub(crate) rebuilds: u64,
     pub(crate) markdown_parses: u64,
+    /// Transcript texts the view had to parse itself.
+    pub(crate) prepared_misses: u64,
     /// Transcript rows constructed.
     pub(crate) rows_built: u64,
     pub(crate) panes_built: u64,
@@ -40,6 +42,7 @@ impl Counters {
         Self {
             rebuilds: self.rebuilds.saturating_sub(earlier.rebuilds),
             markdown_parses: self.markdown_parses.saturating_sub(earlier.markdown_parses),
+            prepared_misses: self.prepared_misses.saturating_sub(earlier.prepared_misses),
             rows_built: self.rows_built.saturating_sub(earlier.rows_built),
             panes_built: self.panes_built.saturating_sub(earlier.panes_built),
             snapshots_applied: self
