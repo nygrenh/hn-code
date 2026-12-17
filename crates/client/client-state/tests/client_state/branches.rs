@@ -2,7 +2,7 @@
 
 use event_records::{ActiveBranchSet, BranchCause, ExtList};
 use hn_code_client_state::view::{
-    BranchPosition, Mode, Mutation, ProfileChange, SessionChange, TurnOverrides,
+    BranchPosition, Mode, Mutation, ProfileChange, SessionChange, SessionView, TurnOverrides,
 };
 use id_base::{ItemId, ProfileId, TurnId};
 use proptest::prelude::*;
@@ -75,6 +75,19 @@ fn other_branches_are_browsable_locally() {
         Some(CHILD),
         "browsing changes nothing shared"
     );
+}
+
+#[test]
+fn active_turns_follow_the_path_whatever_order_the_turns_are_in() {
+    let (harness, ..) = tree();
+    let mut view = harness.session_view();
+    let ids = |view: &SessionView| -> Vec<TurnId> { view.active_turns().map(|t| t.id).collect() };
+    assert_eq!(ids(&view), [REGEN, CHILD]);
+    view.turns.reverse();
+    assert_eq!(ids(&view), [REGEN, CHILD]);
+    // An unknown id is skipped without losing the ones after it.
+    view.active_path.insert(1, TurnId::from_bytes([99; 16]));
+    assert_eq!(ids(&view), [REGEN, CHILD]);
 }
 
 #[test]

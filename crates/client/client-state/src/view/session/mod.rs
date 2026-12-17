@@ -445,6 +445,17 @@ impl SessionView {
 
     /// The turns of the active branch, root first.
     pub fn active_turns(&self) -> impl Iterator<Item = &TurnView> {
-        self.active_path.iter().filter_map(|id| self.turn(*id))
+        // The path runs in start order, so each search resumes after the last hit.
+        let mut next = 0;
+        self.active_path.iter().filter_map(move |id| {
+            let (before, after) = self.turns.split_at(next);
+            let found = after
+                .iter()
+                .position(|turn| turn.id == *id)
+                .map(|at| before.len() + at)
+                .or_else(|| before.iter().position(|turn| turn.id == *id))?;
+            next = found + 1;
+            self.turns.get(found).map(Arc::as_ref)
+        })
     }
 }
