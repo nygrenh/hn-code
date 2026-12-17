@@ -58,6 +58,15 @@ impl Seen {
         self.on_screen()[0]
     }
 
+    /// Whether the end of the last built turn is still below the viewport.
+    fn below_end(&self) -> bool {
+        self.turns
+            .iter()
+            .map(|(_, turn)| turn.y + turn.height)
+            .fold(f32::MIN, f32::max)
+            > self.viewport.y + self.viewport.height
+    }
+
     /// The built turns on screen leave no hole in the viewport.
     fn assert_covered(&self) {
         let turns = self.on_screen();
@@ -159,20 +168,22 @@ fn settle(rig: &mut Rig, width: u16, events: &[Event]) -> Seen {
 }
 
 fn look(rig: &mut Rig, width: u16) -> Seen {
-    rig.show(width, |harness| {
-        let measure = harness.measure();
-        let (viewport, translation) = measure.scrolling[&Id::new(LIST_ID)];
-        let turns = measure
-            .turns
-            .iter()
-            .map(|(id, bounds)| (*id, *bounds - translation))
-            .collect();
-        Seen {
-            viewport,
-            offset: translation.y,
-            turns,
-        }
-    })
+    rig.show(width, see)
+}
+
+fn see(harness: &mut Harness<'_>) -> Seen {
+    let measure = harness.measure();
+    let (viewport, translation) = measure.scrolling[&Id::new(LIST_ID)];
+    let turns = measure
+        .turns
+        .iter()
+        .map(|(id, bounds)| (*id, *bounds - translation))
+        .collect();
+    Seen {
+        viewport,
+        offset: translation.y,
+        turns,
+    }
 }
 
 fn wheel(lines: f32) -> Event {
@@ -197,23 +208,43 @@ fn assert_moved(before: &Seen, after: &Seen, by: f32) {
     assert!(shared > 0, "nothing to compare");
 }
 
-/// Scrolls `lines` at a time to the edge, checking every step.
-fn scroll_through(rig: &mut Rig, lines: f32) -> usize {
-    let mut before = settle(rig, WIDTH, &[]);
-    for step in 0..2_000 {
-        let after = settle(rig, WIDTH, &[wheel(lines)]);
-        after.assert_covered();
-        let ids = ids(rig);
-        let edge = if lines > 0.0 {
-            after.offset == 0.0
-        } else {
-            after.top(ids[ids.len() - 1]).is_some() && rig.app.scroll.follow()
-        };
+/// Scrolls `lines` at a time to the edge, rebuilding the view only when a widget asks,
+/// as a window does; returns the ticks and the views built.
+fn scroll_through(rig: &mut Rig, lines: f32) -> (usize, usize) {
+    settle(rig, WIDTH, &[]);
+    let (mut ticks, mut views) = (0, 0);
+    while ticks < 2_000 {
+        let (last, sent, edge) = rig.show(WIDTH, |harness| {
+            frame(harness, &[]);
+            let mut before = see(harness);
+            loop {
+                let sent = frame(harness, &[wheel(lines)]);
+                let after = see(harness);
+                if (after.offset - before.offset).abs() < 0.5 {
+                    return (after, sent, true);
+                }
+                ticks += 1;
+                // The first and last step may stop short at an end.
+                if after.offset > 0.0 && (lines > 0.0 || after.below_end()) {
+                    assert_moved(&before, &after, lines * 60.0);
+                }
+                before = after;
+                if !sent.is_empty() || ticks >= 2_000 {
+                    return (before, sent, false);
+                }
+                before.assert_covered();
+            }
+        });
         if edge {
-            return step;
+            return (ticks, views);
         }
-        assert_moved(&before, &after, lines * 60.0);
-        before = after;
+        views += 1;
+        for message in sent {
+            rig.update(message);
+        }
+        let rebuilt = settle(rig, WIDTH, &[]);
+        rebuilt.assert_covered();
+        assert_moved(&last, &rebuilt, 0.0);
     }
     panic!("never reached the edge");
 }
@@ -222,11 +253,13 @@ fn scroll_through(rig: &mut Rig, lines: f32) -> usize {
 fn scrolling_up_and_down_the_whole_history_never_jumps() {
     let mut rig = rig(SPEC);
     assert!(rig.app.scroll.follow());
-    assert!(scroll_through(&mut rig, 3.0) > 10);
+    let (ticks, views) = scroll_through(&mut rig, 1.0);
+    assert!(ticks > 100 && views * 3 < ticks, "{views} views in {ticks}");
     assert!(!rig.app.scroll.follow());
     assert_eq!(settle(&mut rig, WIDTH, &[]).first().0, ids(&rig)[0]);
-    assert!(scroll_through(&mut rig, -3.0) > 10);
-    // Again over measured turns, in steps longer than the viewport.
+    scroll_through(&mut rig, -3.0);
+    assert!(rig.app.scroll.follow());
+    // Again over measured turns, in steps near the viewport's height.
     scroll_through(&mut rig, 8.0);
 }
 

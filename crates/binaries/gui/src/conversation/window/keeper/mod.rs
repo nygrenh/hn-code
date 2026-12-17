@@ -43,7 +43,7 @@ struct Shown {
     /// The list it showed; another session's offset says nothing about a move.
     list: usize,
     offset: f32,
-    /// A move found during layout that no view has been asked for yet.
+    /// Follow changed during layout and no view has been asked for yet.
     unreported: bool,
 }
 
@@ -100,18 +100,20 @@ impl<M: Clone> Keeper<M> {
         Rc::as_ptr(&self.frame.list).addr()
     }
 
-    /// Takes in a wheel, scrollbar or operation move since the list was last seen.
-    fn take_move(&self, shown: &Shown, seen: Seen) -> bool {
+    /// Takes in a wheel, scrollbar or operation move since the list was last seen;
+    /// `None` without one, else whether it changed follow.
+    fn take_move(&self, shown: &Shown, seen: Seen) -> Option<bool> {
         // Content that shrank under the offset clamps it; that is no move.
         let clamped = seen.offset < shown.offset && seen.offset >= seen.max - 0.5;
         if shown.list != self.id() || (seen.offset - shown.offset).abs() <= 0.5 || clamped {
-            return false;
+            return None;
         }
         let anchor = self.frame.capture(seen.offset, seen.viewport);
         let mut state = self.frame.list.borrow_mut();
+        let followed = state.follow;
         state.scrolled(shown.offset, seen.offset, seen.max);
         state.anchor = anchor;
-        true
+        Some(state.follow != followed)
     }
 
     /// Puts the laid out list where its state says.
@@ -130,7 +132,7 @@ impl<M: Clone> Keeper<M> {
             return;
         };
         // An operation may run between two layouts without an event in between.
-        shown.unreported |= self.take_move(shown, before);
+        shown.unreported |= self.take_move(shown, before) == Some(true);
         let (pinned, anchor, offset) = {
             let state = self.frame.list.borrow();
             (state.follow && state.pinned, state.anchor, state.offset)
@@ -201,17 +203,15 @@ impl<M: Clone> Custom<M> for Keeper<M> {
         let Some(seen) = access(&mut list, layout, renderer, None) else {
             return;
         };
-        let moved = self.take_move(shown, seen) || std::mem::take(&mut shown.unreported);
+        let moved = self.take_move(shown, seen);
         shown.offset = seen.offset;
-        if moved {
-            self.frame.list.borrow_mut().offset = seen.offset;
-        }
         let redraw = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
-        let due = redraw
-            && self
-                .frame
-                .stale(seen.offset, seen.viewport, self.frame.span.overscan / 2.0);
-        if moved || due {
+        // Within the overscan the built turns still cover the list, so no view is due.
+        let reach = self.frame.span.overscan / 2.0;
+        let stale =
+            (moved.is_some() || redraw) && self.frame.stale(seen.offset, seen.viewport, reach);
+        let flipped = moved == Some(true) || std::mem::take(&mut shown.unreported);
+        if stale || flipped {
             shell.publish(self.moved.clone());
         }
     }

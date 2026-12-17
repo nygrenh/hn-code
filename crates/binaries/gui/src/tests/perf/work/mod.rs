@@ -187,19 +187,31 @@ fn an_unchanged_rebuild_reshapes_nothing() {
 }
 
 #[test]
-fn a_wheel_tick_sends_a_message_and_shapes_nothing() {
+fn a_wheel_tick_within_the_overscan_sends_no_message_and_shapes_nothing() {
     let (mut rig, _) = open(SMALL);
-    let delta = mouse::ScrollDelta::Lines { x: 0.0, y: 3.0 };
+    let delta = mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 };
     let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
+    let scrolled = |messages: &[Message]| {
+        messages
+            .iter()
+            .filter(|message| matches!(message, Message::ChatScrolled))
+            .count()
+    };
+    let leaving = rig.show(WIDTH, |harness| {
+        frame(harness, &[]);
+        frame(harness, std::slice::from_ref(&wheel))
+    });
+    // Leaving the end shows the Jump to latest pill.
+    assert_eq!(scrolled(&leaving), 1, "{leaving:?}");
+    rig.update(Message::ChatScrolled);
     rig.show(WIDTH, |harness| {
         frame(harness, &[]);
-        let (messages, work) = measured(|| frame(harness, &[wheel]));
-        let scrolled = messages
-            .iter()
-            .filter(|message| matches!(message, Message::ChatScrolled));
-        assert_eq!(scrolled.count(), 1, "{messages:?}");
-        assert_eq!(work.counts.rebuilds, 0);
-        assert_eq!(work.shaped, Vec::<String>::new());
+        for _ in 0..3 {
+            let (messages, work) = measured(|| frame(harness, std::slice::from_ref(&wheel)));
+            assert_eq!(scrolled(&messages), 0, "{messages:?}");
+            assert_eq!(work.counts.rebuilds, 0);
+            assert_eq!(work.shaped, Vec::<String>::new());
+        }
     });
 }
 

@@ -110,7 +110,7 @@ pub(crate) enum Message {
     ToggleProject(Q<ProjectId>),
     SearchChanged(String),
     Edit(text_editor::Action),
-    /// The transcript moved past what its view shows.
+    /// The transcript neared an unbuilt turn, or started or stopped following.
     ChatScrolled,
     JumpLatest,
     ToggleRow(RowKey),
