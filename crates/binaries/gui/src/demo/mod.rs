@@ -12,19 +12,21 @@ use client_state::view::{
 
 use crate::model::{MasterRow, Model};
 
+#[cfg(test)]
+pub(crate) use stress::{OPEN_TEXT, Spec, stress};
 use transcript::transcript;
 
+#[cfg(test)]
+mod stress;
 mod tools;
 mod transcript;
 
 /// Base of the sample clock: 2026-11-01T12:00:00Z.
 const T0: i64 = 1_793_534_400_000;
 
-fn id(tag: u8, n: u8) -> [u8; 16] {
-    let mut bytes = [0; 16];
-    bytes[0] = tag;
-    bytes[15] = n;
-    bytes
+fn id(tag: u8, n: u32) -> [u8; 16] {
+    let number = u128::from(n) | u128::from(tag) << 120;
+    number.to_be_bytes()
 }
 
 fn at(minutes: i64) -> Result<Timestamp, Error> {
@@ -44,7 +46,7 @@ pub(crate) fn model() -> Result<Model, Error> {
     let master = MasterId::from_bytes([7; 32]);
     let project = |n: u8, name: &str, repo: &str| -> Result<ProjectView, Error> {
         Ok(ProjectView {
-            id: Q::new(master, ProjectId::from_bytes(id(1, n))),
+            id: Q::new(master, ProjectId::from_bytes(id(1, n.into()))),
             name: name.into(),
             repo_path: repo.into(),
             archived: false,
@@ -60,8 +62,8 @@ pub(crate) fn model() -> Result<Model, Error> {
     let row =
         |n: u8, p: u8, title: &str, status: SessionStatus, ago: i64| -> Result<SessionRow, Error> {
             Ok(SessionRow {
-                id: Q::new(master, SessionId::from_bytes(id(2, n))),
-                project: ProjectId::from_bytes(id(1, p)),
+                id: Q::new(master, SessionId::from_bytes(id(2, n.into()))),
+                project: ProjectId::from_bytes(id(1, p.into())),
                 title: title.into(),
                 title_source: TitleSource::User,
                 status,

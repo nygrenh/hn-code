@@ -133,7 +133,7 @@ impl<'a> Harness<'a> {
         measure
     }
 
-    pub(super) fn record_frame(&mut self, pal: Pal, cursor: mouse::Cursor) {
+    pub(in crate::tests) fn record_frame(&mut self, pal: Pal, cursor: mouse::Cursor) {
         let style = renderer::Style {
             text_color: pal.text,
         };

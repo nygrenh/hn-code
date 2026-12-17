@@ -2,7 +2,6 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -13,6 +12,7 @@ use iced::widget::text_editor::{Action, Edit};
 use iced::{Event, Point, mouse, window};
 
 use super::render::harness::{Harness, context};
+use super::shaping::{self, shaped};
 use crate::app::{App, Message};
 use crate::fonts;
 use crate::persist::UiState;
@@ -105,34 +105,6 @@ fn a_large_system_font_set_stays_out_of_the_database() {
     assert_eq!(fonts::curated(&system).len(), bundled);
 }
 
-thread_local! {
-    /// The runs cosmic-text shaped on this thread.
-    static SHAPED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-struct Shaping;
-
-impl log::Log for Shaping {
-    fn enabled(&self, data: &log::Metadata<'_>) -> bool {
-        data.target().starts_with("cosmic_text::shape")
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        let line = record.args().to_string();
-        if self.enabled(record.metadata())
-            && let Some(run) = line.trim_start().strip_prefix("Run ")
-        {
-            SHAPED.with_borrow_mut(|runs| runs.push(run.to_owned()));
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-fn shaped() -> Vec<String> {
-    SHAPED.take()
-}
-
 const WIDTH: u16 = 1100;
 const HEIGHT: u16 = 760;
 
@@ -183,8 +155,7 @@ fn frame(harness: &mut Harness<'_>, app_pal: crate::theme::Pal, events: &[Event]
 
 #[test]
 fn unchanged_text_is_never_reshaped() {
-    log::set_logger(&Shaping).expect("the only logger");
-    log::set_max_level(log::LevelFilter::Trace);
+    shaping::trace();
 
     let mut state = UiState::default();
     state.settings.reduce_motion = true;
@@ -216,11 +187,7 @@ fn unchanged_text_is_never_reshaped() {
     }
     let placeholder = "Type a follow-up; it is sent when this finishes";
     for run in shaped() {
-        let text = run.split_once(": '").map_or("", |(_, rest)| rest);
-        assert!(
-            placeholder.contains(text.trim_end_matches('\'')),
-            "damage: {run}"
-        );
+        assert!(placeholder.contains(shaping::text(&run)), "damage: {run}");
     }
 
     for lines in [-3.0, -3.0, 3.0, 3.0] {
@@ -249,10 +216,6 @@ fn unchanged_text_is_never_reshaped() {
     let changed = "Porting the palette next: the fuzzy matcher keeps its é‑first néw";
     assert!(!streamed.is_empty(), "streaming shapes the new text");
     for run in &streamed {
-        let text = run.split_once(": '").map_or("", |(_, rest)| rest);
-        assert!(
-            changed.contains(text.trim_end_matches('\'')),
-            "streaming: {run}"
-        );
+        assert!(changed.contains(shaping::text(run)), "streaming: {run}");
     }
 }

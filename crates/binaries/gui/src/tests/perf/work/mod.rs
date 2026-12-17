@@ -1,0 +1,110 @@
+//! Today's work per interaction. Exact numbers so a change to them is deliberate.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use iced::widget::text_editor::{Action, Edit};
+use iced::{Event, mouse};
+
+use super::{Rig, WIDTH, Work, frame, measured};
+use crate::app::Message;
+use crate::demo::{OPEN_TEXT, Spec};
+use crate::dock::Pane;
+use crate::tests::shaping;
+
+pub(super) const SMALL: Spec = Spec {
+    turns: 10,
+    code_lines: 10,
+    table_rows: 3,
+    output_lines: 5,
+};
+
+const DOUBLE: Spec = Spec { turns: 20, ..SMALL };
+
+fn open(spec: Spec) -> (Rig, Work) {
+    let mut rig = Rig::new(spec);
+    let work = rig.rebuild(WIDTH);
+    assert!(!work.shaped.is_empty(), "the trace sees the first frame");
+    (rig, work)
+}
+
+#[test]
+fn a_rebuild_constructs_and_parses_the_whole_history() {
+    for (spec, rows, parses) in [(SMALL, 41, 20), (DOUBLE, 81, 40)] {
+        let (mut rig, _) = open(spec);
+        let work = rig.rebuild(WIDTH);
+        assert_eq!(work.counts.rebuilds, 1);
+        // Both grow with history until the transcript is windowed and prepared.
+        assert_eq!(
+            (work.counts.rows_built, work.counts.markdown_parses),
+            (rows, parses)
+        );
+    }
+}
+
+#[test]
+fn every_pane_is_built_hidden_or_not() {
+    let (mut rig, _) = open(SMALL);
+    let work = rig.rebuild(WIDTH);
+    assert!(rig.app.workbench.visible_count() < Pane::ALL.len());
+    assert_eq!(work.counts.panes_built, Pane::ALL.len() as u64);
+}
+
+#[test]
+fn an_unchanged_rebuild_reshapes_nothing() {
+    let (mut rig, _) = open(SMALL);
+    let work = rig.rebuild(WIDTH);
+    assert_eq!(work.shaped, Vec::<String>::new());
+    assert_eq!(work.counts.lines_reshaped, 0);
+}
+
+#[test]
+fn a_wheel_tick_sends_a_message_and_shapes_nothing() {
+    let (mut rig, _) = open(SMALL);
+    let delta = mouse::ScrollDelta::Lines { x: 0.0, y: -3.0 };
+    let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta });
+    rig.show(WIDTH, |harness| {
+        frame(harness, &[]);
+        let (messages, work) = measured(|| frame(harness, &[wheel]));
+        let scrolled = messages
+            .iter()
+            .filter(|message| matches!(message, Message::ChatScrolled(..)));
+        assert_eq!(scrolled.count(), 1, "{messages:?}");
+        assert_eq!(work.counts.rebuilds, 0);
+        assert_eq!(work.shaped, Vec::<String>::new());
+    });
+}
+
+#[test]
+fn a_typed_character_shapes_only_itself() {
+    let (mut rig, opened) = open(SMALL);
+    let (work, _) = measured(|| {
+        rig.update(Message::Edit(Action::Edit(Edit::Insert('ü'))));
+        rig.rebuild(WIDTH)
+    });
+    assert!(
+        work.shaped.iter().all(|run| run.contains('ü')),
+        "{:#?}",
+        work.shaped
+    );
+    assert_eq!(work.counts.rebuilds, 1);
+    assert_eq!(work.counts.markdown_parses, opened.counts.markdown_parses);
+}
+
+#[test]
+fn a_streamed_delta_reshapes_only_its_paragraph() {
+    let (mut rig, _) = open(SMALL);
+    rig.stream(" néw");
+    let work = rig.rebuild(WIDTH);
+    let changed = format!("{OPEN_TEXT} néw");
+    assert!(!work.shaped.is_empty());
+    for run in &work.shaped {
+        assert!(changed.contains(shaping::text(run)), "{run}");
+    }
+}
+
+#[test]
+fn a_width_change_reshapes_truncated_lines() {
+    let (mut rig, _) = open(SMALL);
+    let work = rig.rebuild(WIDTH - 100);
+    assert_eq!(work.counts.lines_reshaped, 55);
+}

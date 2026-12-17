@@ -16,7 +16,7 @@ use client_state::view::{
 
 use super::{at, id, text, tools};
 
-fn block(n: u8, kind: BlockKind, ordinal: u32, state: BlockState) -> TranscriptEntry {
+pub(super) fn block(n: u32, kind: BlockKind, ordinal: u32, state: BlockState) -> TranscriptEntry {
     TranscriptEntry::Block(BlockView {
         id: BlockId::from_bytes(id(5, n)),
         kind,
@@ -26,8 +26,8 @@ fn block(n: u8, kind: BlockKind, ordinal: u32, state: BlockState) -> TranscriptE
     })
 }
 
-fn tool_row(
-    n: u8,
+pub(super) fn tool_row(
+    n: u32,
     tool: &str,
     args: &str,
     summary: &str,
@@ -60,7 +60,7 @@ fn tool_row(
     })))
 }
 
-fn user(n: u8, body: &str, minutes: i64) -> Result<TranscriptEntry, Error> {
+pub(super) fn user(n: u32, body: &str, minutes: i64) -> Result<TranscriptEntry, Error> {
     Ok(TranscriptEntry::User(UserMessageView {
         message_id: MessageId::from_bytes(id(4, n)),
         origin: MessageOrigin::TurnStart,
@@ -71,9 +71,9 @@ fn user(n: u8, body: &str, minutes: i64) -> Result<TranscriptEntry, Error> {
     }))
 }
 
-fn turn(
-    n: u8,
-    parent: Option<u8>,
+pub(super) fn turn(
+    n: u32,
+    parent: Option<u32>,
     state: TurnState,
     entries: Vec<TranscriptEntry>,
 ) -> Result<TurnView, Error> {
