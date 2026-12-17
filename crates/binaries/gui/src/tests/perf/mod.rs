@@ -16,6 +16,7 @@ use crate::persist::UiState;
 
 mod bench;
 mod probe;
+mod watchdog;
 mod work;
 
 const WIDTH: u16 = 1100;

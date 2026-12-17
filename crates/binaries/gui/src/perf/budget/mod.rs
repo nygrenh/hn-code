@@ -13,6 +13,8 @@ pub(crate) struct Budgets {
     event: Duration,
     draw: Duration,
     frame_interval: Duration,
+    stall_warn: Duration,
+    stall_report: Duration,
 }
 
 impl Default for Budgets {
@@ -23,11 +25,32 @@ impl Default for Budgets {
             event: Duration::from_millis(4),
             draw: Duration::from_millis(8),
             frame_interval: Duration::from_millis(33),
+            stall_warn: Duration::from_millis(250),
+            stall_report: Duration::from_secs(1),
         }
     }
 }
 
 impl Budgets {
+    /// Work running this long is logged while it runs.
+    pub(crate) const fn stall_warn(self) -> Duration {
+        self.stall_warn
+    }
+
+    /// A stall this long is shown to the user once it ends.
+    pub(crate) const fn stall_report(self) -> Duration {
+        self.stall_report
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_stalls(warn: Duration, report: Duration) -> Self {
+        Self {
+            stall_warn: warn,
+            stall_report: report,
+            ..Self::default()
+        }
+    }
+
     /// `None` for view and layout, which are bounded together as a rebuild.
     pub(crate) const fn limit(self, phase: Phase) -> Option<Duration> {
         match phase {

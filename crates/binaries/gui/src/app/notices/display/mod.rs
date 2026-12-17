@@ -8,6 +8,7 @@ use client_state::re_exports::MasterId;
 use iced::Element;
 
 use crate::connection::ConnMsg;
+use crate::perf::Work;
 use crate::ui::Ctx;
 
 use super::super::Message;
@@ -89,6 +90,27 @@ impl Cause {
             Self::QueueRequiresApp => Wording::label("Queue changes need a running app"),
             Self::EmptyQueueMessage => Wording::label("A queued message cannot be empty"),
             Self::UndoUnavailable => Wording::label("Undo is no longer available"),
+            Self::Stalled(stall) => Wording {
+                headline: format!(
+                    "The window stopped responding for {:.1} s",
+                    stall.lasted.as_secs_f64()
+                )
+                .into(),
+                detail: Some(
+                    format!(
+                        "It was busy {}. Details are in the log.",
+                        match stall.work {
+                            Work::Update => "applying a change",
+                            Work::View => "building the window",
+                            Work::Layout => "laying out the window",
+                            Work::Event => "handling input",
+                            Work::Draw => "drawing the window",
+                        }
+                    )
+                    .into(),
+                ),
+                next: None,
+            },
             Self::RendererFallback(crate::renderer::Backend::Software) => {
                 Wording::label("Drawing without the GPU, so the app is slow. The log says why")
             }

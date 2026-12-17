@@ -49,6 +49,7 @@ pub(crate) enum Cause {
     EmptyQueueMessage,
     UndoUnavailable,
     RendererFallback(crate::renderer::Backend),
+    Stalled(crate::perf::Stall),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -83,6 +84,11 @@ impl Notices {
         master: Option<MasterId>,
         retry: Option<Retry>,
     ) {
+        // Only the latest stall is kept, so repeats cannot crowd out other notices.
+        if matches!(cause, Cause::Stalled(_)) {
+            self.shown
+                .retain(|notice| !matches!(notice.cause, Cause::Stalled(_)));
+        }
         self.next = self.next.saturating_add(1);
         self.shown.push(Notice {
             id: NoticeId(self.next),
@@ -112,6 +118,11 @@ impl Notices {
     #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.shown.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.shown.len()
     }
 
     #[cfg(test)]

@@ -10,7 +10,7 @@ use iced::{Element, Event, mouse, window};
 use super::work::SMALL as SMALL_SPEC;
 use super::{Rig, WIDTH, context};
 use crate::app::Message;
-use crate::perf::{Budgets, FrameStats, PerfMsg, Phase, SlowLog, probe};
+use crate::perf::{Budgets, FrameStats, Heartbeat, PerfMsg, Phase, SlowLog, probe};
 use crate::tests::render::harness::Harness;
 
 fn redraw(at: Instant) -> Event {
@@ -20,7 +20,13 @@ fn redraw(at: Instant) -> Event {
 #[test]
 fn samples_are_published_in_one_batch_per_second() {
     let root: Element<'_, Message> = Space::new().into();
-    let root = probe(root, Duration::from_millis(1), 0, Budgets::default());
+    let root = probe(
+        root,
+        Duration::from_millis(1),
+        0,
+        Budgets::default(),
+        Heartbeat::default(),
+    );
     let mut harness = Harness::new(root, 200, 100);
     let start = Instant::now();
     let frames: Vec<_> = (0..150)

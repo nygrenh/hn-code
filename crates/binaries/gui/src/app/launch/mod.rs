@@ -81,7 +81,8 @@ pub(crate) fn run(options: Options, backend: Option<Backend>) -> Result<(), Erro
                 Task::none()
             }
         };
-        (app, start)
+        let watch = app.perf.watch();
+        (app, Task::batch([watch, start]))
     };
     crate::fonts::install();
     iced::application(boot, App::timed_update, App::timed_view)

@@ -567,6 +567,7 @@ impl App {
         self.close.phase = None;
         self.close.prior_sink = None;
         self.layers.set_close_consent(None);
+        self.perf.unwatch();
         Task::batch([window::close(window), iced::exit()])
     }
 }

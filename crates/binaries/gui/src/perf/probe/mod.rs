@@ -14,7 +14,7 @@ use iced::{Element, Event, Rectangle, mouse, window};
 use crate::app::Message;
 use crate::ui::host::{Custom, Inner, Kids, Refs, host};
 
-use super::{Budgets, PerfMsg, Phase, SlowLog, count};
+use super::{Budgets, Heartbeat, PerfMsg, Phase, SlowLog, Work, count};
 
 /// At most one batch per interval, so measuring adds no rebuild per frame.
 const BATCH_INTERVAL: Duration = Duration::from_secs(1);
@@ -70,6 +70,7 @@ impl Log {
 struct Probe {
     built: Built,
     budgets: Budgets,
+    beat: Heartbeat,
 }
 
 /// Times `root`, which took `view` to build with `rows_built` transcript rows.
@@ -78,12 +79,18 @@ pub(crate) fn probe(
     view: Duration,
     rows_built: u64,
     budgets: Budgets,
+    beat: Heartbeat,
 ) -> Element<'_, Message> {
     let built = Built {
         took: view,
         rows: rows_built,
     };
-    host(Probe { built, budgets }, vec![root])
+    let probe = Probe {
+        built,
+        budgets,
+        beat,
+    };
+    host(probe, vec![root])
 }
 
 impl Custom<Message> for Probe {
@@ -108,6 +115,7 @@ impl Custom<Message> for Probe {
         renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        let _beat = self.beat.enter(Work::Layout);
         let started = Instant::now();
         let node = children.get(0).map_or_else(
             || layout::Node::new(iced::Size::ZERO),
@@ -142,6 +150,7 @@ impl Custom<Message> for Probe {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let _beat = self.beat.enter(Work::Draw);
         let started = Instant::now();
         if let Some(child) = children.get(0) {
             child.draw(renderer, theme, style, layout, cursor, viewport);
@@ -163,6 +172,7 @@ impl Custom<Message> for Probe {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let _beat = self.beat.enter(Work::Event);
         let started = Instant::now();
         if let Some(mut child) = children.get(0) {
             child.update(event, layout, cursor, renderer, clipboard, shell, viewport);

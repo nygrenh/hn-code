@@ -16,7 +16,7 @@ use crate::conversation;
 use crate::session_ui::follow_after;
 use crate::settings;
 
-use super::{App, Message};
+use super::{App, Cause, Message, Severity};
 
 impl App {
     /// Applies one message, then saves whatever persisted state it changed.
@@ -24,7 +24,9 @@ impl App {
         // Timing changes no state the reconcilers below watch.
         let message = match message {
             Message::Perf(message) => {
-                self.perf.absorb(message);
+                if let Some(stall) = self.perf.absorb(message) {
+                    self.notice(Severity::Warning, Cause::Stalled(stall), None);
+                }
                 return Task::none();
             }
             message => message,
