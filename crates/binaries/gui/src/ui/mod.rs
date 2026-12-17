@@ -53,6 +53,7 @@ pub(crate) use swatch::{Swatch, swatches};
 pub(crate) use thought::Thought;
 pub(crate) use tone::Tone;
 pub(crate) use tool_row::{ToolResult, ToolRow};
+pub(crate) use typing::typing;
 
 mod action;
 mod approval;
@@ -88,6 +89,7 @@ mod swatch;
 mod thought;
 mod tone;
 mod tool_row;
+mod typing;
 
 /// Padding from four sides.
 pub(crate) const fn pad(top: f32, right: f32, bottom: f32, left: f32) -> Padding {

@@ -127,6 +127,31 @@ impl<'a> Harness<'a> {
         messages
     }
 
+    /// Delivers one event; returns the messages widgets sent and whether one used it.
+    pub(in crate::tests) fn dispatch(
+        &mut self,
+        event: Event,
+        cursor: mouse::Cursor,
+    ) -> (Vec<Message>, iced::event::Status) {
+        let mut messages = Vec::new();
+        let (_state, statuses) = self.ui.update(
+            &[event],
+            cursor,
+            &mut self.renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        (messages, statuses[0])
+    }
+
+    pub(in crate::tests) fn focus(&mut self, id: impl Into<Id>) {
+        let mut focus = iced::advanced::widget::operation::focusable::focus::<()>(id.into());
+        self.ui.operate(
+            &self.renderer,
+            &mut iced::advanced::widget::operation::black_box(&mut focus),
+        );
+    }
+
     pub(super) fn measure(&mut self) -> Measure {
         let mut measure = Measure::default();
         self.ui.operate(&self.renderer, &mut measure);

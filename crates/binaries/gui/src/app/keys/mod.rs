@@ -14,6 +14,30 @@ use crate::wizard::Nav;
 use super::layers::{ChoiceMsg, Confirmation, Unsaved};
 use super::{App, CommandId, Layer, LayerId, Message};
 
+/// Whether [`App::key`] can act on `event`; a focused field's own keys cause no rebuild.
+pub(crate) fn relevant(event: &keyboard::Event, status: Status) -> bool {
+    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+        return false;
+    };
+    match key.as_ref() {
+        Key::Named(
+            Named::Shift
+            | Named::Control
+            | Named::Alt
+            | Named::AltGraph
+            | Named::Super
+            | Named::Meta,
+        ) => false,
+        Key::Named(Named::Escape | Named::Tab | Named::ArrowUp | Named::ArrowDown) => true,
+        _ => {
+            status == Status::Ignored
+                || modifiers.command()
+                || modifiers.control()
+                || modifiers.alt()
+        }
+    }
+}
+
 impl App {
     pub(crate) fn key(&mut self, event: keyboard::Event, status: Status) -> Task<Message> {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = &event else {

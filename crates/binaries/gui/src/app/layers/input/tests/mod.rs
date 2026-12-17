@@ -178,7 +178,10 @@ fn sidebar_search_leaves_registered_shortcuts_to_the_app() {
         &mut clipboard,
         &mut messages,
     );
-    assert!(matches!(messages.as_slice(), [Message::SearchChanged(text)] if text == ","));
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::SearchChanged(text), Message::Logo(crate::logo::LogoMsg::Typed)] if text == ","
+    ));
     drop(ui);
 
     drop(app.update(Message::Key(settings, status)));

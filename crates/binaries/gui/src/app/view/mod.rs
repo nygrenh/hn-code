@@ -317,7 +317,7 @@ impl App {
             let active = self.layers.active_frame(Some(layer));
             view.map(|view| super::layers::mounted_gate(view, active, self.layers.id_of(layer)))
         }));
-        stack(layers).into()
+        crate::ui::typing(stack(layers))
     }
 }
 

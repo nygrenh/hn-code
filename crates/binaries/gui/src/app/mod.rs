@@ -31,6 +31,7 @@ pub(crate) use commands::{Availability, CommandId};
 #[cfg(test)]
 pub(crate) use intents::MAX_OPEN;
 pub(crate) use intents::{Link, LinkDown};
+pub(crate) use keys::relevant as relevant_key;
 pub(crate) use launch::run;
 pub(crate) use layers::{ConfirmMsg, Confirmation, Layer, LayerId, LayerStack, NameEdit};
 pub(crate) use message::Message;
@@ -286,13 +287,15 @@ fn divider_end(
     .then_some(Message::DividerReleased)
 }
 
-fn key_event(
+pub(crate) fn key_event(
     event: iced::Event,
     status: iced::event::Status,
     _window: window::Id,
 ) -> Option<Message> {
-    if let iced::Event::Keyboard(event) = event {
-        return Some(Message::Key(event, status));
+    match event {
+        iced::Event::Keyboard(event) if keys::relevant(&event, status) => {
+            Some(Message::Key(event, status))
+        }
+        _ => None,
     }
-    None
 }

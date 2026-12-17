@@ -15,6 +15,7 @@ use crate::perf::Counters;
 use crate::persist::UiState;
 
 mod bench;
+mod keys;
 mod probe;
 mod watchdog;
 mod work;

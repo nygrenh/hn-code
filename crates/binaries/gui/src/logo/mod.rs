@@ -24,6 +24,8 @@ mod watch;
 pub(crate) enum LogoMsg {
     /// Something is due.
     Wake,
+    /// A focused field used a key.
+    Typed,
     /// The cells the drawn logo has room for.
     Measured(Cells),
     Saved(Result<(), Arc<Error>>),
@@ -135,6 +137,7 @@ impl App {
                 let now = self.logo.now(self.clock.offset);
                 self.logo.director.wake(now);
             }
+            LogoMsg::Typed => self.logo_touch(),
             LogoMsg::Measured(cells) => self.logo.cells = Some(cells),
             LogoMsg::Saved(result) => self.logo.file.saved(result),
             LogoMsg::Lab(message) => {
