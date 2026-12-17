@@ -98,6 +98,9 @@ fn main() -> ExitCode {
         let error = renderer::exec(0);
         tracing::warn!(%error, "renderer selection failed");
     }
+    if matches!(plan, renderer::Plan::Step(_)) {
+        renderer::keep_name();
+    }
     if options.clear
         && let Err(error) = clear_local_state(options.config_dir.as_deref())
     {

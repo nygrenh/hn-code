@@ -3,7 +3,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::{ffi::OsString, process::Command};
+use std::{ffi::OsString, path::Path, process::Command};
 
 /// `<pid>:<index into LADDER>`; the pid tells our own exec from an inherited value.
 const STEP: &str = "HN_CODE_GUI_RENDERER";
@@ -103,6 +103,18 @@ pub(crate) fn exec(index: usize) -> std::io::Error {
         Some(Backend::Software) | None => command.env(ICED_BACKEND, "tiny-skia"),
     };
     command.exec()
+}
+
+/// An exec of `/proc/self/exe` names the process "exe"; restores the name it was started as.
+pub(crate) fn keep_name() {
+    let started_as = std::env::args_os().next();
+    if let Some(name) = started_as
+        .as_deref()
+        .and_then(|arg| Path::new(arg).file_name())
+        && let Err(error) = std::fs::write("/proc/self/comm", name.as_encoded_bytes())
+    {
+        tracing::warn!(%error, "process name not restored");
+    }
 }
 
 #[cfg(not(unix))]
