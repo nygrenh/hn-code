@@ -19,12 +19,7 @@ impl App {
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         // Timing changes no state the reconcilers below watch.
         let message = match message {
-            Message::Perf(message) => {
-                if let Some(stall) = self.perf.absorb(message) {
-                    self.notice(Severity::Warning, Cause::Stalled(stall), None);
-                }
-                return Task::none();
-            }
+            Message::Perf(message) => return self.absorb_perf(message, Instant::now()),
             message => message,
         };
         let close_navigation = self.layers.close_consent().is_some()

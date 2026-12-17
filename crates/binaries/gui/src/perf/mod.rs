@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::Task;
 use iced::futures::channel::mpsc;
@@ -11,6 +11,9 @@ use crate::app::Message;
 
 pub(crate) use budget::Budgets;
 pub(crate) use counters::{Counters, count};
+#[cfg(test)]
+pub(crate) use degrade::Degrade;
+pub(crate) use degrade::RECHECK;
 pub(crate) use heartbeat::{Beat, Heartbeat, Work};
 pub(crate) use probe::{Sample, probe};
 pub(crate) use slow_log::SlowLog;
@@ -21,6 +24,7 @@ pub(crate) use watchdog::{Detector, Finding, Watchdog};
 
 mod budget;
 mod counters;
+mod degrade;
 mod heartbeat;
 mod probe;
 mod slow_log;
@@ -54,6 +58,8 @@ pub(crate) enum PerfMsg {
     Frames(Vec<Sample>),
     /// The UI thread was stalled and is back.
     Stalled(Stall),
+    /// Effects are down and it is time to see whether they can return.
+    Recheck,
 }
 
 /// What the app knows about its own speed.
@@ -64,12 +70,18 @@ pub(crate) struct Perf {
     /// For `update`; the probe logs the phases it times itself.
     slow: SlowLog,
     beat: Heartbeat,
+    degrade: degrade::Degrade,
     watchdog: Option<watchdog::Watchdog>,
 }
 
 impl Perf {
     pub(crate) const fn budgets(&self) -> Budgets {
         self.budgets
+    }
+
+    /// Whether effects are turned down because the window stays slow.
+    pub(crate) const fn reduced(&self) -> bool {
+        self.degrade.reduced()
     }
 
     pub(crate) const fn beat(&self) -> &Heartbeat {
@@ -120,21 +132,18 @@ impl Perf {
 
     pub(crate) fn updated(&mut self, took: Duration) {
         self.stats.record(Phase::Update, took);
-        self.slow.observe(
-            Phase::Update,
-            took,
-            self.budgets,
-            0,
-            std::time::Instant::now(),
-        );
+        self.slow
+            .observe(Phase::Update, took, self.budgets, 0, Instant::now());
     }
 
     /// Records a batch of samples, or hands back a stall to show.
-    pub(crate) fn absorb(&mut self, message: PerfMsg) -> Option<Stall> {
+    pub(crate) fn absorb(&mut self, message: PerfMsg, now: Instant) -> Option<Stall> {
         let samples = match message {
             PerfMsg::Frames(samples) => samples,
             PerfMsg::Stalled(stall) => return Some(stall),
+            PerfMsg::Recheck => Vec::new(),
         };
+        self.degrade.observe(&samples, self.budgets, now);
         for sample in samples {
             self.stats.record(sample.phase, sample.took);
         }

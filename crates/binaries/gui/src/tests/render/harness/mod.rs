@@ -282,7 +282,7 @@ pub(in crate::tests) struct Measure {
 }
 
 impl Measure {
-    pub(super) fn text(&self) -> impl Iterator<Item = &str> {
+    pub(in crate::tests) fn text(&self) -> impl Iterator<Item = &str> {
         self.text.iter().map(|region| region.label.as_str())
     }
 

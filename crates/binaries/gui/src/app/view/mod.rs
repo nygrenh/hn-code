@@ -30,6 +30,9 @@ use crate::ui::{Ctx, MEDIUM, SizeClass};
 use super::layers::gate;
 use super::{App, CommandId, Layer, Message};
 
+/// Shown while effects are turned down.
+pub(crate) const SLOW_NOTE: &str = "Animations are off while the window is running slowly";
+
 /// What a placeholder pane says.
 const fn placeholder(pane: Pane) -> &'static str {
     match pane {
@@ -107,6 +110,9 @@ impl App {
         {
             let note = client_present::folder_shared().headline(client_present::Case::Sentence);
             bar = bar.push(l.mono(note, Type::Caption, p.amber));
+        }
+        if self.perf.reduced() {
+            bar = bar.push(l.mono(SLOW_NOTE, Type::Caption, p.muted));
         }
         bar = bar
             .push(Space::new().width(Fill))

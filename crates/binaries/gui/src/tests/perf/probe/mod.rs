@@ -52,6 +52,7 @@ fn a_batch_is_absorbed_without_a_save_or_reconcile() {
     let samples = vec![crate::perf::Sample {
         phase: Phase::Draw,
         took: Duration::from_millis(2),
+        at: Instant::now(),
     }];
     let task = rig
         .app

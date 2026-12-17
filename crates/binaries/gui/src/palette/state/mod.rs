@@ -106,7 +106,7 @@ impl App {
     }
 
     fn palette_open_task(&mut self) -> Task<Message> {
-        let reduce = self.appearance.settings().reduce_motion;
+        let reduce = self.appearance.reduce_motion();
         if let Some(p) = self.layers.palette_mut().filter(|p| p.closing) {
             p.closing = false;
             if reduce {
@@ -143,7 +143,7 @@ impl App {
 
     /// Starts the close animation and gives focus back to what had it.
     fn palette_close(&mut self, restore: bool) -> Task<Message> {
-        let reduce = self.appearance.settings().reduce_motion;
+        let reduce = self.appearance.reduce_motion();
         let Some(p) = self.layers.palette_mut().filter(|p| !p.closing) else {
             return Task::none();
         };

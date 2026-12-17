@@ -24,7 +24,7 @@ impl Default for Budgets {
             update: Duration::from_millis(8),
             event: Duration::from_millis(4),
             draw: Duration::from_millis(8),
-            frame_interval: Duration::from_millis(33),
+            frame_interval: Duration::from_millis(35),
             stall_warn: Duration::from_millis(250),
             stall_report: Duration::from_secs(1),
         }

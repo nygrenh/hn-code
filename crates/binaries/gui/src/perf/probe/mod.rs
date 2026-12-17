@@ -25,6 +25,8 @@ const MAX_BATCH: usize = 2_048;
 pub(crate) struct Sample {
     pub(crate) phase: Phase,
     pub(crate) took: Duration,
+    /// When it was taken; a batch may arrive much later.
+    pub(crate) at: Instant,
 }
 
 /// What the view that built this tree cost.
@@ -48,12 +50,12 @@ struct Log {
 
 impl Log {
     fn record(&mut self, budgets: Budgets, phase: Phase, took: Duration) {
-        self.slow
-            .observe(phase, took, budgets, self.rows, Instant::now());
+        let at = Instant::now();
+        self.slow.observe(phase, took, budgets, self.rows, at);
         if self.samples.len() >= MAX_BATCH {
             self.samples.pop_front();
         }
-        self.samples.push_back(Sample { phase, took });
+        self.samples.push_back(Sample { phase, took, at });
     }
 
     /// The samples, once an interval has passed since the last batch.

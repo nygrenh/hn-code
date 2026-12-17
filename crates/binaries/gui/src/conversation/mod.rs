@@ -164,7 +164,11 @@ fn span(app: &App, l: Ctx) -> window::Span {
         base: l.space(gutter(l)),
         spacing: l.space(Spacing::Xl),
         viewport,
-        overscan: viewport,
+        overscan: if app.perf.reduced() {
+            viewport * theme::SLOW_OVERSCAN
+        } else {
+            viewport
+        },
     }
 }
 

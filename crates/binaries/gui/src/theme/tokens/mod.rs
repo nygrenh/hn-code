@@ -13,6 +13,8 @@ pub(crate) const UI_FONT: f32 = 13.0;
 pub(crate) const CODE_FONT: f32 = 12.5;
 /// Hairline borders and dividers; not scaled.
 pub(crate) const HAIRLINE: f32 = 1.0;
+/// Share of the usual transcript overscan built while the window is slow.
+pub(crate) const SLOW_OVERSCAN: f32 = 0.5;
 /// Average glyph width as a share of the text size.
 pub(crate) const GLYPH_ADVANCE: f32 = 0.5;
 /// Width of the keyboard focus ring; not scaled.

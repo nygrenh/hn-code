@@ -22,7 +22,7 @@ impl App {
     /// Handles a settings message.
     pub(crate) fn settings_update(&mut self, msg: SettingsMsg) {
         let s = self.appearance.settings();
-        let reduce = s.reduce_motion;
+        let reduce = self.appearance.reduce_motion();
         match msg {
             SettingsMsg::Toggle if self.settings_open() => self.settings_close(),
             SettingsMsg::Toggle => match self.layers.settings_ui_mut() {
@@ -61,7 +61,7 @@ impl App {
     }
 
     fn settings_close(&mut self) {
-        let reduce = self.appearance.settings().reduce_motion;
+        let reduce = self.appearance.reduce_motion();
         if reduce {
             self.layers.set_settings_ui(None);
         } else if let Some(m) = self.layers.settings_ui_mut() {

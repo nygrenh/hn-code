@@ -37,8 +37,9 @@ impl ScrollState {
     ) -> Rc<Frame> {
         let list = self.list();
         if list.viewport > 0.0 {
+            // The overscan keeps its share of the viewport.
+            span.overscan *= list.viewport / span.viewport.max(1.0);
             span.viewport = list.viewport;
-            span.overscan = list.viewport;
         }
         let heights: Vec<f32> = turns
             .iter()

@@ -20,7 +20,7 @@ use crate::live::{self, IntentSink};
 use crate::model::Model;
 use crate::notify::{self, Notifier};
 use crate::palette::{Cmd, PaletteMsg};
-use crate::perf::Perf;
+use crate::perf::{self, Perf};
 use crate::persist::{self, UiState, WorkspaceState};
 use crate::projects::Catalog;
 use crate::queue::QueueUi;
@@ -38,6 +38,8 @@ pub(crate) use layers::{ConfirmMsg, Confirmation, Layer, LayerId, LayerStack, Na
 pub(crate) use message::Message;
 pub(crate) use notices::{Cause, LocalOperation, Retry, Severity};
 pub(crate) use undo::{PendingArchive, PendingArchiveState, UndoToken};
+#[cfg(test)]
+pub(crate) use view::SLOW_NOTE;
 pub(crate) use workbench::Workbench;
 
 mod appearance;
@@ -257,6 +259,11 @@ impl App {
         {
             subs.push(
                 iced::time::every(DEVICE_POLL).map(|_| crate::connection::DeviceMsg::Poll.into()),
+            );
+        }
+        if self.perf.reduced() {
+            subs.push(
+                iced::time::every(perf::RECHECK).map(|_| Message::Perf(perf::PerfMsg::Recheck)),
             );
         }
         if self.workbench.dragging() {

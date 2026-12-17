@@ -24,6 +24,8 @@ pub(crate) struct Appearance {
     settings: Settings,
     system_dark: bool,
     fade: Option<PalFade>,
+    /// The window stays slow, so motion is off whatever the setting says.
+    slowed: bool,
     /// Moves on every apply; an undo only holds while it stands still.
     revision: u64,
 }
@@ -34,12 +36,29 @@ impl Appearance {
             settings,
             system_dark,
             fade: None,
+            slowed: false,
             revision: 0,
         }
     }
 
     pub(crate) const fn settings(&self) -> Settings {
         self.settings
+    }
+
+    /// Whether animations are instant, by preference or because the window is slow.
+    pub(crate) const fn reduce_motion(&self) -> bool {
+        self.settings.reduce_motion || self.slowed
+    }
+
+    pub(crate) const fn slowed(&self) -> bool {
+        self.slowed
+    }
+
+    pub(crate) fn set_slowed(&mut self, slowed: bool) {
+        self.slowed = slowed;
+        if slowed {
+            self.fade = None;
+        }
     }
 
     pub(crate) fn dark(&self) -> bool {
@@ -70,7 +89,7 @@ impl Appearance {
         self.settings = next.sanitized();
         self.revision = self.revision.wrapping_add(1);
         let target = self.target();
-        if self.settings.reduce_motion {
+        if self.reduce_motion() {
             self.fade = None;
         } else if from.dark != target.dark || from.accent != target.accent {
             let tween = Tween::run_at(0.0, 1.0, Motion::Theme.duration(), now);
