@@ -83,18 +83,18 @@ fn transcript<'a>(
             layers: &app.layers,
             model: &app.model,
             connected: app.sink.is_some(),
-            view,
             prepared: app.model.prepared.get(&view.session).map(AsRef::as_ref),
             work: client_state::view::WorkStatus::of(view),
             regenerate: branch::regenerate_target(view),
             edit: app.layers.resend(),
         };
+        let positions = view.branch_positions();
         keyed_column(view.active_turns().map(|t| {
             let key = keys::TurnKey {
                 session: view.session,
                 turn: t.id,
             };
-            (key, entries::turn(cx, t))
+            (key, entries::turn(cx, t, positions.get(&t.id).copied()))
         }))
         .spacing(l.space(Spacing::Xl))
     });

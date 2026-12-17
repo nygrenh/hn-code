@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use client_state::re_exports::{SessionId, TurnId};
 use client_state::view::{
-    BlockKind, BlockState, BlockView, MessageOrigin, Q, SessionView, TranscriptEntry, TurnView,
+    BlockKind, BlockState, BlockView, BranchPosition, MessageOrigin, Q, TranscriptEntry, TurnView,
     UserMessageView,
 };
 use iced::widget::{Space, column, container, row};
@@ -48,8 +48,6 @@ pub(super) struct TranscriptCtx<'a> {
     pub(super) model: &'a crate::model::Model,
     /// Whether intents reach a runtime.
     pub(super) connected: bool,
-    /// The session's transcript, for branch positions.
-    pub(super) view: &'a SessionView,
     /// Its texts, parsed ahead.
     pub(super) prepared: Option<&'a PreparedSession>,
     pub(super) work: Option<client_state::view::WorkStatus>,
@@ -222,7 +220,11 @@ fn block<'a>(
 }
 
 /// One turn: its rows in commit order, keyed by their ids, then how it ended.
-pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a, Message> {
+pub(super) fn turn<'a>(
+    cx: TranscriptCtx<'a>,
+    turn: &'a TurnView,
+    position: Option<BranchPosition>,
+) -> Element<'a, Message> {
     let l = cx.look;
     let key = |row| RowKey {
         session: cx.session,
@@ -281,7 +283,7 @@ pub(super) fn turn<'a>(cx: TranscriptCtx<'a>, turn: &'a TurnView) -> Element<'a,
             gate(end, cx.layers.inline().is_none()),
         ));
     }
-    if let Some(footer) = branch::footer(cx, turn) {
+    if let Some(footer) = branch::footer(cx, turn, position) {
         rows.push((
             key(RowId::Branch(turn.id)),
             gate(footer, cx.layers.inline().is_none()),

@@ -9,8 +9,8 @@ use crate::ui::Spacing;
 
 use client_state::re_exports::TurnId;
 use client_state::view::{
-    BlockKind, BlockState, ContentView, MessageOrigin, SessionView, TranscriptEntry, TurnState,
-    TurnView,
+    BlockKind, BlockState, BranchPosition, ContentView, MessageOrigin, SessionView,
+    TranscriptEntry, TurnState, TurnView,
 };
 use iced::widget::{Space, column, container, row};
 use iced::{Center, Element, Fill};
@@ -67,15 +67,22 @@ fn state(on: Option<Message>, reason: &'static str) -> ActionState {
 }
 
 /// `‹ n/m ›` for a turn with siblings; `None` without a fork.
-pub(super) fn nav<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<'a, Message>> {
+fn nav<'a>(
+    cx: TranscriptCtx<'a>,
+    turn: &TurnView,
+    position: BranchPosition,
+) -> Option<Element<'a, Message>> {
     let l = cx.look;
-    let position = cx.view.branch_position(turn.id)?;
     if position.count < 2 {
         return None;
     }
     let step = |later: bool| {
-        let target = switch_target(cx.view, turn.id, later);
-        (cx.connected && target.is_some()).then_some(Message::Catalog(CatalogMsg::Branch {
+        let open = if later {
+            position.index.saturating_add(1) < position.count
+        } else {
+            position.index > 0
+        };
+        (cx.connected && open).then_some(Message::Catalog(CatalogMsg::Branch {
             session: cx.session,
             turn: turn.id,
             later,
@@ -112,9 +119,10 @@ pub(super) fn nav<'a>(cx: TranscriptCtx<'a>, turn: &TurnView) -> Option<Element<
 pub(super) fn footer<'a>(
     cx: TranscriptCtx<'a>,
     turn: &'a TurnView,
+    position: Option<BranchPosition>,
 ) -> Option<Element<'a, Message>> {
     let l = cx.look;
-    let nav = nav(cx, turn);
+    let nav = position.and_then(|position| nav(cx, turn, position));
     let (line, served) =
         super::ending::meta(l, turn).map_or((None, None), |meta| (Some(meta.line), meta.served));
     if nav.is_none() && line.is_none() {

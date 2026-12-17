@@ -48,6 +48,28 @@ impl SessionView {
         })
     }
 
+    /// [`Self::branch_position`] of every turn, in one pass.
+    pub fn branch_positions(&self) -> HashMap<TurnId, BranchPosition> {
+        let mut counts: HashMap<Option<TurnId>, usize> = HashMap::new();
+        let indexed: Vec<_> = self
+            .turns
+            .iter()
+            .map(|turn| {
+                let count = counts.entry(turn.parent).or_default();
+                let index = *count;
+                *count += 1;
+                (turn.id, turn.parent, index)
+            })
+            .collect();
+        indexed
+            .into_iter()
+            .map(|(id, parent, index)| {
+                let count = counts.get(&parent).copied().unwrap_or_default();
+                (id, BranchPosition { index, count })
+            })
+            .collect()
+    }
+
     /// The path from the root to `leaf`; empty when `leaf` is unknown.
     ///
     /// Parents always start before their children, so the walk is bounded by

@@ -62,6 +62,20 @@ fn regenerate_branches_and_the_active_path_follows_the_leaf() {
 }
 
 #[test]
+fn positions_of_all_turns_match_the_position_of_each() {
+    let (harness, ..) = tree();
+    let view = harness.session_view();
+    let positions = view.branch_positions();
+    assert_eq!(positions.len(), view.turns.len());
+    for turn in &view.turns {
+        assert_eq!(
+            positions.get(&turn.id).copied(),
+            view.branch_position(turn.id)
+        );
+    }
+}
+
+#[test]
 fn other_branches_are_browsable_locally() {
     let (harness, ..) = tree();
     let view = harness.session_view();
