@@ -8,9 +8,6 @@ use client_state::re_exports::SessionId;
 use client_state::view::{NotifyKind, Q};
 use iced::{Subscription, Task, window};
 
-use client_state::re_exports::SessionId;
-use client_state::view::{NotifyKind, Q};
-
 use crate::app::{App, Message};
 
 #[cfg(test)]
