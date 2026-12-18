@@ -186,11 +186,35 @@ The first answer from any client wins; a card answered elsewhere shows who resol
 
 ## Activity and notifications
 
-The Activity pane lists what needs you (approvals, failed turns, interrupted work) above earlier items, across every master. Each card can **Open session** or **Copy details**; an approval can be answered right there with **Approve** or **Deny**.
+What the GUI tells you depends on where it can say it. Each fact appears in exactly one of three ways: inline where it happens, as a quiet signal that follows state, or as a card.
 
-Approvals waiting, turns finished and turns failed also appear as toasts; clicking one opens its session. No toast is shown for the session already in view, approvals included, since its card is on screen. Only a few are shown at once, the oldest dropping first, and an approval's toast goes away once it is answered.
+**Activity pane.** It lists what needs you (approvals, failed turns, interrupted work) above earlier items, across every master. Each entry can **Open session** or **Copy details**; an approval can be answered right there with **Approve** or **Deny**.
 
-While the window is unfocused, the GUI can also send desktop notifications. On Linux this uses `notify-send`; where it is missing, nothing is sent. A session's new notification replaces its previous one, and finished or failed turns notify at most once per session every 30 seconds.
+**Inline.** A failure of something you just did is shown at that thing, never as a card:
+
+- A message that was not sent shows **Not sent** in the composer, with the draft kept.
+- An edited resend that failed stays in its editor with the reason.
+- A session that cannot be opened says so in the conversation pane, with **Try again**.
+- A queue that cannot be refreshed or changed says so in the Queue pane.
+- Model profiles that cannot be refreshed say so in the profile picker, with **Try again**.
+- An empty queued message disables **Save** with the reason beside it.
+
+**Ambient signals.** These follow state, appear and disappear on their own, and never move the layout:
+
+- The sidebar marks a session that finished while you were elsewhere with a quiet dot, no word; opening the session clears it. Working, needs you and failed keep their dot and word.
+- The pane toggles in the header carry a count while their pane is closed: approvals waiting on **Activity**, items needing attention on **Queue**.
+- The left of the status line shows at most one persistent fact, such as **Changes held in memory** or that the folder is shared with another session.
+
+**Cards.** Cards float in a lane at the bottom right, over the content; they never move panes, and only the cards take clicks. The lane holds a few cards at once; the rest sit behind a **+N more** chip that expands it, and **Show fewer** folds it again. A card has a headline, an optional detail, at most one follow-up button (such as **Open**, **Undo** or **Open Masters**), and a ✕ to dismiss. **Copy** appears only on cards with technical detail. Repeats of the same fact are one card with a count (`×3`) instead of a stack.
+
+- _Passing_ cards expire on their own: undo offers last for the undo window, other information a few seconds, trouble somewhat longer.
+- _Sticky_ cards stay until the cause is gone or you dismiss them: an approval waiting (also gone once answered anywhere, or once you open its session), a master that needs pairing or whose key changed, a local store that failed, a stopped background task.
+- A card is not shown for something you are already looking at: the window is focused and the session's conversation (or the open Masters dialog) is on screen. If it becomes visible later, the card is withdrawn.
+- Approvals waiting appear as a sticky card when unseen; a failed turn as a passing error card when unseen; a finished turn never as a card, only as the sidebar dot and an Activity entry. Interrupted work becomes a card only when it may have changed files.
+
+**Desktop notifications.** The **Desktop notifications** setting is **When the window is in the background** (the default) or **Off**. In the background, approvals waiting, finished turns and failed turns send an OS notification; nothing else does. On Linux this uses `notify-send`; where it is missing, nothing is sent. A session's new notification replaces its previous one. Finished and failed turns notify at most once per session every 30 seconds; approvals are never held back. Regaining focus does not retract notifications already shown.
+
+The gallery (`hn-code-gui --gallery`) shows every card kind under **Notification lane**.
 
 ## Settings
 
@@ -200,7 +224,7 @@ Settings (`Ctrl ,`) apply immediately and are saved:
 - **Font sizes** for the interface and for code.
 - **Sidebar width**.
 - **Reduce motion**: turns animations off.
-- **Desktop notifications**: off, or only while the window is in the background.
+- **Desktop notifications**: when the window is in the background (default), or off.
 - **Reset to defaults**.
 
 ## Design system

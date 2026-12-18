@@ -79,6 +79,10 @@ fn every_component_renders_in_both_themes() {
                 "Start coding",
                 "Messages",
                 "Prompt logo",
+                "Session archived",
+                "Parser refactor failed",
+                "Approval needed · Parser refactor ×3",
+                "+2 more",
             ] {
                 assert!(
                     probe.text().any(|text| text == label),

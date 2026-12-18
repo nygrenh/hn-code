@@ -13,7 +13,7 @@ use crate::theme::Extent;
 use crate::ui::{
     Action, ActionKind, ActionState, Callout, Chip, ChoiceRow, Ctx, EmptyState, FolderBrowser,
     FolderEntry, FolderListing, Line, Mark, Menu, PaneHeader, Popover, Problem, Side, Spacing, Tip,
-    Tone, notice, toast,
+    Tone, dismiss_action, notice, toast,
 };
 
 use super::group;
@@ -32,6 +32,7 @@ pub(super) fn view<'a>(ctx: Ctx) -> Element<'a, Message> {
         popovers(ctx),
         callouts(ctx),
         problems(ctx),
+        lane(ctx),
         folders(ctx),
         headers(ctx),
     ]
@@ -196,6 +197,53 @@ fn problems<'a>(ctx: Ctx) -> Element<'a, Message> {
             EmptyState::of(&failed, Wording::label("No projects"), Message::Noop).view(ctx, None),
         ],
     )
+}
+
+/// Every kind of card in the lane, at lane width.
+fn lane<'a>(ctx: Ctx) -> Element<'a, Message> {
+    let card = |severity, wording: Wording, follow_up: Option<&str>| {
+        let actions = follow_up
+            .map(|label| action(label, ActionKind::Secondary))
+            .into_iter()
+            .chain([dismiss_action(Message::Noop)]);
+        toast(ctx, severity, &wording, actions)
+    };
+    let cards = column![
+        card(
+            Severity::Info,
+            Wording::label("Session archived"),
+            Some("Undo")
+        ),
+        card(
+            Severity::Info,
+            Wording::label("Parser refactor is waiting for you"),
+            Some("Open"),
+        ),
+        card(
+            Severity::Error,
+            Wording::label("Parser refactor failed").with_detail("The model stopped answering"),
+            Some("Open"),
+        ),
+        card(
+            Severity::Warning,
+            Wording::label("Approval needed · Parser refactor"),
+            Some("Open"),
+        ),
+        card(
+            Severity::Warning,
+            Wording::label("Approval needed · Parser refactor ×3"),
+            Some("Open"),
+        ),
+        card(
+            Severity::Error,
+            Wording::label("Could not save your changes").with_detail("disk full"),
+            None,
+        ),
+        Action::new("+2 more", ActionKind::Secondary, on()).view(ctx),
+    ]
+    .spacing(ctx.space(Spacing::Xs))
+    .width(ctx.extent(Extent::Toast));
+    group(ctx, "Notification lane", [cards.into()])
 }
 
 fn folders<'a>(ctx: Ctx) -> Element<'a, Message> {
