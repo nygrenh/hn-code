@@ -6,6 +6,7 @@ mod device;
 mod feed;
 mod idempotency;
 mod invite;
+mod migration_snapshot;
 mod open;
 mod openrouter_profile;
 mod openrouter_schema;
