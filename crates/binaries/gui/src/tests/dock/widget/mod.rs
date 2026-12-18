@@ -29,6 +29,7 @@ struct Calls {
     update: Cell<usize>,
     operate: Cell<usize>,
     overlay: Cell<usize>,
+    cursor_seen: Cell<bool>,
 }
 
 struct Probe(Rc<Calls>);
@@ -70,12 +71,13 @@ impl Custom<Message> for Probe {
         _: Kids<'_, '_, Message>,
         _: &Event,
         _: Layout<'_>,
-        _: mouse::Cursor,
+        cursor: mouse::Cursor,
         _: &iced::Renderer,
         _: &mut dyn Clipboard,
         _: &mut Shell<'_, Message>,
         _: &Rectangle,
     ) {
+        self.0.cursor_seen.set(cursor.position().is_some());
         self.0.update.set(self.0.update.get() + 1);
     }
 
@@ -253,4 +255,72 @@ fn scaled_tab_chrome_and_keyboard_selection_use_the_widget_geometry() {
     );
     assert_eq!(messages, [Message::Activate(Pane::Queue)]);
     assert_eq!(statuses, [iced::event::Status::Captured]);
+}
+
+#[test]
+fn a_pane_keeps_the_pointer_while_a_press_inside_it_is_held() {
+    let calls = Panes::from_fn(|_| Rc::new(Calls::default()));
+    let root = Dock::new(
+        DockView {
+            tree: three_columns().into(),
+            version: 0,
+            shown: all(),
+            accent: Color::WHITE,
+        },
+        Panes::from_fn(|pane| host(Probe(Rc::clone(&calls[pane])), Vec::new())),
+        Handlers {
+            resize: Box::new(Message::Resize),
+            drop: Box::new(Message::Drop),
+            activate: Box::new(Message::Activate),
+        },
+    )
+    .with_active(Pane::Conversation);
+    let mut renderer =
+        iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(14.0)));
+    let mut ui = UserInterface::build(
+        root,
+        Size::new(360.0, 520.0),
+        Cache::default(),
+        &mut renderer,
+    );
+    let mut measure = Measure::default();
+    ui.operate(&renderer, &mut measure);
+    let pane = measure.panes[Pane::Conversation];
+    let inside = Point::new(pane.center_x(), pane.center_y());
+    let outside = Point::new(pane.x + pane.width + 5.0, pane.center_y());
+    let mut send = |event: mouse::Event, at: Point, ui: &mut UserInterface<'_, _, _, _>| {
+        let _updated = ui.update(
+            &[Event::Mouse(event)],
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut Vec::new(),
+        );
+    };
+    let seen = || calls[Pane::Conversation].cursor_seen.get();
+    send(
+        mouse::Event::ButtonPressed(mouse::Button::Left),
+        inside,
+        &mut ui,
+    );
+    send(
+        mouse::Event::CursorMoved { position: outside },
+        outside,
+        &mut ui,
+    );
+    assert!(
+        seen(),
+        "a held pane must keep the pointer outside its bounds"
+    );
+    send(
+        mouse::Event::ButtonReleased(mouse::Button::Left),
+        outside,
+        &mut ui,
+    );
+    send(
+        mouse::Event::CursorMoved { position: outside },
+        outside,
+        &mut ui,
+    );
+    assert!(!seen(), "after release the pointer outside is hidden again");
 }

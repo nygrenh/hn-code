@@ -77,6 +77,9 @@ impl<M> Dock<'_, M> {
             return;
         }
         let (moving, dragging) = (st.moving, st.drag.is_active());
+        if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) {
+            st.held = None;
+        }
         let geo = &st.arrangement;
         if !dragging && !(moving && matches!(event, Event::Mouse(_))) {
             for ((k, mut child), child_layout) in Pane::ALL
@@ -88,7 +91,13 @@ impl<M> Dock<'_, M> {
                 if !visible(r) {
                     continue;
                 }
-                let cur = if cursor.is_over(r) {
+                if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)))
+                    && cursor.is_over(r)
+                {
+                    st.held = Some(k);
+                }
+                // A pane pressed inside keeps the real cursor until release, so its drags track.
+                let cur = if cursor.is_over(r) || st.held == Some(k) {
                     cursor
                 } else {
                     mouse::Cursor::Unavailable
@@ -212,6 +221,7 @@ impl<M> Dock<'_, M> {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 st.resizing = None;
+                st.held = None;
                 let tab = st.tab_pressed.take();
                 let select = tab.filter(|pane| {
                     matches!(st.drag, Drag::Pressed { .. })
@@ -232,6 +242,7 @@ impl<M> Dock<'_, M> {
                 ..
             }) if lifted => self.run(st, Input::Cancel, size, shell),
             Event::Window(window::Event::Unfocused) => {
+                st.held = None;
                 st.tab_pressed = None;
                 self.run(st, Input::Cancel, size, shell);
             }

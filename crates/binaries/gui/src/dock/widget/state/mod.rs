@@ -64,6 +64,8 @@ pub(crate) struct DockState {
     pub(super) next_activation: u64,
     pub(super) tab_focus: Panes<TabFocus>,
     pub(super) tab_pressed: Option<Pane>,
+    /// Pane a button press landed in, until the release.
+    pub(super) held: Option<Pane>,
     pub(super) springs: Springs,
     /// Targets the last layout pass was built for.
     pub(super) targets: Panes<Rectangle>,
@@ -113,6 +115,7 @@ impl DockState {
             next_activation: 0,
             tab_focus: Panes::default(),
             tab_pressed: None,
+            held: None,
             springs: Springs::default(),
             targets: Panes::default(),
             last_tick: None,
