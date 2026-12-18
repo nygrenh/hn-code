@@ -57,21 +57,31 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
                 .into(),
         )
     });
+    let problem = app
+        .queue
+        .problem
+        .as_ref()
+        .filter(|problem| ordinary_input && problem.session == session)
+        .map(|problem| {
+            crate::ui::notice(
+                l,
+                crate::app::Severity::Warning,
+                &client_present::Wording::label(problem.title)
+                    .with_detail(problem.error.to_string()),
+                problem.retry.then(|| {
+                    Action::new(
+                        "Try again",
+                        ActionKind::Secondary,
+                        ActionState::Enabled(retry.clone()),
+                    )
+                }),
+            )
+        });
     let body = if ordinary_input
         && app.queue.refused == Some(session)
         && !matches!(remote.fetch, Fetch::Failed(_))
     {
-        let feedback = crate::ui::notice(
-            l,
-            crate::app::Severity::Warning,
-            &client_present::Wording::label("The queue could not be opened"),
-            [Action::new(
-                "Try again",
-                ActionKind::Secondary,
-                ActionState::Enabled(retry),
-            )],
-        );
-        column![feedback, content]
+        column![problem, content]
             .spacing(l.space(Spacing::Md))
             .into()
     } else if ordinary_input {
@@ -80,7 +90,12 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         } else {
             "Nothing queued"
         });
-        EmptyState::of(&remote, empty, retry).view(l, content)
+        column![
+            problem,
+            EmptyState::of(&remote, empty, retry).view(l, content)
+        ]
+        .spacing(l.space(Spacing::Md))
+        .into()
     } else {
         content.unwrap_or_else(|| iced::widget::Space::new().into())
     };

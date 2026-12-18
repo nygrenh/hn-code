@@ -1,9 +1,9 @@
 //! Catalog UI state and its messages.
-#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 use client_state::re_exports::{MasterId, ProjectId, SessionId, TurnId};
 use client_state::view::{IntentId, Q, SessionRow, TurnOverrides};
@@ -25,6 +25,8 @@ pub(crate) struct EditDraft {
     pub(crate) content: text_editor::Content,
     pub(crate) original: String,
     pub(crate) sending: Option<IntentId>,
+    /// Why the last resend failed; shown in the editor until the next try.
+    pub(crate) failure: Option<String>,
 }
 
 impl fmt::Debug for EditDraft {
@@ -51,6 +53,8 @@ pub(crate) struct SearchResults {
 pub(crate) struct Catalog {
     /// Modes and profiles each master reported.
     pub(crate) offers: HashMap<MasterId, Offers>,
+    /// Why a master's offers could not be refreshed; shown in the profiles list.
+    pub(crate) offers_failure: HashMap<MasterId, Arc<Error>>,
     /// Masters asked for their offers on the current connection.
     pub(crate) requested: HashSet<MasterId>,
     /// Composer overrides per session, applied to every turn sent from it.

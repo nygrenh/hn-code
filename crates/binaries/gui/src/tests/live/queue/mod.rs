@@ -189,21 +189,44 @@ fn a_stopped_runtime_forgets_the_followed_queue_without_sending() {
 
 #[test]
 fn a_refused_queue_open_is_shown_once_and_not_retried_every_message() {
-    let (mut app, _recorder) = live_app(true);
-    drop(app.update(Message::Snapshot(super::snapshot())));
+    let (mut app, _recorder) = connected();
+    app.sink = Some(Arc::new(super::Recorder {
+        fail: true,
+        ..super::Recorder::default()
+    }));
+    app.queue.open = None;
+    app.queue_sync();
     assert_eq!(app.queue.open, None);
-    assert!(
-        app.latest_card_text()
-            .as_deref()
-            .unwrap()
-            .starts_with("The queue could not be opened")
-    );
-    app.feedback.clear();
+    assert!(app.feedback.is_empty(), "no card");
+    app.workbench.focus(crate::dock::Pane::Queue);
+    assert!(crate::tests::shows(&app, "The queue could not be opened"));
+    assert!(crate::tests::shows(&app, "Try again"));
     drop(app.update(Message::Noop));
     assert!(
-        app.feedback.is_empty(),
+        app.queue.problem.is_some(),
         "the refused open is not resubmitted"
     );
+}
+
+#[test]
+fn failed_queue_refresh_and_change_show_in_the_pane_without_a_card() {
+    let (mut app, _recorder) = with_queue(three);
+    let t = target(&app, 1);
+    app.sink = Some(Arc::new(super::Recorder {
+        fail: true,
+        ..super::Recorder::default()
+    }));
+    app.workbench.focus(crate::dock::Pane::Queue);
+    act(&mut app, QueueMsg::Refresh);
+    assert!(app.feedback.is_empty(), "no card");
+    assert!(crate::tests::shows(
+        &app,
+        "The queue could not be refreshed"
+    ));
+    act(&mut app, QueueMsg::Steer(t, Delivery::Steer));
+    assert!(app.feedback.is_empty(), "no card");
+    let title = app.queue.problem.as_ref().expect("a problem").title;
+    assert!(crate::tests::shows(&app, title), "{title}");
 }
 
 #[test]
@@ -513,8 +536,12 @@ fn queue_actions_without_a_runtime_send_nothing_and_say_why() {
     app.sink = None;
     act(&mut app, QueueMsg::Cancel(t));
     assert!(recorder.take().is_empty());
-    assert!(!app.feedback.is_empty());
-    drop(app.view());
+    assert!(app.feedback.is_empty(), "no card");
+    app.workbench.focus(crate::dock::Pane::Queue);
+    assert!(crate::tests::shows(
+        &app,
+        "The queue is available when hn-code is connected"
+    ));
 }
 
 fn control(session: Q<SessionId>, n: u8, state: ItemState) -> QueueEntry {

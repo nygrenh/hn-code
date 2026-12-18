@@ -96,7 +96,6 @@ fn follow_up(card: &Card, next: Option<NextStep>) -> Option<(&'static str, Messa
         Event::Request(request) => request.target,
         _ => None,
     };
-    let retryable = matches!(&card.event, Event::Local(local) if local.retry.is_some());
     match next? {
         NextStep::Reconnect { master: named } => Some((
             "Reconnect",
@@ -121,7 +120,6 @@ fn follow_up(card: &Card, next: Option<NextStep>) -> Option<(&'static str, Messa
             };
             Some(("Open session", Message::SelectSession(session)))
         }
-        NextStep::Retry | NextStep::Refresh if retryable => Some(("Try again", act())),
         NextStep::Retry
         | NextStep::Refresh
         | NextStep::UpdateApp

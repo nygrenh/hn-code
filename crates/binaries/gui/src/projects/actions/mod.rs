@@ -129,6 +129,7 @@ impl App {
             CatalogMsg::EditStart(session, turn) => return self.edit_start(session, turn),
             CatalogMsg::EditAction(action) => {
                 if let Some(edit) = self.layers.resend_mut() {
+                    edit.failure = None;
                     edit.content.perform(action);
                 }
             }

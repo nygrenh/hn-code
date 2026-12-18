@@ -49,9 +49,7 @@ fn cards_never_move_the_shell_layout() {
     for event in [
         Report::App(AppTrouble::Task),
         Report::Master(master, MasterTrouble::Identity),
-        Report::Hint(Hint::NeedQueueConnection),
-        Report::Hint(Hint::QueueRequiresApp),
-        Report::Hint(Hint::EmptyQueueMessage),
+        Report::Hint(Hint::UndoUnavailable),
     ] {
         loaded.report(event);
     }

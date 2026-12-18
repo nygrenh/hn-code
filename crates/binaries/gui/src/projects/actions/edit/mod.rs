@@ -30,6 +30,7 @@ impl App {
             content,
             original: text,
             sending: None,
+            failure: None,
         }));
         operation::focus(crate::conversation::EDIT_ID)
     }
@@ -49,11 +50,16 @@ impl App {
             markdown,
             overrides: self.turn_overrides(session),
         };
-        let id = self.submit_id(Intent::Mutate(resend));
+        let sent = self.try_submit(Intent::Mutate(resend));
+        let sent = sent.map_err(|error| format!("The edited message was not sent. {error}"));
+        let sent_ok = sent.is_ok();
         if let Some(edit) = self.layers.resend_mut() {
-            edit.sending = id;
+            (edit.sending, edit.failure) = match sent {
+                Ok(id) => (Some(id), None),
+                Err(text) => (None, Some(text)),
+            };
         }
-        if id.is_some() {
+        if sent_ok {
             self.scroll.jump_to_end();
         }
     }

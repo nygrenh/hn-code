@@ -152,6 +152,19 @@ pub(super) fn list<'a>(app: &'a App, l: Ctx, owner: LayerId) -> Element<'a, Mess
             Line::new(l, crate::labels::master_label(&app.model, master.id)),
             [refresh],
         ));
+        if let Some(error) = app.catalog.offers_failure.get(&master.id) {
+            col = col.push(crate::ui::notice(
+                l,
+                crate::app::Severity::Warning,
+                &client_present::Wording::label("Model profiles could not be refreshed")
+                    .with_detail(error.to_string()),
+                [Action::new(
+                    "Try again",
+                    ActionKind::Secondary,
+                    ActionState::Enabled(msg(ProfilesMsg::Refresh(master.id))),
+                )],
+            ));
+        }
         col = col.push(
             EmptyState::of(
                 &remote,

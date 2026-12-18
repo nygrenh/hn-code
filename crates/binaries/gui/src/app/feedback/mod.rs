@@ -11,7 +11,7 @@ use crate::app::{App, Message};
 #[cfg(test)]
 pub(crate) use desktop::command as desktop_command;
 pub(crate) use event::{
-    AppTrouble, Event, Hint, LocalOperation, MasterTrouble, Retry, UndoOffer, describe,
+    AppTrouble, Event, Hint, LocalOperation, MasterTrouble, UndoOffer, describe,
 };
 pub(crate) use feed::CardId;
 #[cfg(test)]
@@ -196,30 +196,10 @@ impl App {
         let Some(card) = self.feedback.feed.get(id) else {
             return;
         };
-        match card.event.clone() {
-            Event::Attention(note) => {
-                self.feedback.feed.dismiss(id);
-                self.switch_to(note.session);
-                self.open_active();
-            }
-            Event::Local(local) => {
-                match local.retry {
-                    Some(Retry::OpenSession(session)) if self.model.row(session).is_some() => {
-                        self.switch_to(session);
-                        self.open_active();
-                    }
-                    Some(Retry::Queue(session)) if self.model.row(session).is_some() => {
-                        self.switch_to(session);
-                        drop(self.queue_update(crate::queue::QueueMsg::Refresh));
-                    }
-                    Some(Retry::Offers(master)) => {
-                        let _ = self.refresh_offers(master);
-                    }
-                    Some(Retry::OpenSession(_) | Retry::Queue(_)) | None => return,
-                }
-                self.feedback.feed.dismiss(id);
-            }
-            _ => {}
+        if let Event::Attention(note) = card.event.clone() {
+            self.feedback.feed.dismiss(id);
+            self.switch_to(note.session);
+            self.open_active();
         }
     }
 

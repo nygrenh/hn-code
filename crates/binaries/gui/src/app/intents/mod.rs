@@ -14,7 +14,7 @@ use iced::widget::text_editor;
 use crate::live::Live;
 
 use super::feedback::{AppTrouble, Event};
-use super::{App, LocalOperation, Message, Retry};
+use super::{App, LocalOperation, Message};
 
 /// Sessions followed at once; the least recently shown is closed first.
 pub(crate) const MAX_OPEN: usize = 8;
@@ -209,12 +209,15 @@ impl App {
             follow: FollowMode::Live,
         };
         if let Err(error) = sink.submit(open) {
-            self.report(Event::retryable(
-                LocalOperation::OpenSession,
-                error,
-                Retry::OpenSession(id),
-            ));
+            self.open_failure = Some((id, Arc::new(error)));
             return;
+        }
+        if self
+            .open_failure
+            .as_ref()
+            .is_some_and(|(failed, _)| *failed == id)
+        {
+            self.open_failure = None;
         }
         self.opened.push_back(id);
         while self.opened.len() > MAX_OPEN {
@@ -232,15 +235,23 @@ impl App {
 
     /// Sends an intent and returns its identity for the open flow, if needed.
     pub(crate) fn submit_id(&mut self, intent: Intent) -> Option<IntentId> {
-        let sink = self.sink.as_ref()?;
-        self.logo.watch.intent(&intent, std::time::Instant::now());
-        match sink.submit(intent) {
+        self.sink.as_ref()?;
+        match self.try_submit(intent) {
             Ok(id) => Some(id),
             Err(error) => {
                 self.report(Event::local(LocalOperation::Submit, error));
                 None
             }
         }
+    }
+
+    /// Sends an intent; the caller shows a failure where the action was taken.
+    pub(crate) fn try_submit(&mut self, intent: Intent) -> Result<IntentId, Error> {
+        let Some(sink) = self.sink.as_ref() else {
+            return Err(gui_err!(Runtime, "not connected"));
+        };
+        self.logo.watch.intent(&intent, std::time::Instant::now());
+        sink.submit(intent)
     }
 
     fn send(&mut self) {
@@ -255,9 +266,13 @@ impl App {
             overrides: self.turn_overrides(session),
             delivery: Delivery::NextTurn,
         });
-        if self.submit(intent) {
-            self.input = text_editor::Content::new();
-            self.scroll.jump_to_end();
+        match self.try_submit(intent) {
+            Ok(_) => {
+                self.send_failure = None;
+                self.input = text_editor::Content::new();
+                self.scroll.jump_to_end();
+            }
+            Err(error) => self.send_failure = Some((session, Arc::new(error))),
         }
     }
 

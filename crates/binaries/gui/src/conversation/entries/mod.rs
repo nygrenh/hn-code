@@ -105,7 +105,11 @@ fn editor<'a>(l: Ctx, edit: &'a EditDraft) -> Element<'a, Message> {
             ),
         ],
     );
-    container(column![input, buttons].spacing(l.space(Spacing::Md)))
+    let failure = edit
+        .failure
+        .as_deref()
+        .map(|text| l.label(text, Type::Caption, p.red));
+    container(column![input, failure, buttons].spacing(l.space(Spacing::Md)))
         .padding([l.space(Spacing::Md), l.space(Spacing::Lg)])
         .width(Fill)
         .style(theme::card(p, 12.0))

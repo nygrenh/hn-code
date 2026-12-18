@@ -19,6 +19,8 @@ pub(crate) enum Window {
 pub(crate) enum Place {
     /// The conversation of a session.
     Conversation(Q<SessionId>),
+    /// The Masters dialog or its connection form.
+    Masters,
 }
 
 /// The user's view of the app.
@@ -27,6 +29,7 @@ pub(crate) struct Viewer {
     window: Window,
     active: Option<Q<SessionId>>,
     conversation: bool,
+    masters: bool,
 }
 
 impl Viewer {
@@ -35,6 +38,7 @@ impl Viewer {
         self.window == Window::Focused
             && match place {
                 Place::Conversation(session) => self.conversation && self.active == Some(session),
+                Place::Masters => self.masters,
             }
     }
 
@@ -50,6 +54,18 @@ impl Viewer {
             window,
             active: Some(session),
             conversation: true,
+            masters: false,
+        }
+    }
+
+    /// A viewer in `window` with the Masters dialog open.
+    #[cfg(test)]
+    pub(crate) const fn in_masters(window: Window) -> Self {
+        Self {
+            window,
+            active: None,
+            conversation: false,
+            masters: true,
         }
     }
 
@@ -60,6 +76,7 @@ impl Viewer {
             window,
             active: None,
             conversation: false,
+            masters: false,
         }
     }
 }
@@ -71,6 +88,7 @@ impl App {
             window: self.feedback.window(),
             active: self.active,
             conversation: self.workbench.is_visible(Pane::Conversation),
+            masters: self.layers.masters() || self.layers.add_draft_id().is_some(),
         }
     }
 }

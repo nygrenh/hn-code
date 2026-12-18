@@ -8,10 +8,9 @@ use client_state::view::{
 };
 use iced::Task;
 
-use crate::app::feedback::Hint;
-use crate::app::{App, Event, LocalOperation, Message, Retry};
+use crate::app::{App, Message};
 
-use super::{QueueMsg, RECENT_FINISHED, Target};
+use super::{QueueMsg, QueueProblem, RECENT_FINISHED, Target};
 
 impl App {
     /// Applies a queue pane message.
@@ -22,14 +21,16 @@ impl App {
                     && let Err(error) = sink.submit(Intent::CloseQueue(session))
                 {
                     self.queue.open = Some(session);
-                    self.report(Event::retryable(
-                        LocalOperation::RefreshQueue,
-                        error,
-                        Retry::Queue(session),
-                    ));
+                    self.queue.problem = Some(QueueProblem {
+                        session,
+                        title: "The queue could not be refreshed",
+                        error: std::sync::Arc::new(error),
+                        retry: true,
+                    });
                     return Task::none();
                 }
                 self.queue.refused = None;
+                self.queue.problem = None;
                 self.follow_queue();
             }
             QueueMsg::Select(item) => self.queue.selected = Some(item),
@@ -45,10 +46,9 @@ impl App {
                 self.queue_submit(Intent::Mutate(steer));
             }
             QueueMsg::Cancel(t) => {
+                // Without a runtime the pane shows no actions.
                 if self.sink.is_some() {
                     self.ask_destructive(crate::app::layers::Destructive::CancelItem(t));
-                } else {
-                    self.report(Event::Hint(Hint::QueueRequiresApp));
                 }
             }
             QueueMsg::Retry(t) => {
@@ -62,6 +62,7 @@ impl App {
             QueueMsg::Edit(t) => return self.queue_edit(t),
             QueueMsg::EditAction(action) => {
                 if let Some(editing) = self.layers.queue_edit_mut().filter(|e| e.ready()) {
+                    editing.empty = false;
                     editing.content.perform(action);
                 }
             }
@@ -123,7 +124,7 @@ impl App {
         };
         let markdown = editing.content.text().trim_end().to_owned();
         if markdown.trim().is_empty() {
-            self.report(Event::Hint(Hint::EmptyQueueMessage));
+            editing.empty = true;
             return;
         }
         let t = editing.target;
@@ -155,15 +156,25 @@ impl App {
         } else {
             None
         };
-        let operation = LocalOperation::QueueChange(kind);
         let Some(sink) = &self.sink else {
-            self.report(Event::Hint(Hint::QueueRequiresApp));
             return false;
         };
         match sink.submit(intent) {
-            Ok(_) => true,
+            Ok(_) => {
+                self.queue.problem = None;
+                true
+            }
             Err(error) => {
-                self.report(Event::local(operation, error));
+                if let Some(session) = self.queue.open.or(self.active) {
+                    self.queue.problem = Some(QueueProblem {
+                        session,
+                        title: kind
+                            .and_then(crate::errors::failure_title)
+                            .unwrap_or("The queue change was not sent"),
+                        error: std::sync::Arc::new(error),
+                        retry: false,
+                    });
+                }
                 false
             }
         }
@@ -180,6 +191,7 @@ impl App {
             return;
         }
         self.queue.selected = None;
+        self.queue.problem = None;
         self.layers.set_queue_edit(None);
         let Some(sink) = self.sink.clone() else {
             self.queue.open = None;
@@ -202,11 +214,12 @@ impl App {
             }
             Err(error) => {
                 self.queue.refused = Some(session);
-                self.report(Event::retryable(
-                    LocalOperation::OpenQueue,
-                    error,
-                    Retry::Queue(session),
-                ));
+                self.queue.problem = Some(QueueProblem {
+                    session,
+                    title: "The queue could not be opened",
+                    error: std::sync::Arc::new(error),
+                    retry: true,
+                });
             }
         }
     }

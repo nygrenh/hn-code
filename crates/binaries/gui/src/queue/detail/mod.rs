@@ -70,7 +70,11 @@ pub(super) fn editor<'a>(l: Ctx, editing: &'a Editing) -> Element<'a, Message> {
         )
     } else if editing.ready() {
         (
-            "Saving replaces the whole queued message.".into(),
+            if editing.empty {
+                "The message is empty".into()
+            } else {
+                "Saving replaces the whole queued message.".into()
+            },
             EditorState::Editable(Box::new(|action| msg(QueueMsg::EditAction(action)))),
             ActionState::Enabled(msg(QueueMsg::SaveEdit)),
         )

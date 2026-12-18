@@ -28,7 +28,7 @@ use crate::settings::{Modal, SettingsMsg};
 
 pub(crate) use appearance::Appearance;
 pub(crate) use commands::{Availability, CommandId};
-pub(crate) use feedback::{Event, Feedback, FeedbackMsg, LocalOperation, Retry, Severity};
+pub(crate) use feedback::{Event, Feedback, FeedbackMsg, LocalOperation, Severity};
 #[cfg(test)]
 pub(crate) use intents::MAX_OPEN;
 pub(crate) use intents::{Link, LinkDown};
@@ -83,6 +83,10 @@ pub(crate) struct App {
     pub(crate) sink: Option<Arc<dyn IntentSink>>,
     /// Followed sessions, least recently shown first.
     pub(crate) opened: VecDeque<Q<SessionId>>,
+    /// A session that could not be followed; its conversation shows why.
+    pub(crate) open_failure: Option<(Q<SessionId>, Arc<Error>)>,
+    /// A draft that could not be sent; the composer shows why until it changes.
+    pub(crate) send_failure: Option<(Q<SessionId>, Arc<Error>)>,
     /// The card lane and window focus.
     pub(crate) feedback: Feedback,
     /// The masters pane.
@@ -173,6 +177,8 @@ impl App {
             link: Link::Demo,
             sink: None,
             opened: VecDeque::new(),
+            open_failure: None,
+            send_failure: None,
             feedback: Feedback::default(),
             connection: Connections::default(),
             active,

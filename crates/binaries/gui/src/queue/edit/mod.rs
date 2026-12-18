@@ -42,6 +42,8 @@ pub(crate) struct Editing {
     pub(crate) loaded: bool,
     /// An error submitting or assembling this editor's read.
     pub(crate) issue: Option<EditProblem>,
+    /// Save was pressed on an empty message.
+    pub(crate) empty: bool,
     /// The initial resource being read.
     detail: Option<ReadRequest>,
     /// Previous value of the resource, if this editor requested a refresh.
@@ -94,9 +96,7 @@ impl App {
     pub(super) fn queue_edit(&mut self, t: Target) -> Task<Message> {
         self.queue.selected = Some(Q::new(t.session.master(), t.item));
         if self.edit_chunk(t.session).is_none() {
-            self.report(crate::app::Event::Hint(
-                crate::app::feedback::Hint::NeedQueueConnection,
-            ));
+            // The Edit button is disabled with EDIT_UNAVAILABLE as its reason.
             return Task::none();
         }
         let read = ReadRequest::GetWorkItem {
@@ -122,6 +122,7 @@ impl App {
             blob: None,
             loaded: false,
             issue,
+            empty: false,
             saving: None,
             attempts: Vec::new(),
             linked: Vec::new(),

@@ -12,7 +12,7 @@ use client_state::view::{ApprovalCardState, MutationKind, NotifyKind, Q, Target}
 use crate::app::Severity;
 use crate::model::Model;
 
-use super::event::{AppTrouble, Event, Hint, LocalOperation, MasterTrouble, Retry};
+use super::event::{AppTrouble, Event, Hint, LocalOperation, MasterTrouble};
 use super::route::Urgency;
 use super::viewer::{Place, Viewer};
 
@@ -36,7 +36,7 @@ pub(crate) enum Key {
     Identity(MasterId),
     Credential(MasterId),
     Store(Option<MasterId>, LocalStoreOperation),
-    Local(Discriminant<LocalOperation>, Option<Retry>),
+    Local(Discriminant<LocalOperation>),
     Request(Option<Target>, Option<MutationKind>),
     Link,
     Task,
@@ -71,7 +71,7 @@ pub(crate) fn key(event: &Event) -> Key {
         Event::Master(master, MasterTrouble::Identity) => Key::Identity(*master),
         Event::Master(master, MasterTrouble::Credential) => Key::Credential(*master),
         Event::Store(master, op) => Key::Store(*master, *op),
-        Event::Local(local) => Key::Local(std::mem::discriminant(&local.operation), local.retry),
+        Event::Local(local) => Key::Local(std::mem::discriminant(&local.operation)),
         Event::Request(request) => Key::Request(request.target, request.context),
         Event::App(AppTrouble::Link(_)) => Key::Link,
         Event::App(AppTrouble::Task) => Key::Task,

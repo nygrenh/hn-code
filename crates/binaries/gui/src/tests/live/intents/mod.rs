@@ -124,12 +124,34 @@ fn send_without_a_runtime_sends_nothing_and_keeps_the_text() {
 
 #[test]
 fn a_refused_submit_keeps_the_text_and_shows_why() {
-    let (mut app, _recorder) = live_app(true);
-    drop(app.update(Message::Snapshot(snapshot())));
+    let (mut app, _recorder) = connected();
+    app.sink = Some(Arc::new(super::Recorder {
+        fail: true,
+        ..super::Recorder::default()
+    }));
     type_text(&mut app, "hello");
     drop(app.update(Message::Send));
     assert_eq!(app.input.text().trim(), "hello");
-    assert!(!app.feedback.is_empty());
+    assert!(app.feedback.is_empty(), "no card");
+    assert!(crate::tests::shows(&app, "Not sent"));
+    type_text(&mut app, "!");
+    assert!(!crate::tests::shows(&app, "Not sent"), "editing clears it");
+}
+
+#[test]
+fn a_session_that_cannot_be_followed_says_so_in_its_conversation_without_a_card() {
+    let (mut app, _recorder) = connected();
+    app.sink = Some(Arc::new(super::Recorder {
+        fail: true,
+        ..super::Recorder::default()
+    }));
+    let other = app.model.list.sessions[1].id;
+    app.opened.clear();
+    drop(app.update(Message::SelectSession(other)));
+    assert!(app.open_failure.is_some());
+    assert!(app.feedback.is_empty(), "no card");
+    assert!(crate::tests::shows(&app, "The session could not be opened"));
+    assert!(crate::tests::shows(&app, "Try again"));
 }
 
 #[test]

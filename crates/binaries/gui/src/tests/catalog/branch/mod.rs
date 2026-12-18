@@ -180,3 +180,33 @@ fn cancelled_or_emptied_edit_sends_nothing() {
     cat(&mut app, CatalogMsg::EditSubmit);
     assert!(recorder.intents().is_empty());
 }
+
+#[test]
+fn a_failed_resend_shows_inside_the_editor_and_makes_no_card() {
+    use client_state::view::{ClientEvent, IntentFailure, IntentStatus};
+
+    let (model, [_, t2, ..]) = forked(&[1, 2]);
+    let (mut app, recorder) = app_with(model);
+    app.setup.finished = true;
+    let session = app.active.unwrap();
+    cat(&mut app, CatalogMsg::EditStart(session, t2));
+    cat(&mut app, CatalogMsg::EditSubmit);
+    let id = recorder.take()[0].0;
+    drop(app.update(crate::app::Message::Client(ClientEvent::Intent {
+        id,
+        status: IntentStatus::Failed(IntentFailure::MasterUnavailable),
+        action: None,
+    })));
+    let edit = app.layers.resend().expect("the editor stays open");
+    assert!(edit.sending.is_none());
+    assert!(app.feedback.is_empty(), "no card");
+    assert!(crate::tests::shows(&app, "The edited message was not sent"));
+    cat(
+        &mut app,
+        CatalogMsg::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('x'))),
+    );
+    assert!(!crate::tests::shows(
+        &app,
+        "The edited message was not sent"
+    ));
+}

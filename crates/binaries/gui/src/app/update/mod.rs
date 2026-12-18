@@ -291,7 +291,12 @@ impl App {
                 }
             }
             Message::SearchChanged(s) => self.search = s,
-            Message::Edit(action) => self.input.perform(action),
+            Message::Edit(action) => {
+                if action.is_edit() {
+                    self.send_failure = None;
+                }
+                self.input.perform(action);
+            }
             // The widgets already hold the new position; this only rebuilds the view.
             Message::ChatScrolled => {}
             Message::JumpLatest => self.scroll.jump_to_end(),

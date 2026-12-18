@@ -309,7 +309,7 @@ fn the_same_session_title_on_two_masters_has_distinct_toast_attribution() {
 }
 
 #[test]
-fn a_failed_offers_refresh_makes_one_notice_however_many_reads_fail() {
+fn a_failed_offers_refresh_shows_in_the_profiles_list_and_makes_no_card() {
     use super::Recorder;
 
     let (mut app, _recorder) = connected();
@@ -319,9 +319,17 @@ fn a_failed_offers_refresh_makes_one_notice_however_many_reads_fail() {
     }));
     let master = app.model.masters[0].id;
     assert!(app.refresh_offers(master).is_none());
-    assert_eq!(app.feedback.len(), 1);
     assert!(app.refresh_offers(master).is_none());
-    assert_eq!(app.feedback.len(), 1, "a repeat replaces its twin");
+    assert!(app.feedback.is_empty(), "no card");
+    assert!(
+        app.composer_status()
+            .contains("Model profiles could not be refreshed")
+    );
+    drop(app.update(Message::Profiles(crate::profiles::ProfilesMsg::Open)));
+    assert!(crate::tests::shows(
+        &app,
+        "Model profiles could not be refreshed"
+    ));
 }
 
 #[test]

@@ -62,6 +62,31 @@ fn empty<'a>(l: Ctx, title: &'a str, hint: &'a str) -> Element<'a, Message> {
     .into()
 }
 
+/// The placeholder of a session that could not be followed.
+fn open_failed<'a>(
+    l: Ctx,
+    session: client_state::view::Q<client_state::re_exports::SessionId>,
+    reason: &str,
+) -> Element<'a, Message> {
+    container(
+        column![
+            l.label("The session could not be opened", Type::Title, l.pal.text)
+                .font(SEMIBOLD),
+            l.label(reason.to_owned(), Type::Prose, l.pal.muted),
+            Action::new(
+                "Try again",
+                ActionKind::Secondary,
+                ActionState::Enabled(Message::SelectSession(session)),
+            )
+            .view(l),
+        ]
+        .spacing(l.space(Spacing::Md))
+        .align_x(Center),
+    )
+    .center(Fill)
+    .into()
+}
+
 /// The margin around the transcript and composer.
 fn gutter(l: Ctx) -> Spacing {
     match l.size {
@@ -296,8 +321,15 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         Some(id) => {
             let view = app.model.transcript(id);
             let delivery = delivery::view(app, l, id);
+            let failure = app
+                .open_failure
+                .as_ref()
+                .filter(|(failed, _)| *failed == id)
+                .map(|(_, error)| error.to_string());
             if delivery.is_some() || view.is_some_and(|view| !view.turns.is_empty()) {
                 transcript(app, l, view, delivery)
+            } else if let Some(reason) = failure {
+                open_failed(l, id, &reason)
             } else if view.is_some() {
                 empty(
                     l,

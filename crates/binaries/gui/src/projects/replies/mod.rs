@@ -4,6 +4,7 @@
 use crate::prelude::*;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use client_state::re_exports::{MasterId, SessionId};
 use client_state::view::{
@@ -119,17 +120,11 @@ impl App {
                 Err(failure) => {
                     if let Some(edit) = self.layers.resend_mut() {
                         edit.sending = None;
+                        edit.failure = Some(format!(
+                            "The edited message was not sent. {}",
+                            crate::errors::human_failure(failure)
+                        ));
                     }
-                    let target = self
-                        .layers
-                        .resend()
-                        .map(|edit| Target::Session(edit.session));
-                    self.report(crate::app::Event::request(
-                        failure.clone(),
-                        Some(MutationKind::EditAndResend),
-                        target,
-                        None,
-                    ));
                 }
             }
             return true;
@@ -158,12 +153,13 @@ impl App {
             (Ok(id), Err(error)) => (Some(id), Some(error)),
             (Err(error), _) => (None, Some(error)),
         };
-        if let Some(error) = failed {
-            self.report(Event::retryable(
-                crate::app::LocalOperation::RefreshOffers,
-                error,
-                crate::app::Retry::Offers(master),
-            ));
+        match failed {
+            Some(error) => {
+                self.catalog.offers_failure.insert(master, Arc::new(error));
+            }
+            None => {
+                self.catalog.offers_failure.remove(&master);
+            }
         }
         profiles
     }

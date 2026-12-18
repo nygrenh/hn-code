@@ -78,6 +78,18 @@ pub(crate) struct QueueUi {
     refused: Option<Q<SessionId>>,
     /// The selected item.
     pub(crate) selected: Option<Q<ItemId>>,
+    /// The last failed queue operation; the pane shows it until the next success.
+    pub(crate) problem: Option<QueueProblem>,
+}
+
+/// A queue operation that failed, shown inline in the Queue pane.
+#[derive(Debug)]
+pub(crate) struct QueueProblem {
+    pub(crate) session: Q<SessionId>,
+    pub(crate) title: &'static str,
+    pub(crate) error: std::sync::Arc<Error>,
+    /// Whether Try again reopens the queue.
+    pub(crate) retry: bool,
 }
 
 /// The top bar button that opens a closed queue holding failed items.

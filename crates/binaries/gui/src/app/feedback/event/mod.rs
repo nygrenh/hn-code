@@ -14,7 +14,7 @@ use crate::model::Model;
 use crate::perf::Work;
 use crate::persist::StateWarning;
 
-pub(crate) use local::{LocalOperation, Retry};
+pub(crate) use local::LocalOperation;
 
 mod local;
 
@@ -55,7 +55,6 @@ pub(crate) enum MasterTrouble {
 pub(crate) struct LocalFailure {
     pub(crate) operation: LocalOperation,
     pub(crate) source: Arc<Error>,
-    pub(crate) retry: Option<Retry>,
 }
 
 /// A failed request.
@@ -80,9 +79,6 @@ pub(crate) enum AppTrouble {
 /// An action that cannot run now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Hint {
-    NeedQueueConnection,
-    QueueRequiresApp,
-    EmptyQueueMessage,
     UndoUnavailable,
 }
 
@@ -95,25 +91,11 @@ pub(crate) struct UndoOffer {
 }
 
 impl Event {
-    /// A failed local action with no retry.
+    /// A failed local action.
     pub(crate) fn local(operation: LocalOperation, source: impl Into<Arc<Error>>) -> Self {
         Self::Local(LocalFailure {
             operation,
             source: source.into(),
-            retry: None,
-        })
-    }
-
-    /// A failed local action that `retry` can repeat.
-    pub(crate) fn retryable(
-        operation: LocalOperation,
-        source: impl Into<Arc<Error>>,
-        retry: Retry,
-    ) -> Self {
-        Self::Local(LocalFailure {
-            operation,
-            source: source.into(),
-            retry: Some(retry),
         })
     }
 
@@ -139,9 +121,8 @@ impl Event {
             Self::Client(event) => client_master(event),
             Self::Master(master, _) => Some(*master),
             Self::Store(master, _) => *master,
-            Self::Local(local) => local.retry.map(Retry::master),
             Self::Request(request) => request.master,
-            Self::App(_) | Self::Hint(_) | Self::Undo(_) => None,
+            Self::Local(_) | Self::App(_) | Self::Hint(_) | Self::Undo(_) => None,
         }
     }
 
@@ -165,17 +146,12 @@ impl Event {
                 LocalStoreOperation::QueueFull => "Local changes could not be saved yet",
                 _ => "Local data could not be saved",
             }),
-            Self::Local(local) => Wording::label(local.operation.title())
-                .with_detail(local.source.to_string())
-                .with_next(NextStep::Retry),
+            Self::Local(local) => {
+                Wording::label(local.operation.title()).with_detail(local.source.to_string())
+            }
             Self::Request(request) => request.wording(),
             Self::App(trouble) => trouble.wording(),
-            Self::Hint(hint) => Wording::label(match hint {
-                Hint::NeedQueueConnection => crate::queue::EDIT_UNAVAILABLE,
-                Hint::QueueRequiresApp => "Queue changes need a running app",
-                Hint::EmptyQueueMessage => "A queued message cannot be empty",
-                Hint::UndoUnavailable => "Undo is no longer available",
-            }),
+            Self::Hint(Hint::UndoUnavailable) => Wording::label("Undo is no longer available"),
             Self::Undo(offer) => plain(offer.label.clone()),
         }
     }

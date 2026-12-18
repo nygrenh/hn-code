@@ -352,7 +352,6 @@ impl LayerStack {
         self.set_unit(Layer::Sidebar, open);
     }
 
-    #[cfg(test)]
     pub(crate) fn masters(&self) -> bool {
         self.index(|layer| matches!(layer, Layer::Masters))
             .is_some()

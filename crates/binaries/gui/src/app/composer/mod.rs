@@ -138,6 +138,18 @@ impl App {
                 return (ComposerAction::Send.label(state).into(), false);
             }
         }
+        if let Some((_, error)) = self
+            .send_failure
+            .as_ref()
+            .filter(|(s, _)| Some(*s) == self.active)
+        {
+            return (format!("Not sent · {error}. The draft is kept"), false);
+        }
+        if let Some(session) = self.active
+            && self.catalog.offers_failure.contains_key(&session.master())
+        {
+            return ("Model profiles could not be refreshed".into(), false);
+        }
         match &self.link {
             Link::Demo => ("Demo content; nothing is sent".into(), true),
             Link::Starting => ("Starting hn-code…".into(), false),

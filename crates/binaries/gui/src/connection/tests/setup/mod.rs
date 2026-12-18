@@ -172,6 +172,15 @@ fn failed_credential_save_unlocks_pairing_and_explains() {
 }
 
 #[test]
+fn a_failed_credential_save_is_inline_only_while_masters_is_open() {
+    let (mut app, _) = app_with(None);
+    app.layers.set_masters(true);
+    send(&mut app, ConnMsg::CredentialSaveFailed(master()));
+    assert!(app.feedback.is_empty(), "no card");
+    assert!(status(&app).contains("paste a new connection link"));
+}
+
+#[test]
 fn pairing_refusals_are_plain_text() {
     let (mut app, _) = app_with(Some(MasterPhase::PairingRequired));
     let failure = RpcFailure {

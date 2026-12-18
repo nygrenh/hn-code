@@ -86,9 +86,11 @@ fn edit_is_unavailable_until_the_chunk_limit_is_negotiated() {
     act(&mut app, QueueMsg::Edit(t));
     assert!(recorder.take().is_empty());
     assert!(app.layers.queue_edit().is_none());
-    assert_eq!(
-        app.latest_card_text().as_deref(),
-        Some(format!("{EDIT_UNAVAILABLE}.").as_str())
+    assert!(app.feedback.is_empty(), "no card");
+    app.workbench.focus(crate::dock::Pane::Queue);
+    assert!(
+        crate::tests::shows(&app, "Edit"),
+        "the button stays, disabled"
     );
 
     // A zero limit is no limit to read with either.

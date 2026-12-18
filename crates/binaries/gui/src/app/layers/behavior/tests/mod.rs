@@ -85,6 +85,7 @@ fn whitespace_typed_into_a_resend_is_dirty() {
                 content: text_editor::Content::with_text(content),
                 original: "text".into(),
                 sending: None,
+                failure: None,
             };
             app.layers.set_resend(Some(edit));
             app

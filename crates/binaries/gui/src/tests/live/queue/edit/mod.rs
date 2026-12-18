@@ -237,5 +237,7 @@ fn an_empty_edit_is_not_sent_and_stays_open() {
     act(&mut app, QueueMsg::SaveEdit);
     assert!(recorder.take().is_empty());
     assert!(app.layers.queue_edit().is_some());
-    assert!(!app.feedback.is_empty());
+    assert!(app.feedback.is_empty(), "no card");
+    app.workbench.focus(crate::dock::Pane::Queue);
+    assert!(crate::tests::shows(&app, "The message is empty"));
 }

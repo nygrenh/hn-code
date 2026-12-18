@@ -8,7 +8,7 @@ use client_state::view::{Effects, NotifyKind};
 use crate::app::Severity;
 use crate::model::Model;
 
-use super::event::{AppTrouble, Event, LocalOperation};
+use super::event::{AppTrouble, Event, LocalOperation, MasterTrouble};
 use super::feed::Lifetime;
 use super::viewer::{Place, Viewer, Window};
 
@@ -110,6 +110,8 @@ pub(crate) fn route(event: &Event, viewer: &Viewer, _model: &Model) -> Delivery 
 pub(crate) fn place(event: &Event) -> Option<Place> {
     match event {
         Event::Attention(note) => Some(Place::Conversation(note.session)),
+        // The open Masters dialog shows a credential failure inline.
+        Event::Master(_, MasterTrouble::Credential) => Some(Place::Masters),
         _ => None,
     }
 }

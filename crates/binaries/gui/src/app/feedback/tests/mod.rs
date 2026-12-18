@@ -16,7 +16,7 @@ use client_state::view::{
 };
 use proptest::prelude::*;
 
-use super::event::{AppTrouble, Event, Hint, LocalOperation, MasterTrouble, Retry, UndoOffer};
+use super::event::{AppTrouble, Event, Hint, LocalOperation, MasterTrouble, UndoOffer};
 use super::feed::{Draft, Feed, Lifetime, MAX_CARDS};
 use super::route::{Desktop, Surface, Urgency, lifetime, place, route};
 use super::viewer::{Place, Viewer, Window};
@@ -68,11 +68,7 @@ fn every_event(model: &Model) -> Vec<Event> {
         Event::Master(master, MasterTrouble::Credential),
         Event::Store(Some(master), LocalStoreOperation::Load),
         Event::local(LocalOperation::SaveUi, error()),
-        Event::retryable(
-            LocalOperation::OpenSession,
-            error(),
-            Retry::OpenSession(session),
-        ),
+        Event::local(LocalOperation::Submit, error()),
         Event::request(
             IntentFailure::Abandoned,
             Some(MutationKind::RenameSession),
@@ -82,7 +78,7 @@ fn every_event(model: &Model) -> Vec<Event> {
         Event::App(AppTrouble::Link(crate::app::LinkDown::Stopped)),
         Event::App(AppTrouble::Task),
         Event::App(AppTrouble::Renderer(crate::renderer::Backend::Software)),
-        Event::Hint(Hint::QueueRequiresApp),
+        Event::Hint(Hint::UndoUnavailable),
         Event::Undo(UndoOffer {
             token: UndoToken::new(1),
             label: "Session archived".into(),
@@ -163,7 +159,7 @@ fn passing_cards_expire_at_their_deadline_and_sticky_ones_never_do() {
         Urgency::Passing,
         Lifetime::Until(now + Duration::from_secs(10)),
     ));
-    feed.report(sticky(Event::Hint(Hint::QueueRequiresApp)));
+    feed.report(sticky(Event::Hint(Hint::UndoUnavailable)));
     assert_eq!(feed.next_deadline(), Some(now + Duration::from_secs(10)));
     assert!(!feed.expire(now + Duration::from_secs(9)));
     assert!(feed.expire(now + Duration::from_secs(10)));
@@ -440,4 +436,24 @@ fn only_the_open_conversation_of_a_focused_window_is_seen() {
     assert!(seen.sees(Place::Conversation(one)));
     assert!(!seen.sees(Place::Conversation(other)));
     assert!(!Viewer::viewing(Window::Away, one).sees(Place::Conversation(one)));
+}
+
+#[test]
+fn a_credential_failure_shows_inline_only_when_masters_is_in_view() {
+    let model = model();
+    let master = model.masters[0].id;
+    let event = Event::Master(master, MasterTrouble::Credential);
+    let route_in = |viewer: Viewer| route(&event, &viewer, &model).surface;
+    assert_eq!(
+        route_in(Viewer::in_masters(Window::Focused)),
+        Surface::Nothing
+    );
+    assert_eq!(
+        route_in(Viewer::in_masters(Window::Away)),
+        Surface::Toast(Urgency::Sticky)
+    );
+    assert_eq!(
+        route_in(Viewer::idle(Window::Focused)),
+        Surface::Toast(Urgency::Sticky)
+    );
 }
