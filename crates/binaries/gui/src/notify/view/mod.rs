@@ -2,25 +2,17 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
-use crate::theme::Extent;
-
-use crate::ui::Spacing;
-
-use iced::widget::{column, container};
-use iced::{Element, Fill};
+use iced::Element;
 
 use crate::app::{App, Message};
 use crate::ui::{Action, ActionKind, ActionState, Ctx, toast};
 
 use super::{NotifyMsg, Urgency, describe};
 
-/// The toast stack, bottom right; `None` when empty.
-pub(crate) fn view(app: &App, l: Ctx) -> Option<Element<'_, Message>> {
+/// The toast cards, oldest first, the undo card last.
+pub(crate) fn view(app: &App, l: Ctx) -> Vec<Element<'_, Message>> {
     let notifier = &app.notify;
     let undo = app.undo.as_ref().filter(|undo| undo.active(l.now));
-    if undo.is_none() && notifier.shown().is_empty() {
-        return None;
-    }
     let undo_card = undo.map(|undo| {
         let wording = client_present::Wording {
             headline: undo.label.clone().into(),
@@ -69,17 +61,5 @@ pub(crate) fn view(app: &App, l: Ctx) -> Option<Element<'_, Message>> {
         );
         crate::app::layers::item_gate(body, format!("toast:{:?}", record.id))
     });
-    Some(
-        container(
-            crate::ui::Scroll::new(
-                l,
-                column(undo_card.into_iter().chain(cards)).spacing(l.space(Spacing::Xxs)),
-            )
-            .max_height(l.extent(Extent::Notices)),
-        )
-        .width(Fill)
-        .align_x(iced::alignment::Horizontal::Right)
-        .padding(l.space(Spacing::Xxs))
-        .into(),
-    )
+    cards.chain(undo_card).collect()
 }

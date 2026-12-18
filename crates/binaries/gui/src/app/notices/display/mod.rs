@@ -1,8 +1,6 @@
 //! Desktop wording and follow-up actions for notices.
 use crate::prelude::*;
 
-use crate::theme::Extent;
-
 use client_present::{NextStep, Wording};
 use client_state::re_exports::MasterId;
 use iced::Element;
@@ -167,12 +165,10 @@ fn attribution(model: &crate::model::Model, notice: &Notice) -> Option<String> {
         .map(|master| crate::labels::master_label(model, master))
 }
 
-pub(in crate::app) fn view(app: &crate::app::App, ctx: Ctx) -> Element<'_, Message> {
+/// The notice cards, oldest first.
+pub(in crate::app) fn view(app: &crate::app::App, ctx: Ctx) -> Vec<Element<'_, Message>> {
     use crate::ui::{Action, ActionKind, ActionState, notice};
 
-    if app.notices.shown.is_empty() {
-        return iced::widget::Space::new().into();
-    }
     let rows = app.notices.shown.iter().map(|record| {
         let mut wording = record.cause.wording(record.master);
         let mut details: Vec<String> = wording
@@ -208,9 +204,7 @@ pub(in crate::app) fn view(app: &crate::app::App, ctx: Ctx) -> Element<'_, Messa
             format!("notice:{:?}", record.id),
         )
     });
-    crate::ui::Scroll::new(ctx, iced::widget::column(rows))
-        .max_height(ctx.extent(Extent::Notices))
-        .into()
+    rows.collect()
 }
 
 #[cfg(test)]

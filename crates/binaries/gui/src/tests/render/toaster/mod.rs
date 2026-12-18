@@ -1,0 +1,97 @@
+//! The notification lane floats: it never moves layout and only its cards take input.
+#![expect(unused_imports, reason = "convention prelude import")]
+use crate::prelude::*;
+
+use client_state::re_exports::TurnId;
+use client_state::view::{Notification, NotifyKind};
+use iced::widget::{container, mouse_area, stack};
+use iced::{Event, Fill, Point, Size, mouse};
+
+use crate::app::{App, Cause, Message, Severity};
+use crate::persist::UiState;
+use crate::ui::toaster;
+
+use super::harness::{Harness, context};
+
+fn app() -> App {
+    App::new(
+        crate::demo::model().unwrap(),
+        UiState::default(),
+        true,
+        None,
+    )
+}
+
+fn click(harness: &mut Harness<'_>, point: Point) -> Vec<Message> {
+    harness.send(
+        &[
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ],
+        mouse::Cursor::Available(point),
+    )
+}
+
+/// The geometry of the shell chrome: dock and bar bounds.
+fn chrome(app: &App, (width, height): (u16, u16)) -> Vec<String> {
+    let mut harness = Harness::new(app.view(), width, height);
+    let measure = harness.measure();
+    let docks = measure.docks.iter().map(|d| format!("{:?}", d.bounds));
+    let bars = measure.bars.iter().map(|(bounds, _)| format!("{bounds:?}"));
+    docks.chain(bars).collect()
+}
+
+#[test]
+fn cards_never_move_the_shell_layout() {
+    let mut loaded = app();
+    for cause in [
+        Cause::TaskStopped,
+        Cause::WrongMaster,
+        Cause::NeedQueueConnection,
+        Cause::QueueRequiresApp,
+        Cause::EmptyQueueMessage,
+    ] {
+        loaded.notice(Severity::Error, cause, None);
+    }
+    let row = loaded.model.list.sessions[0].clone();
+    for n in 0..3u8 {
+        loaded.notify.push(&Notification {
+            session: row.id,
+            project: row.project,
+            kind: NotifyKind::TurnFinished {
+                turn: TurnId::from_bytes([n; 16]),
+            },
+        });
+    }
+    let mut one = app();
+    one.notice(Severity::Warning, Cause::TaskStopped, None);
+    let empty = app();
+    for size in [(1200, 800), (900, 600), (520, 480)] {
+        let base = chrome(&empty, size);
+        assert!(!base.is_empty());
+        // The cards' own action bars are extra; every chrome rectangle stays put.
+        for (name, app) in [("one", &one), ("many", &loaded)] {
+            let shown = chrome(app, size);
+            assert!(
+                base.iter().all(|rect| shown.contains(rect)),
+                "{name} cards at {size:?}: {shown:?} vs {base:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_cards_take_pointer_input() {
+    let ctx = context(Size::new(600.0, 400.0), true, 1.0);
+    let below = mouse_area(container("below").width(Fill).height(Fill)).on_press(Message::Noop);
+    let card = mouse_area(container("card").width(Fill).height(200)).on_press(Message::SaveLayout);
+    let lane = toaster(ctx, [card.into()]).unwrap();
+    let mut harness = Harness::new(stack![below, lane], 600, 400);
+    let free = click(&mut harness, Point::new(20.0, 20.0));
+    assert!(matches!(free.as_slice(), [Message::Noop]), "{free:?}");
+    let on_card = click(&mut harness, Point::new(500.0, 300.0));
+    assert!(
+        matches!(on_card.as_slice(), [Message::SaveLayout]),
+        "{on_card:?}"
+    );
+}

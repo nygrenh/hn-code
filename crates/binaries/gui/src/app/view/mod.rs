@@ -219,12 +219,10 @@ impl App {
             }));
         let shell_input = self.layers.inline().is_none();
         let main = column![
-            gate(super::notices::view(self, l), shell_input),
             gate(self.top_bar(l), shell_input),
             container(grid)
                 .padding(iced::padding::horizontal(l.space(Spacing::Md)))
                 .height(Fill),
-            notify::view(self, l).map(|view| gate(view, shell_input)),
             gate(self.status_bar(l), shell_input)
         ];
         let main = container(main)
@@ -246,6 +244,11 @@ impl App {
         };
         let base_active = self.layers.active_frame(None);
         let mut layers = vec![super::layers::gate(content, base_active)];
+        let cards = super::notices::view(self, l)
+            .into_iter()
+            .chain(notify::view(self, l));
+        // Below the modal layers, so dialogs cover the lane.
+        layers.extend(crate::ui::toaster(l, cards).map(|lane| gate(lane, shell_input)));
         layers.extend(self.layers.iter().filter_map(|layer| {
             let view = match layer {
                 Layer::Palette(_) => Some(palette::view(self, ctx)),

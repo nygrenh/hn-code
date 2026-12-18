@@ -17,6 +17,7 @@ mod logo;
 mod markdown;
 mod matrix;
 mod sidebar;
+mod toaster;
 mod widgets;
 
 const W: u32 = 400;

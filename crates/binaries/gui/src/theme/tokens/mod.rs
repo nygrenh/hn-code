@@ -181,7 +181,8 @@ pub(crate) enum Extent {
     Marker,
     /// Width added per extra digit of a list number.
     MarkerDigit,
-    Notices,
+    /// The width of a floating notification card.
+    Toast,
     PaletteList,
     PaletteListCompact,
 }
@@ -200,7 +201,7 @@ impl Extent {
             Self::Label => 130.0,
             Self::Marker => 18.0,
             Self::MarkerDigit => 8.0,
-            Self::Notices => 104.0,
+            Self::Toast => 360.0,
             Self::PaletteList => 372.0,
             Self::PaletteListCompact => 180.0,
         }
