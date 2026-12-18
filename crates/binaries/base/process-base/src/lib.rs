@@ -20,6 +20,7 @@ pub use local::{
     LocalMaster, LocalMasterStatus, RunningMaster, StopOutcome, local_master_status,
     master_log_path, stop_local_master,
 };
+pub use panic_hook::install_panic_hook;
 
 /// The default upper bound for one executable operation.
 pub const DEFAULT_OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -47,6 +48,8 @@ pub fn deadline_after(timeout: Duration) -> Option<Instant> {
 /// applications can install their own subscriber first.
 pub fn init_tracing(verbosity: u8) {
     use tracing_subscriber::fmt::writer::MakeWriterExt;
+
+    install_panic_hook();
 
     let default_filter = match verbosity {
         0 => "info",
@@ -135,5 +138,6 @@ mod data_dir;
 mod exec;
 mod host;
 mod local;
+mod panic_hook;
 mod platform;
 mod prelude;
