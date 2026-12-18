@@ -99,6 +99,27 @@ impl ThemeMode {
     }
 }
 
+/// When desktop notifications go out.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum DesktopPolicy {
+    Off,
+    /// Only while the window is in the background.
+    #[default]
+    WhenAway,
+}
+
+impl DesktopPolicy {
+    pub(crate) const ALL: [Self; 2] = [Self::Off, Self::WhenAway];
+
+    /// Display and persisted name.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::WhenAway => "When the window is in the background",
+        }
+    }
+}
+
 /// All user preferences.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Settings {
@@ -108,10 +129,8 @@ pub(crate) struct Settings {
     pub(crate) theme: ThemeMode,
     pub(crate) reduce_motion: bool,
     pub(crate) sidebar_width: f32,
-    /// Show notification toasts.
-    pub(crate) toasts: bool,
-    /// Send desktop notifications while the window is unfocused.
-    pub(crate) desktop_notify: bool,
+    /// When to send desktop notifications.
+    pub(crate) desktop: DesktopPolicy,
 }
 
 impl Default for Settings {
@@ -123,8 +142,7 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             reduce_motion: false,
             sidebar_width: SIDEBAR_W,
-            toasts: true,
-            desktop_notify: false,
+            desktop: DesktopPolicy::default(),
         }
     }
 }

@@ -7,6 +7,7 @@ use client_state::view::{Effects, NotifyKind};
 
 use crate::app::Severity;
 use crate::model::Model;
+use crate::settings::DesktopPolicy;
 
 use super::event::{AppTrouble, Event, LocalOperation, MasterTrouble};
 use super::feed::Lifetime;
@@ -132,6 +133,8 @@ pub(crate) fn lifetime(event: &Event, delivery: Delivery, now: Instant) -> Lifet
 }
 
 /// Whether a desktop alert is wanted: enabled and the window away.
-pub(crate) fn wants_desktop(delivery: Delivery, enabled: bool, viewer: &Viewer) -> bool {
-    enabled && delivery.desktop == Desktop::WhenAway && viewer.window() == Window::Away
+pub(crate) fn wants_desktop(delivery: Delivery, policy: DesktopPolicy, viewer: &Viewer) -> bool {
+    policy == DesktopPolicy::WhenAway
+        && delivery.desktop == Desktop::WhenAway
+        && viewer.window() == Window::Away
 }

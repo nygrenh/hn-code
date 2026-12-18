@@ -6,7 +6,9 @@ use std::sync::Arc;
 use client_present::{NextStep, Wording};
 use client_runtime::LocalStoreOperation;
 use client_state::re_exports::MasterId;
-use client_state::view::{ClientEvent, IntentFailure, MutationKind, Notification, Target};
+use client_state::view::{
+    ClientEvent, IntentFailure, MutationKind, Notification, NotifyKind, Target,
+};
 
 use crate::app::LinkDown;
 use crate::app::undo::UndoToken;
@@ -179,13 +181,34 @@ fn client_master(event: &ClientEvent) -> Option<MasterId> {
     }
 }
 
-/// One-line text of `note`, titled from `model`.
-pub(crate) fn describe(note: &Notification, model: &Model) -> String {
+/// The session's title, with its master when ambiguous.
+fn session_title(note: &Notification, model: &Model) -> String {
     let title = model.row(note.session).map_or_else(
         || "Untitled session".to_owned(),
         |row| crate::labels::session_label(model, row, true),
     );
-    let title = crate::labels::with_master(model, note.session.master(), title);
+    crate::labels::with_master(model, note.session.master(), title)
+}
+
+/// Desktop text of `note`, led by the session; none for kinds that never go to the desktop.
+pub(crate) fn desktop_text(note: &Notification, model: &Model) -> Option<String> {
+    let title = session_title(note, model);
+    match &note.kind {
+        NotifyKind::AwaitingApproval { tool, .. } => {
+            Some(format!("{title}: needs approval for {tool}"))
+        }
+        NotifyKind::TurnFinished { .. } => Some(format!("{title} finished")),
+        NotifyKind::TurnFailed { .. } => {
+            let reason = client_present::notification(note).headline(client_present::Case::Lower);
+            Some(format!("{title} failed: {reason}"))
+        }
+        NotifyKind::Interrupted { .. } => None,
+    }
+}
+
+/// One-line text of `note`, titled from `model`.
+pub(crate) fn describe(note: &Notification, model: &Model) -> String {
+    let title = session_title(note, model);
     let wording = client_present::notification(note);
     let mut text = format!("{} · {title}", wording.headline);
     if let Some(detail) = wording.detail {

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::anim::{Tween, standard};
 
-use super::{Accent, ThemeMode};
+use super::{Accent, DesktopPolicy, ThemeMode};
 
 /// Settings modal events.
 #[derive(Clone, Debug)]
@@ -22,8 +22,7 @@ pub(crate) enum SettingsMsg {
     CodeFont(f32),
     Sidebar(f32),
     Reduce(bool),
-    Toasts(bool),
-    DesktopNotify(bool),
+    Desktop(DesktopPolicy),
     Reset,
 }
 

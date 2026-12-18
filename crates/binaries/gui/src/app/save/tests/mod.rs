@@ -83,7 +83,7 @@ async fn blocking_writer_saves_the_checkpoint_and_reports_a_path_failure() {
     let obstruction = dir.path().join("directory-as-file");
     std::fs::create_dir(&obstruction).unwrap();
     let mut state = UiState::default();
-    state.settings.toasts = false;
+    state.settings.desktop = crate::settings::DesktopPolicy::Off;
     tokio::time::timeout(
         Duration::from_secs(3),
         write_ui_state(file.clone(), state.clone()),
@@ -91,7 +91,10 @@ async fn blocking_writer_saves_the_checkpoint_and_reports_a_path_failure() {
     .await
     .unwrap()
     .unwrap();
-    assert!(!persist::load(&file).state.settings.toasts);
+    assert_eq!(
+        persist::load(&file).state.settings.desktop,
+        crate::settings::DesktopPolicy::Off
+    );
     let error = tokio::time::timeout(Duration::from_secs(3), write_ui_state(obstruction, state))
         .await
         .unwrap()

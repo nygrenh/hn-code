@@ -13,7 +13,10 @@ use crate::ui::{
     choice, section, swatches, switch,
 };
 
-use super::{Accent, CODE_RANGE, Modal, SIDEBAR_RANGE, Settings, SettingsMsg, ThemeMode, UI_RANGE};
+use super::{
+    Accent, CODE_RANGE, DesktopPolicy, Modal, SIDEBAR_RANGE, Settings, SettingsMsg, ThemeMode,
+    UI_RANGE,
+};
 
 use controls::{field, stepper};
 
@@ -33,6 +36,18 @@ fn body<'a>(ctx: Ctx, s: Settings) -> Element<'a, Message> {
             )
         }),
         ThemeMode::ALL.iter().position(|value| *value == s.theme),
+    );
+    let desktop = choice(
+        ctx,
+        DesktopPolicy::ALL.map(|value| {
+            Choice::new(
+                value.name(),
+                ActionState::Enabled(msg(SettingsMsg::Desktop(value))),
+            )
+        }),
+        DesktopPolicy::ALL
+            .iter()
+            .position(|value| *value == s.desktop),
     );
     let accents = swatches(
         ctx,
@@ -128,15 +143,12 @@ fn body<'a>(ctx: Ctx, s: Settings) -> Element<'a, Message> {
         section(
             ctx,
             "Notifications",
-            column![
-                toggle("Show in-app notifications", s.toasts, SettingsMsg::Toasts),
-                toggle(
-                    "Show desktop notifications in the background",
-                    s.desktop_notify,
-                    SettingsMsg::DesktopNotify
-                ),
-            ]
-            .spacing(ctx.space(Spacing::Sm))
+            field(
+                ctx,
+                "Desktop notifications",
+                "Approvals, finished and failed turns",
+                desktop
+            )
         ),
     ]
     .spacing(ctx.space(Spacing::Lg))

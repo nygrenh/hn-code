@@ -11,7 +11,7 @@ pub fn notification(notification: &Notification) -> Wording {
         NotifyKind::AwaitingApproval { tool, .. } => {
             Wording::label("Waiting for approval").with_detail(format!("Requested tool: {tool}"))
         }
-        NotifyKind::TurnFinished { .. } => Wording::label("Response completed"),
+        NotifyKind::TurnFinished { .. } => Wording::label("Finished"),
         NotifyKind::TurnFailed { class, .. } => failure_class(*class, None),
         NotifyKind::Interrupted {
             effects: impact, ..

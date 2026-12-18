@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dock::{Axis, Node, PANE_COUNT, Pane, Panes, SplitId};
 use crate::layouts::Layout;
-use crate::settings::{Accent, Settings, ThemeMode};
+use crate::settings::{Accent, DesktopPolicy, Settings, ThemeMode};
 
 pub(crate) use workspace::StoredWorkspace;
 mod workspace;
@@ -40,8 +40,7 @@ pub(crate) struct StoredSettings {
     theme: String,
     reduce_motion: bool,
     sidebar_width: f32,
-    toasts: bool,
-    desktop_notify: bool,
+    desktop: String,
 }
 
 /// A saved layout as stored.
@@ -154,8 +153,7 @@ impl From<&Settings> for StoredSettings {
             theme: s.theme.name().into(),
             reduce_motion: s.reduce_motion,
             sidebar_width: s.sidebar_width,
-            toasts: s.toasts,
-            desktop_notify: s.desktop_notify,
+            desktop: s.desktop.name().into(),
         }
     }
 }
@@ -173,6 +171,10 @@ impl TryFrom<&StoredSettings> for Settings {
             .into_iter()
             .find(|t| t.name() == s.theme)
             .ok_or_else(|| gui_err!(LocalState, "stored theme mode is unknown"))?;
+        let desktop = DesktopPolicy::ALL
+            .into_iter()
+            .find(|d| d.name() == s.desktop)
+            .ok_or_else(|| gui_err!(LocalState, "stored desktop policy is unknown"))?;
         Ok(Self {
             ui_font: s.ui_font,
             code_font: s.code_font,
@@ -180,8 +182,7 @@ impl TryFrom<&StoredSettings> for Settings {
             theme,
             reduce_motion: s.reduce_motion,
             sidebar_width: s.sidebar_width,
-            toasts: s.toasts,
-            desktop_notify: s.desktop_notify,
+            desktop,
         }
         .sanitized())
     }

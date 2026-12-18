@@ -15,7 +15,7 @@ use crate::app::feedback::Urgency;
 use crate::app::feedback::{Window, wants_desktop};
 use crate::app::{App, Event, Message};
 use crate::persist::UiState;
-use crate::settings::{Settings, SettingsMsg};
+use crate::settings::{DesktopPolicy, Settings, SettingsMsg};
 
 use super::{connected, pending_approval};
 
@@ -216,24 +216,17 @@ fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
 }
 
 #[test]
-fn turning_toasts_off_shows_none_and_updates_the_preferences_checkpoint() {
+fn the_desktop_policy_updates_the_preferences_checkpoint() {
     let model = crate::demo::model().unwrap();
     let mut app = App::new(model, UiState::default(), true, None);
-    drop(app.update(Message::Settings(SettingsMsg::Toasts(false))));
-    notify(&mut app, failed(1));
-    assert!(app.feedback.cards().is_empty());
-    assert!(!app.capture_ui_state().settings.toasts);
-    drop(app.update(Message::Settings(SettingsMsg::DesktopNotify(true))));
-    assert!(app.capture_ui_state().settings.desktop_notify);
-    assert!(Settings::default().toasts && !Settings::default().desktop_notify);
+    drop(app.update(Message::Settings(SettingsMsg::Desktop(DesktopPolicy::Off))));
+    assert_eq!(app.capture_ui_state().settings.desktop, DesktopPolicy::Off);
+    assert_eq!(Settings::default().desktop, DesktopPolicy::WhenAway);
 }
 
 #[test]
 fn desktop_notifications_need_the_setting_and_an_unfocused_window() {
-    let on = Settings {
-        desktop_notify: true,
-        ..Settings::default()
-    };
+    let on = Settings::default();
     let ask = |window| {
         let model = crate::demo::model().unwrap();
         let row = model.list.sessions[0].clone();
@@ -247,14 +240,10 @@ fn desktop_notifications_need_the_setting_and_an_unfocused_window() {
         (delivery, viewer)
     };
     let (delivery, away) = ask(Window::Away);
-    assert!(wants_desktop(delivery, on.desktop_notify, &away));
-    assert!(!wants_desktop(
-        delivery,
-        Settings::default().desktop_notify,
-        &away
-    ));
+    assert!(wants_desktop(delivery, on.desktop, &away));
+    assert!(!wants_desktop(delivery, DesktopPolicy::Off, &away));
     let (delivery, focused) = ask(Window::Focused);
-    assert!(!wants_desktop(delivery, on.desktop_notify, &focused));
+    assert!(!wants_desktop(delivery, on.desktop, &focused));
     let (mut app, _recorder) = connected();
     assert!(app.feedback.focused());
     drop(app.update(Message::Feedback(FeedbackMsg::Focus(Window::Away))));
@@ -265,7 +254,7 @@ fn desktop_notifications_need_the_setting_and_an_unfocused_window() {
 
 #[test]
 fn desktop_notification_runs_notify_send_with_the_text_as_an_argument() {
-    let cmd = crate::app::feedback::desktop_command("run needs approval in x");
+    let cmd = crate::app::feedback::desktop_command("run needs approval in x", false, None);
     assert_eq!(cmd.get_program(), "notify-send");
     let args: Vec<_> = cmd.get_args().collect();
     assert_eq!(
@@ -276,6 +265,25 @@ fn desktop_notification_runs_notify_send_with_the_text_as_an_argument() {
             "hn-code",
             "run needs approval in x"
         ]
+    );
+    let cmd = crate::app::feedback::desktop_command("x", true, Some(7));
+    let args: Vec<_> = cmd.get_args().collect();
+    assert_eq!(
+        args,
+        [
+            "--app-name=hn-code",
+            "--print-id",
+            "--replace-id=7",
+            "--",
+            "hn-code",
+            "x"
+        ]
+    );
+    let cmd = crate::app::feedback::desktop_command("x", true, None);
+    assert_eq!(
+        cmd.get_args().count(),
+        5,
+        "no replace id without a previous one"
     );
 }
 
@@ -367,6 +375,7 @@ fn a_hidden_conversation_keeps_its_cards_though_the_window_is_focused() {
 #[test]
 fn passing_cards_get_one_timer_and_a_stale_one_changes_nothing() {
     let mut app = away();
+    drop(app.update(Message::Settings(SettingsMsg::Desktop(DesktopPolicy::Off))));
     let before = app.feedback.generation();
     let task = app.update(Message::Client(ClientEvent::Notify(Notification {
         session: app.model.list.sessions[0].id,
@@ -384,4 +393,30 @@ fn passing_cards_get_one_timer_and_a_stale_one_changes_nothing() {
     let stale = app.feedback.generation().wrapping_sub(1);
     drop(app.update(Message::Feedback(FeedbackMsg::Expired(stale))));
     assert_eq!(app.feedback.len(), 1, "a replaced timer is ignored");
+}
+
+#[test]
+fn desktop_text_leads_with_the_session() {
+    let model = crate::demo::model().unwrap();
+    let row = model.list.sessions[0].clone();
+    let text = |kind| {
+        let note = Notification {
+            session: row.id,
+            project: row.project,
+            kind,
+        };
+        crate::app::feedback::desktop_text(&note, &model)
+    };
+    let title = crate::labels::session_label(&model, &row, true);
+    let approval = NotifyKind::AwaitingApproval {
+        approval: client_state::re_exports::ApprovalId::from_bytes([1; 16]),
+        tool: "run".into(),
+    };
+    let starts = |text: Option<String>, tail: &str| {
+        let text = text.unwrap();
+        text.starts_with(&title) && text.ends_with(tail)
+    };
+    assert!(starts(text(approval), ": needs approval for run"));
+    assert!(starts(text(finished(1)), " finished"));
+    assert!(text(failed(1)).unwrap().contains(" failed: "));
 }

@@ -8,12 +8,17 @@ use client_state::re_exports::SessionId;
 use client_state::view::{NotifyKind, Q};
 use iced::{Subscription, Task, window};
 
+use client_state::re_exports::SessionId;
+use client_state::view::{NotifyKind, Q};
+
 use crate::app::{App, Message};
 
 #[cfg(test)]
 pub(crate) use desktop::command as desktop_command;
+#[cfg(test)]
+pub(crate) use desktop::{Alert, Desk};
 pub(crate) use event::{
-    AppTrouble, Event, Hint, LocalOperation, MasterTrouble, UndoOffer, describe,
+    AppTrouble, Event, Hint, LocalOperation, MasterTrouble, UndoOffer, describe, desktop_text,
 };
 pub(crate) use feed::CardId;
 #[cfg(test)]
@@ -52,6 +57,8 @@ pub(crate) enum FeedbackMsg {
     Focus(Window),
     /// The timer for deadline generation `n` fired.
     Expired(u64),
+    /// A desktop notification for a session was shown, with its id when known.
+    Notified(Q<SessionId>, Option<u32>),
 }
 
 /// The card lane and the window focus it depends on.
@@ -65,8 +72,8 @@ pub(crate) struct Feedback {
     scheduled: Option<Instant>,
     /// What the cards were last checked against.
     reconciled: Option<(Viewer, usize)>,
-    /// Desktop alerts waiting to be sent.
-    desktop: Vec<String>,
+    /// Desktop alerts waiting to be sent, with their replace ids and rate limit.
+    desktop: desktop::Desk,
     unseen: unseen::Unseen,
 }
 
@@ -79,7 +86,7 @@ impl Default for Feedback {
             generation: 0,
             scheduled: None,
             reconciled: None,
-            desktop: Vec::new(),
+            desktop: desktop::Desk::default(),
             unseen: unseen::Unseen::default(),
         }
     }
@@ -164,16 +171,20 @@ impl App {
         }
         let settings = self.appearance.settings();
         if let Event::Attention(note) = &event
-            && route::wants_desktop(delivery, settings.desktop_notify, &viewer)
+            && route::wants_desktop(delivery, settings.desktop, &viewer)
+            && let Some(text) = desktop_text(note, &self.model)
         {
-            self.feedback.desktop.push(describe(note, &self.model));
+            let limited = !matches!(note.kind, NotifyKind::AwaitingApproval { .. });
+            let alert = desktop::Alert {
+                session: note.session,
+                text,
+                limited,
+            };
+            self.feedback.desktop.push(alert, Instant::now());
         }
         let route::Surface::Toast(urgency) = delivery.surface else {
             return;
         };
-        if matches!(event, Event::Attention(_)) && !settings.toasts {
-            return;
-        }
         self.feedback.feed.report(feed::Draft {
             lifetime: route::lifetime(&event, delivery, Instant::now()),
             place: route::place(&event),
@@ -196,6 +207,7 @@ impl App {
             FeedbackMsg::Act(id) => self.act(id),
             FeedbackMsg::Expand => self.feedback.expanded = !self.feedback.expanded,
             FeedbackMsg::Focus(window) => self.feedback.window = window,
+            FeedbackMsg::Notified(session, id) => self.feedback.desktop.remember(session, id),
             FeedbackMsg::Expired(generation) => {
                 if generation == self.feedback.generation {
                     self.feedback.scheduled = None;
@@ -227,8 +239,8 @@ impl App {
         self.feedback
             .unseen
             .settle(&viewer, |session| model.row(session).is_some());
-        for text in std::mem::take(&mut self.feedback.desktop) {
-            tasks.push(desktop::send(text));
+        for (alert, replace) in self.feedback.desktop.take() {
+            tasks.push(desktop::send(alert, replace));
         }
         if self.feedback.feed.is_empty() {
             self.feedback.reconciled = None;

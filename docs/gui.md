@@ -190,7 +190,7 @@ The Activity pane lists what needs you (approvals, failed turns, interrupted wor
 
 Approvals waiting, turns finished and turns failed also appear as toasts; clicking one opens its session. No toast is shown for the session already in view, approvals included, since its card is on screen. Only a few are shown at once, the oldest dropping first, and an approval's toast goes away once it is answered.
 
-While the window is unfocused, the GUI can also send desktop notifications. On Linux this uses `notify-send`; where it is missing, nothing is sent.
+While the window is unfocused, the GUI can also send desktop notifications. On Linux this uses `notify-send`; where it is missing, nothing is sent. A session's new notification replaces its previous one, and finished or failed turns notify at most once per session every 30 seconds.
 
 ## Settings
 
@@ -200,7 +200,7 @@ Settings (`Ctrl ,`) apply immediately and are saved:
 - **Font sizes** for the interface and for code.
 - **Sidebar width**.
 - **Reduce motion**: turns animations off.
-- **Show in-app notifications** and **Show desktop notifications in the background**, each on or off.
+- **Desktop notifications**: off, or only while the window is in the background.
 - **Reset to defaults**.
 
 ## Design system
