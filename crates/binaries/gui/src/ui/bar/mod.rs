@@ -13,6 +13,7 @@ use crate::app::layers::{ChoiceMsg, Choices};
 use super::action::ActionKey;
 use super::host::{Custom, Kids, Refs, host};
 use super::{Action, ActionKind, ActionState, Ctx, Line, Spacing, Tip};
+use crate::theme::Type;
 
 pub(crate) struct ActionBar<'a> {
     bar: Bar,
@@ -95,6 +96,9 @@ impl Bar {
     }
 }
 
+/// The lead keeps this many body-text sizes of width before actions move to the menu.
+const LEAD_MIN_EM: f32 = 8.0;
+
 const LEAD: usize = 0;
 const TRIGGER: usize = 1;
 
@@ -139,15 +143,25 @@ impl Custom<Message> for Bar {
             state.natural_actions = nodes.iter().map(|node| node.size().width).collect();
         }
         let total_width = sum_width(&nodes, gap);
+        // The lead outranks the actions down to a readable width.
+        let reserve = if self.has_lead {
+            let natural_lead = children
+                .get(LEAD)
+                .map_or(0.0, |mut lead| lead.layout(renderer, &natural).size().width);
+            natural_lead.min(self.ctx.text_size(Type::Body) * LEAD_MIN_EM) + gap
+        } else {
+            0.0
+        };
+        let budget = (width - reserve).max(0.0);
         let mut trigger_node = None;
         let mut action_width = total_width;
-        if total_width > width {
+        if total_width > budget {
             let mut used = state.natural_trigger;
             let visible = nodes
                 .iter()
                 .take_while(|node| {
                     used += gap + node.size().width;
-                    used <= width
+                    used <= budget
                 })
                 .count();
             nodes.truncate(visible);

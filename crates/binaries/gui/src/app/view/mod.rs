@@ -45,7 +45,7 @@ const fn placeholder(pane: Pane) -> &'static str {
 }
 
 impl App {
-    fn top_bar(&self, l: Ctx) -> Element<'_, Message> {
+    pub(crate) fn top_bar(&self, l: Ctx) -> Element<'_, Message> {
         use crate::ui::TipPosition::Bottom;
         let active = self.active.and_then(|id| self.model.row(id));
         let title = active.map_or_else(String::new, |row| {

@@ -18,6 +18,7 @@ mod markdown;
 mod matrix;
 mod sidebar;
 mod toaster;
+mod top_bar;
 mod widgets;
 
 const W: u32 = 400;

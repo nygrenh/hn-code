@@ -44,7 +44,7 @@ fn key(named: key::Named, physical: key::Code, modifiers: Modifiers) -> Event {
 
 #[test]
 fn action_bar_overflow_uses_the_measured_entries_and_app_layer() {
-    let ctx = context(Size::new(115.0, 100.0), true, 1.0);
+    let ctx = context(Size::new(200.0, 100.0), true, 1.0);
     let list = [
         Action::new(
             "Pin",
@@ -73,7 +73,7 @@ fn action_bar_overflow_uses_the_measured_entries_and_app_layer() {
             Line::new(ctx, "This lead may shrink in narrow rows"),
             list,
         ),
-        115,
+        200,
         100,
     );
     let probe = harness.measure();
