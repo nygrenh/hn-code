@@ -26,6 +26,8 @@ pub(crate) enum Preset {
     Reads,
     /// Reading and editing project files need no question.
     Edits,
+    /// Reading, editing and running commands need no question.
+    Commands,
     /// Own rules.
     Custom,
 }
@@ -127,6 +129,7 @@ impl Wizard {
             Preset::Ask => Vec::new(),
             Preset::Reads => Vec::new(),
             Preset::Edits => vec![any(ToolEffect::WriteWorkspace)],
+            Preset::Commands => vec![any(ToolEffect::WriteWorkspace), any(ToolEffect::RunProcess)],
             Preset::Custom => self.inputs().rules.clone(),
         }
     }

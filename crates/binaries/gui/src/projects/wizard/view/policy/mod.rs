@@ -58,6 +58,11 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
             "hn-code may read and edit project files freely. Running commands still needs your answer.",
         ),
         (
+            Preset::Commands,
+            "Let it read, edit and run commands without asking",
+            "hn-code may do all of that on its own. Commands can change anything on this computer.",
+        ),
+        (
             Preset::Custom,
             "Choose my own rules",
             "Allow exactly the actions you list below.",

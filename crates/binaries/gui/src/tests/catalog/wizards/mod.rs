@@ -4,7 +4,7 @@ use crate::prelude::*;
 
 use super::{demo, reply};
 use crate::app::{App, Message};
-use crate::projects::wizard::{Wait, WizardMsg};
+use crate::projects::wizard::{Preset, Wait, WizardMsg};
 use crate::projects::{CatalogMsg, ProfileChoice};
 use crate::wizard::Nav;
 use client_state::re_exports::{ProfileId, RuleId};
@@ -131,6 +131,40 @@ fn a_submitting_wizard_survives_escape_and_counts_at_close() {
     assert_eq!(
         app.unsaved(app.layers.top().unwrap()),
         crate::app::layers::Unsaved::Busy
+    );
+}
+
+#[test]
+fn the_commands_preset_allows_edits_and_commands_and_sends_both_rules() {
+    let (mut app, recorder) = demo();
+    ready(&mut app);
+    let session = app.active.unwrap();
+    send(&mut app, WizardMsg::Open(session));
+    let id = read_id(&recorder);
+    let detail = detail_with(&app, session, Vec::new());
+    reply(&mut app, id, detail);
+    drop(app.view());
+    send(&mut app, WizardMsg::Preset(Preset::Commands));
+    drop(app.view());
+    go(&mut app, Nav::Primary);
+    let sent = recorder.take();
+    assert_eq!(sent.len(), 1);
+    let Intent::MutateKeyed {
+        mutation: Mutation::SetPolicy { add_rules, .. },
+        ..
+    } = &sent[0].1
+    else {
+        panic!("expected a policy change: {sent:?}");
+    };
+    let effects: Vec<_> = add_rules.iter().map(|rule| rule.effect).collect();
+    assert_eq!(
+        effects,
+        [ToolEffect::WriteWorkspace, ToolEffect::RunProcess]
+    );
+    assert!(
+        add_rules
+            .iter()
+            .all(|rule| rule.tool == "*" && rule.matcher == RuleMatcher::Any)
     );
 }
 
