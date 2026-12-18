@@ -33,6 +33,13 @@ fn finished(n: u8) -> NotifyKind {
     }
 }
 
+fn failed(n: u8) -> NotifyKind {
+    NotifyKind::TurnFailed {
+        turn: TurnId::from_bytes([n; 16]),
+        class: FailureClass::ProviderTimeout,
+    }
+}
+
 /// A shell whose window is elsewhere, so the shown session is not being watched.
 fn away() -> App {
     let (mut app, _recorder) = connected();
@@ -55,12 +62,12 @@ fn the_session_in_view_toasts_nothing_while_its_approval_card_is_on_screen() {
     );
     assert!(app.notify.shown().is_empty());
     drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
-    notify(&mut app, finished(1));
+    notify(&mut app, failed(1));
     assert_eq!(app.notify.shown().len(), 1);
 }
 
 #[test]
-fn every_notify_kind_shows_a_toast() {
+fn every_notify_kind_but_a_finished_turn_shows_a_toast() {
     let mut app = away();
     let title = app.model.list.sessions[0].title.clone();
     let approval = pending_approval(&app).1;
@@ -72,13 +79,7 @@ fn every_notify_kind_shows_a_toast() {
         },
     );
     notify(&mut app, finished(1));
-    notify(
-        &mut app,
-        NotifyKind::TurnFailed {
-            turn: TurnId::from_bytes([2; 16]),
-            class: FailureClass::ProviderTimeout,
-        },
-    );
+    notify(&mut app, failed(2));
     notify(
         &mut app,
         NotifyKind::Interrupted {
@@ -92,7 +93,11 @@ fn every_notify_kind_shows_a_toast() {
         .iter()
         .map(|t| crate::notify::describe(&t.note, &app.model))
         .collect();
-    assert_eq!(shown.len(), 4);
+    assert_eq!(
+        shown.len(),
+        2,
+        "finished makes none; failed and interrupted coalesce"
+    );
     assert_eq!(
         shown[0],
         (
@@ -102,44 +107,64 @@ fn every_notify_kind_shows_a_toast() {
     );
     assert_eq!(
         shown[1],
-        (format!("Response completed · {title}"), Urgency::Info)
-    );
-    assert_eq!(
-        shown[2].0,
-        format!("The provider took too long to answer · {title}")
-    );
-    assert_eq!(
-        shown[3],
         (
             format!("Work was interrupted · {title}. No changes were reported"),
             Urgency::Info
         )
     );
+    assert_eq!(app.notify.shown()[1].count, 2);
     drop(app.view());
 }
 
 #[test]
-fn an_identical_notification_is_shown_once() {
+fn a_finished_turn_makes_no_toast_even_while_away() {
     let mut app = away();
     notify(&mut app, finished(1));
-    notify(&mut app, finished(1));
-    assert_eq!(app.notify.shown().len(), 1);
     notify(&mut app, finished(2));
-    assert_eq!(app.notify.shown().len(), 2);
+    assert!(app.notify.shown().is_empty());
+}
+
+#[test]
+fn repeats_in_one_session_make_one_counted_card_and_the_newest_wins() {
+    let mut app = away();
+    notify(&mut app, failed(1));
+    notify(&mut app, failed(2));
+    let [toast] = app.notify.shown() else {
+        panic!("one card for the session")
+    };
+    assert_eq!(toast.count, 2);
+    assert_eq!(toast.note.kind, failed(2));
+    let approval = pending_approval(&app).1;
+    let ask = NotifyKind::AwaitingApproval {
+        approval,
+        tool: "run".into(),
+    };
+    notify(&mut app, ask.clone());
+    notify(&mut app, ask);
+    assert_eq!(app.notify.shown().len(), 2, "asks stay apart from failures");
+    drop(app.view());
 }
 
 #[test]
 fn toasts_keep_only_the_newest_and_dismiss_one() {
-    let mut app = away();
+    use client_state::re_exports::MasterId;
+    use client_state::view::Q;
+
+    let mut notifier = crate::notify::Notifier::default();
+    let row = connected().0.model.list.sessions[0].clone();
     for n in 0..u8::try_from(MAX_TOASTS + 2).unwrap() {
-        notify(&mut app, finished(n));
+        notifier.push(&Notification {
+            session: Q::new(MasterId::from_static_pub(&[n + 1; 32]), *row.id.id()),
+            project: row.project,
+            kind: failed(n),
+        });
     }
-    let shown = app.notify.shown();
+    let shown = notifier.shown();
     assert_eq!(shown.len(), MAX_TOASTS);
-    assert_eq!(shown[0].note.kind, finished(2), "the oldest were dropped");
+    assert_eq!(shown[0].note.kind, failed(2), "the oldest were dropped");
     let first = shown[0].id;
-    drop(app.update(Message::Notify(NotifyMsg::Dismiss(first))));
-    assert_eq!(app.notify.shown().len(), MAX_TOASTS - 1);
+    drop(notifier.dismiss(first));
+    assert_eq!(notifier.shown().len(), MAX_TOASTS - 1);
 }
 
 #[test]
@@ -149,7 +174,7 @@ fn opening_a_toast_selects_its_session_and_dismisses_it() {
     let note = Notification {
         session: other.id,
         project: other.project,
-        kind: finished(1),
+        kind: failed(1),
     };
     drop(app.update(Message::Client(ClientEvent::Notify(note))));
     let id = app.notify.shown()[0].id;
@@ -206,7 +231,7 @@ fn turning_toasts_off_shows_none_and_updates_the_preferences_checkpoint() {
     let model = crate::demo::model().unwrap();
     let mut app = App::new(model, UiState::default(), true, None);
     drop(app.update(Message::Settings(SettingsMsg::Toasts(false))));
-    notify(&mut app, finished(1));
+    notify(&mut app, failed(1));
     assert!(app.notify.shown().is_empty());
     assert!(!app.capture_ui_state().settings.toasts);
     drop(app.update(Message::Settings(SettingsMsg::DesktopNotify(true))));
@@ -274,4 +299,20 @@ fn the_same_session_title_on_two_masters_has_distinct_toast_attribution() {
         assert!(text.contains(row.title.as_str()));
         assert!(text.ends_with(label), "{text}");
     }
+}
+
+#[test]
+fn a_failed_offers_refresh_makes_one_notice_however_many_reads_fail() {
+    use super::Recorder;
+
+    let (mut app, _recorder) = connected();
+    app.sink = Some(Arc::new(Recorder {
+        fail: true,
+        ..Recorder::default()
+    }));
+    let master = app.model.masters[0].id;
+    assert!(app.refresh_offers(master).is_none());
+    assert_eq!(app.notices.len(), 1);
+    assert!(app.refresh_offers(master).is_none());
+    assert_eq!(app.notices.len(), 1, "a repeat replaces its twin");
 }

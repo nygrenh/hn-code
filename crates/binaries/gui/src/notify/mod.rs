@@ -51,8 +51,10 @@ pub(crate) enum Urgency {
 pub(crate) struct Toast {
     /// Its id.
     pub(crate) id: ToastId,
-    /// The notification it shows.
+    /// The newest notification it shows.
     pub(crate) note: Notification,
+    /// How many notifications it stands for.
+    pub(crate) count: u16,
 }
 
 impl Toast {
@@ -103,17 +105,24 @@ impl Default for Notifier {
 }
 
 impl Notifier {
-    /// Shows `n`; an identical shown notification is not repeated, and the
-    /// oldest is dropped beyond [`MAX_TOASTS`].
+    /// Shows `n`; it replaces and counts the shown toast of the same session and
+    /// kind of ask, and the oldest is dropped beyond [`MAX_TOASTS`].
     pub(crate) fn push(&mut self, n: &Notification) {
-        if self.shown.iter().any(|t| t.note == *n) {
-            return;
-        }
+        let asks = |n: &Notification| matches!(n.kind, NotifyKind::AwaitingApproval { .. });
+        let mut count = 1_u16;
+        self.shown.retain(|t| {
+            let twin = t.note.session == n.session && asks(&t.note) == asks(n);
+            if twin {
+                count = count.saturating_add(t.count);
+            }
+            !twin
+        });
         self.next = self.next.saturating_add(1);
         let id = ToastId(self.next);
         self.shown.push(Toast {
             id,
             note: n.clone(),
+            count,
         });
         if self.shown.len() > MAX_TOASTS {
             self.shown.remove(0);
@@ -183,7 +192,9 @@ impl App {
         let in_view = self.notify.focused
             && self.active == Some(n.session)
             && self.workbench.is_visible(Pane::Conversation);
-        if self.appearance.settings().toasts && !in_view {
+        // A finished turn is state, not news: the sidebar and Activity show it.
+        let news = !matches!(n.kind, NotifyKind::TurnFinished { .. });
+        if self.appearance.settings().toasts && !in_view && news {
             self.notify.push(n);
         }
         match text {

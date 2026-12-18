@@ -157,18 +157,13 @@ impl App {
         let sink = self.sink.as_ref()?;
         let profiles = sink.submit(Intent::Read(ReadRequest::ListProfiles(master)));
         let info = sink.submit(Intent::Read(ReadRequest::GetMasterInfo(master)));
-        let profiles = match profiles {
-            Ok(id) => Some(id),
-            Err(error) => {
-                self.local_notice(
-                    crate::app::LocalOperation::RefreshOffers,
-                    error,
-                    Some(crate::app::Retry::Offers(master)),
-                );
-                None
-            }
+        // One notice per refresh, however many of its reads failed.
+        let (profiles, failed) = match (profiles, info) {
+            (Ok(id), Ok(_)) => (Some(id), None),
+            (Ok(id), Err(error)) => (Some(id), Some(error)),
+            (Err(error), _) => (None, Some(error)),
         };
-        if let Err(error) = info {
+        if let Some(error) = failed {
             self.local_notice(
                 crate::app::LocalOperation::RefreshOffers,
                 error,

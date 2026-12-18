@@ -95,3 +95,26 @@ fn only_cards_take_pointer_input() {
         "{on_card:?}"
     );
 }
+
+#[test]
+fn copy_is_offered_only_on_cards_with_detail() {
+    use client_present::Wording;
+
+    let ctx = context(Size::new(600.0, 400.0), true, 1.0);
+    let labels = |detail: Option<&str>| {
+        let wording = Wording {
+            headline: "Something happened".into(),
+            detail: detail.map(|text| text.to_owned().into()),
+            next: None,
+        };
+        let card = crate::ui::toast(ctx, Severity::Warning, &wording, []);
+        let mut harness = Harness::new(card, 600, 400);
+        harness
+            .measure()
+            .text()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert!(!labels(None).iter().any(|t| t == "Copy"));
+    assert!(labels(Some("raw cause")).iter().any(|t| t == "Copy"));
+}

@@ -27,7 +27,7 @@ pub(crate) use choice_row::{ChoiceRow, Mark};
 pub(crate) use code_block::CodeBlock;
 pub(crate) use ctx::{Ctx, SizeClass};
 pub(crate) use diff_view::DiffView;
-pub(crate) use feedback::{EmptyState, notice, toast};
+pub(crate) use feedback::{EmptyState, dismiss_action, notice, toast};
 pub(crate) use folder::{FolderBrowser, FolderEntry, FolderListing};
 pub(crate) use inputs::{
     Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, SwitchState, choice,

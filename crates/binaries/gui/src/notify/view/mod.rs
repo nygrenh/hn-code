@@ -37,6 +37,11 @@ pub(crate) fn view(app: &App, l: Ctx) -> Vec<Element<'_, Message>> {
             Urgency::Action => crate::app::Severity::Warning,
             Urgency::Info => crate::app::Severity::Info,
         };
+        let text = if record.count > 1 {
+            format!("{text} ×{}", record.count)
+        } else {
+            text
+        };
         let wording = client_present::Wording {
             headline: text.into(),
             detail: None,
@@ -52,11 +57,7 @@ pub(crate) fn view(app: &App, l: Ctx) -> Vec<Element<'_, Message>> {
                     ActionKind::Secondary,
                     ActionState::Enabled(Message::Notify(NotifyMsg::Open(record.id))),
                 ),
-                Action::new(
-                    "Dismiss",
-                    ActionKind::Ghost,
-                    ActionState::Enabled(Message::Notify(NotifyMsg::Dismiss(record.id))),
-                ),
+                crate::ui::dismiss_action(Message::Notify(NotifyMsg::Dismiss(record.id))),
             ],
         );
         crate::app::layers::item_gate(body, format!("toast:{:?}", record.id))

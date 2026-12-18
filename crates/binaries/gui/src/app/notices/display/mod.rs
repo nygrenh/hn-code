@@ -194,11 +194,9 @@ pub(in crate::app) fn view(app: &crate::app::App, ctx: Ctx) -> Vec<Element<'_, M
         let follow_up = action(record, wording.next).map(|(label, message)| {
             Action::new(label, ActionKind::Secondary, ActionState::Enabled(message))
         });
-        let actions = follow_up.into_iter().chain([Action::new(
-            "Dismiss",
-            ActionKind::Ghost,
-            ActionState::Enabled(Message::DismissNotice(record.id)),
-        )]);
+        let actions = follow_up
+            .into_iter()
+            .chain([crate::ui::dismiss_action(Message::DismissNotice(record.id))]);
         crate::app::layers::item_gate(
             notice(ctx, record.severity, &wording, actions),
             format!("notice:{:?}", record.id),
@@ -245,6 +243,19 @@ mod tests {
         let (_, open) = action(failed, failed.cause.wording(failed.master).next).unwrap();
         drop(app.update(open));
         assert_eq!(app.active, Some(original));
+    }
+    #[test]
+    fn a_repeated_cause_replaces_its_twin_per_master() {
+        let model = crate::demo::model().unwrap();
+        let studio = model.masters.first().unwrap().id;
+        let other = MasterId::from_static_pub(&[23; 32]);
+        let mut app = crate::app::App::new(model, crate::persist::UiState::default(), true, None);
+        for master in [Some(studio), Some(other), Some(studio), None, None] {
+            app.notice(Severity::Error, Cause::TaskStopped, master);
+        }
+        assert_eq!(app.notices.len(), 3);
+        let newest = app.notices.shown.last().unwrap();
+        assert_eq!(newest.master, None, "the repeat is the newest");
     }
     #[test]
     fn identical_failure_causes_name_the_affected_master_even_with_a_blank_label() {

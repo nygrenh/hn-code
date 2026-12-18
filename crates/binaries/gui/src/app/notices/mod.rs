@@ -16,6 +16,24 @@ mod display;
 
 const MAX_NOTICES: usize = 8;
 
+/// Whether two causes state the same fact; payloads without equality never match.
+fn same_cause(a: &Cause, b: &Cause) -> bool {
+    match (a, b) {
+        (Cause::Local { operation: x, .. }, Cause::Local { operation: y, .. }) => {
+            std::mem::discriminant(x) == std::mem::discriminant(y)
+        }
+        (Cause::Store(x), Cause::Store(y)) => x == y,
+        (Cause::CredentialStore, Cause::CredentialStore)
+        | (Cause::TaskStopped, Cause::TaskStopped)
+        | (Cause::WrongMaster, Cause::WrongMaster)
+        | (Cause::NeedQueueConnection, Cause::NeedQueueConnection)
+        | (Cause::QueueRequiresApp, Cause::QueueRequiresApp)
+        | (Cause::EmptyQueueMessage, Cause::EmptyQueueMessage)
+        | (Cause::UndoUnavailable, Cause::UndoUnavailable) => true,
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct NoticeId(u64);
 
@@ -52,7 +70,7 @@ pub(crate) enum Cause {
     Stalled(crate::perf::Stall),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Retry {
     OpenSession(Q<SessionId>),
     Queue(Q<SessionId>),
@@ -89,6 +107,10 @@ impl Notices {
             self.shown
                 .retain(|notice| !matches!(notice.cause, Cause::Stalled(_)));
         }
+        // A repeat replaces its shown twin, so it moves to the newest slot.
+        self.shown.retain(|notice| {
+            !(notice.master == master && notice.retry == retry && same_cause(&notice.cause, &cause))
+        });
         self.next = self.next.saturating_add(1);
         self.shown.push(Notice {
             id: NoticeId(self.next),
