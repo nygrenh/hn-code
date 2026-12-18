@@ -300,8 +300,8 @@ impl App {
                 if !self.toggled.remove(&key) {
                     self.toggled.insert(key);
                 }
-                // Following would snap away from the row the person just opened.
-                self.scroll.unfollow();
+                // Following keeps the end in view; otherwise layout holds the view still.
+                self.scroll.stick();
             }
             Message::ToggleSidebar => self.toggle_sidebar(),
             Message::ToggleTheme => self.appearance.toggle_theme(Instant::now()),

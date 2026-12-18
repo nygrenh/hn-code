@@ -125,6 +125,7 @@ impl ScrollState {
     }
 
     /// Stops following, so what is on screen stays where it is.
+    #[cfg(test)]
     pub(crate) fn unfollow(&mut self) {
         let mut list = self.list_mut();
         list.follow = false;

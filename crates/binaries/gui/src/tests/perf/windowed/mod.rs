@@ -360,6 +360,36 @@ fn opening_and_closing_a_row_moves_nothing_above_it() {
 }
 
 #[test]
+fn opening_a_row_at_the_end_keeps_the_end_in_view() {
+    let mut rig = rig(SPEC);
+    let session = rig.app.active.unwrap();
+    let last = *ids(&rig).last().unwrap();
+    settle(&mut rig, WIDTH, &[]);
+    let view = rig.app.model.transcript(session).unwrap();
+    let call = view
+        .turn(last)
+        .unwrap()
+        .tool_calls()
+        .next()
+        .expect("a tool call in the last turn")
+        .id;
+    let key = RowKey {
+        session,
+        row: RowId::Tool(call),
+    };
+    for _ in 0..2 {
+        rig.update(Message::ToggleRow(key));
+        let seen = settle(&mut rig, WIDTH, &[]);
+        seen.assert_covered();
+        assert!(rig.app.scroll.follow());
+        let (turn, bounds) = seen.on_screen().pop().unwrap();
+        assert_eq!(turn, last);
+        let below = seen.viewport.y + seen.viewport.height - bounds.y - bounds.height;
+        assert!((0.0..100.0).contains(&below), "{below}");
+    }
+}
+
+#[test]
 fn switching_sessions_returns_to_the_same_place() {
     let mut rig = in_the_middle();
     let here = settle(&mut rig, WIDTH, &[]);

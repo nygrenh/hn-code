@@ -82,7 +82,7 @@ fn expanded_rows_follow_their_id_after_an_insert() {
 }
 
 #[test]
-fn opening_a_row_stops_following_the_end() {
+fn opening_a_row_keeps_following_the_end() {
     let (mut app, _recorder) = connected();
     let session = app.active.unwrap();
     let tool = running_turn(&app).tool_calls().next().unwrap().id;
@@ -92,7 +92,7 @@ fn opening_a_row_stops_following_the_end() {
         row: RowId::Tool(tool),
     };
     drop(app.update(Message::ToggleRow(key)));
-    assert!(!app.scroll.follow());
+    assert!(app.scroll.follow());
 }
 
 #[test]
