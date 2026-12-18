@@ -92,28 +92,9 @@ pub(crate) struct QueueProblem {
     pub(crate) retry: bool,
 }
 
-/// The top bar button that opens a closed queue holding failed items.
-pub(crate) fn badge(app: &crate::app::App) -> Option<crate::ui::Action> {
-    use crate::ui::{Action, ActionKind, ActionState, Tip};
-
-    if app.workbench.is_visible(crate::dock::Pane::Queue) {
-        return None;
-    }
-    let view = app.model.queue(app.active?)?;
-    let n = attention(view);
-    if n == 0 {
-        return None;
-    }
-    let command = crate::app::CommandId::FocusPane(crate::dock::Pane::Queue);
-    Some(
-        Action::new(
-            client_present::plural(n as u64, "queue problem", "queue problems"),
-            ActionKind::Ghost,
-            ActionState::Enabled(command.press()),
-        )
-        .icon(crate::icons::Icon::Alert)
-        .tip(Tip::new("Open Queue")),
-    )
+/// The count wording on the Queue toggle for `n` items needing attention.
+pub(crate) fn badge_text(n: usize) -> String {
+    client_present::plural(n as u64, "queue problem", "queue problems")
 }
 
 impl Model {

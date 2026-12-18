@@ -11,7 +11,7 @@ use crate::model::Model;
 
 pub(crate) use card::{CardCx, card};
 pub(crate) use list::badge_text;
-pub(crate) use list::{badge, list, status_color};
+pub(crate) use list::{list, status_color};
 #[cfg(test)]
 pub(crate) use resolved::resolved_text;
 pub(crate) use resolved::{caption_color, resolution};

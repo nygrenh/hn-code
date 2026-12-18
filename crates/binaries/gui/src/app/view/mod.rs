@@ -67,15 +67,17 @@ impl App {
             self.active
                 .map(|id| self.command_action(CommandId::SessionSettings(id), false, Bottom)),
         );
-        actions.extend(approvals::badge(self));
-        actions.extend(queue::badge(self));
         actions.extend(
             [Pane::Conversation, Pane::Queue, Pane::Activity].map(|pane| {
-                self.command_action(
+                let action = self.command_action(
                     CommandId::TogglePane(pane),
                     self.workbench.is_visible(pane),
                     Bottom,
-                )
+                );
+                match self.pane_count(pane) {
+                    Some((n, wording)) => action.count(n, wording),
+                    None => action,
+                }
             }),
         );
         let mut header = crate::ui::PaneHeader::new(title).actions(actions);
@@ -96,6 +98,33 @@ impl App {
         header.view(l)
     }
 
+    /// What waits in a closed pane, shown as a count on its toggle.
+    pub(crate) fn pane_count(&self, pane: Pane) -> Option<(usize, String)> {
+        if self.workbench.is_visible(pane) {
+            return None;
+        }
+        let (n, wording): (usize, fn(usize) -> String) = match pane {
+            Pane::Activity => (approvals::count(&self.model), approvals::badge_text),
+            Pane::Queue => (
+                queue::attention(self.model.queue(self.active?)?),
+                queue::badge_text,
+            ),
+            _ => return None,
+        };
+        (n > 0).then(|| (n, wording(n)))
+    }
+
+    /// The one persistent ambient fact for the status line's left side.
+    pub(crate) fn ambient_fact(&self) -> Option<String> {
+        let held = self.model.snapshot.outbox_write_counts();
+        if held.memory_only + held.unavailable + held.failed > 0 {
+            return Some("Changes held in memory".to_owned());
+        }
+        self.active
+            .is_some_and(|id| self.model.list.folder_shared(&id))
+            .then(|| client_present::folder_shared().headline(client_present::Case::Sentence))
+    }
+
     fn status_bar(&self, l: Ctx) -> Element<'_, Message> {
         let p = l.pal;
         let transcript = self.active.and_then(|id| self.model.transcript(id));
@@ -103,11 +132,7 @@ impl App {
             client_present::session_status(v.status).headline(client_present::Case::Lower)
         });
         let mut bar = row![].spacing(l.space(Spacing::Md)).align_y(Center);
-        if self
-            .active
-            .is_some_and(|id| self.model.list.folder_shared(&id))
-        {
-            let note = client_present::folder_shared().headline(client_present::Case::Sentence);
+        if let Some(note) = self.ambient_fact() {
             bar = bar.push(l.mono(note, Type::Caption, p.amber));
         }
         if self.perf.reduced() {

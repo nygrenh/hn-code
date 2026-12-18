@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use client_present::Wording;
 use iced::advanced::widget::Id;
-use iced::widget::{button, container, row, tooltip};
+use iced::widget::{button, container, row, stack, tooltip};
 use iced::{Border, Center, Color, Element, Length};
 
 use crate::app::Message;
@@ -79,6 +79,11 @@ impl Tip {
         self
     }
 
+    pub(crate) fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
     pub(crate) const fn position(mut self, position: TipPosition) -> Self {
         self.position = position;
         self
@@ -143,6 +148,7 @@ pub(crate) struct Action {
     width: Length,
     tall: bool,
     id: Option<Id>,
+    count: Option<usize>,
 }
 
 impl Action {
@@ -159,6 +165,7 @@ impl Action {
             width: Length::Shrink,
             tall: false,
             id: None,
+            count: None,
         }
     }
 
@@ -205,6 +212,16 @@ impl Action {
     /// Identifies the action and its target across view rebuilds.
     pub(crate) fn id(mut self, id: impl Into<Id>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    /// A count pill over the corner; it never changes the action's size.
+    pub(crate) fn count(mut self, count: usize, wording: impl Into<String>) -> Self {
+        if count > 0 {
+            self.count = Some(count);
+            let wording = wording.into();
+            self.tip = self.tip.map(|tip| tip.detail(wording));
+        }
         self
     }
 
@@ -337,11 +354,40 @@ impl Action {
         };
         let ctrl = Focus::new(ctrl.into(), press, ring, radius, self.id, identity);
         let ctrl = Element::from(ctrl);
+        let ctrl = match self.count {
+            Some(count) => stack![ctrl, count_pill(ctx, count)].into(),
+            None => ctrl,
+        };
         match status_tip.or(self.tip) {
             Some(tip) => tip.wrap(ctx, ctrl),
             None => ctrl,
         }
     }
+}
+
+/// The count in the top-right corner, drawn over the action so it takes no room.
+fn count_pill<'a>(ctx: Ctx, count: usize) -> Element<'a, Message> {
+    let p = ctx.pal;
+    let radius = ctx.radius(Radius::Sm);
+    let text = if count > 9 {
+        "9+".to_owned()
+    } else {
+        count.to_string()
+    };
+    let pill = container(Line::new(ctx, text).size(Type::Micro).color(p.on_accent))
+        .padding([0.0, ctx.space(Spacing::Xs)])
+        .style(move |_| container::Style {
+            background: Some(p.accent.into()),
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+    container(pill)
+        .align_right(Length::Fill)
+        .align_top(Length::Fill)
+        .into()
 }
 
 pub(crate) fn icon_button<'a>(

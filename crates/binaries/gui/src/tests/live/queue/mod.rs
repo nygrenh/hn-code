@@ -586,9 +586,9 @@ fn a_closed_queue_with_a_failed_item_shows_a_top_bar_badge() {
         queue_view(session, vec![entry(item(session, 1, ItemState::Failed, 1))])
     });
     assert!(!app.workbench.is_visible(crate::dock::Pane::Queue));
-    assert!(queue::badge(&app).is_some());
+    assert!(app.pane_count(crate::dock::Pane::Queue).is_some());
     app.workbench.toggle(crate::dock::Pane::Queue);
-    assert!(queue::badge(&app).is_none());
+    assert!(app.pane_count(crate::dock::Pane::Queue).is_none());
 }
 
 #[test]

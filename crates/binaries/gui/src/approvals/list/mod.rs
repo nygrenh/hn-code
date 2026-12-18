@@ -26,25 +26,6 @@ pub(crate) fn badge_text(n: usize) -> String {
     }
 }
 
-/// The waiting-approvals badge; opens the list. `None` when nothing waits.
-pub(crate) fn badge(app: &App) -> Option<Action> {
-    let n = super::count(&app.model);
-    if n == 0 {
-        return None;
-    }
-    let wording = badge_text(n);
-    let command = crate::app::CommandId::FocusPane(Pane::Activity);
-    Some(
-        Action::new(
-            wording,
-            ActionKind::Ghost,
-            ActionState::Enabled(command.press()),
-        )
-        .icon(Icon::Alert)
-        .tip(Tip::new("Open Activity")),
-    )
-}
-
 fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let transcript = app.model.transcript(e.session);

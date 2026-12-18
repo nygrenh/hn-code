@@ -4,6 +4,8 @@ use crate::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
 
+use client_state::re_exports::SessionId;
+use client_state::view::{NotifyKind, Q};
 use iced::{Subscription, Task, window};
 
 use crate::app::{App, Message};
@@ -25,6 +27,7 @@ mod desktop;
 mod event;
 mod feed;
 mod route;
+mod unseen;
 mod view;
 mod viewer;
 
@@ -64,6 +67,7 @@ pub(crate) struct Feedback {
     reconciled: Option<(Viewer, usize)>,
     /// Desktop alerts waiting to be sent.
     desktop: Vec<String>,
+    unseen: unseen::Unseen,
 }
 
 impl Default for Feedback {
@@ -76,6 +80,7 @@ impl Default for Feedback {
             scheduled: None,
             reconciled: None,
             desktop: Vec::new(),
+            unseen: unseen::Unseen::default(),
         }
     }
 }
@@ -88,6 +93,11 @@ impl Feedback {
 
     pub(super) const fn window(&self) -> Window {
         self.window
+    }
+
+    /// Whether `session` finished a turn the user has not seen.
+    pub(crate) fn is_unseen(&self, session: Q<SessionId>) -> bool {
+        self.unseen.contains(session)
     }
 
     /// Drops the undo card.
@@ -146,6 +156,11 @@ impl App {
         let delivery = route::route(&event, &viewer, &self.model);
         if let Event::Local(local) = &event {
             tracing::warn!(source = %local.source, operation = ?local.operation, "desktop action failed");
+        }
+        if let Event::Attention(note) = &event
+            && matches!(note.kind, NotifyKind::TurnFinished { .. })
+        {
+            self.feedback.unseen.mark(note.session, &viewer);
         }
         let settings = self.appearance.settings();
         if let Event::Attention(note) = &event
@@ -207,6 +222,11 @@ impl App {
     /// alerts, and keeps one timer on the earliest deadline.
     pub(crate) fn feedback_sync(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
+        let viewer = self.viewer();
+        let model = Arc::clone(&self.model);
+        self.feedback
+            .unseen
+            .settle(&viewer, |session| model.row(session).is_some());
         for text in std::mem::take(&mut self.feedback.desktop) {
             tasks.push(desktop::send(text));
         }
