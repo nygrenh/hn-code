@@ -76,6 +76,9 @@ impl LocalMaster {
                     crate::master_log_path(data_dir).display()
                 )
             });
+            if message.contains(crate::STALE_DATA_MESSAGE) {
+                return Err(process_err!(StaleData, message));
+            }
             return Err(process_err!(Startup, message));
         }
         let uri = finished.stdout.trim();
@@ -134,6 +137,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(error.kind(), crate::ErrorKind::Startup);
         assert_eq!(error.to_string(), "port 9 is already in use");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_data_cause_is_its_own_kind() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("hn-code-process-base-stale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("fake-master");
+        let body = format!(
+            "#!/bin/sh\necho 'hn-code-master: the master exited during startup: {}; see x (runtime)' >&2\nexit 1\n",
+            crate::STALE_DATA_MESSAGE
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = LocalMaster::at(&script)
+            .start_background(&dir, Duration::from_secs(5), InviteRequest::None)
+            .unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(error.kind(), crate::ErrorKind::StaleData);
     }
 
     #[cfg(unix)]

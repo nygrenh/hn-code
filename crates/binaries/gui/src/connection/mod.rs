@@ -34,6 +34,7 @@ mod connect;
 mod control;
 mod device;
 mod entries;
+mod fresh;
 pub(crate) mod invite;
 mod local;
 mod name;
@@ -103,6 +104,10 @@ pub(crate) enum ConnMsg {
     RevokeCancel,
     RevokeInvite(Q<InviteId>),
     DismissStatus,
+    /// Moves stale data aside and starts the local master again.
+    StartFresh,
+    /// The stale data folder was moved aside, or could not be.
+    FreshMoved(Result<std::path::PathBuf, Arc<Error>>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

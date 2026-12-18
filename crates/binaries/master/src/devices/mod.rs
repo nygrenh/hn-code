@@ -161,7 +161,7 @@ async fn open_store(data_dir: &Path, mode: OpenMode) -> Result<SqliteMasterStore
     }
     deadline(SqliteMasterStore::open(&path, mode))
         .await?
-        .map_err(|error| master_err!(Store, "master database not opened", error))
+        .map_err(Error::store_open)
 }
 
 async fn deadline<T>(work: impl Future<Output = T>) -> Result<T, Error> {

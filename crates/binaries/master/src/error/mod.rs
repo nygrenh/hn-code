@@ -81,6 +81,16 @@ impl Error {
         }
     }
 
+    /// Translates a failure to open `master.db`: an older schema is named as such,
+    /// anything else carries its own reason.
+    pub(crate) fn store_open(error: catalog::Error) -> Self {
+        if matches!(error.kind(), catalog::ErrorKind::SchemaMismatch) {
+            return master_err!(Store, process_base::STALE_DATA_MESSAGE, error);
+        }
+        let reason = format!("master database not opened: {}", root_cause(&error));
+        master_err!(Store, reason, error)
+    }
+
     /// Translates an endpoint failure.
     pub(crate) fn endpoint(error: master_endpoint::Error, message: &'static str) -> Self {
         match error.kind() {

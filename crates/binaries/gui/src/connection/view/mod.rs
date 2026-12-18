@@ -64,16 +64,21 @@ pub(super) fn heading<'a>(l: Ctx, name: &'a str) -> Element<'a, Message> {
 pub(super) fn status_line(l: Ctx, status: &Status) -> Element<'_, Message> {
     let severity = status.severity();
     let wording = status.wording();
-    crate::ui::notice(
-        l,
-        severity,
-        &wording,
-        [Action::new(
-            "Dismiss",
-            ActionKind::Ghost,
-            ActionState::Enabled(msg(ConnMsg::DismissStatus)),
-        )],
-    )
+    let dismiss = Action::new(
+        "Dismiss",
+        ActionKind::Ghost,
+        ActionState::Enabled(msg(ConnMsg::DismissStatus)),
+    );
+    let mut actions = Vec::new();
+    if matches!(status, Status::StaleData { .. }) {
+        actions.push(Action::new(
+            "Start fresh",
+            ActionKind::Primary,
+            ActionState::Enabled(msg(ConnMsg::StartFresh)),
+        ));
+    }
+    actions.push(dismiss);
+    crate::ui::notice(l, severity, &wording, actions)
 }
 
 fn master_row<'a>(ctx: Ctx, c: &'a Connections, master: &'a MasterEntry) -> Element<'a, Message> {

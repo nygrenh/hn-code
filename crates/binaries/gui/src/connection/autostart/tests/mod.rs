@@ -86,6 +86,26 @@ fn a_failed_start_is_an_error_not_a_hang() {
 }
 
 #[test]
+fn stale_data_is_told_apart_from_other_start_failures() {
+    let (_temp, dir) = data_dir();
+    let script = dir.join("stale-master");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$3\" in status) printf 'state=stopped\\n' ;; \
+             *) echo 'hn-code-master: {} (store)' >&2; exit 4 ;; esac\n",
+            process_base::STALE_DATA_MESSAGE
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = ensure_running(&LocalMaster::at(script), &dir).unwrap_err();
+    assert!(super::super::fresh::is_stale(error.as_ref()), "{error}");
+    let other = ensure_running(&fake(&dir, true), &dir).unwrap_err();
+    assert!(!super::super::fresh::is_stale(other.as_ref()), "{other}");
+}
+
+#[test]
 fn a_missing_executable_is_an_error() {
     let (_temp, dir) = data_dir();
     let master = LocalMaster::at(dir.join("absent"));

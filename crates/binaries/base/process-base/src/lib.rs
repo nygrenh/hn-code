@@ -25,6 +25,10 @@ pub use panic_hook::install_panic_hook;
 /// The default upper bound for one executable operation.
 pub const DEFAULT_OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What a master says when its stored data was written by an older version; a start
+/// failure whose cause contains it is [`ErrorKind::StaleData`].
+pub const STALE_DATA_MESSAGE: &str = "stored data was written by an older version of hn-code";
+
 /// Returns a deadline for `timeout` measured from now.
 ///
 /// `None` is returned if the platform cannot represent the resulting instant.
@@ -129,7 +133,8 @@ error_base::define_error!(
         Startup,
         Control,
         Timeout,
-        Config
+        Config,
+        StaleData
     }
 );
 

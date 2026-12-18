@@ -58,6 +58,14 @@ pub(super) enum Status {
         source: Arc<Error>,
         logs: Option<PathBuf>,
     },
+    /// The local master refused data an older version wrote.
+    StaleData {
+        dir: PathBuf,
+    },
+    /// Stale data was moved to `aside`.
+    MovedAside {
+        aside: PathBuf,
+    },
     ProcessProgress(LocalAction),
     ProcessDone(LocalAction),
     MasterStarted,
@@ -96,6 +104,7 @@ impl Status {
             | Self::DeviceRenamed(_)
             | Self::DeviceRevoked(_)
             | Self::MasterRemoved(_)
+            | Self::MovedAside { .. }
             | Self::PreferenceSaved { .. }
             | Self::LinkCreated
             | Self::LinkCopied
@@ -109,6 +118,7 @@ impl Status {
             | Self::PairingStopped { .. }
             | Self::RequestFailed(..)
             | Self::LocalFailure { .. }
+            | Self::StaleData { .. }
             | Self::MissingDirectory
             | Self::Offline
             | Self::CredentialStore
@@ -167,6 +177,17 @@ impl Status {
                     reason
                 };
                 return Wording::label(operation.title()).with_detail(reason);
+            }
+            Self::StaleData { dir } => {
+                return Wording::label("This data was written by an older version of hn-code")
+                    .with_detail(format!(
+                        "It is in {}. Start fresh moves that folder aside, without deleting it, and starts again.",
+                        dir.display()
+                    ));
+            }
+            Self::MovedAside { aside } => {
+                return Wording::label("The old data was moved aside")
+                    .with_detail(format!("It is now in {}.", aside.display()));
             }
             Self::ProcessProgress(action) => return Wording::label(action.progress()),
             Self::ProcessDone(action) => return Wording::label(action.done()),
@@ -229,6 +250,23 @@ impl Status {
         }
     }
 
+    /// A failed local start: stale data gets its own status, anything else keeps its reason.
+    pub(super) fn start_failure(
+        operation: Operation,
+        source: Arc<Error>,
+        dir: Option<&std::path::Path>,
+    ) -> Self {
+        match dir {
+            Some(dir) if super::fresh::is_stale(source.as_ref()) => {
+                tracing::warn!(%source, "local master refused stale data");
+                Self::StaleData {
+                    dir: dir.to_path_buf(),
+                }
+            }
+            _ => Self::local(operation, source),
+        }
+    }
+
     pub(super) fn local(operation: Operation, source: Arc<Error>) -> Self {
         tracing::warn!(?operation, %source, "connection operation failed");
         Self::LocalFailure {
@@ -259,5 +297,44 @@ mod tests {
         assert!(Arc::ptr_eq(&source, &error));
         let source = std::error::Error::source(source.as_ref()).unwrap();
         assert!(source.downcast_ref::<std::io::Error>().is_some());
+    }
+
+    #[test]
+    fn stale_data_names_the_folder_and_is_an_error() {
+        let status = Status::StaleData {
+            dir: PathBuf::from("/data/hn-code"),
+        };
+        let wording = status.wording();
+        assert_eq!(
+            wording.headline,
+            "This data was written by an older version of hn-code"
+        );
+        assert!(wording.detail.unwrap().contains("/data/hn-code"));
+        assert_eq!(status.severity(), Severity::Error);
+    }
+
+    #[test]
+    fn other_start_failures_keep_the_masters_reason() {
+        let cause = process_base::Error::new(process_base::ErrorKind::Startup, "port 9 is taken");
+        let error = Arc::new(gui_err!(LocalState, "local master startup failed", cause));
+        let status = Status::start_failure(
+            Operation::Start,
+            error,
+            Some(std::path::Path::new("/data/hn-code")),
+        );
+        assert!(matches!(status, Status::LocalFailure { .. }));
+        assert_eq!(status.wording().detail.as_deref(), Some("port 9 is taken"));
+    }
+
+    #[test]
+    fn stale_start_failures_become_the_stale_status() {
+        let cause = process_base::Error::new(process_base::ErrorKind::StaleData, "old");
+        let error = Arc::new(gui_err!(LocalState, "local master startup failed", cause));
+        let status = Status::start_failure(
+            Operation::Start,
+            error,
+            Some(std::path::Path::new("/data/hn-code")),
+        );
+        assert!(matches!(status, Status::StaleData { .. }));
     }
 }

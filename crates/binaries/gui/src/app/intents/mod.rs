@@ -38,12 +38,27 @@ pub(crate) enum LinkDown {
     Closing,
 }
 
+/// The error's message plus the innermost cause, so the real reason shows.
+fn startup_reason(error: &Error) -> String {
+    let mut cause: &(dyn std::error::Error + 'static) = error;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    let message = error.to_string();
+    let root = cause.to_string();
+    if root == message {
+        message
+    } else {
+        format!("{message}: {root}")
+    }
+}
+
 impl LinkDown {
     pub(crate) fn wording(&self) -> client_present::Wording {
         use client_present::Wording;
         match self {
             Self::Startup(error) => {
-                Wording::label("The app could not start").with_detail(error.to_string())
+                Wording::label("The app could not start").with_detail(startup_reason(error))
             }
             Self::MissingConfig => Wording::label("The app could not find a configuration folder"),
             Self::Stopped => {
@@ -261,5 +276,25 @@ impl App {
         self.input = text_editor::Content::with_text(text);
         self.input
             .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_failure_shows_its_root_cause() {
+        let io = std::io::Error::other("database disk image is malformed");
+        let error = gui_err!(
+            LocalStore,
+            "local database /x/client.db cannot be opened",
+            io
+        );
+        let detail = LinkDown::Startup(Arc::new(error)).wording().detail;
+        assert_eq!(
+            detail.as_deref(),
+            Some("local database /x/client.db cannot be opened: database disk image is malformed")
+        );
     }
 }

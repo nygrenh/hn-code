@@ -145,6 +145,8 @@ impl App {
             ConnMsg::RemoveConfirm => return self.confirm_remove(),
             ConnMsg::Removed(master, result) => self.removed(master, result),
             ConnMsg::DismissStatus => c.status = None,
+            ConnMsg::StartFresh => return self.start_fresh(),
+            ConnMsg::FreshMoved(result) => return self.fresh_moved(result),
             other => self.detail_update(other),
         }
         Task::none()

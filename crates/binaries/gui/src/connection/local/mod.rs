@@ -117,15 +117,12 @@ impl App {
             }
             Err(reason) => {
                 tracing::warn!(%reason, "local startup failed");
-                self.connection.feedback(Status::LocalFailure {
-                    operation: Operation::Start,
-                    source: reason,
-                    logs: self
-                        .connection
-                        .local_data_dir
-                        .as_ref()
-                        .map(|directory| directory.join("logs")),
-                });
+                let dir = self.connection.local_data_dir.clone();
+                let mut status = Status::start_failure(Operation::Start, reason, dir.as_deref());
+                if let Status::LocalFailure { logs, .. } = &mut status {
+                    *logs = dir.map(|directory| directory.join("logs"));
+                }
+                self.connection.feedback(status);
                 Task::none()
             }
         }

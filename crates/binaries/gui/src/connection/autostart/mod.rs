@@ -90,9 +90,10 @@ impl App {
             Err(reason) => {
                 tracing::warn!(%reason, "local master autostart failed");
                 c.local.state = LocalState::Unknown;
-                c.feedback(Status::local(
+                c.feedback(Status::start_failure(
                     Operation::Process(LocalAction::Start),
                     reason,
+                    c.local_data_dir.as_deref(),
                 ));
                 Task::none()
             }

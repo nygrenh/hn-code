@@ -98,7 +98,7 @@ pub(crate) async fn start(
     )
     .await
     .map_err(|_elapsed| master_err!(Timeout, "master database did not open in time"))?
-    .map_err(|error| master_err!(Store, "master database not opened", error))?;
+    .map_err(Error::store_open)?;
     let config = settings.runtime().clone();
     let tools = WorkspaceTools::try_new()
         .map_err(|error| master_err!(Runtime, "workspace tools not built", error))?;
