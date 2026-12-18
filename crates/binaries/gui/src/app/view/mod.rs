@@ -19,7 +19,6 @@ use crate::connection;
 use crate::conversation;
 use crate::dock::{Dock, DockView, Handlers, Pane, Panes};
 use crate::icons::{Icon, icon};
-use crate::notify;
 use crate::palette;
 use crate::queue;
 use crate::settings;
@@ -244,11 +243,8 @@ impl App {
         };
         let base_active = self.layers.active_frame(None);
         let mut layers = vec![super::layers::gate(content, base_active)];
-        let cards = super::notices::view(self, l)
-            .into_iter()
-            .chain(notify::view(self, l));
         // Below the modal layers, so dialogs cover the lane.
-        layers.extend(crate::ui::toaster(l, cards).map(|lane| gate(lane, shell_input)));
+        layers.extend(super::feedback::lane(self, l).map(|lane| gate(lane, shell_input)));
         layers.extend(self.layers.iter().filter_map(|layer| {
             let view = match layer {
                 Layer::Palette(_) => Some(palette::view(self, ctx)),

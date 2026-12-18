@@ -94,11 +94,9 @@ impl App {
     pub(super) fn queue_edit(&mut self, t: Target) -> Task<Message> {
         self.queue.selected = Some(Q::new(t.session.master(), t.item));
         if self.edit_chunk(t.session).is_none() {
-            self.notice(
-                crate::app::Severity::Warning,
-                crate::app::Cause::NeedQueueConnection,
-                Some(t.session.master()),
-            );
+            self.report(crate::app::Event::Hint(
+                crate::app::feedback::Hint::NeedQueueConnection,
+            ));
             return Task::none();
         }
         let read = ReadRequest::GetWorkItem {

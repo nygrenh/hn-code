@@ -333,7 +333,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         "{turn:?}"
     );
     assert_eq!((turn.usage.input, turn.usage.output), (7, 5));
-    assert!(h.app.notices.is_empty(), "{:?}", h.app.notices);
+    assert!(h.app.feedback.is_empty(), "{:?}", h.app.feedback);
     completions.assert_async().await;
     drop(h.app.view());
 
@@ -372,7 +372,7 @@ async fn gui_pairs_creates_a_session_and_sees_a_turn_complete_against_a_loopback
         registry.masters().unwrap().is_empty()
     })
     .await;
-    assert!(h.app.notices.is_empty(), "{:?}", h.app.notices);
+    assert!(h.app.feedback.is_empty(), "{:?}", h.app.feedback);
 
     drop(h);
     timeout(STEP, live.shutdown())

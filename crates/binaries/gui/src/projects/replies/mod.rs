@@ -11,7 +11,7 @@ use client_state::view::{
     ReadRequest, Remote, RemoteSource,
 };
 
-use crate::app::App;
+use crate::app::{App, Event};
 
 use client_state::view::{IntentId, Mutation, MutationKind, Target};
 
@@ -91,15 +91,12 @@ impl App {
                 (_, _, Err(IntentFailure::Discarded)) => {}
                 (_, kind, Err(failure)) => {
                     if crate::errors::failure_title(kind).is_some() {
-                        self.notice(
-                            crate::app::Severity::Error,
-                            crate::app::Cause::Failed {
-                                failure,
-                                context: Some(kind),
-                                target: Some(action.target),
-                            },
+                        self.report(crate::app::Event::request(
+                            failure,
+                            Some(kind),
+                            Some(action.target),
                             Some(target_master(action.target)),
-                        );
+                        ));
                     }
                 }
                 (_, _, Ok(_)) => {}
@@ -123,18 +120,16 @@ impl App {
                     if let Some(edit) = self.layers.resend_mut() {
                         edit.sending = None;
                     }
-                    self.notice(
-                        crate::app::Severity::Error,
-                        crate::app::Cause::Failed {
-                            failure: failure.clone(),
-                            context: Some(MutationKind::EditAndResend),
-                            target: self
-                                .layers
-                                .resend()
-                                .map(|edit| Target::Session(edit.session)),
-                        },
+                    let target = self
+                        .layers
+                        .resend()
+                        .map(|edit| Target::Session(edit.session));
+                    self.report(crate::app::Event::request(
+                        failure.clone(),
+                        Some(MutationKind::EditAndResend),
+                        target,
                         None,
-                    );
+                    ));
                 }
             }
             return true;
@@ -164,11 +159,11 @@ impl App {
             (Err(error), _) => (None, Some(error)),
         };
         if let Some(error) = failed {
-            self.local_notice(
+            self.report(Event::retryable(
                 crate::app::LocalOperation::RefreshOffers,
                 error,
-                Some(crate::app::Retry::Offers(master)),
-            );
+                crate::app::Retry::Offers(master),
+            ));
         }
         profiles
     }

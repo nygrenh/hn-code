@@ -8,6 +8,7 @@ use client_logo::{Activity, Cue, Failure, SessionKey, State, Toggle, Trust};
 use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{Intent, Mutation, Q, SessionStatus};
 
+use crate::app::feedback::Place;
 use crate::app::{App, Message};
 use crate::connection::{Busy, LocalAction};
 
@@ -120,12 +121,10 @@ impl Watch {
             .active
             .and_then(|id| self.trust.get(&id).copied())
             .unwrap_or_default();
-        // The focused session's failure is on screen, so it is not unseen.
-        if app.notify.focused()
-            && let Some(active) = app.active
-        {
-            self.unseen.retain(|(session, _)| *session != active);
-        }
+        // A failure the user sees is not unseen.
+        let viewer = app.viewer();
+        self.unseen
+            .retain(|(session, _)| !viewer.sees(Place::Conversation(*session)));
         let state = State {
             session: app.active.map(derive::session_key).unwrap_or_default(),
             link: self.link,

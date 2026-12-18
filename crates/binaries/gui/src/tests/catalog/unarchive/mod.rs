@@ -74,7 +74,7 @@ fn unarchive_sends_the_shown_revision_and_notes_the_reply() {
         IntentStatus::Completed(IntentReply::Project(back, Replayed::No)),
     );
     assert_eq!(note(&app), format!("Unarchived {}", project.name));
-    assert!(app.notices.is_empty());
+    assert!(app.feedback.is_empty());
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn a_stale_revision_is_noted_and_the_retry_uses_the_refreshed_one() {
     let conflict = IntentFailure::Conflict(rpc(RpcCode::PreconditionFailed, detail));
     action_status(&mut app, &request, IntentStatus::Failed(conflict));
     assert!(note(&app).contains("revision 6"), "{}", note(&app));
-    assert!(app.notices.is_empty());
+    assert!(app.feedback.is_empty());
 
     let mut model = (*app.model).clone();
     model.list.projects[0].revision = 6;
@@ -112,7 +112,7 @@ fn a_missing_project_becomes_the_notice() {
         &request,
         IntentStatus::Failed(IntentFailure::Rejected(rpc(RpcCode::NotFound, detail))),
     );
-    let notice = app.notices.latest_text().unwrap_or_default();
+    let notice = app.latest_card_text().unwrap_or_default();
     assert!(notice.starts_with("Project not restored"), "{notice}");
 }
 

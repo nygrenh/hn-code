@@ -253,7 +253,7 @@ fn a_stale_edit_is_reported_keeps_the_changes_and_can_retry() {
     assert!(text.contains("conflicts with current state"), "{text}");
     assert!(!text.contains("revision mismatch"));
     assert_eq!(form.params.mode, ReasoningMode::Off);
-    assert!(app.notices.is_empty());
+    assert!(app.feedback.is_empty());
     nav(&mut app, Nav::Primary);
     assert!(matches!(
         only_mutation(&recorder).1,

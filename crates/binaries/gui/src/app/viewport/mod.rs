@@ -25,7 +25,7 @@ impl App {
             look: self
                 .look()
                 .sized(self.viewport)
-                .focused(self.notify.focused()),
+                .focused(self.feedback.focused()),
             size: SizeClass::of(self.viewport),
             now: Instant::now(),
         }

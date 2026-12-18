@@ -10,8 +10,10 @@ use client_state::view::{
     FailureClass, Intent, Notification, NotifyKind, TranscriptEntry,
 };
 
-use crate::app::{App, Message};
-use crate::notify::{MAX_TOASTS, NotifyMsg, Urgency, wants_desktop};
+use crate::app::FeedbackMsg;
+use crate::app::feedback::Urgency;
+use crate::app::feedback::{Window, wants_desktop};
+use crate::app::{App, Event, Message};
 use crate::persist::UiState;
 use crate::settings::{Settings, SettingsMsg};
 
@@ -43,7 +45,7 @@ fn failed(n: u8) -> NotifyKind {
 /// A shell whose window is elsewhere, so the shown session is not being watched.
 fn away() -> App {
     let (mut app, _recorder) = connected();
-    drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
+    drop(app.update(Message::Feedback(FeedbackMsg::Focus(Window::Away))));
     app
 }
 
@@ -51,7 +53,7 @@ fn away() -> App {
 fn the_session_in_view_toasts_nothing_while_its_approval_card_is_on_screen() {
     let (mut app, _recorder) = connected();
     notify(&mut app, finished(1));
-    assert!(app.notify.shown().is_empty());
+    assert!(app.feedback.cards().is_empty());
     let approval = pending_approval(&app).1;
     notify(
         &mut app,
@@ -60,10 +62,10 @@ fn the_session_in_view_toasts_nothing_while_its_approval_card_is_on_screen() {
             tool: "run".into(),
         },
     );
-    assert!(app.notify.shown().is_empty());
-    drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
+    assert!(app.feedback.cards().is_empty());
+    drop(app.update(Message::Feedback(FeedbackMsg::Focus(Window::Away))));
     notify(&mut app, failed(1));
-    assert_eq!(app.notify.shown().len(), 1);
+    assert_eq!(app.feedback.cards().len(), 1);
 }
 
 #[test]
@@ -88,10 +90,15 @@ fn every_notify_kind_but_a_finished_turn_shows_a_toast() {
         },
     );
     let shown: Vec<_> = app
-        .notify
-        .shown()
+        .feedback
+        .cards()
         .iter()
-        .map(|t| crate::notify::describe(&t.note, &app.model))
+        .map(|card| {
+            (
+                card.event.wording(&app.model).headline.to_string(),
+                card.urgency,
+            )
+        })
         .collect();
     assert_eq!(
         shown.len(),
@@ -102,17 +109,17 @@ fn every_notify_kind_but_a_finished_turn_shows_a_toast() {
         shown[0],
         (
             format!("Waiting for approval · {title}. Requested tool: run"),
-            Urgency::Action
+            Urgency::Sticky
         )
     );
     assert_eq!(
         shown[1],
         (
             format!("Work was interrupted · {title}. No changes were reported"),
-            Urgency::Info
+            Urgency::Passing
         )
     );
-    assert_eq!(app.notify.shown()[1].count, 2);
+    assert_eq!(app.feedback.cards()[1].count.get(), 2);
     drop(app.view());
 }
 
@@ -121,7 +128,7 @@ fn a_finished_turn_makes_no_toast_even_while_away() {
     let mut app = away();
     notify(&mut app, finished(1));
     notify(&mut app, finished(2));
-    assert!(app.notify.shown().is_empty());
+    assert!(app.feedback.cards().is_empty());
 }
 
 #[test]
@@ -129,11 +136,11 @@ fn repeats_in_one_session_make_one_counted_card_and_the_newest_wins() {
     let mut app = away();
     notify(&mut app, failed(1));
     notify(&mut app, failed(2));
-    let [toast] = app.notify.shown() else {
+    let [toast] = app.feedback.cards() else {
         panic!("one card for the session")
     };
-    assert_eq!(toast.count, 2);
-    assert_eq!(toast.note.kind, failed(2));
+    assert_eq!(toast.count.get(), 2);
+    assert!(matches!(&toast.event, Event::Attention(note) if note.kind == failed(2)));
     let approval = pending_approval(&app).1;
     let ask = NotifyKind::AwaitingApproval {
         approval,
@@ -141,30 +148,12 @@ fn repeats_in_one_session_make_one_counted_card_and_the_newest_wins() {
     };
     notify(&mut app, ask.clone());
     notify(&mut app, ask);
-    assert_eq!(app.notify.shown().len(), 2, "asks stay apart from failures");
+    assert_eq!(
+        app.feedback.cards().len(),
+        2,
+        "asks stay apart from failures"
+    );
     drop(app.view());
-}
-
-#[test]
-fn toasts_keep_only_the_newest_and_dismiss_one() {
-    use client_state::re_exports::MasterId;
-    use client_state::view::Q;
-
-    let mut notifier = crate::notify::Notifier::default();
-    let row = connected().0.model.list.sessions[0].clone();
-    for n in 0..u8::try_from(MAX_TOASTS + 2).unwrap() {
-        notifier.push(&Notification {
-            session: Q::new(MasterId::from_static_pub(&[n + 1; 32]), *row.id.id()),
-            project: row.project,
-            kind: failed(n),
-        });
-    }
-    let shown = notifier.shown();
-    assert_eq!(shown.len(), MAX_TOASTS);
-    assert_eq!(shown[0].note.kind, failed(2), "the oldest were dropped");
-    let first = shown[0].id;
-    drop(notifier.dismiss(first));
-    assert_eq!(notifier.shown().len(), MAX_TOASTS - 1);
 }
 
 #[test]
@@ -177,10 +166,10 @@ fn opening_a_toast_selects_its_session_and_dismisses_it() {
         kind: failed(1),
     };
     drop(app.update(Message::Client(ClientEvent::Notify(note))));
-    let id = app.notify.shown()[0].id;
-    drop(app.update(Message::Notify(NotifyMsg::Open(id))));
+    let id = app.feedback.cards()[0].id();
+    drop(app.update(Message::Feedback(FeedbackMsg::Act(id))));
     assert_eq!(app.active, Some(other.id));
-    assert!(app.notify.shown().is_empty());
+    assert!(app.feedback.cards().is_empty());
     assert!(matches!(
         recorder.take().as_slice(),
         [Intent::OpenSession { session, .. }, Intent::CloseQueue(_), Intent::OpenQueue { session: queue, .. }]
@@ -191,7 +180,7 @@ fn opening_a_toast_selects_its_session_and_dismisses_it() {
 #[test]
 fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
     let (mut app, _recorder) = connected();
-    drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
+    drop(app.update(Message::Feedback(FeedbackMsg::Focus(Window::Away))));
     let (session, approval) = pending_approval(&app);
     let row = app.model.row(session).unwrap().clone();
     let note = Notification {
@@ -204,7 +193,7 @@ fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
     };
     drop(app.update(Message::Client(ClientEvent::Notify(note))));
     drop(app.update(Message::Snapshot(Arc::clone(&app.model))));
-    assert_eq!(app.notify.shown().len(), 1, "still pending");
+    assert_eq!(app.feedback.cards().len(), 1, "still pending");
     let mut model = (*app.model).clone();
     let view = Arc::make_mut(model.transcripts.get_mut(&session).unwrap());
     for turn in &mut view.turns {
@@ -223,7 +212,7 @@ fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
         }
     }
     drop(app.update(Message::Snapshot(Arc::new(model))));
-    assert!(app.notify.shown().is_empty());
+    assert!(app.feedback.cards().is_empty());
 }
 
 #[test]
@@ -232,7 +221,7 @@ fn turning_toasts_off_shows_none_and_updates_the_preferences_checkpoint() {
     let mut app = App::new(model, UiState::default(), true, None);
     drop(app.update(Message::Settings(SettingsMsg::Toasts(false))));
     notify(&mut app, failed(1));
-    assert!(app.notify.shown().is_empty());
+    assert!(app.feedback.cards().is_empty());
     assert!(!app.capture_ui_state().settings.toasts);
     drop(app.update(Message::Settings(SettingsMsg::DesktopNotify(true))));
     assert!(app.capture_ui_state().settings.desktop_notify);
@@ -245,20 +234,38 @@ fn desktop_notifications_need_the_setting_and_an_unfocused_window() {
         desktop_notify: true,
         ..Settings::default()
     };
-    assert!(wants_desktop(&on, false));
-    assert!(!wants_desktop(&on, true));
-    assert!(!wants_desktop(&Settings::default(), false));
+    let ask = |window| {
+        let model = crate::demo::model().unwrap();
+        let row = model.list.sessions[0].clone();
+        let event = Event::Attention(Notification {
+            session: row.id,
+            project: row.project,
+            kind: failed(1),
+        });
+        let viewer = crate::app::feedback::Viewer::idle(window);
+        let delivery = crate::app::feedback::route(&event, &viewer, &model);
+        (delivery, viewer)
+    };
+    let (delivery, away) = ask(Window::Away);
+    assert!(wants_desktop(delivery, on.desktop_notify, &away));
+    assert!(!wants_desktop(
+        delivery,
+        Settings::default().desktop_notify,
+        &away
+    ));
+    let (delivery, focused) = ask(Window::Focused);
+    assert!(!wants_desktop(delivery, on.desktop_notify, &focused));
     let (mut app, _recorder) = connected();
-    assert!(app.notify.focused());
-    drop(app.update(Message::Notify(NotifyMsg::Focus(false))));
-    assert!(!app.notify.focused());
-    drop(app.update(Message::Notify(NotifyMsg::Focus(true))));
-    assert!(app.notify.focused());
+    assert!(app.feedback.focused());
+    drop(app.update(Message::Feedback(FeedbackMsg::Focus(Window::Away))));
+    assert!(!app.feedback.focused());
+    drop(app.update(Message::Feedback(FeedbackMsg::Focus(Window::Focused))));
+    assert!(app.feedback.focused());
 }
 
 #[test]
 fn desktop_notification_runs_notify_send_with_the_text_as_an_argument() {
-    let cmd = crate::notify::desktop_command("run needs approval in x");
+    let cmd = crate::app::feedback::desktop_command("run needs approval in x");
     assert_eq!(cmd.get_program(), "notify-send");
     let args: Vec<_> = cmd.get_args().collect();
     assert_eq!(
@@ -295,7 +302,7 @@ fn the_same_session_title_on_two_masters_has_distinct_toast_attribution() {
             project: row.project,
             kind: finished(1),
         };
-        let (text, _) = crate::notify::describe(&notification, &model);
+        let text = crate::app::feedback::describe(&notification, &model);
         assert!(text.contains(row.title.as_str()));
         assert!(text.ends_with(label), "{text}");
     }
@@ -312,7 +319,61 @@ fn a_failed_offers_refresh_makes_one_notice_however_many_reads_fail() {
     }));
     let master = app.model.masters[0].id;
     assert!(app.refresh_offers(master).is_none());
-    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.feedback.len(), 1);
     assert!(app.refresh_offers(master).is_none());
-    assert_eq!(app.notices.len(), 1, "a repeat replaces its twin");
+    assert_eq!(app.feedback.len(), 1, "a repeat replaces its twin");
+}
+
+#[test]
+fn returning_to_the_window_retracts_cards_for_the_session_in_view_only() {
+    let mut app = away();
+    let shown = app.active.unwrap();
+    let other = app.model.list.sessions[1].clone();
+    notify(&mut app, failed(1));
+    let note = Notification {
+        session: other.id,
+        project: other.project,
+        kind: failed(2),
+    };
+    drop(app.update(Message::Client(ClientEvent::Notify(note))));
+    assert_eq!(app.feedback.len(), 2);
+    drop(app.update(Message::Feedback(FeedbackMsg::Focus(Window::Focused))));
+    let [card] = app.feedback.cards() else {
+        panic!("only the card of the session in view goes")
+    };
+    assert!(matches!(&card.event, Event::Attention(n) if n.session == other.id));
+    assert_ne!(other.id, shown);
+}
+
+#[test]
+fn a_hidden_conversation_keeps_its_cards_though_the_window_is_focused() {
+    let (mut app, _recorder) = connected();
+    drop(app.update(Message::TogglePane(crate::dock::Pane::Queue)));
+    drop(app.update(Message::TogglePane(crate::dock::Pane::Conversation)));
+    notify(&mut app, failed(1));
+    assert_eq!(app.feedback.len(), 1);
+    drop(app.update(Message::TogglePane(crate::dock::Pane::Conversation)));
+    assert!(app.feedback.is_empty(), "showing it retracts the card");
+}
+
+#[test]
+fn passing_cards_get_one_timer_and_a_stale_one_changes_nothing() {
+    let mut app = away();
+    let before = app.feedback.generation();
+    let task = app.update(Message::Client(ClientEvent::Notify(Notification {
+        session: app.model.list.sessions[0].id,
+        project: app.model.list.sessions[0].project,
+        kind: failed(1),
+    })));
+    assert_eq!(task.units(), 1, "one timer for the earliest deadline");
+    assert_ne!(app.feedback.generation(), before);
+    let again = app.update(Message::Client(ClientEvent::Notify(Notification {
+        session: app.model.list.sessions[0].id,
+        project: app.model.list.sessions[0].project,
+        kind: failed(2),
+    })));
+    assert!(again.units() <= 1);
+    let stale = app.feedback.generation().wrapping_sub(1);
+    drop(app.update(Message::Feedback(FeedbackMsg::Expired(stale))));
+    assert_eq!(app.feedback.len(), 1, "a replaced timer is ignored");
 }

@@ -9,24 +9,20 @@ use crate::theme::{Control, Extent};
 
 use super::{Ctx, Spacing};
 
-/// Cards drawn at once; the oldest above this stay stored but hidden.
-pub(crate) const MAX_VISIBLE: usize = 5;
-
-/// `cards`, oldest first, in a lane over the whole window; `None` when empty.
-/// Only the cards take pointer input; the rest of the lane passes it through.
+/// `cards`, oldest first, above an optional `chip`, in a lane over the whole window;
+/// `None` when empty. Only the cards and the chip take pointer input.
 pub(crate) fn toaster<'a>(
     ctx: Ctx,
     cards: impl IntoIterator<Item = Element<'a, Message>>,
+    chip: Option<Element<'a, Message>>,
 ) -> Option<Element<'a, Message>> {
-    let cards: Vec<_> = cards.into_iter().collect();
+    let cards: Vec<_> = chip.into_iter().chain(cards).collect();
     if cards.is_empty() {
         return None;
     }
-    let hidden = cards.len().saturating_sub(MAX_VISIBLE);
     let lane = column(
         cards
             .into_iter()
-            .skip(hidden)
             .map(|card| opaque(container(card).width(Length::Fixed(ctx.extent(Extent::Toast))))),
     )
     .spacing(ctx.space(Spacing::Xs))

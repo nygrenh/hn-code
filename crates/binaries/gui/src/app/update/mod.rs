@@ -12,14 +12,17 @@ use iced::{Task, window};
 use crate::connection::{ConnMsg, Routed};
 use crate::dock::Pane;
 
-use super::{App, Cause, Message, Severity};
+use super::{App, Event, LocalOperation, Message};
 
 impl App {
     /// Applies one message, then saves whatever persisted state it changed.
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         // Timing changes no state the reconcilers below watch.
         let message = match message {
-            Message::Perf(message) => return self.absorb_perf(message, Instant::now()),
+            Message::Perf(message) => {
+                let task = self.absorb_perf(message, Instant::now());
+                return Task::batch([task, self.feedback_sync()]);
+            }
             message => message,
         };
         let close_navigation = self.layers.close_consent().is_some()
@@ -52,7 +55,7 @@ impl App {
                     | Message::RuntimeStopped
                     | Message::Started(_)
                     | Message::UiStateSaved(_)
-                    | Message::UndoExpired
+                    | Message::Feedback(super::FeedbackMsg::Expired(_))
                     | Message::Client(
                         ClientEvent::Intent { .. }
                             | ClientEvent::Paired { .. }
@@ -81,14 +84,13 @@ impl App {
         }
         let focus = self.layers.focus_key();
         let frame = matches!(message, Message::Frame(_));
-        let undo = self.undo.as_ref().map(|undo| undo.token);
         self.queue_observe(&message);
         self.logo.watch.message(&message, std::time::Instant::now());
         if matches!(message, Message::Key(..)) {
             self.logo_touch();
         }
         let task = self.update_inner(message);
-        let task = Task::batch([task, self.undo_timer(undo)]);
+        let task = Task::batch([task, self.feedback_sync()]);
         if !self.close.frozen {
             self.queue_sync();
         }
@@ -126,7 +128,7 @@ impl App {
             Message::OpenLink(url) => return crate::conversation::link::open(url),
             Message::LinkOpened(result) => {
                 if let Err(error) = result {
-                    self.local_notice(super::LocalOperation::OpenLink, error, None);
+                    self.report(Event::local(LocalOperation::OpenLink, error));
                 }
             }
             Message::CopyRecovered(id) => {
@@ -232,7 +234,7 @@ impl App {
                 let task = self.connection_update(m);
                 return task.chain(self.connection_producers_settled());
             }
-            Message::Client(ClientEvent::Notify(n)) => return self.notification(&n),
+            Message::Client(ClientEvent::Notify(n)) => self.report(Event::Attention(n)),
             Message::Client(ClientEvent::Intent { .. })
                 if matches!(self.link, super::Link::Down(super::LinkDown::Stopped)) => {}
             Message::Client(event) => {
@@ -268,11 +270,8 @@ impl App {
                 let autostart = self.autostart_local_master();
                 return Task::batch([autostart, self.connection_producers_settled()]);
             }
-            Message::DismissNotice(id) => self.notices.dismiss(id),
             Message::Undo(token) => self.run_undo(token),
-            Message::RetryNotice(id) => self.retry_notice(id),
             Message::Frame(now) => self.appearance.step(now),
-            Message::UndoExpired => self.undo_expire(Instant::now()),
             Message::ReplaceProfileKey(profile) => {
                 self.profiles_open();
                 let _ = self.refresh_offers(profile.master());
@@ -306,8 +305,8 @@ impl App {
             Message::ToggleSidebar => self.toggle_sidebar(),
             Message::ToggleTheme => self.appearance.toggle_theme(Instant::now()),
             Message::Approval(m) => self.approval_update(m),
-            Message::Notify(m) => self.notify_update(m),
-            Message::RuntimeNotice(..)
+            Message::Feedback(m) => self.feedback_update(m),
+            Message::Report(..)
             | Message::Send
             | Message::Stop
             | Message::RestoreDraft { .. }

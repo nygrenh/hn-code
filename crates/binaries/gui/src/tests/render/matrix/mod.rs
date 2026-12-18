@@ -197,15 +197,12 @@ fn fixture(
         Surface::ComingSoon => live::show(&mut app, crate::dock::Pane::Changes),
         Surface::Offline => {
             app.link = crate::app::Link::Down(crate::app::LinkDown::Stopped);
-            app.notice(
-                Severity::Warning,
-                crate::app::Cause::Failed {
-                    failure: IntentFailure::NotConnected,
-                    context: None,
-                    target: None,
-                },
+            app.report(crate::app::Event::request(
+                IntentFailure::NotConnected,
+                None,
+                None,
                 Some(master),
-            );
+            ));
         }
         Surface::Palette => drop(app.update(Message::Palette(PaletteMsg::Toggle))),
         Surface::Settings => drop(app.update(Message::Settings(SettingsMsg::Toggle))),

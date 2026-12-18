@@ -9,7 +9,7 @@ use iced::{Task, window};
 
 pub(crate) use view::view;
 
-use super::{App, Layer, Link, Message};
+use super::{App, Event, Layer, Link, Message};
 use crate::live::IntentSink;
 
 const CLOSE_DEADLINE: Duration = Duration::from_secs(5);
@@ -109,7 +109,7 @@ impl App {
             match self.checkpoint_snapshot(&snapshot) {
                 Ok(state) => self.close.save_state = Some(state),
                 Err(error) => {
-                    self.local_notice(super::LocalOperation::CloseCheck, error, None);
+                    self.report(Event::local(super::LocalOperation::CloseCheck, error));
                     self.close.phase = Some(Phase::UnknownConsent);
                     return self.show_close_prompt(window, attempt, Some(counts), true);
                 }
@@ -300,7 +300,7 @@ impl App {
                 match self.checkpoint_snapshot(&snapshot) {
                     Ok(state) => self.close.save_state = Some(state),
                     Err(error) => {
-                        self.local_notice(super::LocalOperation::CloseCheck, error, None);
+                        self.report(Event::local(super::LocalOperation::CloseCheck, error));
                         self.close.phase = Some(Phase::UnknownConsent);
                         return self.show_close_prompt(window, attempt, None, true);
                     }
@@ -308,17 +308,16 @@ impl App {
                 self.show_prompt_or_save(window, attempt, counts)
             }
             Err(error) => {
-                self.local_notice(super::LocalOperation::CloseCheck, error, None);
+                self.report(Event::local(super::LocalOperation::CloseCheck, error));
                 let fallback = self.close_last_snapshot();
                 let counts = fallback.outbox_write_counts();
                 match self.checkpoint_snapshot(&fallback) {
                     Ok(state) => self.close.save_state = Some(state),
                     Err(checkpoint_error) => {
-                        self.local_notice(
+                        self.report(Event::local(
                             super::LocalOperation::CloseCheck,
                             checkpoint_error,
-                            None,
-                        );
+                        ));
                     }
                 }
                 self.close.phase = Some(Phase::UnknownConsent);
@@ -509,7 +508,7 @@ impl App {
                 self.finish_close(window, attempt)
             }
             Err(error) => {
-                self.local_notice(super::LocalOperation::SaveUi, error, None);
+                self.report(Event::local(super::LocalOperation::SaveUi, error));
                 self.close.phase = Some(Phase::SaveFailureConsent);
                 self.show_close_prompt(window, attempt, self.close.risk, true)
             }
@@ -548,7 +547,7 @@ impl App {
         match result {
             Ok(()) => self.close_window(window, attempt),
             Err(error) => {
-                self.local_notice(super::LocalOperation::Shutdown, error, None);
+                self.report(Event::local(super::LocalOperation::Shutdown, error));
                 self.close.phase = Some(Phase::ShutdownFailureConsent);
                 self.show_close_prompt(window, attempt, self.close.risk, true)
             }

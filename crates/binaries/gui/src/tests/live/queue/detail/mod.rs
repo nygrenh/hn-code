@@ -87,7 +87,7 @@ fn edit_is_unavailable_until_the_chunk_limit_is_negotiated() {
     assert!(recorder.take().is_empty());
     assert!(app.layers.queue_edit().is_none());
     assert_eq!(
-        app.notices.latest_text().as_deref(),
+        app.latest_card_text().as_deref(),
         Some(format!("{EDIT_UNAVAILABLE}.").as_str())
     );
 

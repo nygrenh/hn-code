@@ -8,7 +8,8 @@ use client_state::view::{
 };
 use iced::Task;
 
-use crate::app::{App, Cause, LocalOperation, Message, Retry, Severity};
+use crate::app::feedback::Hint;
+use crate::app::{App, Event, LocalOperation, Message, Retry};
 
 use super::{QueueMsg, RECENT_FINISHED, Target};
 
@@ -21,11 +22,11 @@ impl App {
                     && let Err(error) = sink.submit(Intent::CloseQueue(session))
                 {
                     self.queue.open = Some(session);
-                    self.local_notice(
+                    self.report(Event::retryable(
                         LocalOperation::RefreshQueue,
                         error,
-                        Some(Retry::Queue(session)),
-                    );
+                        Retry::Queue(session),
+                    ));
                     return Task::none();
                 }
                 self.queue.refused = None;
@@ -47,7 +48,7 @@ impl App {
                 if self.sink.is_some() {
                     self.ask_destructive(crate::app::layers::Destructive::CancelItem(t));
                 } else {
-                    self.notice(Severity::Warning, Cause::QueueRequiresApp, None);
+                    self.report(Event::Hint(Hint::QueueRequiresApp));
                 }
             }
             QueueMsg::Retry(t) => {
@@ -120,14 +121,9 @@ impl App {
         let Some(editing) = self.layers.queue_edit_mut().filter(|e| e.ready()) else {
             return;
         };
-        let target = editing.target;
         let markdown = editing.content.text().trim_end().to_owned();
         if markdown.trim().is_empty() {
-            self.notice(
-                Severity::Warning,
-                Cause::EmptyQueueMessage,
-                Some(target.session.master()),
-            );
+            self.report(Event::Hint(Hint::EmptyQueueMessage));
             return;
         }
         let t = editing.target;
@@ -161,13 +157,13 @@ impl App {
         };
         let operation = LocalOperation::QueueChange(kind);
         let Some(sink) = &self.sink else {
-            self.notice(Severity::Warning, Cause::QueueRequiresApp, None);
+            self.report(Event::Hint(Hint::QueueRequiresApp));
             return false;
         };
         match sink.submit(intent) {
             Ok(_) => true,
             Err(error) => {
-                self.local_notice(operation, error, None);
+                self.report(Event::local(operation, error));
                 false
             }
         }
@@ -206,11 +202,11 @@ impl App {
             }
             Err(error) => {
                 self.queue.refused = Some(session);
-                self.local_notice(
+                self.report(Event::retryable(
                     LocalOperation::OpenQueue,
                     error,
-                    Some(Retry::Queue(session)),
-                );
+                    Retry::Queue(session),
+                ));
             }
         }
     }

@@ -51,7 +51,6 @@ mod live;
 mod logo;
 mod model;
 mod new_session;
-mod notify;
 mod palette;
 mod perf;
 mod persist;

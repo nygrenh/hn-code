@@ -48,6 +48,8 @@ pulldown-cmark = { workspace = true }
 log = "0.4"
 # Smoke test: a fake OpenRouter provider for the loopback master.
 httpmock = { workspace = true }
+# Feed property test: random report, dismiss and expire sequences.
+proptest = { workspace = true }
 # Smoke test: runs `update` tasks without a window; the version iced uses.
 iced_runtime = { version = "0.14.0", default-features = false }
 # Render tests: draw widgets with iced's software renderer and partial damage; the versions iced uses.

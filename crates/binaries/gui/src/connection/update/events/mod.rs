@@ -80,11 +80,9 @@ impl App {
                 Routed::Handled(Task::none())
             }
             ClientEvent::PairingRequired { master } => {
-                self.notice(
-                    crate::app::Severity::Warning,
-                    crate::app::Cause::Client(Box::new(ClientEvent::PairingRequired { master })),
-                    Some(master),
-                );
+                self.report(crate::app::Event::Client(Box::new(
+                    ClientEvent::PairingRequired { master },
+                )));
                 Routed::Handled(Task::none())
             }
             ClientEvent::Connection { master, phase } => {

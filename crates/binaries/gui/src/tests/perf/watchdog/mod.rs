@@ -136,17 +136,17 @@ fn closing_stops_the_watchdog() {
 #[test]
 fn a_reported_stall_shows_one_plain_notice() {
     let mut rig = Rig::new(SMALL_SPEC);
-    rig.app.notices.clear();
+    rig.app.feedback.clear();
     for lasted in [1_500, 2_400] {
         rig.update(Message::Perf(PerfMsg::Stalled(Stall {
             work: Work::Layout,
             lasted: ms(lasted),
         })));
     }
-    let text = rig.app.notices.latest_text().expect("a notice");
+    let text = rig.app.latest_card_text().expect("a notice");
     assert!(
         text.contains("stopped responding for 2.4 s") && text.contains("laying out the window"),
         "{text}"
     );
-    assert_eq!(rig.app.notices.len(), 1);
+    assert_eq!(rig.app.feedback.len(), 1);
 }

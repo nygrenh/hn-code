@@ -174,7 +174,7 @@ fn an_unknown_profile_on_the_master_is_reported() {
     let text = note(&app);
     assert!(!text.is_empty(), "{text}");
     assert!(!text.contains("profile not found"), "{text}");
-    assert!(app.notices.is_empty());
+    assert!(app.feedback.is_empty());
     assert!(key_kept(&app));
     assert_key_hidden(&app);
     discard(&mut app);

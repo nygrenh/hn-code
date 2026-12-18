@@ -38,11 +38,10 @@ impl App {
                     c.pairing = None;
                 }
                 c.feedback(Status::CredentialStore);
-                self.notice(
-                    crate::app::Severity::Error,
-                    crate::app::Cause::CredentialStore,
-                    Some(master),
-                );
+                self.report(crate::app::Event::Master(
+                    master,
+                    crate::app::feedback::MasterTrouble::Credential,
+                ));
             }
             ConnMsg::DeviceName(message) => return self.device_name_update(message),
             ConnMsg::ConnectGo => return self.connect_go(),

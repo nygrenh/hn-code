@@ -163,7 +163,7 @@ fn a_failed_offer_read_is_shown_once_and_retried_only_on_refresh_or_reconnect() 
         recorder.intents().is_empty(),
         "not retried on every snapshot"
     );
-    assert!(app.notices.is_empty(), "one notice");
+    assert!(app.feedback.is_empty(), "one notice");
 
     drop(app.update(Message::Profiles(ProfilesMsg::Refresh(master))));
     assert_eq!(

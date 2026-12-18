@@ -129,7 +129,7 @@ fn a_refused_submit_keeps_the_text_and_shows_why() {
     type_text(&mut app, "hello");
     drop(app.update(Message::Send));
     assert_eq!(app.input.text().trim(), "hello");
-    assert!(!app.notices.is_empty());
+    assert!(!app.feedback.is_empty());
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn a_stopped_runtime_takes_no_more_intents() {
     type_text(&mut app, "hello");
     drop(app.update(Message::Send));
     assert!(recorder.take().is_empty());
-    assert!(!app.notices.is_empty());
+    assert!(!app.feedback.is_empty());
     drop(app.view());
 }
 

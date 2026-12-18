@@ -11,7 +11,8 @@ use client_state::view::ClientEvent;
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream};
 
-use crate::app::{Cause, Message};
+use crate::app::feedback::{AppTrouble, MasterTrouble};
+use crate::app::{Event, Message};
 
 use super::Live;
 use super::pace::{Events, Pacer, Published, Step};
@@ -76,9 +77,10 @@ fn event_message(
         RuntimeEvent::Client(event) => Some(Message::Client(event)),
         // Events were dropped for this reader: the snapshot is authoritative.
         RuntimeEvent::Resync { .. } => Some(snapshot_message(preparer, latest)),
-        RuntimeEvent::WrongMasterKey { master } => {
-            Some(Message::RuntimeNotice(Cause::WrongMaster, Some(master)))
-        }
+        RuntimeEvent::WrongMasterKey { master } => Some(Message::Report(Event::Master(
+            master,
+            MasterTrouble::Identity,
+        ))),
         RuntimeEvent::LocalStoreFailed {
             master: Some(master),
             operation: LocalStoreOperation::SaveCredential | LocalStoreOperation::SaveEntry,
@@ -95,11 +97,11 @@ fn event_message(
             message,
         } => {
             tracing::warn!(?operation, %message, "local store operation failed");
-            Some(Message::RuntimeNotice(Cause::Store(operation), master))
+            Some(Message::Report(Event::Store(master, operation)))
         }
         RuntimeEvent::TaskFailed { task } => {
             tracing::warn!(task, "runtime task failed");
-            Some(Message::RuntimeNotice(Cause::TaskStopped, None))
+            Some(Message::Report(Event::App(AppTrouble::Task)))
         }
         _ => None,
     }

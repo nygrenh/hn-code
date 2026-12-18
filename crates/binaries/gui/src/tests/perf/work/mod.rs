@@ -12,11 +12,12 @@ use iced::window::RedrawRequest;
 use iced::{Event, mouse};
 
 use super::{Rig, WIDTH, Work, context, cursor, frame, measured};
+use crate::app::FeedbackMsg;
 use crate::app::Message;
+use crate::app::feedback::Window;
 use crate::conversation::{INPUT_ID, LIST_ID};
 use crate::demo::{OPEN_TEXT, Spec};
 use crate::dock::Pane;
-use crate::notify::NotifyMsg;
 use crate::tests::render::harness::Harness;
 use crate::tests::shaping;
 use crate::theme::{Control, Motion};
@@ -267,10 +268,10 @@ fn a_pulsing_dot_redraws_slowly_and_only_in_a_focused_window() {
     };
     assert_eq!(next(look(&rig)), slow);
 
-    rig.update(Message::Notify(NotifyMsg::Focus(false)));
+    rig.update(Message::Feedback(FeedbackMsg::Focus(Window::Away)));
     assert_eq!(next(look(&rig)), RedrawRequest::Wait);
 
-    rig.update(Message::Notify(NotifyMsg::Focus(true)));
+    rig.update(Message::Feedback(FeedbackMsg::Focus(Window::Focused)));
     let reduced = rig.app.view_ctx().look;
     assert_eq!(next(reduced), RedrawRequest::Wait);
 }

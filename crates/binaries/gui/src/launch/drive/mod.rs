@@ -5,7 +5,7 @@ use crate::prelude::*;
 use client_state::re_exports::SessionId;
 use client_state::view::{ClientEvent, IntentFailure, Q};
 
-use crate::app::App;
+use crate::app::{App, Event};
 
 use super::{Launch, Owner, Progress};
 
@@ -107,15 +107,12 @@ impl App {
         let (Some(failure), master) = (launch.failure.clone(), launch.master) else {
             return;
         };
-        self.notice(
-            crate::app::Severity::Error,
-            crate::app::Cause::Failed {
-                failure,
-                context: Some(client_state::view::MutationKind::CreateSession),
-                target: None,
-            },
+        self.report(crate::app::Event::request(
+            failure,
+            Some(client_state::view::MutationKind::CreateSession),
+            None,
             Some(master),
-        );
+        ));
     }
 
     /// The runtime stopped under a running launch.

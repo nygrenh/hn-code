@@ -7,13 +7,14 @@ use iced::{Element, Task};
 
 use crate::perf::{Counters, PerfMsg, Work, probe};
 
-use super::{App, Cause, Message, Severity};
+use super::feedback::AppTrouble;
+use super::{App, Event, Message};
 
 impl App {
     /// Takes in timing as of `now`; effects follow how slow the window has been.
     pub(crate) fn absorb_perf(&mut self, message: PerfMsg, now: Instant) -> Task<Message> {
         if let Some(stall) = self.perf.absorb(message, now) {
-            self.notice(Severity::Warning, Cause::Stalled(stall), None);
+            self.report(Event::App(AppTrouble::Stalled(stall)));
         }
         if self.appearance.slowed() == self.perf.reduced() {
             return Task::none();

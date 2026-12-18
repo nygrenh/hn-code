@@ -13,7 +13,8 @@ use iced::widget::text_editor;
 
 use crate::live::Live;
 
-use super::{App, Cause, LocalOperation, Message, Retry, Severity};
+use super::feedback::{AppTrouble, Event};
+use super::{App, LocalOperation, Message, Retry};
 
 /// Sessions followed at once; the least recently shown is closed first.
 pub(crate) const MAX_OPEN: usize = 8;
@@ -84,15 +85,15 @@ impl App {
             Message::Started(Err(reason)) => {
                 let reason = LinkDown::Startup(reason);
                 self.link = Link::Down(reason.clone());
-                self.notice(Severity::Error, Cause::Link(reason), None);
+                self.report(Event::App(AppTrouble::Link(reason)));
             }
             Message::Snapshot(model) => self.snapshot(model),
             Message::Client(event) => self.client_event(event),
-            Message::RuntimeNotice(cause, master) => self.notice(Severity::Error, cause, master),
+            Message::Report(event) => self.report(event),
             Message::RuntimeStopped => {
                 self.sink = None;
                 self.link = Link::Down(LinkDown::Stopped);
-                self.notice(Severity::Error, Cause::Link(LinkDown::Stopped), None);
+                self.report(Event::App(AppTrouble::Link(LinkDown::Stopped)));
             }
             Message::Send => self.send(),
             Message::Stop => self.stop(),
@@ -118,7 +119,6 @@ impl App {
         {
             self.layers.set_approval_editor(None);
         }
-        self.notify.drop_answered(&self.model);
         self.restore_active_from_snapshot();
         if self.active.is_none()
             && self.restored_active.is_none()
@@ -133,13 +133,13 @@ impl App {
         if let ClientEvent::SessionGone { session } = event {
             self.opened.retain(|open| *open != session);
         }
-        let master = match &event {
-            ClientEvent::OutboxVolatile { master }
-            | ClientEvent::UpgradeRequiredByFrame { master, .. }
-            | ClientEvent::Protocol { master, .. } => Some(*master),
-            ClientEvent::IntegrityFailed { session, .. }
-            | ClientEvent::UpgradeRequired { session, .. }
-            | ClientEvent::SessionGone { session } => Some(session.master()),
+        match &event {
+            ClientEvent::OutboxVolatile { .. }
+            | ClientEvent::UpgradeRequiredByFrame { .. }
+            | ClientEvent::Protocol { .. }
+            | ClientEvent::IntegrityFailed { .. }
+            | ClientEvent::UpgradeRequired { .. }
+            | ClientEvent::SessionGone { .. } => {}
             ClientEvent::Connection { .. }
             | ClientEvent::PairingRequired { .. }
             | ClientEvent::Paired { .. }
@@ -151,8 +151,8 @@ impl App {
             | ClientEvent::Attention { .. }
             | ClientEvent::Notify(_)
             | ClientEvent::QueueChanged { .. } => return,
-        };
-        self.notice(Severity::Warning, Cause::Client(Box::new(event)), master);
+        }
+        self.report(Event::Client(Box::new(event)));
     }
 
     fn restore_draft(&mut self, session: Q<SessionId>, id: IntentId) {
@@ -209,11 +209,11 @@ impl App {
             follow: FollowMode::Live,
         };
         if let Err(error) = sink.submit(open) {
-            self.local_notice(
+            self.report(Event::retryable(
                 LocalOperation::OpenSession,
                 error,
-                Some(Retry::OpenSession(id)),
-            );
+                Retry::OpenSession(id),
+            ));
             return;
         }
         self.opened.push_back(id);
@@ -237,7 +237,7 @@ impl App {
         match sink.submit(intent) {
             Ok(id) => Some(id),
             Err(error) => {
-                self.local_notice(LocalOperation::Submit, error, None);
+                self.report(Event::local(LocalOperation::Submit, error));
                 None
             }
         }

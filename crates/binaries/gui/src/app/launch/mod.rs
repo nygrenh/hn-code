@@ -12,7 +12,8 @@ use crate::persist;
 use crate::settings;
 use crate::{config, demo};
 
-use super::{App, Cause, Link, LinkDown, Message, Severity, TITLE};
+use super::feedback::AppTrouble;
+use super::{App, Event, Link, LinkDown, Message, TITLE};
 
 /// Opens the main window and blocks until it closes.
 ///
@@ -49,12 +50,12 @@ pub(crate) fn run(options: Options, backend: Option<Backend>) -> Result<(), Erro
             state_path.clone(),
         );
         for warning in &warnings {
-            app.notice(Severity::Warning, Cause::State(warning.clone()), None);
+            app.report(Event::App(AppTrouble::State(warning.clone())));
         }
         app.clock = clock;
         if let Some(fallback @ (Backend::Gl | Backend::Software)) = backend {
             tracing::warn!(?fallback, "Vulkan did not work, using a fallback renderer");
-            app.notice(Severity::Warning, Cause::RendererFallback(fallback), None);
+            app.report(Event::App(AppTrouble::Renderer(fallback)));
         }
         if let Some(path) = dir.as_deref().map(config::logo_path) {
             let memory = persist::load_logo(&path, crate::logo::seed());
@@ -78,7 +79,7 @@ pub(crate) fn run(options: Options, backend: Option<Backend>) -> Result<(), Erro
             }
             (Content::Live, None) => {
                 app.link = Link::Down(LinkDown::MissingConfig);
-                app.notice(Severity::Error, Cause::Link(LinkDown::MissingConfig), None);
+                app.report(Event::App(AppTrouble::Link(LinkDown::MissingConfig)));
                 Task::none()
             }
         };

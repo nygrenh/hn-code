@@ -164,8 +164,7 @@ fn failed_credential_save_unlocks_pairing_and_explains() {
     assert!(app.connection.pairing.is_none());
     assert!(status(&app).contains("paste a new connection link"));
     assert!(
-        app.notices
-            .latest_text()
+        app.latest_card_text()
             .as_deref()
             .unwrap()
             .contains("could not be saved")

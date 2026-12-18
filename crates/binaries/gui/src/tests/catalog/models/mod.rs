@@ -172,7 +172,7 @@ fn a_failed_read_shows_in_the_list_not_as_a_notice() {
     })));
     let search = &&app.layers.profiles().unwrap().search;
     assert!(search.failed.is_some() && search.asked.is_none());
-    assert!(app.notices.is_empty());
+    assert!(app.feedback.is_empty());
     drop(app.view());
 }
 

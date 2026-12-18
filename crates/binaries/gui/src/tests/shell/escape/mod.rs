@@ -69,7 +69,7 @@ fn escape_with_nothing_open_changes_nothing() {
     let mut app = App::new(Model::default(), UiState::default(), true, None);
     escape(&mut app);
     assert!(!app.settings_open() && app.layers.dialog().is_none() && !app.layers.masters());
-    assert!(app.notices.is_empty());
+    assert!(app.feedback.is_empty());
 }
 
 #[test]

@@ -2005,6 +2005,7 @@ dependencies = [
  "iced_runtime",
  "iced_tiny_skia",
  "log",
+ "proptest",
  "pulldown-cmark",
  "serde",
  "serde_json",

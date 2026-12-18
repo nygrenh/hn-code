@@ -18,7 +18,6 @@ use crate::conversation::keys::RowKey;
 use crate::conversation::window::ScrollState;
 use crate::live::{self, IntentSink};
 use crate::model::Model;
-use crate::notify::{self, Notifier};
 use crate::palette::{Cmd, PaletteMsg};
 use crate::perf::{self, Perf};
 use crate::persist::{self, UiState, WorkspaceState};
@@ -29,6 +28,7 @@ use crate::settings::{Modal, SettingsMsg};
 
 pub(crate) use appearance::Appearance;
 pub(crate) use commands::{Availability, CommandId};
+pub(crate) use feedback::{Event, Feedback, FeedbackMsg, LocalOperation, Retry, Severity};
 #[cfg(test)]
 pub(crate) use intents::MAX_OPEN;
 pub(crate) use intents::{Link, LinkDown};
@@ -36,7 +36,6 @@ pub(crate) use keys::relevant as relevant_key;
 pub(crate) use launch::run;
 pub(crate) use layers::{ConfirmMsg, Confirmation, Layer, LayerId, LayerStack, NameEdit};
 pub(crate) use message::Message;
-pub(crate) use notices::{Cause, LocalOperation, Retry, Severity};
 pub(crate) use undo::{PendingArchive, PendingArchiveState, UndoToken};
 #[cfg(test)]
 pub(crate) use view::SLOW_NOTE;
@@ -46,12 +45,12 @@ mod appearance;
 mod close;
 mod commands;
 mod composer;
+pub(crate) mod feedback;
 mod intents;
 mod keys;
 mod launch;
 pub(crate) mod layers;
 mod message;
-mod notices;
 mod panes;
 mod prefs;
 mod save;
@@ -84,8 +83,8 @@ pub(crate) struct App {
     pub(crate) sink: Option<Arc<dyn IntentSink>>,
     /// Followed sessions, least recently shown first.
     pub(crate) opened: VecDeque<Q<SessionId>>,
-    /// Notification toasts and window focus.
-    pub(crate) notify: Notifier,
+    /// The card lane and window focus.
+    pub(crate) feedback: Feedback,
     /// The masters pane.
     pub(crate) connection: Connections,
     pub(crate) active: Option<Q<SessionId>>,
@@ -112,8 +111,6 @@ pub(crate) struct App {
     state_path: Option<PathBuf>,
     writer: save::StateWriter,
     close: close::CloseState,
-    /// Shown above the dock until dismissed.
-    pub(crate) notices: notices::Notices,
     pub(crate) undo: Option<Undo>,
     next_undo_token: u64,
     pub(crate) pending_archives: HashMap<client_state::view::IntentId, PendingArchiveState>,
@@ -176,7 +173,7 @@ impl App {
             link: Link::Demo,
             sink: None,
             opened: VecDeque::new(),
-            notify: Notifier::default(),
+            feedback: Feedback::default(),
             connection: Connections::default(),
             active,
             session_ui: HashMap::new(),
@@ -196,7 +193,6 @@ impl App {
             state_path,
             writer: save::StateWriter::default(),
             close: close::CloseState::default(),
-            notices: notices::Notices::default(),
             undo: None,
             next_undo_token: 0,
             pending_archives: HashMap::new(),
@@ -227,7 +223,7 @@ impl App {
             window::open_events().map(Message::WindowOpened),
             window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
             window::close_requests().map(Message::CloseRequested),
-            notify::focus_events(),
+            feedback::focus_events(),
             iced::time::every(CLOCK_TICK).map(|_| Message::ClockTick),
         ];
         let modal = self.layers.settings_ui();

@@ -100,7 +100,7 @@ impl LogoHost {
 
 impl App {
     fn logo_viewing(&self) -> Option<Viewing> {
-        let seen = self.notify.focused() && self.gallery.is_none() && !self.setup_needed();
+        let seen = self.feedback.focused() && self.gallery.is_none() && !self.setup_needed();
         Some(Viewing {
             cells: self.logo.cells?,
             motion: if self.appearance.reduce_motion() {

@@ -21,6 +21,13 @@ const MAX_PENDING_ARCHIVES: usize = 32;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct UndoToken(u64);
 
+#[cfg(test)]
+impl UndoToken {
+    pub(crate) const fn new(n: u64) -> Self {
+        Self(n)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Undo {
     pub(crate) label: String,
@@ -147,19 +154,17 @@ impl crate::app::App {
         self.next_undo_token = self.next_undo_token.wrapping_add(1);
         let mut undo = undo;
         undo.token = UndoToken(self.next_undo_token);
+        self.report(crate::app::Event::Undo(crate::app::feedback::UndoOffer {
+            token: undo.token,
+            label: undo.label.clone(),
+            expires: undo.expires,
+        }));
         self.undo = Some(undo);
     }
 
-    /// Wakes the app when an undo offered since `before` runs out.
-    pub(super) fn undo_timer(&self, before: Option<UndoToken>) -> Task<Message> {
-        match &self.undo {
-            Some(undo) if Some(undo.token) != before => {
-                Task::perform(async { tokio::time::sleep(UNDO_WINDOW).await }, |()| {
-                    Message::UndoExpired
-                })
-            }
-            _ => Task::none(),
-        }
+    fn clear_undo(&mut self) {
+        self.undo = None;
+        self.feedback.drop_undo();
     }
 
     pub(crate) fn run_undo(&mut self, token: UndoToken) {
@@ -167,6 +172,7 @@ impl crate::app::App {
             return;
         }
         let Some(undo) = self.undo.take() else { return };
+        self.feedback.drop_undo();
         if !undo.active(Instant::now()) {
             return;
         }
@@ -220,11 +226,9 @@ impl crate::app::App {
     }
 
     fn undo_unavailable(&mut self) {
-        self.notice(
-            crate::app::Severity::Info,
-            crate::app::Cause::UndoUnavailable,
-            None,
-        );
+        self.report(crate::app::Event::Hint(
+            crate::app::feedback::Hint::UndoUnavailable,
+        ));
     }
 
     pub(crate) fn project_archive_snapshot(&self, project: Q<ProjectId>) -> Option<ProjectView> {
@@ -378,13 +382,13 @@ impl crate::app::App {
             .iter()
             .any(|row| row.id == session && row.archived)
         {
-            self.undo = None;
+            self.clear_undo();
         }
     }
 
     pub(crate) fn undo_expire(&mut self, now: Instant) {
         if self.undo.as_ref().is_some_and(|undo| !undo.active(now)) {
-            self.undo = None;
+            self.clear_undo();
         }
     }
 }
@@ -406,6 +410,7 @@ mod tests {
     use crate::prelude::*;
 
     use super::*;
+    use crate::app::FeedbackMsg;
     use crate::dock::Pane;
 
     fn app() -> crate::app::App {
@@ -423,11 +428,16 @@ mod tests {
         drop(app.update(Message::TogglePane(Pane::Queue)));
         assert_eq!(app.update(Message::ResetLayout).units(), 1);
         assert_eq!(app.update(Message::ToggleSidebar).units(), 0);
-        drop(app.update(Message::UndoExpired));
-        assert!(app.undo.is_some(), "an early timer leaves a newer offer");
+        let stale = app.feedback.generation() + 7;
+        drop(app.update(Message::Feedback(FeedbackMsg::Expired(stale))));
+        assert!(app.undo.is_some(), "a stale timer leaves a newer offer");
+        assert_eq!(app.feedback.len(), 1);
         app.undo.as_mut().unwrap().expires = Instant::now();
-        drop(app.update(Message::UndoExpired));
+        drop(app.update(Message::Feedback(FeedbackMsg::Expired(
+            app.feedback.generation(),
+        ))));
         assert!(app.undo.is_none());
+        assert!(app.feedback.is_empty());
     }
 
     #[test]

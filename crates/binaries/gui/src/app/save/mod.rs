@@ -10,7 +10,7 @@ use iced::Task;
 use crate::persist::{self, ComposerDraft, ComposerOverride, UiState, WorkspaceState};
 use crate::settings::Settings;
 
-use super::{App, LocalOperation, Message};
+use super::{App, Event, LocalOperation, Message};
 
 #[derive(Debug, Default)]
 pub(super) struct StateWriter {
@@ -139,7 +139,7 @@ impl App {
         }
         self.writer.writing = false;
         if let Err(error) = result {
-            self.local_notice(LocalOperation::SaveUi, error, None);
+            self.report(Event::local(LocalOperation::SaveUi, error));
         }
         if self.close.frozen {
             return self.resume_close_save();

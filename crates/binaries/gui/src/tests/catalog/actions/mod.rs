@@ -121,7 +121,7 @@ fn failed_change_becomes_the_notice() {
         &request,
         IntentStatus::Failed(IntentFailure::NotConnected),
     );
-    let notice = app.notices.latest_text().unwrap_or_default();
+    let notice = app.latest_card_text().unwrap_or_default();
     assert!(notice.starts_with("Session not archived"), "{notice}");
 }
 

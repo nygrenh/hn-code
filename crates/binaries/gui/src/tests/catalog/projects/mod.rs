@@ -45,7 +45,7 @@ fn rename_project_sends_the_trimmed_name_against_the_shown_revision() {
         sent[0].0,
         IntentReply::Project(updated, Replayed::No),
     );
-    assert!(app.notices.is_empty());
+    assert!(app.feedback.is_empty());
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn failed_project_rename_and_archive_become_the_notice() {
         &request,
         IntentStatus::Failed(IntentFailure::NotConnected),
     );
-    let notice = app.notices.latest_text().unwrap_or_default();
+    let notice = app.latest_card_text().unwrap_or_default();
     assert!(notice.starts_with("Project not saved"), "{notice}");
 
     archive_all_sessions(&mut app);
@@ -131,7 +131,7 @@ fn failed_project_rename_and_archive_become_the_notice() {
         &request,
         IntentStatus::Failed(IntentFailure::NotConnected),
     );
-    let notice = app.notices.latest_text().unwrap_or_default();
+    let notice = app.latest_card_text().unwrap_or_default();
     assert!(notice.starts_with("Project not archived"), "{notice}");
 }
 

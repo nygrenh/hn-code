@@ -195,8 +195,7 @@ fn pairing_required_points_to_the_masters_pane() {
     let (mut app, _recorder) = app_with(Some(MasterPhase::PairingRequired));
     event(&mut app, ClientEvent::PairingRequired { master: master() });
     assert!(
-        app.notices
-            .latest_text()
+        app.latest_card_text()
             .as_deref()
             .unwrap()
             .contains("Pair this device")

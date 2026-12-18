@@ -17,7 +17,6 @@ use crate::dock::{Dir, Pane, SplitId, Target};
 use crate::layouts::Which;
 use crate::live::Live;
 use crate::model::Model;
-use crate::notify::NotifyMsg;
 use crate::palette::PaletteMsg;
 use crate::persist::LocalRecoveryId;
 use crate::profiles::ProfilesMsg;
@@ -44,8 +43,6 @@ pub(crate) enum Message {
     },
     FormCancel(super::LayerId),
     Frame(Instant),
-    /// An undo window may have ended.
-    UndoExpired,
     ClockTick,
     ClockChanged(crate::connection::Clock),
     Key(keyboard::Event, iced::event::Status),
@@ -88,8 +85,6 @@ pub(crate) enum Message {
     Settings(SettingsMsg),
     /// The masters pane.
     Connection(ConnMsg),
-    DismissNotice(super::notices::NoticeId),
-    RetryNotice(super::notices::NoticeId),
     ResetLayout,
     ApplyLayout(Which),
     SaveLayout,
@@ -122,7 +117,7 @@ pub(crate) enum Message {
     /// An event of the client core.
     Client(ClientEvent),
     /// A runtime problem worth showing.
-    RuntimeNotice(super::Cause, Option<client_state::re_exports::MasterId>),
+    Report(super::Event),
     /// The runtime stopped; nothing more arrives.
     RuntimeStopped,
     /// Sends the composer text to the active session.
@@ -146,8 +141,8 @@ pub(crate) enum Message {
     Stop,
     /// An approval card event.
     Approval(ApprovalMsg),
-    /// A toast or window focus event.
-    Notify(NotifyMsg),
+    /// A card or window focus event.
+    Feedback(super::FeedbackMsg),
     /// A queue pane action.
     Queue(QueueMsg),
     /// Projects, session management, search, pickers and branch actions.

@@ -10,9 +10,10 @@ use client_state::view::{
     Mutation, Q, ResolvedApprovalView,
 };
 
+use crate::app::FeedbackMsg;
+use crate::app::feedback::Window;
 use crate::app::{App, Message};
 use crate::logo::Watch;
-use crate::notify::NotifyMsg;
 use crate::projects::{CatalogMsg, ModeChoice};
 
 use super::{asking, demo};
@@ -58,7 +59,11 @@ fn fail(app: &mut App, session: Q<SessionId>) {
 }
 
 fn focus(app: &mut App, focused: bool) {
-    drop(app.update(Message::Notify(NotifyMsg::Focus(focused))));
+    drop(app.update(Message::Feedback(FeedbackMsg::Focus(if focused {
+        Window::Focused
+    } else {
+        Window::Away
+    }))));
 }
 
 fn failed(cues: &[Cue]) -> bool {
@@ -219,4 +224,28 @@ fn only_a_create_makes_the_next_session_new() {
     assert!(new_session(true, Duration::ZERO));
     assert!(!new_session(false, Duration::ZERO));
     assert!(!new_session(true, LATE));
+}
+
+#[test]
+fn the_logo_and_the_lane_agree_on_what_is_seen() {
+    use crate::app::feedback::Place;
+
+    let mut app = demo();
+    let mut watch = Watch::launched();
+    let session = active(&app);
+    // With the conversation hidden the failure is not on screen.
+    drop(app.update(Message::TogglePane(crate::dock::Pane::Queue)));
+    drop(app.update(Message::TogglePane(crate::dock::Pane::Conversation)));
+    assert!(!app.viewer().sees(Place::Conversation(session)));
+    fail(&mut app, session);
+    assert_eq!(
+        watch.observe(&app, Instant::now()).0.failure,
+        Failure::Unseen
+    );
+    drop(app.update(Message::TogglePane(crate::dock::Pane::Conversation)));
+    assert!(app.viewer().sees(Place::Conversation(session)));
+    assert_eq!(
+        watch.observe(&app, Instant::now()).0.failure,
+        Failure::Clear
+    );
 }
