@@ -117,6 +117,8 @@ Logs go to stderr, and a background master also writes `logs/master.log` in its 
 nix develop --command ./scripts/verify.sh         # the read-only gate: fmt, clippy, tests, conventions, crate graph, sqlx metadata
 ```
 
+The gate runs its independent checks concurrently, each in its own Cargo target subdirectory, and prints only a failed check's output. Test runs stay serialized because several tests are timing-sensitive.
+
 SQLx queries are checked offline against each storage crate's `.sqlx/` metadata (`SQLX_OFFLINE=1`, exported by the shell). Repository hooks run through `hk`; never bypass them.
 
 ## Desktop client

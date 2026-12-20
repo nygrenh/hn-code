@@ -339,7 +339,12 @@ nix develop --command ./scripts/verify.sh
 
 `scripts/verify.sh` runs the commands above, including the crate-graph
 conformance script and the per-crate sqlx checks, keeps `SQLX_OFFLINE=1`, fails on
-the first finding, and does not edit tracked files. `nix flake check
+the first finding, and does not edit tracked files. Independent checks run
+concurrently with buffered output (Cargo jobs use separate target
+subdirectories; test runs stay serialized because they are timing-sensitive),
+and the first failing check's log is printed. The verify gate deviates from `hk check` by skipping hk's
+`cargo-clippy` step, a duplicate of the strict all-features Clippy job.
+`nix flake check
 --print-build-logs` is an additional Nix/hk check; it does not replace the
 explicit Cargo gates unless its steps are shown to be equivalent.
 
