@@ -4,11 +4,18 @@
 //! `session-active` is per session, held while anything runs, so no cycle can form.
 use crate::prelude::*;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+    time::Duration,
+};
 
 use tokio::{
     sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock},
-    time::timeout,
+    time::{Instant, timeout_at},
 };
 
 pub(crate) use changes::ChangeRecorder;
@@ -55,16 +62,75 @@ impl FolderLock {
     ///
     /// `WorkspaceBusy` when the lock stayed taken past `resource_wait_max`.
     pub(crate) async fn acquire(&self, mode: LockMode) -> Result<FolderGuard, Error> {
+        self.enqueue(mode).acquire().await
+    }
+
+    /// Joins the lock's FIFO queue now and returns the place in line.
+    ///
+    /// The waiter is registered synchronously, so a ticket taken before another
+    /// is granted first when they conflict. The wait bound starts here. Dropping
+    /// the ticket leaves the queue.
+    pub(crate) fn enqueue(&self, mode: LockMode) -> FolderTicket {
         let lock = Arc::clone(&self.lock);
-        match mode {
-            LockMode::Shared => timeout(self.wait, lock.read_owned())
-                .await
-                .map(|guard| FolderGuard::Shared { _guard: guard }),
-            LockMode::Exclusive => timeout(self.wait, lock.write_owned())
-                .await
-                .map(|guard| FolderGuard::Exclusive { _guard: guard }),
+        let mut wait: Pin<Box<dyn Future<Output = FolderGuard> + Send>> = match mode {
+            LockMode::Shared => Box::pin(async move {
+                FolderGuard::Shared {
+                    _guard: lock.read_owned().await,
+                }
+            }),
+            LockMode::Exclusive => Box::pin(async move {
+                FolderGuard::Exclusive {
+                    _guard: lock.write_owned().await,
+                }
+            }),
+        };
+        // One poll with a no-op waker enqueues the waiter; the later await re-registers.
+        let polled = wait.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        let state = match polled {
+            Poll::Ready(guard) => TicketState::Granted(guard),
+            Poll::Pending => TicketState::Waiting(wait),
+        };
+        FolderTicket {
+            state,
+            deadline: Instant::now() + self.wait,
         }
-        .map_err(|_elapsed| busy())
+    }
+}
+
+/// A place in the folder lock's queue, possibly already granted.
+pub(crate) struct FolderTicket {
+    state: TicketState,
+    deadline: Instant,
+}
+
+enum TicketState {
+    Granted(FolderGuard),
+    Waiting(Pin<Box<dyn Future<Output = FolderGuard> + Send>>),
+}
+
+impl FolderTicket {
+    /// Waits for the guard until the ticket's deadline.
+    ///
+    /// # Errors
+    ///
+    /// `WorkspaceBusy` when the lock stayed taken past `resource_wait_max`
+    /// counted from [`FolderLock::enqueue`].
+    pub(crate) async fn acquire(self) -> Result<FolderGuard, Error> {
+        match self.state {
+            TicketState::Granted(guard) => Ok(guard),
+            TicketState::Waiting(wait) => timeout_at(self.deadline, wait)
+                .await
+                .map_err(|_elapsed| busy()),
+        }
+    }
+}
+
+impl fmt::Debug for FolderTicket {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FolderTicket")
+            .field("granted", &matches!(self.state, TicketState::Granted(_)))
+            .finish_non_exhaustive()
     }
 }
 

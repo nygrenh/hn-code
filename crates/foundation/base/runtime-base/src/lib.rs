@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub use crate::{
-    blocking::{BlockingPool, BlockingPoolLimits},
+    blocking::{BlockingPool, BlockingPoolLimits, Measured, PoolStats},
     cancel::CancellationToken,
     task_owner::{ShutdownReport, TaskOwner},
 };

@@ -115,6 +115,7 @@ impl SessionActor {
         owner
             .spawn("turn", move |cancel| async move {
                 let port = ActorTurnPort::new(port_parts, cancel.clone());
+                let operations = agent::OperationLedger::new();
                 let ports = TurnPorts {
                     provider: &*provider,
                     tools: &*tools,
@@ -123,6 +124,7 @@ impl SessionActor {
                         blocking: &blocking,
                         executor: &*executor,
                         blobs: &sink,
+                        operations: &operations,
                     },
                     port: &port,
                 };

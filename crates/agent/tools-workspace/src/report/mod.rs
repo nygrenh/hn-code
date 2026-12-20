@@ -1,7 +1,9 @@
 //! Turning tool results into outcomes the model reads.
 use crate::prelude::*;
 
-use agent::{MAX_TOOL_SUMMARY_BYTES, ToolContext, ToolOutcome, ToolStatus};
+use agent::{
+    MAX_TOOL_SUMMARY_BYTES, ScriptResult, ToolContext, ToolOutcome, ToolStatus, Truncation,
+};
 
 use crate::bounded::{Step, bounded};
 
@@ -69,18 +71,26 @@ pub(crate) fn unfinished<T>(step: Step<T>, tool: &'static str) -> Result<T, Stop
     }
 }
 
+/// Converts a typed-result construction failure into an internal error.
+pub(crate) fn typed(result: Result<ScriptResult, agent::Error>) -> Result<ScriptResult, Error> {
+    result.map_err(|error| tools_workspace_err!(Internal, "typed result is invalid", error))
+}
+
 /// `header` and `body` as the summary; a body that does not fit is previewed and stored as a blob.
+///
+/// The script-facing result carries the body itself, inline or as the stored blob.
 pub(crate) async fn text(
     context: &ToolContext<'_>,
     tool: &'static str,
     header: &str,
     body: String,
+    truncation: Truncation,
 ) -> Result<ToolOutcome, Error> {
     if header.len() + 1 + body.len() <= MAX_TOOL_SUMMARY_BYTES {
-        return Ok(ToolOutcome::new(
-            ToolStatus::Ok,
-            format!("{header}\n{body}"),
-        ));
+        let result = typed(ScriptResult::new(truncation).with_text(body.as_str()))?;
+        return Ok(
+            ToolOutcome::new(ToolStatus::Ok, format!("{header}\n{body}")).with_result(result),
+        );
     }
     let put = context
         .blobs()
@@ -93,8 +103,10 @@ pub(crate) async fn text(
         Err(stopped) => return Ok(stopped.into()),
     };
     let summary = format!("{header} [truncated: the start is shown, the full text is stored]");
+    let result = ScriptResult::new(truncation).with_blob(blob.clone());
     Ok(ToolOutcome::new(ToolStatus::Ok, summary)
         .with_preview(body)
         .with_output(blob)
-        .with_truncated_output())
+        .with_truncated_output()
+        .with_result(result))
 }

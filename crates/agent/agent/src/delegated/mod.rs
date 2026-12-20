@@ -1,0 +1,66 @@
+//! The delegated invocation port: one tool, `run_script`, that runs a script
+//! whose calls re-enter the engine as governed children.
+//!
+//! [`DelegatedTool`] is separate from [`crate::Tool`]. A script reaches the
+//! world only through [`SubCalls`]; the context has no workspace, executor,
+//! blocking pool, blob sink, session event writer or approval capability.
+use crate::prelude::*;
+
+use base::BoxFuture;
+
+pub use callable::CallableSet;
+pub use compose::{Dispatch, ToolComposition};
+pub use context::{ScriptContext, ScriptPorts};
+pub use data::{
+    BranchReads, ByteRange, MAX_RANGE_BYTES, MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES,
+    OutputWrite, RangeRead, ScriptOutput, ScriptStore, StoreKey, StoreOp, StoreValue,
+};
+pub use source::{MAX_SCRIPT_SOURCE_BYTES, ScriptOptions, ScriptSource};
+pub use subcalls::{
+    CancelReason, CorrelationKey, SourceSpan, SubCallOutcome, SubCallRequest, SubCallStatus,
+    SubCallTicket, SubCalls,
+};
+
+mod callable;
+mod compose;
+mod context;
+mod data;
+mod source;
+mod subcalls;
+
+/// An executable capability that runs a script. Open and object-safe.
+///
+/// The engine validates the source and provider arguments before invoking;
+/// the tool never sees raw provider JSON.
+pub trait DelegatedTool: Send + Sync {
+    /// Returns the fixed provider descriptor; its class is
+    /// [`crate::ToolClass::Delegated`] and its name [`crate::RUN_SCRIPT_NAME`].
+    fn descriptor(&self) -> &ToolDescriptor;
+
+    /// Runs one validated script.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] only for a failure the model cannot act on. A
+    /// script that fails, times out or is cancelled is an `Ok` [`ToolOutcome`].
+    ///
+    /// # Deadlines and cancellation
+    ///
+    /// Only the turn budget bounds the call, enforced by the engine through
+    /// [`ScriptContext::cancellation`] and by dropping the future. On either
+    /// the implementation calls [`SubCalls::cancel_all`], stops its helper and
+    /// joins it; nothing may be detached. Children close before the parent.
+    ///
+    /// # Panics
+    ///
+    /// Implementations must not panic on script-controlled input.
+    fn invoke<'a>(
+        &'a self,
+        context: ScriptContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolOutcome, Error>>;
+}
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync + ?Sized>() {}
+    assert_send_sync::<dyn DelegatedTool>();
+};

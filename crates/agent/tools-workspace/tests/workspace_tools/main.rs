@@ -13,3 +13,4 @@ mod fixtures;
 mod registry;
 mod run_command;
 mod search;
+mod typed_results;

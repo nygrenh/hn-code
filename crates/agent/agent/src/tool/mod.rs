@@ -4,16 +4,32 @@ use base::BoxFuture;
 use std::{fmt, sync::Arc, time::Duration};
 
 pub use context::{BlobRef, BlobSink, ToolContext, ToolPorts};
-pub use descriptor::{Effect, EffectSet, OutputKind, ToolDeadlines, ToolDescriptor};
+pub use descriptor::{
+    Effect, EffectSet, OutputKind, RUN_SCRIPT_NAME, ToolClass, ToolDeadlines, ToolDescriptor,
+};
+pub use operation::{
+    Entry, OperationEnd, OperationGuard, OperationKind, OperationLedger, OperationRecord,
+    OperationRequest, OperationSupervisor,
+};
 pub use outcome::{
     MAX_TOOL_ERROR_MESSAGE_BYTES, MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, ToolOutcome,
     ToolStatus,
+};
+pub use result::{
+    FieldValue, MAX_RESULT_FIELD_NAME_BYTES, MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_FIELDS,
+    MAX_RESULT_INLINE_BYTES, OutputHandle, ResultBody, ScriptResult, Truncation,
+};
+pub use signature::{
+    BodyKind, FieldDecl, FieldType, MAX_SIGNATURE_FIELDS, Presence, ToolSignature,
 };
 pub use subject::PolicySubject;
 
 mod context;
 mod descriptor;
+mod operation;
 mod outcome;
+mod result;
+mod signature;
 mod subject;
 
 const MAX_TOOL_NAME_BYTES: usize = 64;
@@ -186,11 +202,21 @@ impl StaticToolRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidRequest`] when two tools share a name. No
-    /// side effects.
+    /// Returns [`ErrorKind::InvalidRequest`] when two tools share a name, a
+    /// descriptor is delegated-class, or a tool is named `run_script`: the
+    /// native registry holds ordinary tools only. No side effects.
     pub fn try_new(tools: Vec<Arc<dyn Tool>>) -> Result<Self, Error> {
         let descriptors: Vec<ToolDescriptor> =
             tools.iter().map(|tool| tool.descriptor().clone()).collect();
+        let delegated = descriptors.iter().any(|descriptor| {
+            descriptor.class() != ToolClass::Native || descriptor.name().as_str() == RUN_SCRIPT_NAME
+        });
+        if delegated {
+            return Err(agent_err!(
+                InvalidRequest,
+                "native registry cannot hold a delegated tool"
+            ));
+        }
         for (index, descriptor) in descriptors.iter().enumerate() {
             let mut earlier = descriptors.iter().take(index);
             if earlier.any(|other| other.name() == descriptor.name()) {

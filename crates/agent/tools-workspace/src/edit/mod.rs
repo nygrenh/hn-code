@@ -2,8 +2,9 @@
 use crate::prelude::*;
 
 use agent::{
-    DiffSummary, Effect, FileChange, OutputKind, PolicySubject, StructuredDiff, Tool, ToolArgs,
-    ToolContext, ToolDescriptor, ToolOutcome, ToolStatus,
+    DiffSummary, Effect, FieldValue, FileChange, OutputKind, PolicySubject, ScriptResult,
+    StructuredDiff, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolStatus,
+    Truncation,
 };
 use base::BoxFuture;
 use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -15,7 +16,7 @@ use crate::{
     bounded::blocking,
     diff::file_diff,
     registry::{describe, path_subject},
-    report::{finish, unfinished},
+    report::{finish, typed, unfinished},
 };
 
 const NAME: &str = "edit";
@@ -75,7 +76,7 @@ impl EditTool {
         })
         .await;
         match unfinished(step, NAME) {
-            Ok(diff) => Ok(diff_outcome("edited", diff?)),
+            Ok(diff) => diff_outcome("edited", diff?),
             Err(stopped) => Ok(stopped.into()),
         }
     }
@@ -110,7 +111,7 @@ impl fmt::Debug for EditTool {
 }
 
 /// An outcome carrying `diff`, summarized for the model.
-pub(crate) fn diff_outcome(verb: &str, diff: StructuredDiff) -> ToolOutcome {
+pub(crate) fn diff_outcome(verb: &str, diff: StructuredDiff) -> Result<ToolOutcome, Error> {
     let summary = DiffSummary::of(&diff);
     let path = diff
         .files
@@ -120,7 +121,15 @@ pub(crate) fn diff_outcome(verb: &str, diff: StructuredDiff) -> ToolOutcome {
         "{verb} {path}: +{} -{} lines",
         summary.insertions, summary.deletions
     );
-    ToolOutcome::new(ToolStatus::Ok, text).with_diff(diff)
+    let changed = !diff.files.is_empty();
+    let result = typed(
+        ScriptResult::new(Truncation::Complete)
+            .with_field("changed", FieldValue::Bool(changed))
+            .and_then(|result| result.with_text(text.as_str())),
+    )?;
+    Ok(ToolOutcome::new(ToolStatus::Ok, text)
+        .with_diff(diff)
+        .with_result(result))
 }
 
 /// Reads a whole text file, refusing one over the read bound.

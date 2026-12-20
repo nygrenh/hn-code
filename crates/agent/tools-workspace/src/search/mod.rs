@@ -1,7 +1,9 @@
 //! `search{pattern, path_glob?, literal?}`: a bounded in-process walk and line match.
 use crate::prelude::*;
 
-use agent::{Effect, OutputKind, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome};
+use agent::{
+    Effect, OutputKind, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, Truncation,
+};
 use base::BoxFuture;
 use folder::{EntryKind, ReadWindow, WalkLimits, WorkspaceHandle, WorkspacePath};
 use regex::{Regex, RegexBuilder};
@@ -104,7 +106,19 @@ impl SearchTool {
             Ok(found) => found?,
             Err(stopped) => return Ok(stopped.into()),
         };
-        text(&context, NAME, &found.header(), found.lines.join("\n")).await
+        let truncation = if found.match_bound || found.walk_bound || found.stopped {
+            Truncation::Truncated
+        } else {
+            Truncation::Complete
+        };
+        text(
+            &context,
+            NAME,
+            &found.header(),
+            found.lines.join("\n"),
+            truncation,
+        )
+        .await
     }
 }
 

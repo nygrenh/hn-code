@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    BlobRef, Effect, EffectSet, MAX_TOOL_PREVIEW_BYTES, OutputKind, PolicySubject, Tool, ToolArgs,
-    ToolContext, ToolDescriptor, ToolOutcome, ToolStatus,
+    BlobRef, Effect, EffectSet, FieldValue, MAX_TOOL_PREVIEW_BYTES, OutputKind, PolicySubject,
+    ScriptResult, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolStatus, Truncation,
 };
 use base::BoxFuture;
 use exec::{CommandLine, CommandRequest, CommandResult, CommandStatus, ExecutionIo};
@@ -16,7 +16,7 @@ use std::{
 use crate::{
     args::parse,
     registry::describe,
-    report::{TEXT_MEDIA_TYPE, finish},
+    report::{TEXT_MEDIA_TYPE, finish, typed},
 };
 
 pub(crate) use shell::Shell;
@@ -196,8 +196,24 @@ fn outcome(result: CommandResult) -> Result<ToolOutcome, Error> {
         ""
     };
     // The model reads summary then preview, so the output goes in the preview only.
-    let mut outcome =
-        ToolOutcome::new(tool_status, format!("{header}{note}")).with_preview(preview);
+    // Without a stored blob the preview is the whole capture; with one, the blob is.
+    let native_loss = output.blob().is_some_and(|spooled| spooled.truncated());
+    let body_result = ScriptResult::new(if native_loss {
+        Truncation::Truncated
+    } else {
+        Truncation::Complete
+    });
+    let body_result = match &blob {
+        Some(blob) => body_result.with_blob(blob.clone()),
+        None => typed(body_result.with_text(preview.as_str()))?,
+    };
+    let body_result = typed(body_result.with_field(
+        "exit_code",
+        exit_code.map_or(FieldValue::Null, |code| FieldValue::Int(i64::from(code))),
+    ))?;
+    let mut outcome = ToolOutcome::new(tool_status, format!("{header}{note}"))
+        .with_preview(preview)
+        .with_result(body_result);
     if let Some(code) = exit_code {
         outcome = outcome.with_exit_code(code);
     }

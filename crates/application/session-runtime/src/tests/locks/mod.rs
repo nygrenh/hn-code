@@ -84,6 +84,47 @@ async fn shared_guards_coexist_and_exclude_a_writer_until_released() {
         .expect("free once the writer left");
 }
 
+#[tokio::test]
+async fn an_enqueued_read_is_ahead_of_a_later_writer_and_a_dropped_ticket_leaves_the_queue() {
+    let lock = FolderLock::new(Duration::from_secs(5));
+    let holder = lock.acquire(LockMode::Shared).await.expect("holder");
+    // The read joins the queue before the writer, so the writer waits for it.
+    let read = lock.enqueue(LockMode::Shared);
+    let write = lock.enqueue(LockMode::Exclusive);
+    let late_read = lock.enqueue(LockMode::Shared);
+    let read = read
+        .acquire()
+        .await
+        .expect("a shared read ahead of the writer");
+    let write = tokio::spawn(write.acquire());
+    tokio::task::yield_now().await;
+    assert!(!write.is_finished(), "the writer waits for both readers");
+    drop(holder);
+    assert!(!write.is_finished(), "one reader still holds the folder");
+    drop(read);
+    let write = timeout(WAIT, write)
+        .await
+        .expect("writer granted")
+        .expect("joined")
+        .expect("writer guard");
+    drop(late_read);
+    drop(write);
+    lock.acquire(LockMode::Exclusive)
+        .await
+        .expect("a dropped ticket frees the queue");
+}
+
+#[tokio::test]
+async fn a_ticket_times_out_counted_from_enqueue() {
+    let lock = FolderLock::new(Duration::from_millis(80));
+    let holder = lock.acquire(LockMode::Exclusive).await.expect("holder");
+    let ticket = lock.enqueue(LockMode::Shared);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let error = ticket.acquire().await.expect_err("past the wait bound");
+    assert_eq!(error.kind(), ErrorKind::WorkspaceBusy);
+    drop(holder);
+}
+
 /// Collects the phases published until nothing arrives for a moment.
 async fn phases(subscription: &mut Subscription) -> Vec<TurnPhase> {
     let mut phases = Vec::new();

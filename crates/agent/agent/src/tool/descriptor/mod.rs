@@ -138,6 +138,12 @@ pub struct ToolDeadlines {
 }
 
 impl ToolDeadlines {
+    /// The deadlines of a delegated tool: unbounded here, bounded by the turn budget.
+    pub const TURN_BUDGET: Self = Self {
+        default_deadline: Duration::MAX,
+        max_deadline: Duration::MAX,
+    };
+
     /// Validates the deadlines.
     ///
     /// # Errors
@@ -166,9 +172,23 @@ impl ToolDeadlines {
     }
 }
 
+/// The name of the single delegated tool; never a native tool name.
+pub const RUN_SCRIPT_NAME: &str = "run_script";
+
+/// Which entry point runs a tool, and so which deadline model applies.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ToolClass {
+    /// An ordinary [`crate::Tool`] with concrete deadlines.
+    Native,
+    /// A [`crate::DelegatedTool`] bounded by the turn budget only.
+    Delegated,
+}
+
 /// What a tool is and what it may do.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ToolDescriptor {
+    class: ToolClass,
+    signature: Option<ToolSignature>,
     name: ToolName,
     description: String,
     input_schema: String,
@@ -202,6 +222,8 @@ impl ToolDescriptor {
             return Err(agent_err!(InvalidRequest, "tool input schema is invalid"));
         }
         Ok(Self {
+            class: ToolClass::Native,
+            signature: None,
             name,
             description,
             input_schema,
@@ -209,6 +231,52 @@ impl ToolDescriptor {
             deadlines,
             output,
         })
+    }
+
+    /// Validates the descriptor of the delegated tool.
+    ///
+    /// It has no effects of its own and [`ToolDeadlines::TURN_BUDGET`] as its
+    /// deadlines: only the turn budget bounds it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_new`], plus [`ErrorKind::InvalidRequest`] when `name` is
+    /// not [`RUN_SCRIPT_NAME`]. No side effects.
+    pub fn try_new_delegated(
+        name: ToolName,
+        description: impl Into<String>,
+        input_schema: impl Into<String>,
+    ) -> Result<Self, Error> {
+        if name.as_str() != RUN_SCRIPT_NAME {
+            return Err(agent_err!(InvalidRequest, "delegated tool name is invalid"));
+        }
+        let mut descriptor = Self::try_new(
+            name,
+            description,
+            input_schema,
+            EffectSet::EMPTY,
+            ToolDeadlines::TURN_BUDGET,
+            OutputKind::Text,
+        )?;
+        descriptor.class = ToolClass::Delegated;
+        Ok(descriptor)
+    }
+
+    /// Declares typed input and result shapes for scripts.
+    #[must_use]
+    pub fn with_signature(mut self, signature: ToolSignature) -> Self {
+        self.signature = Some(signature);
+        self
+    }
+
+    /// Returns which entry point runs the tool.
+    pub const fn class(&self) -> ToolClass {
+        self.class
+    }
+
+    /// Returns the typed declarations for scripts, if declared.
+    pub const fn signature(&self) -> Option<&ToolSignature> {
+        self.signature.as_ref()
     }
 
     /// Returns the tool's name.
@@ -250,6 +318,7 @@ impl fmt::Debug for ToolDescriptor {
             .field("effects", &self.effects)
             .field("deadlines", &self.deadlines)
             .field("output", &self.output)
+            .field("class", &self.class)
             .finish_non_exhaustive()
     }
 }

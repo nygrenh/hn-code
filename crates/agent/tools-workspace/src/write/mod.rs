@@ -65,7 +65,7 @@ impl WriteTool {
         match unfinished(step, NAME) {
             Ok(written) => {
                 let (verb, diff) = written?;
-                Ok(diff_outcome(verb, diff))
+                diff_outcome(verb, diff)
             }
             Err(stopped) => Ok(stopped.into()),
         }

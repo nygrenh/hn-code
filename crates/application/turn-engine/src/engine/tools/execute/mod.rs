@@ -48,6 +48,7 @@ impl Run<'_> {
         let token = self.cancel.child();
         let context = ToolContext::new(
             self.spec.session_id,
+            tool_call,
             self.ports.tool_ports.clone(),
             spool.as_ref(),
             &progress,

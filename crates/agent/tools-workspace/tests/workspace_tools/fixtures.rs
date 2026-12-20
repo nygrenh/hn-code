@@ -11,14 +11,15 @@ use std::{
 };
 
 use agent::{
-    BlobRef, BlobSink, ToolArgs, ToolContext, ToolOutcome, ToolPorts, ToolRegistry,
+    BlobRef, BlobSink, OperationLedger, ToolArgs, ToolContext, ToolOutcome, ToolPorts,
+    ToolRegistry,
     re_exports::{BoxFuture, OutputProgress, OutputSpool, OutputStream},
 };
 use exec::{BlobDigest, SpooledOutput};
 use exec_local::{LocalExecutor, LocalExecutorConfig};
 use folder::{FileLimits, LocalWorkspaceHandle};
 use hn_code_tools_workspace::WorkspaceTools;
-use id_base::SessionId;
+use id_base::{SessionId, ToolCallId};
 use runtime_base::{BlockingPool, BlockingPoolLimits, CancellationToken};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -33,6 +34,7 @@ pub struct Fixture {
     pub spool: MemorySpool,
     pub progress: Recorder,
     pub registry: WorkspaceTools,
+    pub operations: OperationLedger,
 }
 
 impl Fixture {
@@ -61,6 +63,7 @@ impl Fixture {
             spool: MemorySpool::default(),
             progress: Recorder::default(),
             registry: WorkspaceTools::try_new().expect("registry"),
+            operations: OperationLedger::new(),
         }
     }
 
@@ -88,11 +91,13 @@ impl Fixture {
         let workspace = LocalWorkspaceHandle::open(&self.root(), self.limits).expect("handle");
         ToolContext::new(
             SessionId::random().expect("session id"),
+            ToolCallId::random().expect("call id"),
             ToolPorts {
                 workspace: Arc::new(workspace),
                 blocking: &self.pool,
                 executor: &self.executor,
                 blobs: &self.blobs,
+                operations: &self.operations,
             },
             &self.spool,
             &self.progress,

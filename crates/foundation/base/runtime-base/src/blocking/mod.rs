@@ -7,7 +7,7 @@ use std::{
     pin::pin,
     sync::Arc,
     task::Poll,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use ::tokio::{
@@ -16,8 +16,10 @@ use ::tokio::{
 };
 
 pub use limits::BlockingPoolLimits;
+pub use measured::{Measured, PoolStats};
 
 mod limits;
+mod measured;
 
 /// Runs blocking filesystem, process and CPU work off the async executor.
 ///
@@ -81,8 +83,9 @@ impl BlockingPool {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        let permits = self.admit().await?;
-        self.execute(task, permits, work).await
+        self.run_measured(None, task, work)
+            .await
+            .map(Measured::into_value)
     }
 
     /// Like [`Self::run`], but fails if `work` has not started by `deadline`.
@@ -111,13 +114,67 @@ impl BlockingPool {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        let deadline = ::tokio::time::Instant::from_std(deadline);
-        let permits = ::tokio::time::timeout_at(deadline, self.admit())
+        self.run_measured(Some(deadline), task, work)
             .await
-            .map_err(|error| {
-                runtime_err!(QueueTimeout, "blocking work did not start in time", error)
-            })??;
-        self.execute(task, permits, work).await
+            .map(Measured::into_value)
+    }
+
+    /// Like [`Self::run_by`] with an optional queue deadline, and reports how
+    /// long the call waited for a worker.
+    ///
+    /// Callers use the wait to tell pool contention from slow work: a
+    /// [`ErrorKind::QueueTimeout`] or a long [`Measured::queue_wait`] is pool
+    /// wait, never the tool's own run time.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::run_by`] (without the timeout when `deadline` is `None`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `deadline` is given and the call is polled in a Tokio runtime
+    /// without the time driver enabled.
+    ///
+    /// # Cancellation
+    ///
+    /// As [`Self::run`].
+    pub async fn run_measured<T, F>(
+        &self,
+        deadline: Option<Instant>,
+        task: &'static str,
+        work: F,
+    ) -> Result<Measured<T>, Error>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let queued_at = Instant::now();
+        let permits = match deadline {
+            None => self.admit().await?,
+            Some(deadline) => {
+                let deadline = ::tokio::time::Instant::from_std(deadline);
+                ::tokio::time::timeout_at(deadline, self.admit())
+                    .await
+                    .map_err(|error| {
+                        runtime_err!(QueueTimeout, "blocking work did not start in time", error)
+                    })??
+            }
+        };
+        let queue_wait: Duration = queued_at.elapsed();
+        let value = self.execute(task, permits, work).await?;
+        Ok(Measured::new(value, queue_wait))
+    }
+
+    /// Returns a snapshot of the pool's load.
+    pub fn stats(&self) -> PoolStats {
+        let inner = &self.inner;
+        let workers = inner.limits.workers().get();
+        let busy = workers.saturating_sub(inner.workers.available_permits());
+        let admitted = inner
+            .limits
+            .admitted()
+            .saturating_sub(inner.admission.available_permits());
+        PoolStats::new(workers, busy, admitted.saturating_sub(busy))
     }
 
     /// Stops admitting work and waits until no job is running.

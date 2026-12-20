@@ -4,7 +4,7 @@ use crate::prelude::*;
 use base::BoxFuture;
 use exec::{CommandExecutor, OutputProgress, OutputSpool};
 use folder::WorkspaceHandle;
-use id_base::SessionId;
+use id_base::{SessionId, ToolCallId};
 use integrity_base::BlobDigest;
 use runtime_base::{BlockingPool, CancellationToken};
 use std::{fmt, sync::Arc, time::Instant};
@@ -123,6 +123,8 @@ pub struct ToolPorts<'a> {
     pub executor: &'a dyn CommandExecutor,
     /// Stores tool output as session blobs.
     pub blobs: &'a dyn BlobSink,
+    /// Owns physical work until it ends, even when a call's future is dropped.
+    pub operations: &'a dyn OperationSupervisor,
 }
 
 impl fmt::Debug for ToolPorts<'_> {
@@ -136,11 +138,13 @@ impl fmt::Debug for ToolPorts<'_> {
 
 /// Everything one tool invocation may use. Built by the engine per call.
 ///
-/// The spool and progress sink belong to this call: the spool keeps the full
+/// Physical work is registered through [`Self::begin_operation`] so the
+/// master-owned supervisor outlives the invocation future. The spool and progress sink belong to this call: the spool keeps the full
 /// process output until the completion record commits; progress is ephemeral.
 #[derive(Clone)]
 pub struct ToolContext<'a> {
     session_id: SessionId,
+    call_id: ToolCallId,
     ports: ToolPorts<'a>,
     spool: &'a dyn OutputSpool,
     progress: &'a dyn OutputProgress,
@@ -152,6 +156,7 @@ impl<'a> ToolContext<'a> {
     /// Bundles the ports for one invocation.
     pub fn new(
         session_id: SessionId,
+        call_id: ToolCallId,
         ports: ToolPorts<'a>,
         spool: &'a dyn OutputSpool,
         progress: &'a dyn OutputProgress,
@@ -160,6 +165,7 @@ impl<'a> ToolContext<'a> {
     ) -> Self {
         Self {
             session_id,
+            call_id,
             ports,
             spool,
             progress,
@@ -171,6 +177,11 @@ impl<'a> ToolContext<'a> {
     /// Returns the session this call belongs to.
     pub const fn session_id(&self) -> SessionId {
         self.session_id
+    }
+
+    /// Returns the call this context belongs to.
+    pub const fn call_id(&self) -> ToolCallId {
+        self.call_id
     }
 
     /// Returns the confined workspace. Its methods block: run them on [`Self::blocking`].
@@ -203,6 +214,34 @@ impl<'a> ToolContext<'a> {
         self.progress
     }
 
+    /// Returns the operation supervisor.
+    pub const fn operations(&self) -> &'a dyn OperationSupervisor {
+        self.ports.operations
+    }
+
+    /// Registers physical work of this call before it launches.
+    ///
+    /// Move the guard into the blocking job or process owner, call
+    /// [`OperationGuard::enter`] first thing there, and finish it when the
+    /// work returns.
+    ///
+    /// # Errors
+    ///
+    /// As [`OperationSupervisor::begin`].
+    pub fn begin_operation(
+        &self,
+        kind: OperationKind,
+        task: &'static str,
+    ) -> Result<OperationGuard, Error> {
+        self.ports.operations.begin(OperationRequest {
+            call_id: self.call_id,
+            kind,
+            task,
+            cancellation: self.cancellation.clone(),
+            deadline: self.deadline,
+        })
+    }
+
     /// Returns the token that fires on Stop.
     pub const fn cancellation(&self) -> &CancellationToken {
         &self.cancellation
@@ -219,6 +258,7 @@ impl fmt::Debug for ToolContext<'_> {
         formatter
             .debug_struct("ToolContext")
             .field("session_id", &self.session_id)
+            .field("call_id", &self.call_id)
             .field("ports", &self.ports)
             .field("cancellation", &self.cancellation)
             .field("deadline", &self.deadline)

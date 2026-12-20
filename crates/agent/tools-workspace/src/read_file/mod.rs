@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use agent::{
     Effect, OutputKind, PolicySubject, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome,
+    Truncation,
 };
 use base::BoxFuture;
 use folder::ReadWindow;
@@ -71,14 +72,27 @@ impl ReadFileTool {
                 .read(&path, ReadWindow::head(workspace.limits().max_read_bytes()))
                 .map_err(crate::args::from_folder)?;
             let truncated = read.is_truncated();
-            select_lines(read.bytes(), range, truncated)
+            let (header, body) = select_lines(read.bytes(), range, truncated)?;
+            Ok((header, body, truncated))
         })
         .await;
-        let (header, body) = match unfinished(step, NAME) {
+        let (header, body, cut) = match unfinished(step, NAME) {
             Ok(selected) => selected?,
             Err(stopped) => return Ok(stopped.into()),
         };
-        text(&context, NAME, &format!("{shown}: {header}"), body).await
+        let truncation = if cut {
+            Truncation::Truncated
+        } else {
+            Truncation::Complete
+        };
+        text(
+            &context,
+            NAME,
+            &format!("{shown}: {header}"),
+            body,
+            truncation,
+        )
+        .await
     }
 }
 

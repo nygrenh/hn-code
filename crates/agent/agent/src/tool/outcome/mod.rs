@@ -57,6 +57,7 @@ pub struct ToolOutcome {
     output_preview: String,
     diff: Option<(StructuredDiff, DiffSummary)>,
     truncated: bool,
+    result: Option<ScriptResult>,
 }
 
 impl ToolOutcome {
@@ -78,6 +79,7 @@ impl ToolOutcome {
             output_preview: String::new(),
             diff: None,
             truncated,
+            result: None,
         }
     }
 
@@ -119,6 +121,13 @@ impl ToolOutcome {
         self
     }
 
+    /// Adds the typed data a script receives; the summary and preview stay the durable record.
+    #[must_use]
+    pub fn with_result(mut self, result: ScriptResult) -> Self {
+        self.result = Some(result);
+        self
+    }
+
     /// Returns how the execution ended.
     pub const fn status(&self) -> &ToolStatus {
         &self.status
@@ -149,6 +158,11 @@ impl ToolOutcome {
         self.diff.as_ref().map(|(diff, summary)| (diff, summary))
     }
 
+    /// Returns the typed script-facing result, if the tool built one.
+    pub const fn result(&self) -> Option<&ScriptResult> {
+        self.result.as_ref()
+    }
+
     /// Returns whether any text or output was cut.
     pub const fn truncated(&self) -> bool {
         self.truncated
@@ -166,6 +180,7 @@ impl fmt::Debug for ToolOutcome {
             .field("preview_bytes", &self.output_preview.len())
             .field("has_diff", &self.diff.is_some())
             .field("truncated", &self.truncated)
+            .field("result", &self.result)
             .finish()
     }
 }

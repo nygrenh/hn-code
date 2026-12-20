@@ -60,6 +60,7 @@ pub struct Ports {
     pool: BlockingPool,
     executor: NoExecutor,
     blobs: NoBlobs,
+    operations: agent::OperationLedger,
 }
 
 impl Ports {
@@ -69,6 +70,7 @@ impl Ports {
             pool: BlockingPool::new(BlockingPoolLimits::new(workers, 1).expect("limits")),
             executor: NoExecutor,
             blobs: NoBlobs,
+            operations: agent::OperationLedger::new(),
         }
     }
 
@@ -80,6 +82,7 @@ impl Ports {
             blocking: &self.pool,
             executor: &self.executor,
             blobs: &self.blobs,
+            operations: &self.operations,
         }
     }
 }

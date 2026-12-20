@@ -240,3 +240,47 @@ fn default_limits_match_the_documented_bounds() {
         "{debug}"
     );
 }
+
+#[tokio::test]
+async fn run_measured_reports_the_wait_for_a_worker() {
+    let pool = pool(1, 1);
+    let (release, job) = blocked_job(&pool).await;
+    let waiter_pool = pool.clone();
+    let waiter = tokio::spawn(async move { waiter_pool.run_measured(None, "waiter", || 7).await });
+    // The waiter is queued: the pool reports one busy worker and one waiter.
+    tokio::time::timeout(BOUND, async {
+        while pool.stats().waiting() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("waiter queues");
+    let stats = pool.stats();
+    assert_eq!((stats.workers(), stats.busy(), stats.waiting()), (1, 1, 1));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    release.send(()).expect("release");
+    settle(job).await.expect("blocked job");
+    let measured = settle(waiter).await.expect("measured");
+    assert_eq!(*measured.value(), 7);
+    assert!(measured.queue_wait() >= Duration::from_millis(30));
+    assert_eq!(pool.stats().waiting(), 0);
+}
+
+#[tokio::test]
+async fn pool_wait_is_a_distinct_cause_from_slow_work() {
+    let pool = pool(1, 1);
+    let (release, job) = blocked_job(&pool).await;
+    let error = pool
+        .run_measured(
+            Some(Instant::now() + Duration::from_millis(20)),
+            "late",
+            || (),
+        )
+        .await
+        .expect_err("no worker frees up");
+    assert_eq!(error.kind(), ErrorKind::QueueTimeout);
+    release.send(()).expect("release");
+    settle(job).await.expect("blocked job");
+    let fast = pool.run_measured(None, "fast", || ()).await.expect("fast");
+    assert!(fast.queue_wait() < Duration::from_secs(1));
+}

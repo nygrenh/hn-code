@@ -44,6 +44,13 @@ pub use catalog::{
     ModelCatalogSource, ModelDescriptor, ModelParam, ModelPricing, ReasoningEffortName,
     ReasoningEfforts, ReasoningSupport, SupportedParams,
 };
+pub use delegated::{
+    BranchReads, ByteRange, CallableSet, CancelReason, CorrelationKey, DelegatedTool, Dispatch,
+    MAX_RANGE_BYTES, MAX_SCRIPT_SOURCE_BYTES, MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES,
+    OutputWrite, RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptSource,
+    ScriptStore, SourceSpan, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
+    SubCallStatus, SubCallTicket, SubCalls, ToolComposition,
+};
 pub use detail::{MAX_PROVIDER_DETAIL_BYTES, ProviderDetail};
 pub use diff::{
     DiffFileSummary, DiffSummary, FileChange, FileDiff, Hunk, Line, LineOp, StructuredDiff,
@@ -60,10 +67,15 @@ pub use request::{
 };
 pub use served::{MAX_SERVED_MODEL_BYTES, MAX_SERVED_PROVIDER_BYTES, ServedModel, ServedProvider};
 pub use tool::{
-    BlobRef, BlobSink, Effect, EffectSet, MAX_TOOL_ARGS_BYTES, MAX_TOOL_ERROR_MESSAGE_BYTES,
-    MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, OutputKind, PolicySubject, StaticToolRegistry,
-    Tool, ToolArgs, ToolContext, ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome, ToolPorts,
-    ToolRegistry, ToolStatus,
+    BlobRef, BlobSink, BodyKind, Effect, EffectSet, Entry, FieldDecl, FieldType, FieldValue,
+    MAX_RESULT_FIELD_NAME_BYTES, MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_FIELDS,
+    MAX_RESULT_INLINE_BYTES, MAX_SIGNATURE_FIELDS, MAX_TOOL_ARGS_BYTES,
+    MAX_TOOL_ERROR_MESSAGE_BYTES, MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, OperationEnd,
+    OperationGuard, OperationKind, OperationLedger, OperationRecord, OperationRequest,
+    OperationSupervisor, OutputHandle, OutputKind, PolicySubject, Presence, RUN_SCRIPT_NAME,
+    ResultBody, ScriptResult, StaticToolRegistry, Tool, ToolArgs, ToolClass, ToolContext,
+    ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome, ToolPorts, ToolRegistry, ToolSignature,
+    ToolStatus, Truncation,
 };
 
 // Declared first so its macros are in scope for the modules below.
@@ -71,6 +83,7 @@ pub use tool::{
 mod text;
 
 mod catalog;
+mod delegated;
 mod detail;
 mod diff;
 mod local_model;

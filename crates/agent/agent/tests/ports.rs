@@ -13,7 +13,7 @@ use futures_util::{StreamExt, stream};
 use hn_code_agent::{
     re_exports::{
         BlobDigest, BlockingPool, BoxFuture, BoxStream, CancellationToken, CommandExecutor,
-        OutputSpool, OutputStream, PicoUsd, SessionId, TurnId,
+        OutputSpool, OutputStream, PicoUsd, SessionId, ToolCallId, TurnId,
     },
     *,
 };
@@ -230,14 +230,17 @@ async fn registry_dispatches_a_tool_through_its_context_ports() {
     let pool = BlockingPool::new(
         BlockingPoolLimits::new(std::num::NonZeroUsize::new(1).unwrap(), 1).unwrap(),
     );
+    let ledger = OperationLedger::new();
     let ports = ToolPorts {
         workspace: Arc::new(LocalWorkspaceHandle::open(&root.0, FileLimits::DEFAULT).unwrap()),
         blocking: &pool,
         executor: &fakes,
         blobs: &fakes,
+        operations: &ledger,
     };
     let context = ToolContext::new(
         SessionId::random().unwrap(),
+        ToolCallId::random().unwrap(),
         ports,
         &fakes,
         &NoProgress,
