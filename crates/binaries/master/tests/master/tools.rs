@@ -246,7 +246,12 @@ async fn an_approved_run_command_runs_in_the_project_folder_and_exec_follows() {
                 "",
             )
             .await;
-        followed.stdout.contains(FINAL).then_some(followed)
+        let finished = followed.stdout.contains(FINAL)
+            && followed.stdout.lines().any(|line| {
+                serde_json::from_str::<serde_json::Value>(line)
+                    .is_ok_and(|record| record["type"] == "turn_finished")
+            });
+        finished.then_some(followed)
     })
     .await;
     assert_eq!(followed.code, 0, "{followed:?}");

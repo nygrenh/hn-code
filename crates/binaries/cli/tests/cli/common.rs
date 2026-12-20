@@ -84,7 +84,10 @@ impl Env {
         }
         let mut child = command.spawn().unwrap();
         let mut input = child.stdin.take().unwrap();
-        input.write_all(stdin.as_bytes()).await.unwrap();
+        // The child may exit without reading stdin.
+        if let Err(error) = input.write_all(stdin.as_bytes()).await {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+        }
         drop(input);
         let output = tokio::time::timeout(RUN_BOUND, child.wait_with_output())
             .await
