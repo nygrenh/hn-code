@@ -14,7 +14,9 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use crate::{executor::into_port, group::ProcessGroup, pump::pump};
+use process_tree_base::{ProcessTree, StopKind};
+
+use crate::{executor::into_port, pump::pump};
 
 /// Why the run loop stopped the group itself.
 #[derive(Clone, Copy)]
@@ -48,10 +50,16 @@ pub(crate) async fn run(
         permit = executor.process_slots().acquire() => permit.map_err(into_port)?,
     };
 
-    let (mut child, mut group) =
-        ProcessGroup::spawn(&mut command(executor, &request, &directory)).map_err(into_port)?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let mut tree =
+        ProcessTree::spawn(&mut command(executor, &request, &directory)).map_err(|error| {
+            into_port(exec_local_err!(
+                Spawn,
+                "failed to start contained command",
+                error
+            ))
+        })?;
+    let stdout = tree.take_stdout();
+    let stderr = tree.take_stderr();
     let (Some(stdout), Some(stderr)) = (stdout, stderr) else {
         return Err(into_port(exec_local_err!(
             Internal,
@@ -67,14 +75,11 @@ pub(crate) async fn run(
     );
     tokio::pin!(output);
 
-    let mut exit: Option<ExitStatus> = None;
     let mut pumped = None;
     let stop = loop {
         tokio::select! {
-            status = child.wait(), if exit.is_none() => {
-                exit = Some(status.map_err(|error| {
-                    into_port(exec_local_err!(Io, "failed to wait for command", error))
-                })?);
+            status = tree.wait() => {
+                status.map_err(|error| into_port(exec_local_err!(Io, "failed to wait for command", error)))?;
                 break None;
             }
             result = &mut output, if pumped.is_none() => {
@@ -90,25 +95,26 @@ pub(crate) async fn run(
     };
 
     // The leader is done or must stop; descendants never outlive the call.
-    let termination = if stop.is_some() || group.alive() {
-        Some(
-            group
-                .stop(
-                    &mut child,
-                    &mut exit,
-                    config.kill_grace(),
-                    config.drain_deadline(),
-                )
-                .await
-                .map_err(into_port)?,
-        )
+    let grace_end = Instant::now() + config.kill_grace();
+    let cleanup_end = grace_end + config.drain_deadline();
+    let termination = if stop.is_some() || !tree.disarm_if_empty() {
+        let kind = tree.stop(grace_end, cleanup_end).await.map_err(|error| {
+            into_port(exec_local_err!(
+                Cleanup,
+                "failed to stop command tree",
+                error
+            ))
+        })?;
+        Some(match kind {
+            StopKind::Terminated => Termination::Terminated,
+            StopKind::Killed => Termination::Killed,
+        })
     } else {
-        group.disarm();
         None
     };
     let tail = match pumped {
         Some(result) => result?,
-        None => tokio::time::timeout(config.drain_deadline(), &mut output)
+        None => tokio::time::timeout_at(cleanup_end, &mut output)
             .await
             .map_err(|error| {
                 into_port(exec_local_err!(
@@ -122,7 +128,7 @@ pub(crate) async fn run(
     let status = match (stop, termination) {
         (Some(Stop::TimedOut), Some(termination)) => CommandStatus::TimedOut { termination },
         (Some(Stop::Cancelled), Some(termination)) => CommandStatus::Cancelled { termination },
-        (None, _) => exit_status(exit).map_err(into_port)?,
+        (None, _) => exit_status(tree.exit()).map_err(into_port)?,
         (Some(Stop::OutputFailed), _) | (Some(_), None) => {
             return Err(into_port(exec_local_err!(
                 Internal,

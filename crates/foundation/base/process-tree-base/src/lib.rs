@@ -1,4 +1,4 @@
-//! Process-tree containment for Windows with job objects.
+//! Process-tree containment with Unix process groups and Windows job objects.
 //!
 //! [`spawn`] creates a [`Job`] with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, starts
 //! the command with `CREATE_SUSPENDED`, assigns it to the job and only then resumes
@@ -7,12 +7,8 @@
 //! itself runs inside a job. Dropping the [`Job`] closes its only handle and kills
 //! every process still in it.
 //!
-//! Unix callers use process groups instead; there the crate holds only its errors.
+//! [`ProcessTree`] provides the common spawn, stop and reap interface.
 #![cfg_attr(not(windows), forbid(unsafe_code))]
-#![cfg_attr(
-    not(windows),
-    expect(unused_macros, reason = "errors are constructed only on windows")
-)]
 
 error_base::define_error!(
     Error,
@@ -24,6 +20,7 @@ error_base::define_error!(
         Resume,
         Terminate,
         Query,
+        Cleanup,
         Internal
     }
 );
@@ -33,6 +30,10 @@ pub use job::{Job, spawn};
 
 #[cfg(windows)]
 mod job;
+
+pub use group::{ProcessTree, StopKind};
+
+mod group;
 
 pub mod prelude;
 pub mod re_exports;

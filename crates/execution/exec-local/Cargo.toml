@@ -13,6 +13,7 @@ path = "src/lib.rs"
 base = { workspace = true }
 error-base = { workspace = true }
 exec = { workspace = true }
+process-tree-base = { workspace = true }
 tokio = { workspace = true, features = [
   "fs",
   "io-util",
@@ -23,13 +24,9 @@ tokio = { workspace = true, features = [
   "time",
 ] }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(unix)'.dev-dependencies]
 # Process-group signals without unsafe code.
 rustix = { workspace = true, features = ["std", "process"] }
-
-[target.'cfg(windows)'.dependencies]
-# Job objects contain the process tree.
-process-tree-base = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }

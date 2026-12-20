@@ -38,7 +38,6 @@ error_base::define_error!(
 
 mod config;
 mod executor;
-mod group;
 mod pump;
 mod run;
 mod slots;

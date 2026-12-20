@@ -2250,6 +2250,7 @@ name = "hn-code-process-tree-base"
 version = "0.1.0"
 dependencies = [
  "hn-code-error-base",
+ "rustix 1.1.6",
  "tokio",
  "windows-sys 0.101.0",
 ]
