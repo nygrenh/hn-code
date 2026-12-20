@@ -1700,6 +1700,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hn-code-agent-frame-protocol"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "hn-code-agent-http-base"
 version = "0.1.0"
 dependencies = [

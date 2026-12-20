@@ -83,6 +83,17 @@ class CrateGraphTests(unittest.TestCase):
         bad = package("hn-code-event-log", "crates/domain/event-log", "hn-code-protocol")
         self.assertEqual(len(check(protocol, bad)), 1)
 
+    def test_script_frames_and_adapter_have_private_consumers(self) -> None:
+        frames = package("hn-code-agent-frame-protocol", "crates/agent/frame-protocol")
+        adapter = package("hn-code-agent-script", "crates/agent/agent-script", frames["name"])
+        helper = package("hn-code-script-host", "crates/binaries/script-host", frames["name"])
+        master = package("hn-code-master", "crates/binaries/master", adapter["name"])
+        self.assertEqual(check(frames, adapter, helper, master), [])
+        engine = package("hn-code-turn-engine", "crates/application/turn-engine", frames["name"], adapter["name"])
+        self.assertEqual(len(check(frames, adapter, engine)), 2)
+        bad = package("hn-code-master", "crates/binaries/master", helper["name"])
+        self.assertIn("binary", check(frames, helper, bad)[0])
+
     def test_application_depending_on_adapter_is_rejected(self) -> None:
         adapter = package("hn-code-folder-git", "crates/workspace/folder-git")
         app = package("hn-code-session-runtime", "crates/application/session-runtime", "hn-code-folder-git")

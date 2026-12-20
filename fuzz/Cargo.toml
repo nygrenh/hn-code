@@ -20,6 +20,7 @@ agent-openrouter = { path = "../crates/agent/agent-openrouter", package = "hn-co
 agent-http-base = { path = "../crates/agent/base/agent-http-base", package = "hn-code-agent-http-base", features = [
   "fuzzing",
 ] }
+frame-protocol = { path = "../crates/agent/frame-protocol", package = "hn-code-agent-frame-protocol" }
 money-base = { path = "../crates/foundation/base/money-base", package = "hn-code-money-base" }
 codec-postcard = { path = "../crates/protocol/codec-postcard", package = "hn-code-codec-postcard" }
 protocol = { path = "../crates/protocol/protocol", package = "hn-code-protocol" }
@@ -104,6 +105,13 @@ bench = false
 [[bin]]
 name = "money_parse"
 path = "fuzz_targets/money_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "script_frame_decode"
+path = "fuzz_targets/script_frame_decode.rs"
 test = false
 doc = false
 bench = false

@@ -1,0 +1,13 @@
+[package]
+name = "hn-code-agent-frame-protocol"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+error-base = { workspace = true }
+serde = { workspace = true }
+postcard = { workspace = true }

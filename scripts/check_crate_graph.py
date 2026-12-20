@@ -16,6 +16,7 @@ DOMAIN_ALLOWED_PROTOCOL = frozenset({"hn-code-event-records"})
 ADAPTERS = frozenset(
     {
         "hn-code-agent-openai",
+        "hn-code-agent-script",
         "hn-code-agent-openrouter",
         "hn-code-blobs-fs",
         "hn-code-exec-local",
@@ -104,6 +105,10 @@ def _violation(crate: Crate, dep_name: str, dep: Crate | None) -> str | None:
         and crate.deps & DOMAIN_TYPE_CRATES
     ):
         return "wire-to-domain conversion lives only in master-endpoint and client-state"
+    if dep_name == "hn-code-agent-frame-protocol" and crate.name not in {"hn-code-agent-script", "hn-code-script-host"}:
+        return "script frames are private to the script adapter and helper"
+    if dep_name == "hn-code-agent-script" and crate.name != "hn-code-master":
+        return "only the master composes the script adapter"
     if crate.is_binary and dep_name == "sqlx":
         return "binaries must not depend on sqlx directly"
     if crate.name == "hn-code-master" and dep_name in MASTER_BINARY_FORBIDDEN:
