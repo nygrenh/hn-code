@@ -6,7 +6,13 @@
       {
         "name": "owner_instance",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "owner_instance"
+          }
+        }
       }
     ],
     "parameters": {

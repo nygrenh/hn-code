@@ -28,12 +28,18 @@ text_enum!(
 
 bounded_text!(
     /// The tool an allow-rule covers, 1 to 64 bytes; `*` means any tool.
-    AllowRuleTool, "tool_name", 1, 64
+    AllowRuleTool,
+    "tool_name",
+    1,
+    64
 );
 
 bounded_text!(
     /// An allow-rule match pattern, 1 to 512 bytes.
-    RulePattern, "pattern", 1, 512
+    RulePattern,
+    "pattern",
+    1,
+    512
 );
 
 /// How an allow-rule matches a call's arguments.

@@ -6,12 +6,24 @@
       {
         "name": "item_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "work_items",
+            "name": "item_id"
+          }
+        }
       },
       {
         "name": "change_seq",
         "ordinal": 1,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "work_items",
+            "name": "change_seq"
+          }
+        }
       }
     ],
     "parameters": {

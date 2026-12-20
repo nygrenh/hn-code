@@ -6,132 +6,288 @@
       {
         "name": "turn_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "turn_id"
+          }
+        }
       },
       {
         "name": "item_id",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "item_id"
+          }
+        }
       },
       {
         "name": "parent_turn_id",
         "ordinal": 2,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "parent_turn_id"
+          }
+        }
       },
       {
         "name": "supersedes_turn_id",
         "ordinal": 3,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "supersedes_turn_id"
+          }
+        }
       },
       {
         "name": "origin",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "origin"
+          }
+        }
       },
       {
         "name": "depth",
         "ordinal": 5,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "depth"
+          }
+        }
       },
       {
         "name": "state",
         "ordinal": 6,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "state"
+          }
+        }
       },
       {
         "name": "profile_id",
         "ordinal": 7,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "profile_id"
+          }
+        }
       },
       {
         "name": "provider_kind",
         "ordinal": 8,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "provider_kind"
+          }
+        }
       },
       {
         "name": "model",
         "ordinal": 9,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "model"
+          }
+        }
       },
       {
         "name": "mode",
         "ordinal": 10,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "mode"
+          }
+        }
       },
       {
         "name": "failure_class",
         "ordinal": 11,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "failure_class"
+          }
+        }
       },
       {
         "name": "interrupted_effects",
         "ordinal": 12,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "interrupted_effects"
+          }
+        }
       },
       {
         "name": "rounds",
         "ordinal": 13,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "rounds"
+          }
+        }
       },
       {
         "name": "usage_input",
         "ordinal": 14,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_input"
+          }
+        }
       },
       {
         "name": "usage_output",
         "ordinal": 15,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_output"
+          }
+        }
       },
       {
         "name": "usage_reasoning",
         "ordinal": 16,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_reasoning"
+          }
+        }
       },
       {
         "name": "usage_cache_read",
         "ordinal": 17,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_cache_read"
+          }
+        }
       },
       {
         "name": "usage_cache_write",
         "ordinal": 18,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_cache_write"
+          }
+        }
       },
       {
         "name": "usage_cost",
         "ordinal": 19,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_cost"
+          }
+        }
       },
       {
         "name": "usage_upstream_cost",
         "ordinal": 20,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_upstream_cost"
+          }
+        }
       },
       {
         "name": "active_ms",
         "ordinal": 21,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "active_ms"
+          }
+        }
       },
       {
         "name": "started_seq",
         "ordinal": 22,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "started_seq"
+          }
+        }
       },
       {
         "name": "finished_seq",
         "ordinal": 23,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "finished_seq"
+          }
+        }
       },
       {
         "name": "started_at",
         "ordinal": 24,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "started_at"
+          }
+        }
       },
       {
         "name": "finished_at",
         "ordinal": 25,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "finished_at"
+          }
+        }
       }
     ],
     "parameters": {

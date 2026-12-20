@@ -1,3 +1,4 @@
+#![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
 use super::*;

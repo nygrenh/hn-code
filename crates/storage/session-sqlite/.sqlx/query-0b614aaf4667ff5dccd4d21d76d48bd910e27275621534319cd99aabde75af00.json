@@ -6,102 +6,222 @@
       {
         "name": "approval_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "approval_id"
+          }
+        }
       },
       {
         "name": "item_id",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "item_id"
+          }
+        }
       },
       {
         "name": "turn_id",
         "ordinal": 2,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "turn_id"
+          }
+        }
       },
       {
         "name": "tool_call_id",
         "ordinal": 3,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "tool_call_id"
+          }
+        }
       },
       {
         "name": "tool_name",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "tool_name"
+          }
+        }
       },
       {
         "name": "effects",
         "ordinal": 5,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "effects"
+          }
+        }
       },
       {
         "name": "args_preview",
         "ordinal": 6,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "args_preview"
+          }
+        }
       },
       {
         "name": "args_blob",
         "ordinal": 7,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "args_blob"
+          }
+        }
       },
       {
         "name": "state",
         "ordinal": 8,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "state"
+          }
+        }
       },
       {
         "name": "requested_at",
         "ordinal": 9,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "requested_at"
+          }
+        }
       },
       {
         "name": "timeout_at",
         "ordinal": 10,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "timeout_at"
+          }
+        }
       },
       {
         "name": "requested_seq",
         "ordinal": 11,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "requested_seq"
+          }
+        }
       },
       {
         "name": "resolved_seq",
         "ordinal": 12,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "resolved_seq"
+          }
+        }
       },
       {
         "name": "resolved_at",
         "ordinal": 13,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "resolved_at"
+          }
+        }
       },
       {
         "name": "resolved_by_kind",
         "ordinal": 14,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "resolved_by_kind"
+          }
+        }
       },
       {
         "name": "resolved_by_device",
         "ordinal": 15,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "resolved_by_device"
+          }
+        }
       },
       {
         "name": "deny_reason",
         "ordinal": 16,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "deny_reason"
+          }
+        }
       },
       {
         "name": "remember_rule_id",
         "ordinal": 17,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "remember_rule_id"
+          }
+        }
       },
       {
         "name": "blob_size?",
         "ordinal": 18,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
       },
       {
         "name": "blob_media_type?",
         "ordinal": 19,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "media_type"
+          }
+        }
       }
     ],
     "parameters": {
@@ -126,8 +246,8 @@
       true,
       true,
       true,
-      false,
-      false
+      true,
+      true
     ]
   },
   "hash": "0b614aaf4667ff5dccd4d21d76d48bd910e27275621534319cd99aabde75af00"

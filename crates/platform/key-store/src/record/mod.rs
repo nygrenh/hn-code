@@ -85,8 +85,8 @@ fn split_keys<const N: usize>(payload: &[u8]) -> Result<[&[u8]; N], Error> {
         ));
     }
     let mut keys = [&[][..]; N];
-    for (slot, chunk) in keys.iter_mut().zip(payload.chunks_exact(KEY_LEN)) {
-        *slot = chunk;
+    for (slot, chunk) in keys.iter_mut().zip(payload.as_chunks::<KEY_LEN>().0) {
+        *slot = chunk.as_slice();
     }
     Ok(keys)
 }

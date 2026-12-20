@@ -85,7 +85,10 @@ impl ItemKind {
 
 bounded_text!(
     /// A session title, at most 200 bytes.
-    Title, "title", 0, 200
+    Title,
+    "title",
+    0,
+    200
 );
 
 /// What a Stop targets.

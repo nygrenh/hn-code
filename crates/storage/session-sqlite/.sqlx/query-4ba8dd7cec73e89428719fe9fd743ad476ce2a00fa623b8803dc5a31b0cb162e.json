@@ -6,12 +6,24 @@
       {
         "name": "seq",
         "ordinal": 0,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "seq"
+          }
+        }
       },
       {
         "name": "hash",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "hash"
+          }
+        }
       }
     ],
     "parameters": {

@@ -6,7 +6,13 @@
       {
         "name": "next_change_seq",
         "ordinal": 0,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "next_change_seq"
+          }
+        }
       }
     ],
     "parameters": {

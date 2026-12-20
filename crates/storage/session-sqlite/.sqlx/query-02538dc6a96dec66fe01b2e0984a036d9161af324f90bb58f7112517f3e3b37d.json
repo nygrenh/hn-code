@@ -6,27 +6,57 @@
       {
         "name": "attempt_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "execution_attempts",
+            "name": "attempt_id"
+          }
+        }
       },
       {
         "name": "item_id",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "execution_attempts",
+            "name": "item_id"
+          }
+        }
       },
       {
         "name": "tool_call_id",
         "ordinal": 2,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "execution_attempts",
+            "name": "tool_call_id"
+          }
+        }
       },
       {
         "name": "action",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_attempts",
+            "name": "action"
+          }
+        }
       },
       {
         "name": "state",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "execution_attempts",
+            "name": "state"
+          }
+        }
       }
     ],
     "parameters": {

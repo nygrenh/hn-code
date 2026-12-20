@@ -6,28 +6,52 @@
       {
         "name": "digest",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "message_attachments",
+            "name": "digest"
+          }
+        }
       },
       {
         "name": "name",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message_attachments",
+            "name": "name"
+          }
+        }
       },
       {
         "name": "size?",
         "ordinal": 2,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
       },
       {
         "name": "media_type?",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "media_type"
+          }
+        }
       }
     ],
     "parameters": {
       "Right": 1
     },
-    "nullable": [false, false, false, false]
+    "nullable": [false, false, true, true]
   },
   "hash": "28ed3187bc1f1e7d577ae8d8e7160f105cfa882f3bf4302dc03d5dbd8e259901"
 }

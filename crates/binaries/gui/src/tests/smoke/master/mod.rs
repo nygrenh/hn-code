@@ -89,12 +89,12 @@ fn env(command: &mut Command, data: &Path, root: &Path) {
 /// stale binary is never used, and returns its path.
 async fn build_master() -> PathBuf {
     let test = std::env::current_exe().unwrap();
-    let deps = test.parent().unwrap();
-    let dir = if deps.ends_with("deps") {
-        deps.parent().unwrap()
-    } else {
-        deps
-    };
+    // Cargo puts test binaries in `<profile>/deps` or `<profile>/build/<pkg>/<hash>/out`.
+    let dir = test
+        .ancestors()
+        .find(|path| path.ends_with("deps") || path.ends_with("build"))
+        .and_then(Path::parent)
+        .unwrap();
     let profile = dir.file_name().unwrap().to_str().unwrap();
     let profile = if profile == "debug" { "dev" } else { profile };
     let mut build = Command::new(env!("CARGO"));

@@ -6,17 +6,35 @@
       {
         "name": "target_item_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "stop_targets",
+            "name": "target_item_id"
+          }
+        }
       },
       {
         "name": "prior_state",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stop_targets",
+            "name": "prior_state"
+          }
+        }
       },
       {
         "name": "resulting_state",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stop_targets",
+            "name": "resulting_state"
+          }
+        }
       }
     ],
     "parameters": {

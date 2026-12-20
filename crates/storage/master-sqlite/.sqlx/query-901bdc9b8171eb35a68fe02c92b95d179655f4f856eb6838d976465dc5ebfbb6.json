@@ -6,17 +6,35 @@
       {
         "name": "candidate_ref",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile_credential_replacements",
+            "name": "candidate_ref"
+          }
+        }
       },
       {
         "name": "actor_key",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "profile_credential_replacements",
+            "name": "actor_key"
+          }
+        }
       },
       {
         "name": "idempotency_key",
         "ordinal": 2,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "profile_credential_replacements",
+            "name": "idempotency_key"
+          }
+        }
       }
     ],
     "parameters": {

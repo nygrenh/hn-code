@@ -6,27 +6,57 @@
       {
         "name": "turn_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "turn_id"
+          }
+        }
       },
       {
         "name": "content_inline",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_inline"
+          }
+        }
       },
       {
         "name": "content_blob",
         "ordinal": 2,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_blob"
+          }
+        }
       },
       {
         "name": "content_preview",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_preview"
+          }
+        }
       },
       {
         "name": "content_len",
         "ordinal": 4,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_len"
+          }
+        }
       }
     ],
     "parameters": {

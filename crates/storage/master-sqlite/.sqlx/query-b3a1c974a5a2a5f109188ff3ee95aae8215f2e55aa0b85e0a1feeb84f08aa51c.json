@@ -6,7 +6,13 @@
       {
         "name": "model",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_fallback_models",
+            "name": "model"
+          }
+        }
       }
     ],
     "parameters": {

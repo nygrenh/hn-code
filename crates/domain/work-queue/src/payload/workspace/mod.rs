@@ -14,7 +14,11 @@ const EXECUTE_TIMEOUT_MILLIS: std::ops::RangeInclusive<u32> = 1000..=1_800_000;
 
 bounded_text!(
     /// A normalised path relative to the project folder; empty means the root.
-    WorkingDir, "cwd", 0, 1024, valid_working_dir
+    WorkingDir,
+    "cwd",
+    0,
+    1024,
+    valid_working_dir
 );
 
 fn valid_working_dir(path: &str) -> bool {

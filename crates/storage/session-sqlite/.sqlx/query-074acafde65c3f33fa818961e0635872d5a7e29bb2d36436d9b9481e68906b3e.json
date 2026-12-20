@@ -6,7 +6,13 @@
       {
         "name": "leaf_turn_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_set_active_branch",
+            "name": "leaf_turn_id"
+          }
+        }
       }
     ],
     "parameters": {

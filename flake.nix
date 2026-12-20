@@ -74,7 +74,7 @@
           cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
             name = "hn-code-cargo-vendor";
             src = ./.;
-            hash = "sha256-rxO3kBObnswvttemyE91Jsk/ZRBpJeBrdH16nttAXik=";
+            hash = "sha256-xx7feXkLKFaQpfITNekbsdHL+Z03DXU/P+wsswVRT24=";
           };
 
           # libsqlite3-sys's build script copies bindings with std::fs::copy, which

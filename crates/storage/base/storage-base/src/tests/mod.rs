@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use sqlx::SqlStr;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use std::{borrow::Cow, path::PathBuf};
 use tempfile::TempDir;
@@ -16,7 +17,7 @@ fn migrator(count: i64) -> Migrator {
                 version,
                 Cow::Borrowed(name),
                 MigrationType::Simple,
-                Cow::Borrowed(sql),
+                SqlStr::from_static(sql),
                 false,
             )
         })
@@ -204,7 +205,7 @@ async fn changed_migration_checksum_is_schema_mismatch() {
             1,
             Cow::Borrowed("t"),
             MigrationType::Simple,
-            Cow::Borrowed("CREATE TABLE t (id INTEGER PRIMARY KEY NOT NULL, x TEXT);"),
+            SqlStr::from_static("CREATE TABLE t (id INTEGER PRIMARY KEY NOT NULL, x TEXT);"),
             false,
         )]),
         ..Migrator::DEFAULT

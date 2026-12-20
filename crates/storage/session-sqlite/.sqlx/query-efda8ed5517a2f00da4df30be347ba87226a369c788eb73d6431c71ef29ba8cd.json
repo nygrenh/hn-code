@@ -6,37 +6,79 @@
       {
         "name": "actor_key",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "idempotency",
+            "name": "actor_key"
+          }
+        }
       },
       {
         "name": "idempotency_key",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "idempotency",
+            "name": "idempotency_key"
+          }
+        }
       },
       {
         "name": "command_kind",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idempotency",
+            "name": "command_kind"
+          }
+        }
       },
       {
         "name": "command_digest",
         "ordinal": 3,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "idempotency",
+            "name": "command_digest"
+          }
+        }
       },
       {
         "name": "item_id",
         "ordinal": 4,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "idempotency",
+            "name": "item_id"
+          }
+        }
       },
       {
         "name": "result",
         "ordinal": 5,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "idempotency",
+            "name": "result"
+          }
+        }
       },
       {
         "name": "created_at",
         "ordinal": 6,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "idempotency",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {

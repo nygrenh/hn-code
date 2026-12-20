@@ -6,7 +6,13 @@
       {
         "name": "quantization",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profile_quantizations",
+            "name": "quantization"
+          }
+        }
       }
     ],
     "parameters": {

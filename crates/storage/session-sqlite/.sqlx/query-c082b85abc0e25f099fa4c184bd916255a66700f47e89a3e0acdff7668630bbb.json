@@ -6,17 +6,35 @@
       {
         "name": "resource",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "work_item_resources",
+            "name": "resource"
+          }
+        }
       },
       {
         "name": "resource_key",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "work_item_resources",
+            "name": "resource_key"
+          }
+        }
       },
       {
         "name": "mode",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "work_item_resources",
+            "name": "mode"
+          }
+        }
       }
     ],
     "parameters": {

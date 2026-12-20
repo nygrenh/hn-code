@@ -188,7 +188,7 @@ async fn verify_migrated(pool: &SqlitePool, migrator: &Migrator) -> Result<(), E
         .await
         .map_err(|error| classify_sqlx(error, "cannot read applied migrations"))?;
     let applied = (*conn)
-        .list_applied_migrations()
+        .list_applied_migrations(&migrator.table_name)
         .await
         .map_err(|error| storage_err!(SchemaMismatch, "cannot read applied migrations", error))?;
     let known = |version| {

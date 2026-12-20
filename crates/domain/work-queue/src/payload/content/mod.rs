@@ -12,17 +12,27 @@ const MAX_ATTACHMENTS: usize = 16;
 
 bounded_text!(
     /// Inline message text, at most 24 576 bytes.
-    InlineText, "content_inline", 0, 24_576
+    InlineText,
+    "content_inline",
+    0,
+    24_576
 );
 
 bounded_text!(
     /// The preview of blob content, at most 2048 bytes.
-    ContentPreview, "content_preview", 0, 2048
+    ContentPreview,
+    "content_preview",
+    0,
+    2048
 );
 
 bounded_text!(
     /// An attachment name: 1 to 255 bytes, no `/` or NUL.
-    AttachmentName, "attachment_name", 1, 255, valid_attachment_name
+    AttachmentName,
+    "attachment_name",
+    1,
+    255,
+    valid_attachment_name
 );
 
 fn valid_attachment_name(name: &str) -> bool {

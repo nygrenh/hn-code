@@ -11,10 +11,8 @@ pub fn parse_blob_digest(text: &str) -> Result<BlobDigest, Error> {
         return Err(blobs_err!(InvalidDigest, "blob digest is invalid"));
     }
     let mut out = [0_u8; 32];
-    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-        let high = pair.first().copied().and_then(nibble);
-        let low = pair.get(1).copied().and_then(nibble);
-        let (Some(high), Some(low)) = (high, low) else {
+    for (slot, [high, low]) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        let (Some(high), Some(low)) = (nibble(*high), nibble(*low)) else {
             return Err(blobs_err!(InvalidDigest, "blob digest is invalid"));
         };
         *slot = (high << 4) | low;

@@ -6,27 +6,57 @@
       {
         "name": "profile_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "profile_credential_replacements",
+            "name": "profile_id"
+          }
+        }
       },
       {
         "name": "candidate_ref",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile_credential_replacements",
+            "name": "candidate_ref"
+          }
+        }
       },
       {
         "name": "actor_key",
         "ordinal": 2,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "profile_credential_replacements",
+            "name": "actor_key"
+          }
+        }
       },
       {
         "name": "idempotency_key",
         "ordinal": 3,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "profile_credential_replacements",
+            "name": "idempotency_key"
+          }
+        }
       },
       {
         "name": "created_at",
         "ordinal": 4,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "profile_credential_replacements",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {

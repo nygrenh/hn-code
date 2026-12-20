@@ -24,12 +24,13 @@ pub fn decode(text: &str) -> Result<Vec<u8>, Error> {
     if !text.len().is_multiple_of(2) {
         return Err(serde_err!(InvalidHex, "hex text has an odd length"));
     }
-    text.as_bytes()
-        .chunks_exact(2)
-        .map(|pair| match pair {
-            [high, low] => Ok((nibble(*high)? << 4) | nibble(*low)?),
-            _ => Err(serde_err!(InvalidHex, "hex text has an odd length")),
-        })
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return Err(serde_err!(InvalidHex, "hex text has an odd length"));
+    }
+    pairs
+        .iter()
+        .map(|[high, low]| Ok((nibble(*high)? << 4) | nibble(*low)?))
         .collect()
 }
 

@@ -6,13 +6,14 @@
       {
         "name": "found!: i64",
         "ordinal": 0,
-        "type_info": "Null"
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Right": 1
     },
-    "nullable": [null]
+    "nullable": [false]
   },
   "hash": "fe3d82567fba3737a22e20264e5a474b13232a3e1fe2d8dfec7dd321bd05b4d5"
 }

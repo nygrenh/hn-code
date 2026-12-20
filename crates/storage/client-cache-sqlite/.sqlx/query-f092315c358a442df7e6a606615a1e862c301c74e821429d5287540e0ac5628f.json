@@ -6,22 +6,46 @@
       {
         "name": "scope",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "catalog_cache",
+            "name": "scope"
+          }
+        }
       },
       {
         "name": "entity_id",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "catalog_cache",
+            "name": "entity_id"
+          }
+        }
       },
       {
         "name": "change_seq",
         "ordinal": 2,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "catalog_cache",
+            "name": "change_seq"
+          }
+        }
       },
       {
         "name": "row",
         "ordinal": 3,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "catalog_cache",
+            "name": "row"
+          }
+        }
       }
     ],
     "parameters": {

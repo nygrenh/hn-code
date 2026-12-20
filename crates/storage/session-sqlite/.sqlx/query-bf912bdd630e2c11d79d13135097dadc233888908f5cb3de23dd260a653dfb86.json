@@ -6,7 +6,13 @@
       {
         "name": "from_turn_id",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_generate_title",
+            "name": "from_turn_id"
+          }
+        }
       }
     ],
     "parameters": {

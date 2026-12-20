@@ -6,17 +6,35 @@
       {
         "name": "session_id!",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "cached_sessions",
+            "name": "session_id"
+          }
+        }
       },
       {
         "name": "head_seq",
         "ordinal": 1,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "cached_sessions",
+            "name": "head_seq"
+          }
+        }
       },
       {
         "name": "head_hash",
         "ordinal": 2,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "cached_sessions",
+            "name": "head_hash"
+          }
+        }
       }
     ],
     "parameters": {

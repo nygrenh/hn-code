@@ -6,52 +6,112 @@
       {
         "name": "allow_fallbacks",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "allow_fallbacks"
+          }
+        }
       },
       {
         "name": "require_parameters",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "require_parameters"
+          }
+        }
       },
       {
         "name": "data_collection",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "data_collection"
+          }
+        }
       },
       {
         "name": "zdr",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "zdr"
+          }
+        }
       },
       {
         "name": "sort_by",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "sort_by"
+          }
+        }
       },
       {
         "name": "sort_partition",
         "ordinal": 5,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "sort_partition"
+          }
+        }
       },
       {
         "name": "max_price_prompt",
         "ordinal": 6,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "max_price_prompt"
+          }
+        }
       },
       {
         "name": "max_price_completion",
         "ordinal": 7,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "max_price_completion"
+          }
+        }
       },
       {
         "name": "preferred_min_throughput",
         "ordinal": 8,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "preferred_min_throughput"
+          }
+        }
       },
       {
         "name": "preferred_max_latency",
         "ordinal": 9,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profiles",
+            "name": "preferred_max_latency"
+          }
+        }
       }
     ],
     "parameters": {

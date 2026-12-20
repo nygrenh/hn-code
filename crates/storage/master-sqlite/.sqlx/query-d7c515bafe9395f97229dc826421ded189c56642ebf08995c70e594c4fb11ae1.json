@@ -6,187 +6,409 @@
       {
         "name": "session_id!",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "session_id"
+          }
+        }
       },
       {
         "name": "project_id",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "project_id"
+          }
+        }
       },
       {
         "name": "lifecycle",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "lifecycle"
+          }
+        }
       },
       {
         "name": "availability",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "availability"
+          }
+        }
       },
       {
         "name": "availability_reason",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "availability_reason"
+          }
+        }
       },
       {
         "name": "title",
         "ordinal": 5,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "title"
+          }
+        }
       },
       {
         "name": "title_source",
         "ordinal": 6,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "title_source"
+          }
+        }
       },
       {
         "name": "status",
         "ordinal": 7,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "status"
+          }
+        }
       },
       {
         "name": "error_reason",
         "ordinal": 8,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "error_reason"
+          }
+        }
       },
       {
         "name": "mode",
         "ordinal": 9,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "mode"
+          }
+        }
       },
       {
         "name": "default_profile_id",
         "ordinal": 10,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "default_profile_id"
+          }
+        }
       },
       {
         "name": "queued_count",
         "ordinal": 11,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "queued_count"
+          }
+        }
       },
       {
         "name": "pending_approval_id",
         "ordinal": 12,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "pending_approval_id"
+          }
+        }
       },
       {
         "name": "attention_kind",
         "ordinal": 13,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "attention_kind"
+          }
+        }
       },
       {
         "name": "attention_turn_id",
         "ordinal": 14,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "attention_turn_id"
+          }
+        }
       },
       {
         "name": "attention_at",
         "ordinal": 15,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "attention_at"
+          }
+        }
       },
       {
         "name": "attention_seq",
         "ordinal": 16,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "attention_seq"
+          }
+        }
       },
       {
         "name": "attention_approval_id",
         "ordinal": 17,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "attention_approval_id"
+          }
+        }
       },
       {
         "name": "attention_detail",
         "ordinal": 18,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "attention_detail"
+          }
+        }
       },
       {
         "name": "last_resolved_approval_id",
         "ordinal": 19,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_resolved_approval_id"
+          }
+        }
       },
       {
         "name": "last_resolved_outcome",
         "ordinal": 20,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_resolved_outcome"
+          }
+        }
       },
       {
         "name": "last_resolved_by",
         "ordinal": 21,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_resolved_by"
+          }
+        }
       },
       {
         "name": "pending_approvals",
         "ordinal": 22,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "pending_approvals"
+          }
+        }
       },
       {
         "name": "last_activity_at",
         "ordinal": 23,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_activity_at"
+          }
+        }
       },
       {
         "name": "indexed_through_seq",
         "ordinal": 24,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "indexed_through_seq"
+          }
+        }
       },
       {
         "name": "summary_version",
         "ordinal": 25,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "summary_version"
+          }
+        }
       },
       {
         "name": "open_epoch",
         "ordinal": 26,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "open_epoch"
+          }
+        }
       },
       {
         "name": "created_by_kind",
         "ordinal": 27,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "created_by_kind"
+          }
+        }
       },
       {
         "name": "created_by_device",
         "ordinal": 28,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "created_by_device"
+          }
+        }
       },
       {
         "name": "created_at",
         "ordinal": 29,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "created_at"
+          }
+        }
       },
       {
         "name": "archived_at",
         "ordinal": 30,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "archived_at"
+          }
+        }
       },
       {
         "name": "archived_by_kind",
         "ordinal": 31,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "archived_by_kind"
+          }
+        }
       },
       {
         "name": "archived_by_device",
         "ordinal": 32,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "archived_by_device"
+          }
+        }
       },
       {
         "name": "delete_requested_at",
         "ordinal": 33,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "delete_requested_at"
+          }
+        }
       },
       {
         "name": "deleted_by_kind",
         "ordinal": 34,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "deleted_by_kind"
+          }
+        }
       },
       {
         "name": "deleted_by_device",
         "ordinal": 35,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "deleted_by_device"
+          }
+        }
       },
       {
         "name": "change_seq",
         "ordinal": 36,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "change_seq"
+          }
+        }
       }
     ],
     "parameters": {

@@ -6,32 +6,68 @@
       {
         "name": "op",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_set_policy_rules",
+            "name": "op"
+          }
+        }
       },
       {
         "name": "tool_name",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_set_policy_rules",
+            "name": "tool_name"
+          }
+        }
       },
       {
         "name": "effect",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_set_policy_rules",
+            "name": "effect"
+          }
+        }
       },
       {
         "name": "matcher",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_set_policy_rules",
+            "name": "matcher"
+          }
+        }
       },
       {
         "name": "pattern",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_set_policy_rules",
+            "name": "pattern"
+          }
+        }
       },
       {
         "name": "rule_id",
         "ordinal": 5,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_set_policy_rules",
+            "name": "rule_id"
+          }
+        }
       }
     ],
     "parameters": {

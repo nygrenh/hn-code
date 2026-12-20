@@ -6,12 +6,24 @@
       {
         "name": "digest",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_attachments",
+            "name": "digest"
+          }
+        }
       },
       {
         "name": "name",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_attachments",
+            "name": "name"
+          }
+        }
       }
     ],
     "parameters": {

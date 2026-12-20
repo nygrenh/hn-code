@@ -6,7 +6,13 @@
       {
         "name": "change_seq",
         "ordinal": 0,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "queue_changes",
+            "name": "change_seq"
+          }
+        }
       }
     ],
     "parameters": {

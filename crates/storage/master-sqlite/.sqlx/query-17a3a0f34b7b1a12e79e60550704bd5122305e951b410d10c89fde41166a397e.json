@@ -6,12 +6,24 @@
       {
         "name": "list",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profile_slugs",
+            "name": "list"
+          }
+        }
       },
       {
         "name": "slug",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "openrouter_profile_slugs",
+            "name": "slug"
+          }
+        }
       }
     ],
     "parameters": {

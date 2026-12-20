@@ -6,7 +6,13 @@
       {
         "name": "session_id!",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "cached_sessions",
+            "name": "session_id"
+          }
+        }
       }
     ],
     "parameters": {

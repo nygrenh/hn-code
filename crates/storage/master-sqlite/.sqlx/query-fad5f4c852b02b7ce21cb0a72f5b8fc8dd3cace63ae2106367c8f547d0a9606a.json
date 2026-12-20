@@ -6,62 +6,134 @@
       {
         "name": "boot_epoch",
         "ordinal": 0,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "boot_epoch"
+          }
+        }
       },
       {
         "name": "created_at",
         "ordinal": 1,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "created_at"
+          }
+        }
       },
       {
         "name": "default_profile_id",
         "ordinal": 2,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "default_profile_id"
+          }
+        }
       },
       {
         "name": "default_mode",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "default_mode"
+          }
+        }
       },
       {
         "name": "default_edit",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "default_edit"
+          }
+        }
       },
       {
         "name": "default_run_commands",
         "ordinal": 5,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "default_run_commands"
+          }
+        }
       },
       {
         "name": "display_name",
         "ordinal": 6,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "display_name"
+          }
+        }
       },
       {
         "name": "key_store_backend",
         "ordinal": 7,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "key_store_backend"
+          }
+        }
       },
       {
         "name": "master_id",
         "ordinal": 8,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "master_id"
+          }
+        }
       },
       {
         "name": "master_static_pub",
         "ordinal": 9,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "master_static_pub"
+          }
+        }
       },
       {
         "name": "title_profile_id",
         "ordinal": 10,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "title_profile_id"
+          }
+        }
       },
       {
         "name": "tombstone_floor",
         "ordinal": 11,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "tombstone_floor"
+          }
+        }
       }
     ],
     "parameters": {

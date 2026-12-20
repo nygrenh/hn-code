@@ -6,17 +6,35 @@
       {
         "name": "revision",
         "ordinal": 0,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "queue_meta",
+            "name": "revision"
+          }
+        }
       },
       {
         "name": "next_change_seq",
         "ordinal": 1,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "queue_meta",
+            "name": "next_change_seq"
+          }
+        }
       },
       {
         "name": "change_floor",
         "ordinal": 2,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "queue_meta",
+            "name": "change_floor"
+          }
+        }
       }
     ],
     "parameters": {

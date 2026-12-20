@@ -6,52 +6,112 @@
       {
         "name": "master_id!",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "master_id"
+          }
+        }
       },
       {
         "name": "master_static_pub",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "master_static_pub"
+          }
+        }
       },
       {
         "name": "label",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "label"
+          }
+        }
       },
       {
         "name": "endpoints",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "endpoints"
+          }
+        }
       },
       {
         "name": "credential_alias",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "credential_alias"
+          }
+        }
       },
       {
         "name": "device_id",
         "ordinal": 5,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "device_id"
+          }
+        }
       },
       {
         "name": "auto_connect",
         "ordinal": 6,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "auto_connect"
+          }
+        }
       },
       {
         "name": "state",
         "ordinal": 7,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "state"
+          }
+        }
       },
       {
         "name": "added_at",
         "ordinal": 8,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "added_at"
+          }
+        }
       },
       {
         "name": "last_ready_at",
         "ordinal": 9,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "masters",
+            "name": "last_ready_at"
+          }
+        }
       }
     ],
     "parameters": {

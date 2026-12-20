@@ -247,7 +247,7 @@ pub(super) fn write_png(pixmap: &tiny_skia::Pixmap, directory: &Path, name: &str
     std::fs::create_dir_all(directory).expect("render evidence directory");
     // The renderer draws BGRA; swap so the file shows the real colours.
     let mut rgba = pixmap.clone();
-    for pixel in rgba.data_mut().chunks_exact_mut(4) {
+    for pixel in rgba.data_mut().as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     rgba.save_png(directory.join(format!("{name}.png")))

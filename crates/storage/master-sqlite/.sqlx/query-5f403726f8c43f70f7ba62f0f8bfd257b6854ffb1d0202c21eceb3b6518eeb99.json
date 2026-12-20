@@ -6,12 +6,19 @@
       {
         "name": "tombstone_floor",
         "ordinal": 0,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "master_metadata",
+            "name": "tombstone_floor"
+          }
+        }
       },
       {
         "name": "head!: i64",
         "ordinal": 1,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
