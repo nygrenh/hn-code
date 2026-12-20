@@ -2,9 +2,9 @@
 use crate::prelude::*;
 
 use agent::{
-    DiffSummary, Effect, FieldValue, FileChange, OutputKind, PolicySubject, ScriptResult,
-    StructuredDiff, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolStatus,
-    Truncation,
+    BodyKind, DiffSummary, Effect, FieldType, FieldValue, FileChange, OutputKind, PolicySubject,
+    ScriptResult, StructuredDiff, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome,
+    ToolStatus, Truncation,
 };
 use base::BoxFuture;
 use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -17,12 +17,35 @@ use crate::{
     diff::file_diff,
     registry::{describe, path_subject},
     report::{finish, typed, unfinished},
+    shape::{Decl, REQ, signature},
 };
 
 const NAME: &str = "edit";
 const DESCRIPTION: &str = "Replace text in a workspace file. `old` must occur exactly once in \
     the file; include enough surrounding lines to make it unique. `new` replaces it.";
 const SCHEMA: &str = r#"{"type":"object","properties":{"path":{"type":"string","description":"File path relative to the workspace root"},"old":{"type":"string","description":"Exact text to replace; must occur once"},"new":{"type":"string","description":"Replacement text"}},"required":["path","old","new"],"additionalProperties":false}"#;
+
+pub(crate) const RESULT: &[Decl] = &[(
+    "changed",
+    FieldType::Bool,
+    REQ,
+    "The file's contents changed.",
+)];
+const INPUT: &[Decl] = &[
+    (
+        "path",
+        FieldType::Text,
+        REQ,
+        "File path relative to the workspace root.",
+    ),
+    (
+        "old",
+        FieldType::Text,
+        REQ,
+        "Exact text to replace; must occur once.",
+    ),
+    ("new", FieldType::Text, REQ, "Replacement text."),
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,15 +67,16 @@ impl EditTool {
     ///
     /// [`ErrorKind::Internal`] if the built-in descriptor is refused. No side effects.
     pub fn try_new() -> Result<Self, Error> {
+        let descriptor = describe(
+            NAME,
+            DESCRIPTION,
+            SCHEMA,
+            Effect::WriteWorkspace.into(),
+            (Duration::from_secs(30), Duration::from_secs(60)),
+            OutputKind::Diff,
+        )?;
         Ok(Self {
-            descriptor: describe(
-                NAME,
-                DESCRIPTION,
-                SCHEMA,
-                Effect::WriteWorkspace.into(),
-                (Duration::from_secs(30), Duration::from_secs(60)),
-                OutputKind::Diff,
-            )?,
+            descriptor: descriptor.with_signature(signature(INPUT, RESULT, BodyKind::Text)?),
         })
     }
 
@@ -121,7 +145,11 @@ pub(crate) fn diff_outcome(verb: &str, diff: StructuredDiff) -> Result<ToolOutco
         "{verb} {path}: +{} -{} lines",
         summary.insertions, summary.deletions
     );
-    let changed = !diff.files.is_empty();
+    // An identical rewrite has no hunks; a new file counts even when empty.
+    let changed = diff
+        .files
+        .iter()
+        .any(|file| !file.hunks.is_empty() || matches!(file.change, FileChange::Added));
     let result = typed(
         ScriptResult::new(Truncation::Complete)
             .with_field("changed", FieldValue::Bool(changed))

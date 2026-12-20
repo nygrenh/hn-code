@@ -8,7 +8,8 @@
 //! as [`agent::ToolStatus::Error`] outcomes rather than errors.
 //!
 //! Error kinds: `InvalidArguments`, `PathEscape`, `NotFound`, `TooLarge`,
-//! `NoMatch`, `Ambiguous`, `NotText`, `Io` and `Busy` become error outcomes;
+//! `NoMatch`, `Ambiguous`, `NotText`, `Io`, `Busy` (the blocking pool is full) and
+//! `ResourceBusy` (no worker became free before the call's deadline) become error outcomes;
 //! `Blobs`, `Command` and `Internal` are returned as
 //! [`agent::Error`]s.
 #![forbid(unsafe_code)]
@@ -26,6 +27,7 @@ error_base::define_error!(
         NotText,
         Io,
         Busy,
+        ResourceBusy,
         Blobs,
         Command,
         Internal
@@ -49,6 +51,7 @@ mod registry;
 mod report;
 mod run_command;
 mod search;
+mod shape;
 mod write;
 
 pub mod prelude;

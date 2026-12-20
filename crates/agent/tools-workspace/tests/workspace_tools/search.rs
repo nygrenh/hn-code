@@ -69,7 +69,7 @@ async fn search_stops_at_its_match_bound_and_bounds_the_summary() {
     assert!(
         outcome
             .summary()
-            .starts_with("200 matches in 1 files; stopped at 200 matches")
+            .starts_with("200 matches in 1 files; truncated at the 200-match limit")
     );
     assert!(outcome.summary().len() <= MAX_TOOL_SUMMARY_BYTES);
     let blob = fixture.blobs.stored.lock().unwrap()[0].clone();

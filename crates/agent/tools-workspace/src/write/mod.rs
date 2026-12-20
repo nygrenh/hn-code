@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    Effect, FileChange, OutputKind, PolicySubject, StructuredDiff, Tool, ToolArgs, ToolContext,
-    ToolDescriptor, ToolOutcome,
+    BodyKind, Effect, FieldType, FileChange, OutputKind, PolicySubject, StructuredDiff, Tool,
+    ToolArgs, ToolContext, ToolDescriptor, ToolOutcome,
 };
 use base::BoxFuture;
 use folder::{EntryKind, ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -14,15 +14,31 @@ use crate::{
     args::{from_folder, parse, slash_path, workspace_path},
     bounded::blocking,
     diff::file_diff,
-    edit::diff_outcome,
+    edit::{RESULT, diff_outcome},
     registry::{describe, path_subject},
     report::{finish, unfinished},
+    shape::{Decl, REQ, signature},
 };
 
 const NAME: &str = "write";
 const DESCRIPTION: &str = "Create a workspace file, or replace its whole contents. Missing \
     parent directories are created. Prefer `edit` for changes to part of a file.";
 const SCHEMA: &str = r#"{"type":"object","properties":{"path":{"type":"string","description":"File path relative to the workspace root"},"content":{"type":"string","description":"The complete new file contents"}},"required":["path","content"],"additionalProperties":false}"#;
+
+const INPUT: &[Decl] = &[
+    (
+        "path",
+        FieldType::Text,
+        REQ,
+        "File path relative to the workspace root.",
+    ),
+    (
+        "content",
+        FieldType::Text,
+        REQ,
+        "The complete new file contents.",
+    ),
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,15 +59,16 @@ impl WriteTool {
     ///
     /// [`ErrorKind::Internal`] if the built-in descriptor is refused. No side effects.
     pub fn try_new() -> Result<Self, Error> {
+        let descriptor = describe(
+            NAME,
+            DESCRIPTION,
+            SCHEMA,
+            Effect::WriteWorkspace.into(),
+            (Duration::from_secs(30), Duration::from_secs(60)),
+            OutputKind::Diff,
+        )?;
         Ok(Self {
-            descriptor: describe(
-                NAME,
-                DESCRIPTION,
-                SCHEMA,
-                Effect::WriteWorkspace.into(),
-                (Duration::from_secs(30), Duration::from_secs(60)),
-                OutputKind::Diff,
-            )?,
+            descriptor: descriptor.with_signature(signature(INPUT, RESULT, BodyKind::Text)?),
         })
     }
 

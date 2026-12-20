@@ -2,8 +2,9 @@
 use crate::prelude::*;
 
 use agent::{
-    BlobRef, Effect, EffectSet, FieldValue, MAX_TOOL_PREVIEW_BYTES, OutputKind, PolicySubject,
-    ScriptResult, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolStatus, Truncation,
+    BlobRef, BodyKind, Effect, EffectSet, Entry, FieldType, MAX_TOOL_PREVIEW_BYTES, OperationEnd,
+    OperationKind, OutputKind, PolicySubject, ScriptResult, Tool, ToolArgs, ToolContext,
+    ToolDescriptor, ToolOutcome, ToolStatus, Truncation,
 };
 use base::BoxFuture;
 use exec::{CommandLine, CommandRequest, CommandResult, CommandStatus, ExecutionIo};
@@ -16,7 +17,8 @@ use std::{
 use crate::{
     args::parse,
     registry::describe,
-    report::{TEXT_MEDIA_TYPE, finish, typed},
+    report::{Meta, TEXT_MEDIA_TYPE, finish, typed},
+    shape::{Decl, OPT, REQ, signature},
 };
 
 pub(crate) use shell::Shell;
@@ -25,6 +27,65 @@ mod shell;
 
 const NAME: &str = "run_command";
 const SCHEMA: &str = r#"{"type":"object","properties":{"command":{"type":"string","description":"Shell command line"},"timeout":{"type":"integer","minimum":1,"maximum":1800,"description":"Seconds before the command is stopped; default 120"}},"required":["command"],"additionalProperties":false}"#;
+const INPUT: &[Decl] = &[
+    ("command", FieldType::Text, REQ, "Shell command line."),
+    (
+        "timeout",
+        FieldType::Int,
+        OPT,
+        "Seconds before the command is stopped.",
+    ),
+];
+const OUTPUT: &[Decl] = &[
+    (
+        "exitCode",
+        FieldType::Int,
+        OPT,
+        "Exit code; None unless the command exited.",
+    ),
+    (
+        "status",
+        FieldType::Text,
+        REQ,
+        "exited, signaled, timed_out or cancelled.",
+    ),
+    (
+        "signal",
+        FieldType::Int,
+        OPT,
+        "Signal number of a signaled command.",
+    ),
+    (
+        "captured_bytes",
+        FieldType::Int,
+        REQ,
+        "Output bytes retained for reading.",
+    ),
+    (
+        "original_bytes",
+        FieldType::Int,
+        OPT,
+        "Output bytes the command wrote.",
+    ),
+    (
+        "capture",
+        FieldType::Text,
+        REQ,
+        "complete, or truncated when the capture cap dropped output.",
+    ),
+    (
+        "capture_loss",
+        FieldType::Text,
+        OPT,
+        "Why capture is truncated.",
+    ),
+    (
+        "lossy_utf8",
+        FieldType::Bool,
+        REQ,
+        "Invalid UTF-8 in the text was replaced.",
+    ),
+];
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(120);
 const MAX_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
@@ -55,16 +116,17 @@ impl RunCommandTool {
 
     /// Builds the tool for `shell`, which must be the executor's shell.
     pub(crate) fn for_shell(shell: Shell) -> Result<Self, Error> {
+        let descriptor = describe(
+            NAME,
+            shell.description(),
+            SCHEMA,
+            EffectSet::from_iter([Effect::RunProcess, Effect::WriteWorkspace]),
+            (DEFAULT_DEADLINE, MAX_DEADLINE),
+            OutputKind::Process,
+        )?;
         Ok(Self {
             shell,
-            descriptor: describe(
-                NAME,
-                shell.description(),
-                SCHEMA,
-                EffectSet::from_iter([Effect::RunProcess, Effect::WriteWorkspace]),
-                (DEFAULT_DEADLINE, MAX_DEADLINE),
-                OutputKind::Process,
-            )?,
+            descriptor: descriptor.with_signature(signature(INPUT, OUTPUT, BodyKind::Text)?),
         })
     }
 
@@ -94,10 +156,50 @@ impl RunCommandTool {
             context.progress(),
             context.cancellation().clone(),
         );
+        let guard = match context.begin_operation(OperationKind::Process, NAME) {
+            Ok(guard) => guard,
+            Err(error) if matches!(error.kind(), agent::ErrorKind::Cancelled) => {
+                return Ok(ToolOutcome::new(
+                    ToolStatus::Cancelled,
+                    "run_command was cancelled",
+                ));
+            }
+            Err(error) => {
+                return Err(tools_workspace_err!(
+                    Internal,
+                    "operation could not be registered",
+                    error
+                ));
+            }
+        };
+        match guard.enter() {
+            Entry::Proceed => {}
+            Entry::Cancelled => {
+                guard.finish(OperationEnd::Completed);
+                return Ok(ToolOutcome::new(
+                    ToolStatus::Cancelled,
+                    "run_command was cancelled",
+                ));
+            }
+            Entry::DeadlineExpired => {
+                guard.finish(OperationEnd::Completed);
+                return Ok(ToolOutcome::new(
+                    ToolStatus::TimedOut,
+                    "run_command timed out",
+                ));
+            }
+        }
+        // A dropped future drops the guard, which the supervisor records as dropped.
         let result = context
             .executor()
             .execute(context.workspace().root(), request, io)
-            .await
+            .await;
+        guard.finish(if result.is_ok() {
+            OperationEnd::Completed
+        } else {
+            OperationEnd::Failed
+        });
+        let result = result
             .map_err(|error| tools_workspace_err!(Command, "command could not run", error))?;
         outcome(result)
     }
@@ -152,75 +254,120 @@ fn requested(timeout: Option<u64>) -> Result<Option<Duration>, Error> {
     }
 }
 
+/// Whether `bytes` would change in a lossy UTF-8 conversion.
+///
+/// A tail preview may start inside a character; those leading bytes are not invalid text.
+fn lossy(bytes: &[u8], cut_prefix: bool) -> bool {
+    let skip = if cut_prefix {
+        bytes
+            .iter()
+            .take(3)
+            .take_while(|byte| **byte & 0xC0 == 0x80)
+            .count()
+    } else {
+        0
+    };
+    bytes
+        .get(skip..)
+        .is_some_and(|rest| std::str::from_utf8(rest).is_err())
+}
+
 fn outcome(result: CommandResult) -> Result<ToolOutcome, Error> {
     let status = result.status();
     let output = result.into_output();
-    let blob = output
-        .blob()
+    let spooled = output.blob();
+    let blob = spooled
         .map(|spooled| {
             BlobRef::try_new(spooled.digest(), spooled.size(), TEXT_MEDIA_TYPE).map_err(|error| {
                 tools_workspace_err!(Internal, "spooled output reference is invalid", error)
             })
         })
         .transpose()?;
-    let truncated = output.truncated() || output.blob().is_some_and(|spooled| spooled.truncated());
+    // The preview is only a tail; the spool alone says whether capture lost output.
+    let native_loss = spooled.is_some_and(|spooled| spooled.truncated());
+    let preview_cut = output.truncated();
+    let captured = spooled.map_or(output.preview().len() as u64, |spooled| spooled.size());
+    let original = output.total_bytes();
+    let invalid = lossy(output.preview(), preview_cut);
     let preview = String::from_utf8_lossy(output.preview()).into_owned();
-    let (tool_status, header, exit_code) = match status {
-        CommandStatus::Exited { code: 0 } => (ToolStatus::Ok, "exit code 0".to_owned(), Some(0)),
+    let (tool_status, header, exit_code, name, signal) = match status {
+        CommandStatus::Exited { code: 0 } => (
+            ToolStatus::Ok,
+            "exit code 0".to_owned(),
+            Some(0),
+            "exited",
+            None,
+        ),
         CommandStatus::Exited { code } => {
             let header = format!("command exited with code {code}");
             let status = ToolStatus::Error {
                 message: header.clone(),
             };
-            (status, header, Some(code))
+            (status, header, Some(code), "exited", None)
         }
         CommandStatus::Signaled { signal } => {
             let header = format!("command was killed by signal {signal}");
             let status = ToolStatus::Error {
                 message: header.clone(),
             };
-            (status, header, None)
+            (status, header, None, "signaled", Some(signal))
         }
-        CommandStatus::TimedOut { .. } => {
-            (ToolStatus::TimedOut, "command timed out".to_owned(), None)
-        }
+        CommandStatus::TimedOut { .. } => (
+            ToolStatus::TimedOut,
+            "command timed out".to_owned(),
+            None,
+            "timed_out",
+            None,
+        ),
         CommandStatus::Cancelled { .. } => (
             ToolStatus::Cancelled,
             "command was cancelled".to_owned(),
             None,
+            "cancelled",
+            None,
         ),
     };
-    let note = if truncated {
-        " [output truncated: the end is shown, the full output is stored]"
+    let note = if native_loss {
+        " [output truncated: the capture limit dropped output]"
+    } else if preview_cut {
+        " [the end of the output is shown; the full output is stored]"
     } else {
         ""
     };
     // The model reads summary then preview, so the output goes in the preview only.
     // Without a stored blob the preview is the whole capture; with one, the blob is.
-    let native_loss = output.blob().is_some_and(|spooled| spooled.truncated());
-    let body_result = ScriptResult::new(if native_loss {
+    let truncation = if native_loss {
         Truncation::Truncated
     } else {
         Truncation::Complete
-    });
-    let body_result = match &blob {
-        Some(blob) => body_result.with_blob(blob.clone()),
-        None => typed(body_result.with_text(preview.as_str()))?,
     };
-    let body_result = typed(body_result.with_field(
-        "exit_code",
-        exit_code.map_or(FieldValue::Null, |code| FieldValue::Int(i64::from(code))),
-    ))?;
+    let meta = Meta::default()
+        .maybe_signed("exitCode", exit_code)
+        .label("status", name)
+        .maybe_signed("signal", signal)
+        .int("captured_bytes", captured)
+        .int("original_bytes", original)
+        .label(
+            "capture",
+            if native_loss { "truncated" } else { "complete" },
+        )
+        .maybe_label("capture_loss", native_loss.then_some("capture_limit"))
+        .flag("lossy_utf8", invalid);
+    let mut script = meta.apply(ScriptResult::new(truncation))?;
+    script = match &blob {
+        Some(blob) => script.with_blob(blob.clone()),
+        None => typed(script.with_text(preview.as_str()))?,
+    };
     let mut outcome = ToolOutcome::new(tool_status, format!("{header}{note}"))
         .with_preview(preview)
-        .with_result(body_result);
+        .with_result(script);
     if let Some(code) = exit_code {
         outcome = outcome.with_exit_code(code);
     }
     if let Some(blob) = blob {
         outcome = outcome.with_output(blob);
     }
-    if truncated {
+    if native_loss || preview_cut {
         outcome = outcome.with_truncated_output();
     }
     Ok(outcome)

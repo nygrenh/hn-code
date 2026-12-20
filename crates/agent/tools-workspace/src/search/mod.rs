@@ -2,31 +2,31 @@
 use crate::prelude::*;
 
 use agent::{
-    Effect, OutputKind, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, Truncation,
+    BodyKind, Effect, FieldType, OutputKind, Tool, ToolArgs, ToolContext, ToolDescriptor,
+    ToolOutcome, Truncation,
 };
 use base::BoxFuture;
 use folder::{EntryKind, ReadWindow, WalkLimits, WorkspaceHandle, WorkspacePath};
 use regex::{Regex, RegexBuilder};
-use runtime_base::CancellationToken;
 use serde::Deserialize;
-use std::{
-    fmt,
-    time::{Duration, Instant},
-};
+use std::{fmt, time::Duration};
 
 use crate::{
     args::{from_folder, parse, slash_path},
-    bounded::blocking,
+    bounded::{Stop, blocking},
     glob,
     registry::describe,
-    report::{finish, text, unfinished},
+    report::{Meta, finish, text, unfinished},
+    shape::{Decl, OPT, REQ, signature},
 };
 
 const NAME: &str = "search";
 const DESCRIPTION: &str = "Search the workspace's text files line by line. `pattern` is a \
     regular expression, or plain text when `literal` is true. `path_glob` limits the files: \
     `*` and `?` match within a path segment, `**` spans segments, and a glob without `/` \
-    matches file names. Results are bounded.";
+    matches file names. Results are bounded by a match limit and a file-walk limit; when the \
+    result is truncated, matches were left out, so narrow `path_glob` or `pattern`. Scripts must \
+    check `truncated`. Files over 1 MiB and binary files are skipped and counted in `skipped`.";
 const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false}},"required":["pattern"],"additionalProperties":false}"#;
 
 /// Longest accepted pattern or glob, in bytes.
@@ -43,6 +43,64 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_MATCHES: usize = 200;
 /// Matched lines are cut to this many bytes.
 const MAX_LINE_BYTES: usize = 240;
+/// Advice sent with every truncated result.
+const NARROWING: &str =
+    "narrow path_glob to fewer directories or file types, or make pattern more specific";
+
+const INPUT: &[Decl] = &[
+    (
+        "pattern",
+        FieldType::Text,
+        REQ,
+        "Regular expression, or text when literal is true.",
+    ),
+    (
+        "path_glob",
+        FieldType::Text,
+        OPT,
+        "Glob over paths relative to the workspace root.",
+    ),
+    (
+        "literal",
+        FieldType::Bool,
+        OPT,
+        "Treat pattern as plain text.",
+    ),
+];
+const OUTPUT: &[Decl] = &[
+    ("matches", FieldType::Int, REQ, "Matches returned."),
+    ("files", FieldType::Int, REQ, "Files with a match."),
+    (
+        "skipped",
+        FieldType::Int,
+        REQ,
+        "Large, binary or unreadable files not searched.",
+    ),
+    (
+        "match_limit",
+        FieldType::Int,
+        REQ,
+        "Most matches one search returns.",
+    ),
+    (
+        "walk_limit",
+        FieldType::Int,
+        REQ,
+        "Most entries one search walks.",
+    ),
+    (
+        "reason",
+        FieldType::Text,
+        OPT,
+        "Why truncated: match_limit, walk_limit or stopped.",
+    ),
+    (
+        "suggestion",
+        FieldType::Text,
+        OPT,
+        "How to narrow the next search.",
+    ),
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,15 +124,16 @@ impl SearchTool {
     ///
     /// [`ErrorKind::Internal`] if the built-in descriptor is refused. No side effects.
     pub fn try_new() -> Result<Self, Error> {
+        let descriptor = describe(
+            NAME,
+            DESCRIPTION,
+            SCHEMA,
+            Effect::ReadWorkspace.into(),
+            (Duration::from_secs(30), Duration::from_secs(120)),
+            OutputKind::Text,
+        )?;
         Ok(Self {
-            descriptor: describe(
-                NAME,
-                DESCRIPTION,
-                SCHEMA,
-                Effect::ReadWorkspace.into(),
-                (Duration::from_secs(30), Duration::from_secs(120)),
-                OutputKind::Text,
-            )?,
+            descriptor: descriptor.with_signature(signature(INPUT, OUTPUT, BodyKind::Text)?),
         })
     }
 
@@ -94,10 +153,7 @@ impl SearchTool {
                 "path_glob is too long"
             ));
         }
-        let stop = Stop {
-            cancellation: context.cancellation().clone(),
-            deadline: context.deadline(),
-        };
+        let stop = Stop::of(&context);
         let step = blocking(&context, NAME, move |workspace| {
             scan(workspace, &matcher, path_glob.as_deref(), &stop)
         })
@@ -106,17 +162,27 @@ impl SearchTool {
             Ok(found) => found?,
             Err(stopped) => return Ok(stopped.into()),
         };
-        let truncation = if found.match_bound || found.walk_bound || found.stopped {
+        let reason = found.reason();
+        let truncation = if reason.is_some() {
             Truncation::Truncated
         } else {
             Truncation::Complete
         };
+        let meta = Meta::default()
+            .int("matches", found.lines.len() as u64)
+            .int("files", found.files as u64)
+            .int("skipped", found.skipped as u64)
+            .int("match_limit", MAX_MATCHES as u64)
+            .int("walk_limit", MAX_WALK_ENTRIES as u64)
+            .maybe_label("reason", reason)
+            .maybe_label("suggestion", reason.map(|_| NARROWING));
         text(
             &context,
             NAME,
             &found.header(),
             found.lines.join("\n"),
             truncation,
+            meta,
         )
         .await
     }
@@ -145,18 +211,6 @@ impl fmt::Debug for SearchTool {
     }
 }
 
-/// Lets the blocking scan end early on Stop or the deadline.
-struct Stop {
-    cancellation: CancellationToken,
-    deadline: Instant,
-}
-
-impl Stop {
-    fn reached(&self) -> bool {
-        self.cancellation.is_cancelled() || Instant::now() >= self.deadline
-    }
-}
-
 #[derive(Default)]
 struct Found {
     lines: Vec<String>,
@@ -168,16 +222,36 @@ struct Found {
 }
 
 impl Found {
+    /// The first limit that left matches out, if any.
+    const fn reason(&self) -> Option<&'static str> {
+        if self.match_bound {
+            Some("match_limit")
+        } else if self.walk_bound {
+            Some("walk_limit")
+        } else if self.stopped {
+            Some("stopped")
+        } else {
+            None
+        }
+    }
+
     fn header(&self) -> String {
         let mut header = format!("{} matches in {} files", self.lines.len(), self.files);
         if self.match_bound {
-            header.push_str(&format!("; stopped at {MAX_MATCHES} matches"));
+            header.push_str(&format!(
+                "; truncated at the {MAX_MATCHES}-match limit, more matches exist"
+            ));
         }
         if self.walk_bound {
-            header.push_str("; the walk hit its entry bound, narrow path_glob");
+            header.push_str(&format!(
+                "; truncated: the walk stopped at {MAX_WALK_ENTRIES} entries, later files were not searched"
+            ));
         }
         if self.stopped {
-            header.push_str("; stopped early by the deadline or a stop");
+            header.push_str("; truncated: stopped early by the deadline or a stop");
+        }
+        if self.reason().is_some() {
+            header.push_str(&format!("; to continue, {NARROWING}"));
         }
         if self.skipped > 0 {
             header.push_str(&format!("; skipped {} large or binary files", self.skipped));

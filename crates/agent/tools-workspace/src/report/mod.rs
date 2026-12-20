@@ -2,7 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    MAX_TOOL_SUMMARY_BYTES, ScriptResult, ToolContext, ToolOutcome, ToolStatus, Truncation,
+    FieldValue, MAX_TOOL_SUMMARY_BYTES, ScriptResult, ToolContext, ToolOutcome, ToolStatus,
+    Truncation,
 };
 
 use crate::bounded::{Step, bounded};
@@ -76,18 +77,78 @@ pub(crate) fn typed(result: Result<ScriptResult, agent::Error>) -> Result<Script
     result.map_err(|error| tools_workspace_err!(Internal, "typed result is invalid", error))
 }
 
+/// The metadata fields of a typed result, in declaration order.
+#[derive(Default)]
+pub(crate) struct Meta(Vec<(&'static str, FieldValue)>);
+
+impl Meta {
+    pub(crate) fn flag(mut self, name: &'static str, value: bool) -> Self {
+        self.0.push((name, FieldValue::Bool(value)));
+        self
+    }
+
+    pub(crate) fn int(mut self, name: &'static str, value: u64) -> Self {
+        self.0.push((
+            name,
+            FieldValue::Int(i64::try_from(value).unwrap_or(i64::MAX)),
+        ));
+        self
+    }
+
+    pub(crate) fn maybe_signed(mut self, name: &'static str, value: Option<i32>) -> Self {
+        let value = value.map_or(FieldValue::Null, |value| FieldValue::Int(i64::from(value)));
+        self.0.push((name, value));
+        self
+    }
+
+    pub(crate) fn label(mut self, name: &'static str, value: &str) -> Self {
+        self.0.push((name, FieldValue::Text(value.to_owned())));
+        self
+    }
+
+    pub(crate) fn maybe_int(self, name: &'static str, value: Option<u64>) -> Self {
+        match value {
+            Some(value) => self.int(name, value),
+            None => self.null(name),
+        }
+    }
+
+    pub(crate) fn maybe_label(self, name: &'static str, value: Option<&str>) -> Self {
+        match value {
+            Some(value) => self.label(name, value),
+            None => self.null(name),
+        }
+    }
+
+    pub(crate) fn null(mut self, name: &'static str) -> Self {
+        self.0.push((name, FieldValue::Null));
+        self
+    }
+
+    /// Adds every field to `result`.
+    pub(crate) fn apply(self, result: ScriptResult) -> Result<ScriptResult, Error> {
+        self.0
+            .into_iter()
+            .try_fold(result, |result, (name, value)| {
+                typed(result.with_field(name, value))
+            })
+    }
+}
+
 /// `header` and `body` as the summary; a body that does not fit is previewed and stored as a blob.
 ///
-/// The script-facing result carries the body itself, inline or as the stored blob.
+/// The script-facing result carries the body itself, inline or as the stored blob, and `meta`.
 pub(crate) async fn text(
     context: &ToolContext<'_>,
     tool: &'static str,
     header: &str,
     body: String,
     truncation: Truncation,
+    meta: Meta,
 ) -> Result<ToolOutcome, Error> {
     if header.len() + 1 + body.len() <= MAX_TOOL_SUMMARY_BYTES {
-        let result = typed(ScriptResult::new(truncation).with_text(body.as_str()))?;
+        let result = meta.apply(ScriptResult::new(truncation))?;
+        let result = typed(result.with_text(body.as_str()))?;
         return Ok(
             ToolOutcome::new(ToolStatus::Ok, format!("{header}\n{body}")).with_result(result),
         );
@@ -102,8 +163,10 @@ pub(crate) async fn text(
         })?,
         Err(stopped) => return Ok(stopped.into()),
     };
-    let summary = format!("{header} [truncated: the start is shown, the full text is stored]");
-    let result = ScriptResult::new(truncation).with_blob(blob.clone());
+    let summary = format!("{header} [the start is shown; the full text is stored]");
+    let result = meta
+        .apply(ScriptResult::new(truncation))?
+        .with_blob(blob.clone());
     Ok(ToolOutcome::new(ToolStatus::Ok, summary)
         .with_preview(body)
         .with_output(blob)

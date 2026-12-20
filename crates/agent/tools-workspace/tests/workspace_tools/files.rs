@@ -15,7 +15,7 @@ async fn read_file_returns_the_whole_file_or_a_line_range() {
     assert_eq!(whole.status(), &ToolStatus::Ok);
     assert_eq!(
         whole.summary(),
-        "src/a.txt: lines 1-3 of 3\none\ntwo\nthree\n"
+        "src/a.txt: bytes 0-14 of 14\none\ntwo\nthree\n"
     );
     let range = fixture
         .call(
@@ -23,7 +23,7 @@ async fn read_file_returns_the_whole_file_or_a_line_range() {
             r#"{"path":"./src/a.txt","range":{"start":2,"end":2}}"#,
         )
         .await;
-    assert_eq!(range.summary(), "src/a.txt: lines 2-2 of 3\ntwo\n");
+    assert_eq!(range.summary(), "src/a.txt: lines 2-2\ntwo\n");
     assert!(!range.truncated());
 }
 
@@ -132,7 +132,11 @@ async fn read_file_above_the_read_limit_reads_only_the_bound() {
     fixture.write("a.txt", "abc\ndefghijkl\n");
     let outcome = fixture.call("read_file", r#"{"path":"a.txt"}"#).await;
     assert_eq!(outcome.status(), &ToolStatus::Ok);
-    assert!(outcome.summary().contains("exceeds the read limit"));
+    assert!(
+        outcome
+            .summary()
+            .contains("truncated, continue with offset 8")
+    );
     assert!(outcome.summary().ends_with("abc\ndefg"));
 }
 

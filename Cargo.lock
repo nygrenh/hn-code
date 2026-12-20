@@ -2388,6 +2388,7 @@ dependencies = [
  "hn-code-id-base",
  "hn-code-json-base",
  "hn-code-runtime-base",
+ "proptest",
  "regex",
  "serde",
  "similar",

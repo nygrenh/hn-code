@@ -48,7 +48,7 @@ async fn run_command_large_output_keeps_the_tail_and_references_the_spool() {
         blob.size(),
         fixture.spool.bytes.lock().unwrap().len() as u64
     );
-    assert!(outcome.summary().contains("output truncated"));
+    assert!(outcome.summary().contains("the full output is stored"));
 }
 
 #[tokio::test]

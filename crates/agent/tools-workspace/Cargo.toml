@@ -27,6 +27,7 @@ folder = { workspace = true }
 [dev-dependencies]
 exec-local = { workspace = true }
 id-base = { workspace = true }
+proptest = { workspace = true }
 tokio = { workspace = true, features = [
   "macros",
   "rt",

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -17,7 +17,7 @@ use agent::{
 };
 use exec::{BlobDigest, SpooledOutput};
 use exec_local::{LocalExecutor, LocalExecutorConfig};
-use folder::{FileLimits, LocalWorkspaceHandle};
+use folder::{FileLimits, LocalWorkspaceHandle, WorkspaceHandle};
 use hn_code_tools_workspace::WorkspaceTools;
 use id_base::{SessionId, ToolCallId};
 use runtime_base::{BlockingPool, BlockingPoolLimits, CancellationToken};
@@ -87,14 +87,27 @@ impl Fixture {
         fs::read_to_string(self.root().join(path)).expect("read fixture file")
     }
 
+    pub fn local(&self) -> LocalWorkspaceHandle {
+        LocalWorkspaceHandle::open(&self.root(), self.limits).expect("handle")
+    }
+
     pub fn context(&self, cancellation: CancellationToken, deadline: Duration) -> ToolContext<'_> {
-        let workspace = LocalWorkspaceHandle::open(&self.root(), self.limits).expect("handle");
+        self.context_on(Arc::new(self.local()), &self.pool, cancellation, deadline)
+    }
+
+    pub fn context_on<'a>(
+        &'a self,
+        workspace: Arc<dyn WorkspaceHandle>,
+        pool: &'a BlockingPool,
+        cancellation: CancellationToken,
+        deadline: Duration,
+    ) -> ToolContext<'a> {
         ToolContext::new(
             SessionId::random().expect("session id"),
             ToolCallId::random().expect("call id"),
             ToolPorts {
-                workspace: Arc::new(workspace),
-                blocking: &self.pool,
+                workspace,
+                blocking: pool,
                 executor: &self.executor,
                 blobs: &self.blobs,
                 operations: &self.operations,
@@ -171,6 +184,8 @@ impl BlobSink for MemoryBlobs {
 #[derive(Default)]
 pub struct MemorySpool {
     pub bytes: Mutex<Vec<u8>>,
+    /// Makes `publish` report that the capture cap dropped output.
+    pub lossy: AtomicBool,
 }
 
 impl OutputSpool for MemorySpool {
@@ -187,7 +202,7 @@ impl OutputSpool for MemorySpool {
             Ok(SpooledOutput::new(
                 BlobDigest::of(&bytes),
                 bytes.len() as u64,
-                false,
+                self.lossy.load(Ordering::Relaxed),
             ))
         })
     }
