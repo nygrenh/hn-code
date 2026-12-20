@@ -28,7 +28,6 @@ open_code!(
         ProviderInvalidRequest = 6,
         ContextTooLarge = 7,
         NoProfile = 8,
-        RoundLimit = 9,
         TurnBudgetExceeded = 10,
         WorkspaceError = 11,
         WorkspaceBusy = 12,

@@ -221,8 +221,8 @@ fn every_event() -> Vec<SessionEvent> {
         })
         .into(),
         turn_finished(TurnEnd::Failed {
-            class: FailureClass::RoundLimit,
-            message: Some(text("too many")),
+            class: FailureClass::ContextTooLarge,
+            message: Some(text("too large")),
             detail: None,
         })
         .into(),

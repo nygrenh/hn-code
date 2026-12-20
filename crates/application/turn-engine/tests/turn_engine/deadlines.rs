@@ -36,7 +36,6 @@ async fn defaults_match_the_deadline_table() {
     assert_eq!(parts.provider_idle, Duration::from_secs(120));
     assert_eq!(parts.provider_call_max, Duration::from_secs(15 * 60));
     assert_eq!(parts.turn_active_budget, Duration::from_secs(60 * 60));
-    assert_eq!(parts.max_tool_rounds, 64);
     assert_eq!(parts.resource_wait_max, Duration::from_secs(10 * 60));
     assert_eq!(parts.stop_drain_deadline, Duration::from_secs(10));
     assert_eq!(parts.tool_kill_grace, Duration::from_secs(3));
@@ -44,14 +43,13 @@ async fn defaults_match_the_deadline_table() {
 }
 
 #[test]
-fn zero_deadline_or_round_limit_is_rejected_by_field() {
+fn zero_deadline_or_block_bound_is_rejected_by_field() {
     for (field, change) in [
         (
             "provider_idle",
             (|p: &mut TurnConfigParts| p.provider_idle = Duration::ZERO)
                 as fn(&mut TurnConfigParts),
         ),
-        ("max_tool_rounds", |p| p.max_tool_rounds = 0),
         ("max_block_bytes", |p| p.max_block_bytes = 1),
         ("turn_active_budget", |p| {
             p.turn_active_budget = Duration::ZERO

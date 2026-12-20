@@ -112,7 +112,6 @@ view_code!(
         ProviderInvalidRequest = 6 => "provider_invalid_request",
         ContextTooLarge = 7 => "context_too_large",
         NoProfile = 8 => "no_profile",
-        RoundLimit = 9 => "round_limit",
         TurnBudgetExceeded = 10 => "turn_budget_exceeded",
         WorkspaceError = 11 => "workspace_error",
         WorkspaceBusy = 12 => "workspace_busy",

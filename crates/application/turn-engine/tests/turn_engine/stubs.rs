@@ -180,7 +180,6 @@ pub fn policy_with(mode: Mode, rules: &[(&str, Effect, Matcher)]) -> Policy {
         created_by: Actor::Device(DeviceId::from_bytes([7; 32])),
         created_at: Timestamp::from_unix_millis(1).expect("time"),
         limits: QueueLimits::default(),
-        max_tool_rounds: 64,
     };
     let (_commit, session) = Session::create(&seed, &mut Ids::default())
         .expect("session")

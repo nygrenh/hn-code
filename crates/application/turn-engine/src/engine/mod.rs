@@ -89,14 +89,14 @@ impl fmt::Debug for TurnPorts<'_> {
 /// tool call in order. Per call: registry and offer check, policy decision,
 /// `ToolCallRequested`, an approval wait if needed, `ToolCallStarted` acked before the
 /// tool executes, then `ToolCallCompleted`. Results reach the next round through the
-/// branch read; rounds are bounded by `max_tool_rounds`.
+/// branch read. Rounds are bounded only by the turn budget and Stop.
 ///
 /// # Deadlines
 ///
 /// Enforces `provider_first_event`, `provider_idle` and `provider_call_max` per round,
 /// each tool's deadline (its requested or default deadline, capped by
 /// `tool_deadline_max`) plus `tool_kill_grace`, `turn_active_budget` excluding
-/// approval waits, and `max_tool_rounds`. An approval wait holds no tool deadline.
+/// approval waits. An approval wait holds no tool deadline.
 /// Store, approval and resource waits are the port's.
 ///
 /// # Cancellation
@@ -190,13 +190,6 @@ impl<'a> Run<'a> {
             self.sample = ended.sample.or(self.sample);
             if ended.finish != FinishReason::ToolUse {
                 return Ok(ended.finish);
-            }
-            // The model could not see results past the last round, so its tools stay unrun.
-            if round >= self.spec.config.parts().max_tool_rounds {
-                return Err(Halt::fail(
-                    FailureClass::RoundLimit,
-                    "turn reached the tool round limit",
-                ));
             }
             self.run_tools(round, ended.calls).await?;
         }

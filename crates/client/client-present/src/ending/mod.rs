@@ -115,7 +115,6 @@ pub fn failure_class(class: FailureClass, profile: Option<ProfileId>) -> Wording
         FailureClass::NoProfile => {
             Wording::label("The session needs a model profile").with_next(NextStep::ChooseProfile)
         }
-        FailureClass::RoundLimit => Wording::label("The response reached its tool-use limit"),
         FailureClass::TurnBudgetExceeded => Wording::label("The response ran out of time"),
         FailureClass::WorkspaceError => {
             Wording::label("A workspace operation failed").with_next(NextStep::ReviewWorkspace)

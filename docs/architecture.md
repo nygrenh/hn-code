@@ -110,7 +110,7 @@ Acquisition is all-or-nothing in that fixed order, so there is no hold-and-wait 
 
 ### Turns, tools and approvals
 
-The turn engine runs provider rounds (streamed through the `ModelProvider` port) and tool calls until the model stops, a bound is hit, or the turn is stopped. Provider deadlines (first event, idle gap, whole call), the tool-round limit and the turn's active budget are all bounded; approval waits do not count against the budget.
+The turn engine runs provider rounds (streamed through the `ModelProvider` port) and tool calls until the model stops, a bound is hit, or the turn is stopped. Provider deadlines (first event, idle gap, whole call) and the turn's active budget are bounded; tool rounds and calls have no count limit; approval waits do not count against the budget.
 
 Tools declare effects: `read_workspace`, `write_workspace`, `run_process`, `network`, `external`. Reads are always allowed. `ask` and `plan` offer only read-only tools; in `agent` mode every other effect needs a session allow-rule or a durable approval. An approval is an `approvals` row plus an `ApprovalRequested` event; the first answer from any client wins, and "remember" adds an allow-rule in the same commit. Approvals have no timeout unless the session policy sets one. A rule that could never apply, such as a read rule, is refused when it is added.
 

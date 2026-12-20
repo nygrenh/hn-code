@@ -359,8 +359,7 @@ async fn run_crash(fixture: &mut Fixture) {
     let snapshot = db.load().await.unwrap();
     assert_eq!(snapshot.attempts.len(), 1);
     let attempts = snapshot.attempts.clone();
-    let session =
-        Session::restore(snapshot, session::re_exports::QueueLimits::default(), 64).unwrap();
+    let session = Session::restore(snapshot, session::re_exports::QueueLimits::default()).unwrap();
     let input = RecoveryInput {
         reason: InterruptReason::Crash,
         recovery_reason: RecoveryReason::Crash,

@@ -49,8 +49,6 @@ text_enum!(
         SessionStorage = "session_storage",
         /// The queue bound.
         Queue = "queue",
-        /// `max_tool_rounds`.
-        ToolRounds = "tool_rounds",
     }
 );
 

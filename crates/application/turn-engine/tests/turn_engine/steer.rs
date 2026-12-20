@@ -2,11 +2,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use agent::{ChatMessage, re_exports::CancellationToken};
+use agent::ChatMessage;
 use hn_code_turn_engine::Outcome;
-use session::re_exports::{FailureClass, ItemId, Mode};
+use session::re_exports::ItemId;
 
-use crate::{deadlines::class, fixtures::*};
+use crate::fixtures::*;
 
 const STEER: ItemId = ItemId::from_bytes([9; 16]);
 
@@ -69,35 +69,5 @@ async fn steer_pending_with_no_boundary_left_is_reported_undelivered() {
     let report = run_default(&provider, Vec::new(), &port).await;
     assert!(matches!(report.outcome, Outcome::Completed { .. }));
     assert!(report.delivered_steer.is_empty());
-    assert_eq!(report.undelivered_steer, [STEER]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn steer_pending_at_the_round_limit_is_reported_undelivered() {
-    let tool = Arc::new(FakeTool::new(
-        "read",
-        read_effects(),
-        Duration::from_secs(5),
-        Behavior::Reply("ok"),
-    ));
-    let provider = FakeProvider::new(vec![tool_round("c1", "read")]);
-    let port = FakePort::new("hi");
-    port.edit(|state| {
-        state.steer.push(Steer {
-            item: STEER,
-            from_round: 2,
-            text: "late",
-        })
-    });
-    let config = config(|p| p.max_tool_rounds = 1);
-    let report = run(
-        &provider,
-        vec![tool],
-        &port,
-        spec(Mode::Agent, config),
-        CancellationToken::new(),
-    )
-    .await;
-    assert_eq!(class(&report), FailureClass::RoundLimit);
     assert_eq!(report.undelivered_steer, [STEER]);
 }

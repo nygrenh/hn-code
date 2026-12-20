@@ -426,12 +426,61 @@ fn oversized_tool_arguments_are_an_invalid_response() {
     assert_eq!(parse_str(&stream).1, Some(ErrorKind::InvalidResponse));
 }
 
+fn call_line(index: u64, id: &str) -> String {
+    data_line(&format!(
+        r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":{index},"id":"{id}","function":{{"name":"t"}}}}]}}}}]}}"#
+    ))
+}
+
 #[test]
-fn too_many_tool_calls_are_an_invalid_response() {
-    let stream: String = (0..200)
+fn many_tiny_tool_calls_keep_issuance_order() {
+    let stream: String = (0..1000)
+        .map(|index| call_line(index, &format!("c{index}")))
+        .chain([data_line(
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        )])
+        .collect();
+    let (events, error) = parse_str(&stream);
+    assert_eq!(error, None);
+    let started: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ModelEvent::ToolCallStart { call_id, .. } => Some(call_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<_> = (0..1000).map(|index| id(&format!("c{index}"))).collect();
+    assert_eq!(started, expected);
+}
+
+#[test]
+fn a_huge_sparse_index_is_accepted_without_allocating_by_it() {
+    let stream = call_line(u64::from(u32::MAX), "c")
+        + &data_line(r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#);
+    let (events, error) = parse_str(&stream);
+    assert_eq!(error, None);
+    assert!(events.contains(&ModelEvent::ToolCallEnd { call_id: id("c") }));
+}
+
+#[test]
+fn many_empty_calls_exhaust_the_pending_budget() {
+    let stream: String = (0..200_000)
         .map(|index| {
             data_line(&format!(
-                r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":{index},"id":"c{index}","function":{{"name":"t"}}}}]}}}}]}}"#
+                r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":{index}}}]}}}}]}}"#
+            ))
+        })
+        .collect();
+    assert_eq!(parse_str(&stream).1, Some(ErrorKind::InvalidResponse));
+}
+
+#[test]
+fn early_args_before_id_count_across_calls() {
+    let fragment = "x".repeat(1024 * 1024);
+    let stream: String = (0..9)
+        .map(|index| {
+            data_line(&format!(
+                r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":{index},"function":{{"arguments":"{fragment}"}}}}]}}}}]}}"#
             ))
         })
         .collect();

@@ -98,7 +98,6 @@ pub fn seed() -> SessionSeed {
         created_by: device(),
         created_at: at(1),
         limits: QueueLimits::default(),
-        max_tool_rounds: 64,
     }
 }
 
@@ -493,7 +492,7 @@ impl Fixture {
     pub async fn assert_reloads(&self) {
         let snapshot = self.db.load().await.expect("load");
         assert_eq!(Some(&snapshot.summary), self.session.summary());
-        let restored = Session::restore(snapshot, QueueLimits::default(), 64).expect("restore");
+        let restored = Session::restore(snapshot, QueueLimits::default()).expect("restore");
         assert_eq!(restored.state(), self.session.state());
         assert_eq!(restored.queue(), self.session.queue());
         assert_eq!(restored.head(), self.session.head());

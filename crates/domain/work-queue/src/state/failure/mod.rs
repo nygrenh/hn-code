@@ -29,8 +29,6 @@ text_enum!(
         ContextTooLarge = "context_too_large",
         /// No model profile is configured.
         NoProfile = "no_profile",
-        /// The turn hit `max_tool_rounds`.
-        RoundLimit = "round_limit",
         /// The turn hit its active budget.
         TurnBudgetExceeded = "turn_budget_exceeded",
         /// A workspace operation failed.

@@ -48,7 +48,6 @@ open_code!(
         PROVIDER_INVALID_REQUEST = 6 => "provider_invalid_request",
         CONTEXT_TOO_LARGE = 7 => "context_too_large",
         NO_PROFILE = 8 => "no_profile",
-        ROUND_LIMIT = 9 => "round_limit",
         TURN_BUDGET_EXCEEDED = 10 => "turn_budget_exceeded",
         WORKSPACE_ERROR = 11 => "workspace_error",
         WORKSPACE_BUSY = 12 => "workspace_busy",

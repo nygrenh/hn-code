@@ -23,9 +23,6 @@ mod control;
 mod recover;
 mod workspace;
 
-/// Default `max_tool_rounds`.
-pub const DEFAULT_MAX_TOOL_ROUNDS: u32 = 64;
-
 /// What binds a chain to its session and master.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SessionKey {
@@ -56,8 +53,6 @@ pub struct SessionSeed {
     pub created_at: Timestamp,
     /// The queue bounds.
     pub limits: QueueLimits,
-    /// The configured `max_tool_rounds`.
-    pub max_tool_rounds: u32,
 }
 
 impl SessionSeed {
@@ -84,7 +79,6 @@ pub struct Session {
     pub(crate) head: Option<ChainHead>,
     pub(crate) summary: Option<SessionSummary>,
     pub(crate) mark: Option<ErrorReason>,
-    pub(crate) max_tool_rounds: u32,
 }
 
 impl Session {
@@ -103,7 +97,6 @@ impl Session {
             head: None,
             summary: None,
             mark: None,
-            max_tool_rounds: seed.max_tool_rounds,
         };
         let mut builder = base.begin(seed.created_at);
         builder.event(
@@ -141,11 +134,7 @@ impl Session {
     ///
     /// [`ErrorKind::Corrupt`] when the rows contradict each other or the queue rows break
     /// the queue's invariants.
-    pub fn restore(
-        snapshot: SessionSnapshot,
-        limits: QueueLimits,
-        max_tool_rounds: u32,
-    ) -> Result<Self, Error> {
+    pub fn restore(snapshot: SessionSnapshot, limits: QueueLimits) -> Result<Self, Error> {
         let state = SessionState::restore(&snapshot)?;
         let config = QueueConfig { limits };
         let queue = WorkQueue::restore(config, snapshot.items).map_err(|source| {
@@ -164,7 +153,6 @@ impl Session {
             head: Some(snapshot.summary.head),
             mark: snapshot.summary.status.error_reason(),
             summary: Some(snapshot.summary),
-            max_tool_rounds,
         })
     }
 

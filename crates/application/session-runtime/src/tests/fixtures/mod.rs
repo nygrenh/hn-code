@@ -383,7 +383,6 @@ impl Harness {
             created_by: device(),
             created_at: Timestamp::now().expect("clock"),
             limits: QueueLimits::default(),
-            max_tool_rounds: 64,
         };
         let mut ids = OsIds;
         let (genesis, _) = Session::create(&seed, &mut ids)

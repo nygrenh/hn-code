@@ -128,27 +128,21 @@ async fn round_started_is_committed_before_the_provider_is_called() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn max_tool_rounds_fails_round_limit_without_running_the_last_tools() {
+async fn tool_rounds_have_no_count_limit() {
     let tool = Arc::new(FakeTool::new(
         "read",
         read_effects(),
         Duration::from_secs(5),
         Behavior::Reply("ok"),
     ));
-    let provider = FakeProvider::new(vec![tool_round("c1", "read")]);
+    let mut scripts: Vec<_> = (0..100).map(|_| tool_round("c1", "read")).collect();
+    scripts.push(text_round("done"));
+    let provider = FakeProvider::new(scripts);
     let port = FakePort::new("hi");
-    let config = config(|p| p.max_tool_rounds = 2);
-    let report = run(
-        &provider,
-        vec![tool.clone()],
-        &port,
-        spec(Mode::Agent, config),
-        CancellationToken::new(),
-    )
-    .await;
-    assert_eq!(class(&report), FailureClass::RoundLimit);
-    assert_eq!(report.rounds, 2);
-    assert_eq!(tool.invoked.lock().expect("lock").len(), 1);
+    let report = run_default(&provider, vec![tool.clone()], &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(report.rounds, 101);
+    assert_eq!(tool.invoked.lock().expect("lock").len(), 100);
 }
 
 #[tokio::test(start_paused = true)]
@@ -375,19 +369,24 @@ async fn block_over_max_block_bytes_ends_and_a_new_block_starts() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn too_many_tool_calls_in_a_round_fail_invalid_response() {
-    let mut steps = tool_steps("c1", "read", "{}");
-    steps.extend(tool_steps("c2", "read", "{}"));
+async fn many_tool_calls_in_a_round_have_no_count_limit() {
+    let mut steps: Vec<_> = (0..200)
+        .flat_map(|index| tool_steps(&format!("c{index}"), "read", "{}"))
+        .collect();
+    steps.push(finish(FinishReason::ToolUse));
+    let provider = FakeProvider::new(vec![steps, text_round("done")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn tool_call_bookkeeping_is_bounded_by_bytes() {
+    let steps: Vec<_> = (0..40_000)
+        .flat_map(|index| tool_steps(&format!("c{index}"), "read", ""))
+        .collect();
     let provider = FakeProvider::new(vec![steps]);
     let port = FakePort::new("hi");
-    let config = config(|p| p.max_tool_calls_per_round = 1);
-    let report = run(
-        &provider,
-        Vec::new(),
-        &port,
-        spec(Mode::Agent, config),
-        CancellationToken::new(),
-    )
-    .await;
+    let report = run_default(&provider, Vec::new(), &port).await;
     assert_eq!(class(&report), FailureClass::ProviderInvalidResponse);
 }

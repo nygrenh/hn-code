@@ -679,8 +679,7 @@ fn a_restored_session_keeps_planning() {
     harness.close_round(turn, round, FinishReason::EndTurn);
     let snapshot = harness.rows.snapshot(&harness.session);
     let restored =
-        hn_code_session::Session::restore(snapshot, work_queue::QueueLimits::default(), 64)
-            .unwrap();
+        hn_code_session::Session::restore(snapshot, work_queue::QueueLimits::default()).unwrap();
     harness.session = restored;
     let commit = harness.complete(item, CompletionPath::Completed);
     assert_eq!(

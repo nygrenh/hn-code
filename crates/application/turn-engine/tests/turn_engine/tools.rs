@@ -687,24 +687,3 @@ async fn long_text_and_argument_fragments_are_split_into_bounded_deltas() {
     assert_eq!(text, format!("{long}ok"));
     assert_eq!(args, format!("\"{long}\""));
 }
-
-#[tokio::test(start_paused = true)]
-async fn round_limit_stops_before_requesting_the_last_rounds_calls() {
-    let reader = tool("read", read_effects(), Behavior::Reply("ok"));
-    let provider = FakeProvider::new(vec![tool_round("c1", "read")]);
-    let port = FakePort::new("hi");
-    let config = config(|p| p.max_tool_rounds = 3);
-    let report = run(
-        &provider,
-        vec![reader.clone()],
-        &port,
-        spec(Mode::Agent, config),
-        CancellationToken::new(),
-    )
-    .await;
-    assert_eq!(class(&report), FailureClass::RoundLimit);
-    assert_eq!(report.rounds, 3);
-    assert_eq!(reader.invocations(), 2);
-    assert_eq!(decisions(&port).len(), 2);
-    assert!(report.open_tool.is_none());
-}

@@ -127,7 +127,6 @@ pub(crate) async fn create_session(
         created_by: convert::actor(by),
         created_at: at,
         limits: shared.config.parts().actor.parts().queue_limits,
-        max_tool_rounds: shared.config.parts().actor.parts().max_tool_rounds,
     };
     let built = build(shared, &seed).await;
     let summary = match built {

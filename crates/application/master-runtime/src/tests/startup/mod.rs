@@ -125,7 +125,6 @@ async fn orphan_dir(env: &Env, master_id: MasterId, project_id: ProjectId) -> Se
         created_by: work_queue::Actor::Master,
         created_at: time_base::Timestamp::now().expect("clock"),
         limits: QueueLimits::default(),
-        max_tool_rounds: 8,
     };
     let (genesis, _) = Session::create(&seed, &mut OsIds)
         .expect("genesis")

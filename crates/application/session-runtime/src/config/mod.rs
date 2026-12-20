@@ -3,7 +3,6 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
-use session::DEFAULT_MAX_TOOL_ROUNDS;
 use turn_engine::TurnConfig;
 use work_queue::QueueLimits;
 
@@ -33,8 +32,6 @@ pub struct ActorConfigParts {
     pub replay_page_bytes: u32,
     /// The per-session queue bounds.
     pub queue_limits: QueueLimits,
-    /// `max_tool_rounds`, checked by the aggregate.
-    pub max_tool_rounds: u32,
     /// The turn engine's deadlines.
     pub turn: TurnConfig,
     /// Blobs written or refreshed within this long are never collected.
@@ -59,7 +56,6 @@ impl Default for ActorConfigParts {
             delta_capacity: 1024,
             replay_page_bytes: 48 * 1024,
             queue_limits: QueueLimits::default(),
-            max_tool_rounds: DEFAULT_MAX_TOOL_ROUNDS,
             turn: TurnConfig::default(),
             blob_gc_grace: Duration::from_secs(3600),
             blob_gc_lookups_on_open: 4096,
@@ -104,9 +100,6 @@ impl ActorConfig {
         }
         if parts.replay_page_bytes == 0 {
             return Err(invalid("replay_page_bytes"));
-        }
-        if parts.max_tool_rounds == 0 {
-            return Err(invalid("max_tool_rounds"));
         }
         Ok(Self(parts))
     }

@@ -380,6 +380,71 @@ fn length_finish_is_max_tokens() {
     );
 }
 
+fn call_data(index: u64, id: Option<&str>, name: Option<&str>, args: Option<&str>) -> String {
+    let mut call = json!({"index": index});
+    if let Some(id) = id {
+        call["id"] = json!(id);
+    }
+    let mut function = json!({});
+    if let Some(name) = name {
+        function["name"] = json!(name);
+    }
+    if let Some(args) = args {
+        function["arguments"] = json!(args);
+    }
+    call["function"] = function;
+    data(&json!({"choices": [{"delta": {"tool_calls": [call]}}]}))
+}
+
+#[test]
+fn many_tiny_tool_calls_keep_issuance_order() {
+    let transcript: String = (0..1000)
+        .map(|index| call_data(index, Some(&format!("c{index}")), Some("t"), None))
+        .chain([data(
+            &json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        )])
+        .collect();
+    let started: Vec<_> = assemble(&transcript)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match event {
+            ModelEvent::ToolCallStart { call_id, .. } => Some(call_id),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<_> = (0..1000)
+        .map(|index| ProviderCallId::try_new(format!("c{index}")).unwrap())
+        .collect();
+    assert_eq!(started, expected);
+}
+
+#[test]
+fn a_huge_sparse_index_is_accepted_without_allocating_by_it() {
+    let transcript = call_data(u64::from(u32::MAX), Some("c"), Some("t"), None)
+        + &data(&json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}));
+    let events = assemble(&transcript).unwrap();
+    assert!(events.contains(&ModelEvent::ToolCallEnd {
+        call_id: ProviderCallId::try_new("c").unwrap()
+    }));
+}
+
+#[test]
+fn many_empty_calls_exhaust_the_pending_budget() {
+    let transcript: String = (0..200_000)
+        .map(|index| call_data(index, None, None, None))
+        .collect();
+    assert_eq!(assemble(&transcript), Err(ErrorKind::InvalidResponse));
+}
+
+#[test]
+fn early_args_before_id_count_across_calls() {
+    let fragment = "x".repeat(1024 * 1024);
+    let transcript: String = (0..9)
+        .map(|index| call_data(index, None, None, Some(&fragment)))
+        .collect();
+    assert_eq!(assemble(&transcript), Err(ErrorKind::InvalidResponse));
+}
+
 proptest! {
     #[test]
     fn arbitrary_chunk_splits_yield_the_same_events(cuts in proptest::collection::vec(any::<usize>(), 0..12)) {

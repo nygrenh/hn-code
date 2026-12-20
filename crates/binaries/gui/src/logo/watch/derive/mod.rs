@@ -177,7 +177,6 @@ const fn reason(class: FailureClass) -> Reason {
         FailureClass::ProviderInvalidResponse
         | FailureClass::ProviderInvalidRequest
         | FailureClass::NoProfile
-        | FailureClass::RoundLimit
         | FailureClass::TurnBudgetExceeded
         | FailureClass::WorkspaceError
         | FailureClass::WorkspaceBusy

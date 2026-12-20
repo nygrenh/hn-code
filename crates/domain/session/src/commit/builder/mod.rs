@@ -90,8 +90,8 @@ impl<'s> CommitBuilder<'s> {
     ///
     /// # Errors
     ///
-    /// Every `project` error, [`ErrorKind::LimitExceeded`] for an oversized event or a
-    /// round above `max_tool_rounds`, and [`ErrorKind::Validation`] for `Recovered` after
+    /// Every `project` error, [`ErrorKind::LimitExceeded`] for an oversized event and
+    /// [`ErrorKind::Validation`] for `Recovered` after
     /// the first event. The builder is unchanged by an `Err`.
     pub fn event(
         &mut self,
@@ -218,14 +218,6 @@ impl<'s> CommitBuilder<'s> {
         match event {
             SessionEvent::Recovered(_) if !self.events.is_empty() => {
                 Err(crate::failure::violated(ValidationRule::MisplacedRecovered))
-            }
-            SessionEvent::ModelCallStarted(event) if event.round > self.base.max_tool_rounds => {
-                Err(session_err!(
-                    LimitExceeded {
-                        limit: SessionLimit::ToolRounds
-                    },
-                    "turn exceeds max_tool_rounds"
-                ))
             }
             _ => Ok(()),
         }

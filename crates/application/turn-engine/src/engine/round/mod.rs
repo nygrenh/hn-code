@@ -1,7 +1,7 @@
 //! One provider round: the stream under its deadlines, blocks, and tool requests.
 use crate::prelude::*;
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use agent::{
     ChatRequest, MAX_TOOL_ARGS_BYTES, ModelEvent, ProviderCallId, ReplayState, ServedModel,
@@ -20,6 +20,9 @@ use crate::{
 use super::{Halt, Run};
 
 mod blocks;
+
+// Per-call bookkeeping charged on top of the id and name bytes.
+const CALL_OVERHEAD: usize = 128;
 
 /// A tool call the stream announced.
 struct PendingCall {
@@ -51,7 +54,10 @@ struct Stream {
     started: Instant,
     first_event: Option<Duration>,
     streaming: bool,
+    // Issuance order; `by_id` maps a provider id to its slot.
     calls: Vec<PendingCall>,
+    by_id: HashMap<ProviderCallId, usize>,
+    call_bytes: usize,
     args_bytes: usize,
     usage: Usage,
     usage_seen: bool,
@@ -93,6 +99,8 @@ impl Run<'_> {
             first_event: None,
             streaming: false,
             calls: Vec::new(),
+            by_id: HashMap::new(),
+            call_bytes: 0,
             args_bytes: 0,
             usage: Usage::default(),
             usage_seen: false,
@@ -299,24 +307,27 @@ impl Run<'_> {
         provider_call_id: ProviderCallId,
         tool_name: ToolName,
     ) -> Result<(), Halt> {
-        if state.calls.len() >= self.spec.config.parts().max_tool_calls_per_round {
-            return Err(Halt::invalid_response(
-                "round requested too many tool calls",
-            ));
-        }
-        if state
-            .calls
-            .iter()
-            .any(|call| call.provider_call_id == provider_call_id)
-        {
+        if state.by_id.contains_key(&provider_call_id) {
             return Err(Halt::invalid_response("provider repeated a tool call id"));
         }
+        // Cumulative and checked: the call set is bounded by bytes, not count.
+        let charge = CALL_OVERHEAD
+            .saturating_add(provider_call_id.as_str().len().saturating_mul(2))
+            .saturating_add(tool_name.as_str().len());
+        state.call_bytes = state
+            .call_bytes
+            .checked_add(charge)
+            .filter(|total| *total <= MAX_TOOL_ARGS_BYTES)
+            .ok_or_else(|| Halt::invalid_response("tool calls of a round are too large"))?;
         let tool_call = ToolCallId::random().map_err(|source| {
             Halt::from_error(
                 turn_engine_err!(Entropy, "no tool call id", source),
                 &self.cancel,
             )
         })?;
+        state
+            .by_id
+            .insert(provider_call_id.clone(), state.calls.len());
         state.calls.push(PendingCall {
             tool_call,
             provider_call_id,
@@ -334,6 +345,7 @@ impl Run<'_> {
         if reason != FinishReason::ToolUse {
             return Ok(Vec::new());
         }
+        state.by_id.clear();
         std::mem::take(&mut state.calls)
             .into_iter()
             .map(|call| {
@@ -355,9 +367,9 @@ fn open_call<'a>(
     state: &'a mut Stream,
     call_id: &ProviderCallId,
 ) -> Result<&'a mut PendingCall, Halt> {
-    state
-        .calls
-        .iter_mut()
-        .find(|call| call.provider_call_id == *call_id && !call.ended)
+    let position = state.by_id.get(call_id).copied();
+    position
+        .and_then(|position| state.calls.get_mut(position))
+        .filter(|call| !call.ended)
         .ok_or_else(|| Halt::invalid_response("provider event names no open tool call"))
 }

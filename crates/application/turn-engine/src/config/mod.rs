@@ -21,8 +21,6 @@ pub struct TurnConfigParts {
     pub tool_kill_grace: Duration,
     /// Turn time excluding approval waits.
     pub turn_active_budget: Duration,
-    /// Rounds per turn.
-    pub max_tool_rounds: u32,
     /// Wait for the folder, process or model; enforced behind the port.
     pub resource_wait_max: Duration,
     /// From a Stop to the engine's return.
@@ -31,8 +29,6 @@ pub struct TurnConfigParts {
     pub store_op_deadline: Duration,
     /// Largest block; a longer one ends and a new one starts.
     pub max_block_bytes: usize,
-    /// Most tool calls one round may request.
-    pub max_tool_calls_per_round: usize,
 }
 
 impl Default for TurnConfigParts {
@@ -44,12 +40,10 @@ impl Default for TurnConfigParts {
             tool_deadline_max: Duration::from_secs(30 * MINUTE),
             tool_kill_grace: Duration::from_secs(3),
             turn_active_budget: Duration::from_secs(60 * MINUTE),
-            max_tool_rounds: session::DEFAULT_MAX_TOOL_ROUNDS,
             resource_wait_max: Duration::from_secs(10 * MINUTE),
             stop_drain_deadline: Duration::from_secs(10),
             store_op_deadline: Duration::from_secs(10),
             max_block_bytes: 8 * 1024 * 1024,
-            max_tool_calls_per_round: 64,
         }
     }
 }
@@ -79,14 +73,8 @@ impl TurnConfig {
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));
         }
-        if parts.max_tool_rounds == 0 {
-            return Err(invalid("max_tool_rounds"));
-        }
         if parts.max_block_bytes < MIN_BLOCK_BYTES {
             return Err(invalid("max_block_bytes"));
-        }
-        if parts.max_tool_calls_per_round == 0 {
-            return Err(invalid("max_tool_calls_per_round"));
         }
         Ok(Self(parts))
     }

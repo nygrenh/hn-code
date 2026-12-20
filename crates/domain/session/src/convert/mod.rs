@@ -35,7 +35,7 @@ closed_code!(reason_to_record, reason_from_record, InterruptReason, "interrupt_r
 });
 closed_code!(class_to_record, class_from_record, FailureClass, "failure_class" {
     ProviderAuth, ProviderRateLimited, ProviderUnavailable, ProviderTimeout,
-    ProviderInvalidResponse, ProviderInvalidRequest, ContextTooLarge, NoProfile, RoundLimit,
+    ProviderInvalidResponse, ProviderInvalidRequest, ContextTooLarge, NoProfile,
     TurnBudgetExceeded, WorkspaceError, WorkspaceBusy, ResourceBusy, Internal, Rejected,
     ProviderBilling, ProviderModelUnavailable,
 });

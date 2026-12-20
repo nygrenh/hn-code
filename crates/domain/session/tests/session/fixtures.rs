@@ -93,7 +93,6 @@ pub fn seed() -> SessionSeed {
         created_by: device(),
         created_at: at(1),
         limits: QueueLimits::default(),
-        max_tool_rounds: 64,
     }
 }
 

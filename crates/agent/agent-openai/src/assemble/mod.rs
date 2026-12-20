@@ -7,15 +7,17 @@ use crate::{
 };
 use agent::{MAX_TOOL_ARGS_BYTES, ServedModel};
 use json_base::serde_json;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const DONE: &str = "[DONE]";
-const MAX_TOOL_CALLS_PER_ROUND: usize = 128;
+// Cap on retained pending-call bytes per round: names, ids, early args and entry overhead.
+const MAX_PENDING_BYTES: usize = 2 * MAX_TOOL_ARGS_BYTES;
+// Charged per call entry for its slot, index record and id set entry.
+const ENTRY_OVERHEAD: usize = 128;
 
 /// A tool call being assembled; deltas of one call share a wire `index`.
 #[derive(Debug)]
 struct OpenCall {
-    index: u32,
     id: Option<String>,
     name: Option<String>,
     started: Option<ProviderCallId>,
@@ -29,7 +31,10 @@ struct OpenCall {
 pub(crate) struct EventAssembler {
     next_block: u32,
     open_block: Option<(BlockIndex, BlockKind)>,
-    open_calls: Vec<OpenCall>,
+    // Issuance order; an ended call leaves a `None` slot.
+    calls: Vec<Option<OpenCall>>,
+    by_index: HashMap<u32, usize>,
+    pending_bytes: usize,
     seen_ids: HashSet<ProviderCallId>,
     finish: Option<FinishReason>,
     usage: Option<TokenUsage>,
@@ -188,12 +193,23 @@ impl EventAssembler {
             .map_or((None, None), |function| (function.name, function.arguments));
         let name = name.filter(|name| !name.is_empty());
         let position = self.call_position(delta.index, id.as_deref(), out)?;
-        let call = self.open_calls.get_mut(position).ok_or_else(call_lost)?;
-        if call.id.is_none() {
-            call.id = id;
+        let call = self
+            .calls
+            .get_mut(position)
+            .and_then(Option::as_mut)
+            .ok_or_else(call_lost)?;
+        let mut charge = 0usize;
+        if call.id.is_none()
+            && let Some(id) = id
+        {
+            charge = charge.saturating_add(id.len());
+            call.id = Some(id);
         }
-        if call.name.is_none() {
-            call.name = name;
+        if call.name.is_none()
+            && let Some(name) = name
+        {
+            charge = charge.saturating_add(name.len());
+            call.name = Some(name);
         }
         if let Some(args) = args.filter(|args| !args.is_empty()) {
             call.args_bytes = call.args_bytes.saturating_add(args.len());
@@ -208,9 +224,13 @@ impl EventAssembler {
                     call_id: call_id.clone(),
                     json: args,
                 }),
-                None => call.early_args.push_str(&args),
+                None => {
+                    charge = charge.saturating_add(args.len());
+                    call.early_args.push_str(&args);
+                }
             }
         }
+        self.charge(charge)?;
         self.start_if_ready(position, out)
     }
 
@@ -221,31 +241,47 @@ impl EventAssembler {
         id: Option<&str>,
         out: &mut VecDeque<ModelEvent>,
     ) -> Result<usize, Error> {
-        let existing = self.open_calls.iter().position(|call| call.index == index);
-        if let Some(position) = existing {
-            let call = self.open_calls.get(position).ok_or_else(call_lost)?;
+        if let Some(position) = self.by_index.get(&index).copied() {
+            let call = self
+                .calls
+                .get(position)
+                .and_then(Option::as_ref)
+                .ok_or_else(call_lost)?;
             let is_new_call = id.is_some() && call.id.is_some() && call.id.as_deref() != id;
             if !is_new_call {
                 return Ok(position);
             }
-            let call = self.open_calls.remove(position);
+            let call = self
+                .calls
+                .get_mut(position)
+                .and_then(Option::take)
+                .ok_or_else(call_lost)?;
+            self.by_index.remove(&index);
             end_call(call, out)?;
         }
-        if self.open_calls.len().saturating_add(self.seen_ids.len()) >= MAX_TOOL_CALLS_PER_ROUND {
-            return Err(agent_openai_err!(
-                InvalidResponse,
-                "provider requested too many tool calls"
-            ));
-        }
-        self.open_calls.push(OpenCall {
-            index,
+        self.charge(ENTRY_OVERHEAD)?;
+        let position = self.calls.len();
+        self.calls.push(Some(OpenCall {
             id: None,
             name: None,
             started: None,
             early_args: String::new(),
             args_bytes: 0,
-        });
-        Ok(self.open_calls.len().saturating_sub(1))
+        }));
+        self.by_index.insert(index, position);
+        Ok(position)
+    }
+
+    // Cumulative, checked: refunds never happen, so sparse or tiny calls cannot dodge the cap.
+    fn charge(&mut self, bytes: usize) -> Result<(), Error> {
+        self.pending_bytes = self
+            .pending_bytes
+            .checked_add(bytes)
+            .filter(|total| *total <= MAX_PENDING_BYTES)
+            .ok_or_else(|| {
+                agent_openai_err!(InvalidResponse, "provider tool calls are too large")
+            })?;
+        Ok(())
     }
 
     fn start_if_ready(
@@ -253,20 +289,32 @@ impl EventAssembler {
         position: usize,
         out: &mut VecDeque<ModelEvent>,
     ) -> Result<(), Error> {
-        let call = self.open_calls.get_mut(position).ok_or_else(call_lost)?;
+        let call = self
+            .calls
+            .get(position)
+            .and_then(Option::as_ref)
+            .ok_or_else(call_lost)?;
         let (false, Some(id), Some(name)) =
             (call.started.is_some(), call.id.as_ref(), call.name.as_ref())
         else {
             return Ok(());
         };
+        let id_len = id.len();
         let call_id = ProviderCallId::try_new(id.as_str()).map_err(invalid_tool_call)?;
         let name = ToolName::try_new(name.as_str()).map_err(invalid_tool_call)?;
+        // The id is held by the call and by `seen_ids`.
+        self.charge(id_len.saturating_mul(2))?;
         if !self.seen_ids.insert(call_id.clone()) {
             return Err(agent_openai_err!(
                 InvalidResponse,
                 "provider repeated a tool call id"
             ));
         }
+        let call = self
+            .calls
+            .get_mut(position)
+            .and_then(Option::as_mut)
+            .ok_or_else(call_lost)?;
         call.started = Some(call_id.clone());
         let early_args = std::mem::take(&mut call.early_args);
         self.open_block = None;
@@ -284,7 +332,8 @@ impl EventAssembler {
     }
 
     fn end_open_calls(&mut self, out: &mut VecDeque<ModelEvent>) -> Result<(), Error> {
-        for call in std::mem::take(&mut self.open_calls) {
+        self.by_index.clear();
+        for call in std::mem::take(&mut self.calls).into_iter().flatten() {
             end_call(call, out)?;
         }
         Ok(())

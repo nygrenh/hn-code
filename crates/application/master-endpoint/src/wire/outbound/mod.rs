@@ -265,7 +265,6 @@ pub(crate) const fn failure_class(class: work_queue::FailureClass) -> FailureCla
         Class::ProviderModelUnavailable => FailureClass::PROVIDER_MODEL_UNAVAILABLE,
         Class::ContextTooLarge => FailureClass::CONTEXT_TOO_LARGE,
         Class::NoProfile => FailureClass::NO_PROFILE,
-        Class::RoundLimit => FailureClass::ROUND_LIMIT,
         Class::TurnBudgetExceeded => FailureClass::TURN_BUDGET_EXCEEDED,
         Class::WorkspaceError => FailureClass::WORKSPACE_ERROR,
         Class::WorkspaceBusy => FailureClass::WORKSPACE_BUSY,

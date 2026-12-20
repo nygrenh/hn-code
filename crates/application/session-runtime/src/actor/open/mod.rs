@@ -90,7 +90,7 @@ impl SessionActor {
         let attempts = snapshot.attempts.clone();
         let queue_head = snapshot.queue.next_change_seq.saturating_sub(1);
         let parts = config.parts();
-        let session = Session::restore(snapshot, parts.queue_limits, parts.max_tool_rounds)
+        let session = Session::restore(snapshot, parts.queue_limits)
             .map_err(|source| Error::session(source, "session state is inconsistent"))?;
         let summary = session
             .summary()

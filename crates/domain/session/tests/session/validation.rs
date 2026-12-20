@@ -449,10 +449,8 @@ fn rounds_go_up_by_one_with_one_call_open() {
 }
 
 #[test]
-fn a_round_above_the_configured_limit_is_refused() {
-    let mut seed = crate::fixtures::seed();
-    seed.max_tool_rounds = 1;
-    let mut harness = Harness::with_seed(&seed);
+fn a_later_round_has_no_count_limit() {
+    let mut harness = Harness::new();
     let (_, turn) = harness.start_turn();
     let round = harness.open_round(turn);
     harness.close_round(turn, round, FinishReason::ToolUse);
@@ -464,13 +462,7 @@ fn a_round_above_the_configured_limit_is_refused() {
         context_bytes: 0,
         context_turns: 0,
     };
-    let error = try_event(&harness, event).unwrap_err();
-    assert_eq!(
-        error.kind(),
-        ErrorKind::LimitExceeded {
-            limit: SessionLimit::ToolRounds
-        }
-    );
+    assert!(try_event(&harness, event).is_ok());
 }
 
 #[test]
