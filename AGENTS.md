@@ -17,6 +17,17 @@
 
 - Until 1.0 there is no backwards compatibility of any kind: no data migration from older schemas, no older wire versions, no aliases, deprecation paths, or shims. Compatibility code is a finding.
 
+## Code comments
+
+- Keep comments short and to the point: one line, max two. No filler.
+- Explain what the code does and why, not what it used to do.
+- Reread each comment before writing it and cut anything a reader doesn't strictly need.
+
+## Git commits
+
+- Never add a `Co-Authored-By` trailer or a "Generated with Claude Code" line to commit messages.
+- Keep commit messages short and to the point, same as code comments. A single sentence in the body is usually enough; go longer only if the change genuinely needs it.
+
 ## Project workflow
 
 - Delegate implementation and fix tasks to subagents in isolated git worktrees
