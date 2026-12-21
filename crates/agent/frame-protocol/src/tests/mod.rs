@@ -187,6 +187,7 @@ fn launched() -> Conversation {
             Message::Run {
                 source_bytes: 3,
                 catalog_bytes: 1,
+                max_output_bytes: MAX_PRINT_BYTES,
             },
         ),
         (
@@ -357,4 +358,24 @@ fn rejects_wrong_transfer_reference() {
         .accept_transferred(Endpoint::Helper, &wrong, call)
         .expect_err("wrong transfer id");
     assert!(conversation.is_closed());
+}
+
+#[test]
+fn full_native_capture_fits_logical_transfer() {
+    let message = Message::Results {
+        items: vec![CallResult {
+            call_id: 0,
+            result: Ok(Value::Map(vec![(
+                "output".into(),
+                Value::String("x".repeat(16 * 1024 * 1024)),
+            )])),
+        }],
+    };
+    let bytes = encode_message(TransferKind::Result, &message, MAX_TEXT_BYTES)
+        .expect("encode full capture");
+    assert!(bytes.len() > MAX_FRAME_BYTES);
+    assert_eq!(
+        decode_message(TransferKind::Result, &bytes, MAX_TEXT_BYTES).expect("decode full capture"),
+        message
+    );
 }

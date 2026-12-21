@@ -153,6 +153,7 @@ impl Conversation {
                 Run {
                     source_bytes,
                     catalog_bytes,
+                    ..
                 },
             ) => {
                 self.source_len = *source_bytes as usize;

@@ -3,10 +3,11 @@ use crate::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
-pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-1");
+pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-2");
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 32 * 1024;
-pub const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_TEXT_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_PRINT_BYTES: u32 = 8 * 1024 * 1024;
 pub const MAX_SOURCE_BYTES: usize = 12 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -70,6 +71,7 @@ pub enum Message {
     Run {
         source_bytes: u32,
         catalog_bytes: u32,
+        max_output_bytes: u32,
     },
     TransferStart {
         transfer_id: u64,

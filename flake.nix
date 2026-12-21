@@ -74,7 +74,7 @@
           cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
             name = "hn-code-cargo-vendor";
             src = ./.;
-            hash = "sha256-xx7feXkLKFaQpfITNekbsdHL+Z03DXU/P+wsswVRT24=";
+            hash = "sha256-Gr1CgwYFnMBoTKoPpDo9MML/4hnHkutp1U+Z6YXFETg=";
           };
 
           # libsqlite3-sys's build script copies bindings with std::fs::copy, which
@@ -98,13 +98,9 @@
 
           cargoHome = pkgs.runCommand "hn-code-cargo-home" { } ''
             mkdir -p "$out"
-            cat >"$out/config.toml" <<EOF
-            [source.crates-io]
-            replace-with = "vendored-sources"
-
-            [source.vendored-sources]
-            directory = "${cargoVendorDir}"
-            EOF
+            substitute ${cargoVendor}/.cargo/config.toml "$out/config.toml" \
+              --replace-fail '@vendor@/source-registry-0' '${cargoVendorDir}' \
+              --replace-fail '@vendor@' '${cargoVendor}'
           '';
 
           # The manual hn-code convention checker uses a Nix-provided Python environment so
@@ -273,6 +269,7 @@
             # Common development tools.
             pkgs.bacon
             pkgs.cargo-edit
+            pkgs.cargo-deny
             pkgs.cargo-insta
             pkgs.cargo-fuzz
             pkgs.cargo-nextest
@@ -300,7 +297,6 @@
             ++ [
               # Additional Rust analysis and maintenance tools.
               pkgs.cargo-audit
-              pkgs.cargo-deny
               pkgs.cargo-expand
               pkgs.cargo-llvm-cov
               pkgs.cargo-outdated

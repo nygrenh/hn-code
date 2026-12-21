@@ -78,6 +78,8 @@ job_crate_graph() {
 
 job_diff() { git diff --check; }
 
+job_dependency_policy() { cargo deny --locked check licenses sources; }
+
 # Test runs are timing-sensitive, so they stay serialized in one job; the other
 # jobs overlap them.
 job_tests() {
@@ -127,6 +129,7 @@ start fmt job_fmt
 start python-conventions job_python_conventions
 start crate-graph job_crate_graph
 start diff job_diff
+start dependency-policy job_dependency_policy
 
 wait_all
 echo "All verification checks passed in ${SECONDS}s."

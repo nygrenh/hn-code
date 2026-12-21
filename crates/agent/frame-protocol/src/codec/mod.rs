@@ -141,8 +141,11 @@ fn validate_message(message: &Message) -> Result<(), Error> {
         Message::Run {
             source_bytes,
             catalog_bytes,
+            max_output_bytes,
         } if *source_bytes as usize > MAX_SOURCE_BYTES
-            || *catalog_bytes as usize > MAX_TEXT_BYTES =>
+            || *catalog_bytes as usize > MAX_TEXT_BYTES
+            || *max_output_bytes == 0
+            || *max_output_bytes > MAX_PRINT_BYTES =>
         {
             Err(frame_err!(TooLarge, "oversized run input"))
         }

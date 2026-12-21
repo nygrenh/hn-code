@@ -1,0 +1,26 @@
+[package]
+name = "hn-code-script-host"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[[bin]]
+name = "hn-code-script-host"
+path = "src/main.rs"
+
+[dependencies]
+error-base = { workspace = true }
+frame-protocol = { package = "hn-code-agent-frame-protocol", path = "../../agent/frame-protocol" }
+monty = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95" }
+monty-types = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95" }
+monty-type-checking = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95" }
+monty-alloc = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95", features = [
+  "exit-code",
+] }
+ruff_python_ast = "=0.0.23"
+ruff_python_parser = "=0.0.23"
+ruff_text_size = "=0.0.23"
+serde = { workspace = true }
+serde_json = { workspace = true }
