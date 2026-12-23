@@ -157,6 +157,8 @@ impl Ui<'_> {
                 | IntentReply::StopAccepted(..)
                 | IntentReply::Projects(..)
                 | IntentReply::SessionDefaults(..)
+                | IntentReply::ProjectEnvironment(..)
+                | IntentReply::EnvironmentSource(..)
                 | IntentReply::Sessions { .. }
                 | IntentReply::SessionDetail(..)
                 | IntentReply::MasterInfo(..)

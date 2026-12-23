@@ -57,7 +57,7 @@ fn allow_rule(rule: &AllowRule) -> Option<AllowRuleW> {
         tool: rule.tool.as_str().to_owned(),
         effect: tool_effect(rule.effect),
         matcher: matcher.to_open().ok()?,
-        environment: None,
+        environment: rule.environment.map(environment_id),
     })
 }
 

@@ -9,5 +9,6 @@ pub use id_base::{
     ApprovalId, AttemptId, BlockId, DeviceId, IdempotencyKey, InviteId, ItemId, MasterId,
     MessageId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
 };
+pub use integrity_base::{EnvironmentIdentity, SourceIdentity};
 pub use protocol::{ClientBody, Corr, Decoded, FrameHeaderParts, StaticPub, WireCodec};
 pub use time_base::Timestamp;

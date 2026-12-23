@@ -142,6 +142,7 @@ pub fn captured_environment() -> CapturedEnvironmentW {
         identity: digest(),
         source: digest(),
         shell: s(MAX_NAME),
+        inputs: environment_texts(MAX_ENVIRONMENT_INPUTS),
         commit: s(MAX_NAME),
         system: s(MAX_NAME),
         variables: environment_texts(64),
@@ -158,12 +159,12 @@ pub fn project_environment() -> ProjectEnvironmentInfo {
             shell: s(MAX_NAME),
             inputs: environment_texts(MAX_ENVIRONMENT_INPUTS),
             captured: Some(captured_environment()),
-            active: Some(ActiveEnvironmentW {
+            active: Some(Box::new(ActiveEnvironmentW {
                 captured: captured_environment(),
                 stale: StaleSource::Accept,
                 activated_at_ms: ms(),
                 activated_by: actor(),
-            }),
+            })),
             capture: EnvironmentCaptureW::Failed {
                 problem: EnvironmentProblemW::new(u16::MAX),
                 message: s(MAX_ENVIRONMENT_MESSAGE),

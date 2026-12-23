@@ -307,11 +307,21 @@ impl Client {
 
     /// The next frame on `sub`, skipping other subs' frames.
     pub(crate) async fn push(&mut self, sub: SubId) -> ServerBody {
+        self.push_frame(sub).await.1
+    }
+
+    /// Makes a frame of [`Self::push_frame`] the next one again.
+    pub(crate) fn put_back(&mut self, header: FrameHeader, body: ServerBody) {
+        self.pushes.push_front((header, body));
+    }
+
+    /// [`Self::push`] with the frame's header.
+    pub(crate) async fn push_frame(&mut self, sub: SubId) -> (FrameHeader, ServerBody) {
         let mut kept = VecDeque::new();
         let found = loop {
             match self.next().await {
                 Incoming::Frame(header, body) if header.sub == sub && header.corr == Corr(0) => {
-                    break body;
+                    break (header, body);
                 }
                 Incoming::Frame(header, body) => kept.push_back((header, body)),
                 Incoming::Closed => panic!("closed while waiting for a push on {sub:?}"),

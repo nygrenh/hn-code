@@ -3,13 +3,13 @@
 use crate::prelude::*;
 
 use client_state::re_exports::ProjectId;
-use client_state::view::{Mutation, ProjectView, Q};
+use client_state::view::{CapturePhase, Mutation, ProjectView, Q};
 use iced::widget::operation;
 use iced::{Element, Task};
 
 use crate::app::{App, Message};
 use crate::ui::{
-    Action, ActionKind, ActionState, Ctx, Field, FieldState, ListRow, Modal, ModalSize,
+    Action, ActionKind, ActionState, Ctx, Field, FieldState, ListRow, Modal, ModalSize, Tone,
 };
 
 use super::dialog::DialogMsg;
@@ -97,6 +97,18 @@ pub(crate) fn archive_blocked(live: usize) -> String {
     format!("Archive or delete its {live} {noun} first")
 }
 
+/// The project's command environment in a few words, when there is one.
+fn environment_status(project: &ProjectView) -> Option<(client_present::Wording, Tone)> {
+    let summary = project.environment.as_ref()?;
+    let tone = match summary.capture {
+        CapturePhase::Failed => Tone::Danger,
+        CapturePhase::Running => Tone::Info,
+        _ if summary.active.is_some() => Tone::Success,
+        _ => Tone::Neutral,
+    };
+    Some((client_present::environment_badge(summary)?, tone))
+}
+
 /// One registered project with its rename and archive controls.
 pub(super) fn project_line<'a>(
     ctx: Ctx,
@@ -125,6 +137,11 @@ pub(super) fn project_line<'a>(
             ActionKind::Secondary,
             ActionState::Enabled(msg(DialogMsg::RenameStart(project.id))),
         ));
+        actions.push(Action::new(
+            "Environment",
+            ActionKind::Secondary,
+            ActionState::Enabled(msg(DialogMsg::Environment(project.id))),
+        ));
         actions.push(Action::new("Archive", ActionKind::Ghost, archive));
     }
     let count = app.model.sessions_in(project.id).count();
@@ -136,6 +153,11 @@ pub(super) fn project_line<'a>(
         ));
     if project.archived {
         row = row.status("Archived", ctx.pal.muted);
+    } else if let Some((badge, tone)) = environment_status(project) {
+        row = row.status(
+            badge.headline(client_present::Case::Sentence),
+            tone.color(ctx.pal),
+        );
     }
     crate::app::layers::item_gate(
         row.into(),

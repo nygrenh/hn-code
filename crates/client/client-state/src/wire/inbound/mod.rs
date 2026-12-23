@@ -49,6 +49,7 @@ pub(crate) fn project_view(master: MasterId, project: ProjectInfo) -> Result<Pro
         created_by: actor(project.created_by),
         created_at: timestamp("project.created_at_ms", project.created_at_ms)?,
         revision: project.revision,
+        environment: project.environment.map(super::environment::summary),
     })
 }
 
@@ -241,6 +242,7 @@ fn session_rule(rule: &AllowRuleW) -> SessionRuleView {
         tool: rule.tool.clone(),
         effect: ToolEffect::from_code(rule.effect.get()),
         matcher,
+        environment: rule.environment.map(super::environment::identity),
     }
 }
 
@@ -330,6 +332,12 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
             edit: Permission::from_code(body.defaults.edit.get()),
             run_commands: Permission::from_code(body.defaults.run_commands.get()),
         }),
+        ServerBody::ProjectEnvironmentInfo(body) => {
+            IntentReply::ProjectEnvironment(Box::new(super::environment::info(master, body)?))
+        }
+        ServerBody::EnvironmentSource(body) => {
+            IntentReply::EnvironmentSource(Box::new(super::environment::source_view(master, body)))
+        }
         ServerBody::MasterInfo(body) => IntentReply::MasterInfo(Box::new(master_info(body))),
         ServerBody::ModelPage(body) => IntentReply::Models(Box::new(model_page(body)?)),
         ServerBody::LocalModels(body) => IntentReply::LocalModels(Box::new(local_models(body))),
@@ -464,7 +472,7 @@ fn approval_summary(
         args: approval.args.map(blob_ref),
         args_digest: BlobDigest::from_bytes(approval.args_digest.into_bytes()),
         args_size: approval.args_size,
-        environment: approval.environment.map(super::intent_in::environment_id),
+        environment: approval.environment.map(super::environment::identity),
         remember_scopes: approval
             .remember_scopes
             .into_iter()
@@ -513,9 +521,9 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
         PreconditionCurrent::ActiveSessions(count) => PreconditionView::ActiveSessions(count),
         PreconditionCurrent::LastDevice => PreconditionView::LastDevice,
         PreconditionCurrent::InviteConsumed => PreconditionView::InviteConsumed,
-        // No client request here can meet these yet.
-        PreconditionCurrent::CaptureRunning | PreconditionCurrent::Environment(_) => {
-            PreconditionView::Other
+        PreconditionCurrent::CaptureRunning => PreconditionView::CaptureRunning,
+        PreconditionCurrent::Environment(problem) => {
+            PreconditionView::Environment(crate::view::EnvironmentProblem::from_code(problem.get()))
         }
     }
 }

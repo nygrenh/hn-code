@@ -22,18 +22,24 @@ pub use catalog::{
     StopTargetView, ToolView, ViewSource, WorkItemView,
 };
 pub use codes::{
-    ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CatalogFreshness,
-    DataCollection, DeviceKind, Effects, FailureClass, FallbackPolicy, FileChange, InterruptReason,
-    ItemKind, ItemState, LaneKind, LocalModelListStatus, Modality, Mode, ModelParam,
-    NotFoundEntity, OutputStream, PageReset, ParameterPolicy, Permission, PolicyDecision,
-    ProviderKind, Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
-    ReasoningVisibility, Retention, RpcCode, SessionStatus, SortBy, SortPartition, TitleSource,
-    ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, WorkspaceOutcome,
+    ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CapturePhase,
+    CatalogFreshness, DataCollection, DeviceKind, Effects, EnvironmentProblem, EnvironmentStatus,
+    FailureClass, FallbackPolicy, FileChange, InterruptReason, ItemKind, ItemState, LaneKind,
+    LocalModelListStatus, Modality, Mode, ModelParam, NotFoundEntity, OutputStream, PageReset,
+    ParameterPolicy, Permission, PolicyDecision, ProviderKind, Quantization,
+    ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement, ReasoningVisibility, Retention,
+    RpcCode, SessionStatus, SortBy, SortPartition, TitleSource, ToolEffect, ToolStatus, TurnOrigin,
+    TurnOutcome, TurnPhase, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket, VersionSkew,
 };
 pub use devices::{CreatedInvite, DeviceInfoView, InviteInfoView, InviteLink};
+pub use environment::{
+    ActiveEnvironmentView, CaptureStateView, CapturedEnvironmentView, EnvironmentChange,
+    EnvironmentSourceView, EnvironmentStateView, EnvironmentSummaryView, ProjectEnvironmentView,
+    SourceState, StaleSource,
+};
 pub use event::{
     AttentionChange, ClientEvent, IntegrityFailure, IntegrityFault, OutputSource,
     ProtocolViolation, SessionChange,
@@ -87,6 +93,7 @@ mod catalog;
 mod codes;
 mod connection;
 mod devices;
+mod environment;
 mod event;
 mod intent;
 mod invite;

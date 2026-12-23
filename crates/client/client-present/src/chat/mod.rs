@@ -177,9 +177,9 @@ pub const fn approval_answer(answer: ApprovalAnswer) -> &'static str {
     }
 }
 
-/// What an offered rule allows, naming its command words or path.
+/// What an offered rule allows, naming its command words or path and its environment.
 pub fn remember_label(rule: &AllowRule) -> String {
-    match (&rule.matcher, tool_kind(&rule.tool)) {
+    let what = match (&rule.matcher, tool_kind(&rule.tool)) {
         (RuleMatcher::ArgvPrefix(argv), _) => {
             format!("Commands starting with \u{201c}{}\u{201d}", argv.join(" "))
         }
@@ -188,6 +188,10 @@ pub fn remember_label(rule: &AllowRule) -> String {
         (RuleMatcher::Any, ToolKind::Edit) => "Every edit".into(),
         (RuleMatcher::Any, ToolKind::Write) => "Every file write".into(),
         (RuleMatcher::Any, _) => "Everything this tool does".into(),
+    };
+    match crate::rule_scope(rule.effect, rule.environment) {
+        Some(scope) => format!("{what} {scope}"),
+        None => what,
     }
 }
 
@@ -381,6 +385,15 @@ mod tests {
         assert_eq!(
             remember_label(&prefix),
             "Commands starting with \u{201c}git\u{201d}"
+        );
+        assert_eq!(
+            remember_label(&AllowRule {
+                environment: Some(client_state::re_exports::EnvironmentIdentity::from_bytes(
+                    [1; 32]
+                )),
+                ..rule("run_command", RuleMatcher::Any)
+            }),
+            "Every command while the project uses this environment"
         );
         assert_eq!(
             remember_label(&rule("run_command", RuleMatcher::Any)),

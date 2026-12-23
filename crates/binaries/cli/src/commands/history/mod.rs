@@ -5,9 +5,9 @@ use crate::prelude::*;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{SessionId, TurnId};
 use client_state::view::{
-    ApprovalTimeoutChange, ContentView, DeltaPreference, FollowMode, Intent, IntentReply,
-    MessageOrigin, Mutation, ProfileChange, Q, SessionView, SyncState, TranscriptEntry,
-    TurnOverrides, TurnState, WorkItemView,
+    AllowRule, ApprovalTimeoutChange, ContentView, DeltaPreference, FollowMode, Intent,
+    IntentReply, MessageOrigin, Mutation, ProfileChange, Q, ReadRequest, SessionView, SyncState,
+    ToolEffect, TranscriptEntry, TurnOverrides, TurnState, WorkItemView,
 };
 use serde_json::json;
 
@@ -381,18 +381,47 @@ pub(crate) async fn policy_set(
             "nothing to change; see `hn-code policy set --help`"
         ));
     }
-    let reply = super::catalog::ask(settings, wanted, |master| {
-        Intent::Mutate(Mutation::SetPolicy {
-            session: Q::new(master, args.session),
-            mode: args.mode.map(Into::into),
-            default_profile,
-            add_rules,
-            remove_rules: args.remove_rule,
-            approval_timeout,
-        })
-    })
-    .await?;
-    print_enqueued(reply, json, None)
+    let (mut client, master) = connect(settings, wanted).await?;
+    let session = Q::new(master, args.session);
+    let reply = match bound_rules(&mut client, session, add_rules).await {
+        Ok(add_rules) => {
+            let change = Mutation::SetPolicy {
+                session,
+                mode: args.mode.map(Into::into),
+                default_profile,
+                add_rules,
+                remove_rules: args.remove_rule,
+                approval_timeout,
+            };
+            client.request(Intent::Mutate(change)).await
+        }
+        Err(error) => Err(error),
+    };
+    client.shutdown().await;
+    print_enqueued(reply?, json, None)
+}
+
+/// Binds command rules to the environment the session's commands run in now; without it
+/// they would hold only in the baseline.
+async fn bound_rules(
+    client: &mut Client,
+    session: Q<SessionId>,
+    mut rules: Vec<AllowRule>,
+) -> Result<Vec<AllowRule>, Error> {
+    let commands = |rule: &AllowRule| rule.effect == ToolEffect::RunProcess;
+    if !rules.iter().any(commands) {
+        return Ok(rules);
+    }
+    let read = Intent::Read(ReadRequest::GetSession(session));
+    let IntentReply::SessionDetail(detail) = client.request(read).await? else {
+        return Err(unexpected());
+    };
+    let project = Q::new(session.master(), detail.row.project);
+    let environment = super::environment::active(client, project).await?;
+    for rule in rules.iter_mut().filter(|rule| commands(rule)) {
+        rule.environment = environment;
+    }
+    Ok(rules)
 }
 
 /// Queues title generation.

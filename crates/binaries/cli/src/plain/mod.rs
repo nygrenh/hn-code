@@ -103,8 +103,14 @@ fn prompt_line(
         (Some(_), None) => String::from(" (from a script)"),
         (Some(_), Some(line)) => format!(" (from a script, line {line})"),
     };
+    let environment = approval.environment.map_or_else(String::new, |identity| {
+        format!(
+            " (in environment {})",
+            client_present::short_environment(identity)
+        )
+    });
     format!(
-        "? approval {id}{origin}: {tool} {args}{note} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
+        "? approval {id}{origin}: {tool} {args}{note}{environment} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
         id = approval.id,
         tool = call.tool,
     )

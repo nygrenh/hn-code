@@ -56,6 +56,11 @@ impl Dirs {
         self.root.path().join("config")
     }
 
+    /// Programs only the master finds, before those on `PATH`.
+    pub(crate) fn programs(&self) -> PathBuf {
+        self.root.path().join("programs")
+    }
+
     pub(crate) fn master_log(&self) -> PathBuf {
         self.root.path().join("master.log")
     }
@@ -81,6 +86,13 @@ impl Dirs {
     }
 
     pub(crate) fn master_env(&self, command: &mut tokio::process::Command) {
+        if self.programs().exists() {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let path = [self.programs()]
+                .into_iter()
+                .chain(std::env::split_paths(&path));
+            command.env("PATH", std::env::join_paths(path).unwrap());
+        }
         command
             .env("HN_CODE_DATA_DIR", self.data())
             .env("HN_CODE_LOG", "debug")

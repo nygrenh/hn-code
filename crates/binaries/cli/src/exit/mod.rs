@@ -14,9 +14,9 @@
 //! | 5 | the master rejected the request |
 //! | 6 | pairing failed |
 //! | 7 | the deadline passed; a change may or may not have been applied |
-//! | 8 | `--wait`: the turn or workspace action failed |
-//! | 9 | `--wait`: the turn or workspace action was stopped |
-//! | 10 | `--wait`: the turn or workspace action was interrupted |
+//! | 8 | `--wait`: the turn or workspace action failed; `projects env capture`: the capture failed |
+//! | 9 | `--wait`: the turn or workspace action was stopped; `projects env capture`: it was cancelled |
+//! | 10 | `--wait`: the turn or workspace action was interrupted; `projects env capture`: the master stopped |
 //! | 11 | `approve`/`deny`: the approval was already resolved (the message says how and by whom) |
 //! | 12 | conflict: a queue edit was made against a stale item revision, the master refused a precondition, or `--idempotency-key` was already used for a different change; nothing changed. `--rebase` re-issues revision-checked edits against the current revision. Also `devices revoke` (or `masters rm --revoke`) of the master's last active device (`last_device`), and `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`) |
 //! | 130 | interrupted by Ctrl-C |

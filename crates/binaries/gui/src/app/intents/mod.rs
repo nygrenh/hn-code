@@ -187,7 +187,9 @@ impl App {
             .value
             .as_deref()
         {
-            Some(IntentReply::SessionDetail(detail)) => Some(detail.permissions()),
+            Some(IntentReply::SessionDetail(detail)) => {
+                Some(detail.permissions(self.active_environment(id)))
+            }
             _ => None,
         }
     }

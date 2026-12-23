@@ -1,7 +1,7 @@
 //! The draft a wizard collects and the progress of its submission.
 use crate::prelude::*;
 
-use client_state::re_exports::{MasterId, RuleId, SessionId};
+use client_state::re_exports::{EnvironmentIdentity, MasterId, RuleId, SessionId};
 use client_state::view::{
     AllowRule, ApprovalTimeoutChange, IntentId, Mode, Q, RuleMatcher, SessionRuleView, ToolEffect,
 };
@@ -13,7 +13,9 @@ use crate::projects::ProfileChoice;
 use super::Job;
 use super::run::FrozenRequest;
 
-pub(crate) use rule::{EFFECTS, RuleDraft, RuleIssue, RuleKind, describe, effect_label};
+pub(crate) use rule::{
+    EFFECTS, RuleDraft, RuleIssue, RuleKind, describe, describe_existing, effect_label,
+};
 
 mod rule;
 
@@ -71,10 +73,12 @@ pub(crate) struct Wizard {
     /// The read of those rules in flight.
     pub(crate) rules_read: Option<IntentId>,
     pub(crate) rules_failed: bool,
+    /// What the project's commands ran in when the form opened; added command rules hold there.
+    pub(crate) environment: Option<EnvironmentIdentity>,
 }
 
 impl Wizard {
-    pub(crate) fn new(session: Q<SessionId>) -> Self {
+    pub(crate) fn new(session: Q<SessionId>, environment: Option<EnvironmentIdentity>) -> Self {
         let inputs = Inputs {
             master: Some(session.master()),
             profile: None,
@@ -95,6 +99,7 @@ impl Wizard {
             existing: None,
             rules_read: None,
             rules_failed: false,
+            environment,
         }
     }
 
@@ -162,10 +167,14 @@ impl Wizard {
     pub(crate) fn rules_missing(&self) -> Vec<AllowRule> {
         let have = self.existing.as_deref().unwrap_or_default();
         let mut out: Vec<AllowRule> = Vec::new();
-        for rule in self.rules_chosen() {
+        for mut rule in self.rules_chosen() {
+            if rule.effect == ToolEffect::RunProcess {
+                rule.environment = self.environment;
+            }
             let known = have.iter().any(|r| {
                 r.tool == rule.tool
                     && r.effect == rule.effect
+                    && r.environment == rule.environment
                     && r.matcher.as_ref() == Some(&rule.matcher)
             });
             if !known && !out.contains(&rule) {

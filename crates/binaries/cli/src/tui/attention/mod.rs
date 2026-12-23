@@ -13,7 +13,7 @@ use tui_inline::{ApprovalRequest, ArgsState, ScriptOrigin};
 
 use super::args::{ArgsRead, Known};
 use super::render::PendingApproval;
-use crate::approval::format_rule;
+use crate::approval::remember_text;
 
 /// How a notification is presented.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -146,7 +146,7 @@ pub(crate) fn pending_approval(
         request = request.with_script(script);
     }
     if let Some(rule) = &rule {
-        request = request.with_remember(format_rule(rule));
+        request = request.with_remember(remember_text(rule));
     }
     Some(PendingApproval { request, rule })
 }

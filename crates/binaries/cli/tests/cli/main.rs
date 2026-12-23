@@ -12,6 +12,8 @@ mod calls_script;
 mod common;
 mod connect;
 mod defaults;
+mod environments;
+mod environments_script;
 mod fake;
 mod history;
 mod idempotency;

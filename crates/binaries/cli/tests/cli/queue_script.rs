@@ -200,6 +200,8 @@ pub(crate) fn respond(shared: &Shared, corr: Corr, body: &ClientBody) -> Option<
                 add: policy.item.add_rules.len(),
                 remove: policy.item.remove_rules.len(),
             });
+            let bound = policy.item.add_rules.iter().map(|rule| rule.environment);
+            shared.bound_rules.lock().unwrap().extend(bound);
             enqueued(ItemKind::SET_POLICY, LaneKind::TURN, RETRIED)
         }
         ClientBody::EnqueueGenerateTitle(_) => {

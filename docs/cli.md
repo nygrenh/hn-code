@@ -221,6 +221,31 @@ stays registered and the wizard offers a retry, or `sessions setup` continues
 from it. `projects add` also takes a relative path and resolves it on this
 machine.
 
+### Command environment
+
+Commands run with the master's own environment. A project with a Nix flake can capture its dev shell instead, so that `run_command` finds the tools the flake pins. Nothing is captured or used without your approval of exactly what you reviewed. The master needs Nix, on Linux or macOS.
+
+```text
+hn-code projects env show <project> [--rules]
+hn-code projects env configure <project> [--shell <name>] [--input <path>]... [--no-inputs]
+hn-code projects env inspect <project>
+hn-code projects env capture <project> <source> [--no-wait]
+hn-code projects env cancel <project>
+hn-code projects env activate <project> <environment> [--accept-stale]
+hn-code projects env clear <project>
+```
+
+1. `configure` names the dev shell (`default` at first) and the files and folders it reads besides `flake.nix` and `flake.lock`, which always belong to the inputs. The inputs must be committed, and `flake.lock` must pin every flake input.
+2. `inspect` lists the commit, the files and the variables a capture may set, and prints the source identity. It runs none of the project's code.
+3. `capture` takes that source identity, then evaluates and builds the dev shell on the master, which runs the project's Nix code and may download. It waits for the end; interrupting it leaves the capture running, and `cancel` stops it. A source that changed since `inspect` is refused.
+4. `activate` takes the environment identity `show` prints. From then on commands use it. `PATH` comes from the dev shell alone, so a program that is missing there, such as `git`, is not found.
+
+When an input changes, committed or not, the environment is stale and commands are refused until you capture and activate again. `activate --accept-stale` keeps using the old capture. `clear` goes back to the master's own environment.
+
+A command rule of `approve --remember` or `policy set --allow` holds only in the environment it was made in, and the default that lets new sessions run commands holds only in the master's own. `show --rules` lists the rules of recent sessions that do not apply now. Scripts' helper processes and `hn-code exec` always use the master's own environment.
+
+`--json` prints the state with `status`, `source` (`current`, `changed` or `unknown`) and `environment`. Rows of `projects ls` and `approvals` name an environment too. Values of variables are never shown.
+
 ## Model profiles
 
 ```text
@@ -441,7 +466,7 @@ hn-code deny <session> <approval> [--reason <text>]
 - `EFFECT`: `write_workspace` or `run_process`.
 - `MATCHER`: `*` (any arguments, the default), `argv=WORD…` (commands whose argv starts with these space-separated words) or `glob=PATTERN` (paths matching a glob).
 
-For example `hn-code approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. The rule counts from then on, also for the later calls of the same script; calls that already wait still need their own answer. The deny reason is shown to the model.
+For example `hn-code approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. In a project with a [command environment](#command-environment), a `run_process` rule holds only there. The rule counts from then on, also for the later calls of the same script; calls that already wait still need their own answer. The deny reason is shown to the model.
 
 The calls inside a script ask one by one, and several can wait at once. A denial ends the script; what it did before stays done.
 
@@ -470,22 +495,22 @@ hn-code exec <session> [--cwd <dir>] [--timeout-s <seconds>] [--wait] -- <argv>.
 
 ## Exit codes
 
-| code | meaning                                                        |
-| ---- | -------------------------------------------------------------- |
-| 0    | success; with `--wait`, the turn or workspace action succeeded |
-| 1    | internal failure (runtime, terminal, protocol)                 |
-| 2    | usage error: bad arguments or no master/session to act on      |
-| 3    | local configuration or store failure (`client.db`, key store)  |
-| 4    | the master could not be reached, or refuses this device        |
-| 5    | the master rejected the request                                |
-| 6    | pairing failed                                                 |
-| 7    | the deadline passed; a change may or may not have been applied |
-| 8    | `--wait`: the turn or workspace action failed                  |
-| 9    | `--wait`: the turn or workspace action was stopped             |
-| 10   | `--wait`: the turn or workspace action was interrupted         |
-| 11   | `approve`/`deny`: the approval was already resolved            |
-| 12   | conflict: nothing changed (see below)                          |
-| 130  | interrupted by Ctrl-C                                          |
+| code | meaning                                                                                            |
+| ---- | -------------------------------------------------------------------------------------------------- |
+| 0    | success; with `--wait`, the turn or workspace action succeeded                                     |
+| 1    | internal failure (runtime, terminal, protocol)                                                     |
+| 2    | usage error: bad arguments or no master/session to act on                                          |
+| 3    | local configuration or store failure (`client.db`, key store)                                      |
+| 4    | the master could not be reached, or refuses this device                                            |
+| 5    | the master rejected the request                                                                    |
+| 6    | pairing failed                                                                                     |
+| 7    | the deadline passed; a change may or may not have been applied                                     |
+| 8    | `--wait`: the turn or workspace action failed; `projects env capture`: the capture failed          |
+| 9    | `--wait`: the turn or workspace action was stopped; `projects env capture`: it was cancelled       |
+| 10   | `--wait`: the turn or workspace action was interrupted; `projects env capture`: the master stopped |
+| 11   | `approve`/`deny`: the approval was already resolved                                                |
+| 12   | conflict: nothing changed (see below)                                                              |
+| 130  | interrupted by Ctrl-C                                                                              |
 
 Exit 12 covers every refused precondition and lost race:
 
@@ -494,6 +519,7 @@ Exit 12 covers every refused precondition and lost race:
 - `--idempotency-key` already used for a different change;
 - `devices revoke` or `masters rm --revoke` of the master's last active device (`last_device`);
 - `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`);
+- `projects env` changes against an older revision, a capture while another runs, or an environment that is stale or not kept;
 - any other precondition the master refused, such as archiving a busy session.
 
 With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on stderr; exit 12 has kind `conflict`.

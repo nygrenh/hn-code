@@ -215,14 +215,34 @@ impl SessionDb for GatedDb {
     }
 }
 
-const REQUEST_DEADLINE: Duration = Duration::from_millis(400);
+/// How many items the session's queue holds or held.
+async fn queued(client: &mut Client, session: id_base::SessionId) -> usize {
+    let list = ListQueue {
+        session_id: session,
+        include_terminal: 16,
+    };
+    match client.request(ClientBody::ListQueue(list)).await {
+        ServerBody::QueuePage(page) => page.items.len(),
+        other => panic!("not listed: {other:?}"),
+    }
+}
+
+/// Long enough for every request that is not stalled, also on a loaded machine.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_actor_stalled_past_the_request_deadline_answers_timeout_and_the_connection_stays() {
     bounded(async {
-        let master = Master::start_with(|parts| parts.request_deadline = REQUEST_DEADLINE).await;
+        // The setup keeps the default deadline: only the stalled request may reach the short one.
+        let master = Master::start().await;
         let mut client = Client::paired(&master, WireCodec::Postcard).await;
         let session = session(&master, &mut client).await;
+        drop(client);
+        let master = master
+            .restart_with(|parts| parts.request_deadline = REQUEST_DEADLINE)
+            .await;
+        let mut client = Client::paired(&master, WireCodec::Postcard).await;
+        assert_eq!(queued(&mut client, session).await, 0);
         master.session_gate.close();
         let started = std::time::Instant::now();
         let stalled = error(client.request(turn(session, "stalled")).await);
@@ -255,16 +275,7 @@ async fn an_actor_stalled_past_the_request_deadline_answers_timeout_and_the_conn
             client.request(turn(session, "after")).await,
             ServerBody::Enqueued(_)
         ));
-        match client
-            .request(ClientBody::ListQueue(ListQueue {
-                session_id: session,
-                include_terminal: 16,
-            }))
-            .await
-        {
-            ServerBody::QueuePage(page) => assert_eq!(page.items.len(), 2),
-            other => panic!("not listed: {other:?}"),
-        }
+        assert_eq!(queued(&mut client, session).await, 2);
         master.stop().await;
     })
     .await;

@@ -202,6 +202,7 @@ fn the_composer_chip_shows_the_rules_the_session_really_has() {
         tool: "*".into(),
         effect,
         matcher: Some(RuleMatcher::Any),
+        environment: None,
     };
     let detail = SessionDetailView {
         row: app.model.row(session).unwrap().clone(),

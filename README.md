@@ -140,12 +140,18 @@ On Linux, the flake's Home Manager module runs the master as a systemd user serv
 
 It uses the default data directory, so `hn-code setup` and `hn-code master status` find it. Stop a master started with `hn-code master start` first: only one may hold the directory. With `settings`, the module links `master.toml` and refuses to replace a file already there.
 
-Stopping the service drains the master before anything else in its control group is killed, and the stop timeout follows the configured shutdown deadlines. Commands run with the service's `searchPath`, not your shell's `PATH`; add the directories your projects need. Everything in `settings` ends up in the world-readable Nix store. Values that must not go there belong in `environmentFiles`, and provider keys go to the master through a client as usual. A user service runs while you are logged in; `loginctl enable-linger` keeps it running after that.
+Stopping the service drains the master before anything else in its control group is killed, and the stop timeout follows the configured shutdown deadlines. Commands run with the service's `searchPath`, not your shell's `PATH`; add the directories your projects need, or capture a project's dev shell as its [command environment](docs/cli.md#command-environment), which needs `nix` on that path. Everything in `settings` ends up in the world-readable Nix store. Values that must not go there belong in `environmentFiles`, and provider keys go to the master through a client as usual. A user service runs while you are logged in; `loginctl enable-linger` keeps it running after that.
 
 ## Verify
 
 ```text
 nix develop --command ./scripts/verify.sh         # the read-only gate: fmt, clippy, tests, conventions, crate graph, sqlx metadata
+```
+
+The tests that capture with a real Nix are not part of it, because they write to the Nix store. This runs them against a private store, offline, on Linux with unprivileged user namespaces:
+
+```text
+nix develop --command scripts/test_real_nix.sh
 ```
 
 The gate runs its independent checks concurrently, each in its own Cargo target subdirectory, and prints only a failed check's output. Test runs stay serialized because several tests are timing-sensitive.

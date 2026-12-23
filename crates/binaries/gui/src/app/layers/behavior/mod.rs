@@ -42,6 +42,7 @@ impl Layer {
                 Draft::Deny(reason) => (false, !reason.is_empty()),
                 Draft::Remember(_) => (false, true),
             },
+            Self::Environment(page) => (page.busy(), page.dirty()),
             Self::NewSession(screen) => (screen.launch.as_ref().is_some_and(Launch::busy), false),
             Self::Settings(_)
             | Self::Palette(_)

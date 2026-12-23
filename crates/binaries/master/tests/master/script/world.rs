@@ -30,19 +30,23 @@ pub(crate) struct World {
     exe: PathBuf,
     listen: String,
     master: Option<MasterProcess>,
-    project: String,
+    pub(crate) project: String,
     profile: String,
 }
 
 impl World {
     pub(crate) async fn new(defaults: Defaults) -> Self {
-        helper_exe();
         Self::with_master(Path::new(MASTER_EXE), defaults).await
     }
 
     /// Runs the master executable `exe` instead of the built one.
     pub(crate) async fn with_master(exe: &Path, defaults: Defaults) -> Self {
-        let dirs = Dirs::new();
+        Self::in_dirs(Dirs::new(), exe, defaults).await
+    }
+
+    /// [`Self::with_master`] in directories a test prepared.
+    pub(crate) async fn in_dirs(dirs: Dirs, exe: &Path, defaults: Defaults) -> Self {
+        helper_exe();
         let model = Provider::start().await;
         let listen = free_address();
         let master = dirs.start_exe_on(exe, "master", &listen).await;

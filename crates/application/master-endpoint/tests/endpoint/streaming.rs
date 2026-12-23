@@ -52,6 +52,7 @@ pub(crate) async fn subscribed(client: &mut Client, sub: SubId, request: ClientB
 }
 
 /// Collects events on `sub` until `done` holds for one; checks they are contiguous.
+/// Later events of the same batch stay for the next read.
 pub(crate) async fn events_until(
     client: &mut Client,
     sub: SubId,
@@ -59,17 +60,25 @@ pub(crate) async fn events_until(
     done: impl Fn(&EventBody) -> bool,
 ) {
     loop {
-        if let ServerBody::SessionEvents(batch) = client.push(sub).await {
-            for event in batch.events {
-                if let Some(last) = events.last() {
-                    assert_eq!(event.seq, last.seq + 1, "events are contiguous");
-                }
-                let finished = done(&body(&event));
-                events.push(event);
-                if finished {
-                    return;
-                }
+        let (header, frame) = client.push_frame(sub).await;
+        let ServerBody::SessionEvents(mut batch) = frame else {
+            continue;
+        };
+        let end = batch.events.iter().position(|event| done(&body(event)));
+        let rest = batch
+            .events
+            .split_off(end.map_or(batch.events.len(), |end| end + 1));
+        for event in std::mem::replace(&mut batch.events, rest) {
+            if let Some(last) = events.last() {
+                assert_eq!(event.seq, last.seq + 1, "events are contiguous");
             }
+            events.push(event);
+        }
+        if end.is_some() {
+            if !batch.events.is_empty() {
+                client.put_back(header, ServerBody::SessionEvents(batch));
+            }
+            return;
         }
     }
 }

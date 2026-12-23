@@ -417,6 +417,16 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
         ReadRequest::GetSessionDefaults(_) => {
             ClientBody::GetSessionDefaults(protocol::GetSessionDefaults {})
         }
+        ReadRequest::GetProjectEnvironment(project) => {
+            ClientBody::GetProjectEnvironment(protocol::GetProjectEnvironment {
+                project_id: *project.id(),
+            })
+        }
+        ReadRequest::InspectEnvironment(project) => {
+            ClientBody::InspectEnvironment(protocol::InspectEnvironment {
+                project_id: *project.id(),
+            })
+        }
         ReadRequest::ListDevices(_) => ClientBody::ListDevices(ListDevices {}),
         ReadRequest::ListInvites(_) => ClientBody::ListInvites(ListInvites {}),
         ReadRequest::GetMasterInfo(_) => ClientBody::GetMasterInfo(GetMasterInfo {}),

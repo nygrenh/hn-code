@@ -87,6 +87,15 @@ pub(crate) fn format_rule(rule: &AllowRule) -> String {
     format!("{}:{}:{matcher}", rule.tool, rule.effect.wire_name())
 }
 
+/// The text of `rule` for a prompt, with the environment it is bound to.
+pub(crate) fn remember_text(rule: &AllowRule) -> String {
+    let text = format_rule(rule);
+    match client_present::rule_scope(rule.effect, rule.environment) {
+        Some(scope) => format!("{text} {scope}"),
+        None => text,
+    }
+}
+
 /// Who resolved an approval, from this device's point of view.
 pub(crate) fn actor_text(by: Option<Actor>, own: Option<DeviceId>) -> String {
     match by {

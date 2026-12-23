@@ -78,6 +78,7 @@ fn working(mut setup: Setup, failure: Option<IntentFailure>) -> Setup {
 
 /// The state the examples borrow.
 pub(super) struct Flows {
+    environments: Vec<crate::environment::EnvironmentPage>,
     setups: Vec<(Setup, Stage<'static>)>,
     new_session: NewSession,
     picker: FolderPicker,
@@ -159,7 +160,10 @@ impl Flows {
             advanced: true,
             launch: None,
         };
+        // Fixed sample times are always in range.
+        let environments = crate::demo::environment::pages(project).unwrap_or_default();
         Self {
+            environments,
             setups,
             new_session,
             picker,
@@ -220,12 +224,24 @@ impl Flows {
                 },
             )],
         );
+        let environments = self.environments.iter().map(|page| {
+            crate::environment::body(
+                ctx,
+                &crate::environment::Props {
+                    page,
+                    name: "web".into(),
+                    clock: crate::connection::Clock::default(),
+                    rules: Vec::new(),
+                },
+            )
+        });
+        let environments = group(ctx, "Command environment", environments);
         let folder = group(
             ctx,
             "Folder dialog",
             [crate::folder_pick::body(ctx, &self.picker)],
         );
-        iced::widget::column![setup, new_session, saved, folder]
+        iced::widget::column![setup, new_session, saved, environments, folder]
             .spacing(ctx.space(Spacing::Xxl))
             .into()
     }

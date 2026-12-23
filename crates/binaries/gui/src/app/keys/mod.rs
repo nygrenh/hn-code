@@ -154,6 +154,10 @@ impl App {
                 self.layers.set_defaults(None);
                 Task::none()
             }
+            Some(Layer::Environment(_)) => {
+                self.layers.set_environment(None);
+                Task::none()
+            }
             Some(Layer::SessionMenu(_)) => {
                 self.layers.set_session_menu(None);
                 Task::none()

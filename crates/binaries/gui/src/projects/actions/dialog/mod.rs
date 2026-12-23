@@ -26,6 +26,9 @@ impl App {
                 return self.new_session_update(crate::new_session::NewSessionMsg::Open);
             }
             DialogMsg::RenameStart(project) => return self.project_rename_start(project),
+            DialogMsg::Environment(project) => {
+                return self.environment_update(crate::environment::EnvironmentMsg::Open(project));
+            }
             DialogMsg::RenameInput(text) => {
                 if let Some(edit) = self.layers.project_rename_mut() {
                     edit.name = text;

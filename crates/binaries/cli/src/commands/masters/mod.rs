@@ -336,6 +336,8 @@ async fn revoke_self(client: &mut Client, master: MasterId) -> Result<(), Error>
         | IntentReply::SessionDetail(..)
         | IntentReply::Profiles { .. }
         | IntentReply::SessionDefaults(..)
+        | IntentReply::ProjectEnvironment(..)
+        | IntentReply::EnvironmentSource(..)
         | IntentReply::MasterInfo(..)
         | IntentReply::Models(..)
         | IntentReply::LocalModels(..)

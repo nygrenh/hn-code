@@ -106,6 +106,8 @@ impl Error {
                         | PreconditionView::UploadIncomplete
                         | PreconditionView::LaneMismatch
                         | PreconditionView::ActiveSessions(_)
+                        | PreconditionView::CaptureRunning
+                        | PreconditionView::Environment(_)
                         | PreconditionView::Other,
                     ) => String::new(),
                 };

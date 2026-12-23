@@ -11,9 +11,10 @@ use super::super::catalog::{
     ProjectView, SessionDetailView, SessionRow, StopAcceptedView, WorkItemView,
 };
 use super::super::codes::{
-    ApprovalState, ItemKind, ItemState, NotFoundEntity, RpcCode, SessionStatus,
+    ApprovalState, EnvironmentProblem, ItemKind, ItemState, NotFoundEntity, RpcCode, SessionStatus,
 };
 use super::super::devices::{CreatedInvite, DeviceInfoView, InviteInfoView};
+use super::super::environment::{EnvironmentSourceView, ProjectEnvironmentView};
 use super::super::models::{LocalModelsView, ModelPageView, ProbedLocalModelsView};
 use super::super::session::Actor;
 use super::mutation::{MutationKind, SessionDefaults};
@@ -64,6 +65,10 @@ pub enum IntentReply {
     },
     /// The master's saved session defaults.
     SessionDefaults(SessionDefaults),
+    /// A project's command environment after a read or a change.
+    ProjectEnvironment(Box<ProjectEnvironmentView>),
+    /// What a capture would read.
+    EnvironmentSource(Box<EnvironmentSourceView>),
     /// What the master offers.
     MasterInfo(Box<MasterInfoView>),
     /// One page of a model catalogue.
@@ -154,6 +159,10 @@ pub enum PreconditionView {
     LastDevice,
     /// The invite was used, expired or revoked; a replay cannot return its code.
     InviteConsumed,
+    /// A capture of the project's environment runs already.
+    CaptureRunning,
+    /// The project's environment cannot be used, and why.
+    Environment(EnvironmentProblem),
     /// A state this build shows only generically.
     Other,
 }

@@ -5,12 +5,14 @@ use event_records::re_exports::BlobDigest;
 use id_base::{
     ApprovalId, ItemId, MasterId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
 };
+use integrity_base::EnvironmentIdentity;
 use time_base::Timestamp;
 
 use super::codes::{
     ApprovalOutcome, ApprovalState, Effects, FailureClass, ItemKind, ItemState, LaneKind, Mode,
     Permission, ProviderKind, SessionStatus, TitleSource, ToolEffect,
 };
+use super::environment::EnvironmentSummaryView;
 use super::intent::{Delivery, RuleMatcher, TurnOverrides};
 use super::session::{Actor, BlobRefView};
 
@@ -35,6 +37,8 @@ pub struct ProjectView {
     pub created_at: Timestamp,
     /// Revision for edit preconditions.
     pub revision: u32,
+    /// Its captured command environment; `None` when nothing is configured.
+    pub environment: Option<EnvironmentSummaryView>,
 }
 
 /// One row of the session list.
@@ -151,15 +155,13 @@ pub struct SessionPermissions {
 }
 
 impl SessionPermissions {
-    /// What `rules` let a session do without asking.
-    pub fn of(rules: &[SessionRuleView]) -> Self {
+    /// What `rules` let a session do without asking while commands use the environment
+    /// `active`; `None` is the baseline.
+    pub fn of(rules: &[SessionRuleView], active: Option<EnvironmentIdentity>) -> Self {
+        let live = || rules.iter().filter(|rule| rule.applies_in(active));
         let whole =
             |rule: &SessionRuleView| rule.tool == "*" && rule.matcher == Some(RuleMatcher::Any);
-        let covers = |effect: ToolEffect| {
-            rules
-                .iter()
-                .any(|rule| rule.effect == effect && whole(rule))
-        };
+        let covers = |effect: ToolEffect| live().any(|rule| rule.effect == effect && whole(rule));
         let permission = |effect| {
             if covers(effect) {
                 Permission::Allow
@@ -170,7 +172,7 @@ impl SessionPermissions {
         Self {
             edit: permission(ToolEffect::WriteWorkspace),
             run_commands: permission(ToolEffect::RunProcess),
-            other_rules: rules.iter().any(|rule| {
+            other_rules: live().any(|rule| {
                 !(whole(rule)
                     && matches!(
                         rule.effect,
@@ -182,9 +184,18 @@ impl SessionPermissions {
 }
 
 impl SessionDetailView {
-    /// What the session's rules let it do without asking.
-    pub fn permissions(&self) -> SessionPermissions {
-        SessionPermissions::of(&self.allow_rules)
+    /// What the session's rules let it do without asking while commands use the
+    /// environment `active`; `None` is the baseline.
+    pub fn permissions(&self, active: Option<EnvironmentIdentity>) -> SessionPermissions {
+        SessionPermissions::of(&self.allow_rules, active)
+    }
+}
+
+impl SessionRuleView {
+    /// Whether it can match while commands use the environment `active`. A command rule
+    /// holds for exactly the environment it was made in.
+    pub fn applies_in(&self, active: Option<EnvironmentIdentity>) -> bool {
+        self.effect != ToolEffect::RunProcess || self.environment == active
     }
 }
 
@@ -199,6 +210,8 @@ pub struct SessionRuleView {
     pub effect: ToolEffect,
     /// How it matches arguments; `None` for a matcher this client does not know.
     pub matcher: Option<RuleMatcher>,
+    /// The captured command environment a command rule is bound to; `None` for the baseline.
+    pub environment: Option<EnvironmentIdentity>,
 }
 
 /// A work item as a reply reports it. Queue lanes build on this row in P5.
@@ -325,7 +338,7 @@ pub struct ApprovalSummaryView {
     pub args_digest: BlobDigest,
     pub args_size: u64,
     /// The captured command environment it would run in; `None` for the baseline.
-    pub environment: Option<event_records::re_exports::EnvironmentIdentity>,
+    pub environment: Option<EnvironmentIdentity>,
     pub remember_scopes: Vec<super::intent::AllowRule>,
     /// Sequence of the request, the listing order.
     pub requested_seq: u64,

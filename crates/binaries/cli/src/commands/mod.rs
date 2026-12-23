@@ -22,6 +22,7 @@ mod approvals;
 mod catalog;
 mod defaults;
 pub(crate) mod devices;
+mod environment;
 mod history;
 pub(crate) mod listing;
 mod master;
@@ -226,6 +227,9 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Projects(ProjectsCommand::Unarchive(args))) => {
             projects::unarchive(settings, wanted, args, json).await
         }
+        Some(Command::Projects(ProjectsCommand::Env(command))) => {
+            environment::run(settings, wanted, command, json).await
+        }
         Some(Command::Profiles(ProfilesCommand::Add(args))) => {
             profiles::add_profile(settings, wanted, args, json).await
         }
@@ -353,6 +357,8 @@ pub(crate) async fn resolve_session(
         | IntentReply::SessionDetail(..)
         | IntentReply::Profiles { .. }
         | IntentReply::SessionDefaults(..)
+        | IntentReply::ProjectEnvironment(..)
+        | IntentReply::EnvironmentSource(..)
         | IntentReply::MasterInfo(..)
         | IntentReply::Models(..)
         | IntentReply::LocalModels(..)

@@ -228,12 +228,14 @@ impl App {
             Message::NewSession(m) => return self.new_session_update(m),
             Message::Folder(m) => return self.folder_update(m),
             Message::Defaults(m) => return self.defaults_update(m),
+            Message::Environment(m) => return self.environment_update(m),
             Message::RuntimeStopped => {
                 self.profile_runtime_stopped();
                 self.device_name_runtime_stopped();
                 self.device_runtime_stopped();
                 self.wizard_runtime_stopped();
                 self.launch_runtime_stopped();
+                self.environment_runtime_stopped();
                 self.live_update(Message::RuntimeStopped);
                 return self.connection_producers_settled();
             }
@@ -269,6 +271,7 @@ impl App {
                 self.refresh_masters();
                 self.connection_snapshot();
                 self.catalog_snapshot(&previous);
+                self.environment_snapshot();
                 self.edit_sync();
                 self.approvals_sync();
                 self.scroll.stick();

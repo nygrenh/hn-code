@@ -182,6 +182,7 @@ fn settings_wizard_lists_existing_rules_and_removes_the_marked_ones() {
         tool: "*".into(),
         effect: ToolEffect::RunProcess,
         matcher: Some(RuleMatcher::Any),
+        environment: None,
     };
     let detail = detail_with(&app, session, vec![rule(keep), rule(drop_it)]);
     reply(&mut app, id, detail);
@@ -208,4 +209,52 @@ fn a_failed_rules_read_shows_and_can_be_retried() {
     send(&mut app, WizardMsg::ReloadRules);
     assert!(!app.layers.wizard().unwrap().rules_failed);
     assert_eq!(recorder.take_all().len(), 1);
+}
+
+#[test]
+fn a_command_rule_added_under_a_captured_environment_holds_only_there() {
+    use client_state::re_exports::EnvironmentIdentity;
+    use client_state::view::{CapturePhase, EnvironmentSummaryView};
+
+    let mut model = crate::demo::model().unwrap();
+    let identity = EnvironmentIdentity::from_bytes([7; 32]);
+    for project in &mut model.list.projects {
+        project.environment = Some(EnvironmentSummaryView {
+            revision: 3,
+            captured: Some(identity),
+            active: Some(identity),
+            capture: CapturePhase::Idle,
+        });
+    }
+    let (mut app, recorder) = super::app_with(model);
+    drop(recorder.take_all());
+    ready(&mut app);
+    let session = app.active.unwrap();
+    send(&mut app, WizardMsg::Open(session));
+    let id = read_id(&recorder);
+    let baseline = SessionRuleView {
+        id: RuleId::from_bytes([1; 16]),
+        tool: "*".into(),
+        effect: ToolEffect::RunProcess,
+        matcher: Some(RuleMatcher::Any),
+        environment: None,
+    };
+    let detail = detail_with(&app, session, vec![baseline]);
+    reply(&mut app, id, detail);
+    send(&mut app, WizardMsg::Preset(Preset::Commands));
+    drop(app.view());
+    go(&mut app, Nav::Primary);
+    let sent = recorder.take();
+    let Some((
+        _,
+        Intent::MutateKeyed {
+            mutation: Mutation::SetPolicy { add_rules, .. },
+            ..
+        },
+    )) = sent.first()
+    else {
+        panic!("expected a policy change: {sent:?}");
+    };
+    let bound: Vec<_> = add_rules.iter().map(|rule| rule.environment).collect();
+    assert_eq!(bound, [None, Some(identity)], "edits are not bound");
 }

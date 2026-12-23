@@ -7,6 +7,7 @@ use event_records::re_exports::BlobDigest;
 use id_base::{IdempotencyKey, ItemId, MasterId, ProfileId, ProjectId, SessionId};
 
 use super::connection::PairingTicket;
+use super::environment::EnvironmentChange;
 use super::models::ModelsQuery;
 
 pub use mutation::{
@@ -83,6 +84,12 @@ pub enum ReadRequest {
     ListProfiles(MasterId),
     /// Reads the saved session defaults; answered with [`IntentReply::SessionDefaults`].
     GetSessionDefaults(MasterId),
+    /// Reads a project's command environment; answered with
+    /// [`IntentReply::ProjectEnvironment`].
+    GetProjectEnvironment(Q<ProjectId>),
+    /// Reads what a capture would use, without running the project's code; answered
+    /// with [`IntentReply::EnvironmentSource`].
+    InspectEnvironment(Q<ProjectId>),
     /// Lists the master's paired devices, revoked ones included.
     ListDevices(MasterId),
     /// Lists the master's invites, without their codes.
@@ -194,6 +201,9 @@ impl ReadRequest {
             | Self::GetMasterInfo(master)
             | Self::ListDevices(master)
             | Self::ListInvites(master) => *master,
+            Self::GetProjectEnvironment(project) | Self::InspectEnvironment(project) => {
+                project.master()
+            }
             Self::GetSession(session)
             | Self::ReadBlob { session, .. }
             | Self::ReadChildren { session, .. }
@@ -251,6 +261,15 @@ pub enum Intent {
         master: MasterId,
         /// The new defaults.
         defaults: SessionDefaults,
+    },
+    /// Changes a project's command environment; answered with
+    /// [`IntentReply::ProjectEnvironment`]. Never queued or replayed: each change is an
+    /// approval of the state the user saw.
+    ChangeEnvironment {
+        /// The project.
+        project: Q<ProjectId>,
+        /// The change.
+        change: EnvironmentChange,
     },
     /// One-shot unsaved local endpoint probe; never queued or replayed.
     ProbeLocalModels {
@@ -341,6 +360,11 @@ impl fmt::Debug for Intent {
                 .field("master", master)
                 .field("defaults", defaults)
                 .finish(),
+            Self::ChangeEnvironment { project, change } => formatter
+                .debug_struct("ChangeEnvironment")
+                .field("project", project)
+                .field("change", change)
+                .finish(),
             Self::Connect(master) => formatter.debug_tuple("Connect").field(master).finish(),
             Self::Disconnect(master) => formatter.debug_tuple("Disconnect").field(master).finish(),
             Self::Pair { master, ticket } => formatter
@@ -419,6 +443,7 @@ impl Intent {
             Self::ProbeLocalModels { master, .. } | Self::SetSessionDefaults { master, .. } => {
                 *master
             }
+            Self::ChangeEnvironment { project, .. } => project.master(),
             Self::Mutate(mutation) | Self::MutateKeyed { mutation, .. } => mutation.master(),
             Self::Read(read) => read.master(),
             Self::OpenSession { session, .. }

@@ -61,7 +61,12 @@ impl App {
             return Task::none();
         };
         match self.layers.top() {
-            Some(Layer::Profiles(_) | Layer::ConnectForm(_) | Layer::DeviceRename(_)) => {
+            Some(
+                Layer::Profiles(_)
+                | Layer::ConnectForm(_)
+                | Layer::DeviceRename(_)
+                | Layer::Environment(_),
+            ) => {
                 self.complete_form(parent);
                 Task::none()
             }

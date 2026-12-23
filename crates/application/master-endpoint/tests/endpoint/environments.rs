@@ -488,6 +488,17 @@ async fn a_remembered_rule_holds_only_in_its_environment() {
             .collect();
         let identity = EnvironmentIdentity::from_bytes(identity.into_bytes());
         assert!(started.contains(&None) && started.contains(&Some(identity)));
+        let get = protocol::GetSession {
+            session_id: session,
+        };
+        let ServerBody::SessionDetail(detail) = client.request(ClientBody::GetSession(get)).await
+        else {
+            panic!("no detail");
+        };
+        let rules = detail.policy.allow_rules.iter();
+        let bound: Vec<_> = rules.filter_map(|rule| rule.environment).collect();
+        assert_eq!(bound.len(), 1, "one rule of two is bound");
+        assert_eq!(bound[0].into_bytes(), *identity.as_bytes());
         master.stop().await;
     })
     .await;

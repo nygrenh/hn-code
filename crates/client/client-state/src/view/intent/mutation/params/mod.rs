@@ -131,7 +131,7 @@ pub struct AllowRule {
     /// How it matches arguments.
     pub matcher: RuleMatcher,
     /// The captured command environment a command rule is bound to.
-    pub environment: Option<event_records::re_exports::EnvironmentIdentity>,
+    pub environment: Option<integrity_base::EnvironmentIdentity>,
 }
 
 /// Where a queued item moves within its lane.

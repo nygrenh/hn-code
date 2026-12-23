@@ -21,6 +21,7 @@ use secure_channel::{RecvHalf, SendHalf, ServerConfig, ServerHandshake};
 use tokio::task::JoinSet;
 use transport_server::{RawMessage, ServerConnection, ServerTransport};
 
+use crate::environments_script::Environment;
 use crate::script;
 
 const STEP: Duration = Duration::from_secs(5);
@@ -38,6 +39,8 @@ pub(crate) struct Options {
     pub(crate) long_args: bool,
     /// Script a turn that ran scripts, with their calls and stored sources.
     pub(crate) scripts: bool,
+    /// The project's command environment at first.
+    pub(crate) environment: Environment,
 }
 
 impl Default for Options {
@@ -48,6 +51,7 @@ impl Default for Options {
             live_tools: false,
             long_args: false,
             scripts: false,
+            environment: Environment::default(),
         }
     }
 }
@@ -74,6 +78,10 @@ pub(crate) struct Shared {
     pub(crate) accepted: AtomicUsize,
     /// The saved session defaults.
     pub(crate) defaults: Mutex<protocol::SessionDefaultsW>,
+    /// The project's command environment.
+    pub(crate) environment: Mutex<Environment>,
+    /// The environment of every rule added by a policy edit.
+    pub(crate) bound_rules: Mutex<Vec<Option<protocol::WireDigest>>>,
 }
 
 /// A lifecycle, queue or history request as the fake received it.
@@ -181,6 +189,8 @@ impl FakeMaster {
         let listener = ServerTransport::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
         let shared = Arc::new(Shared {
+            environment: Mutex::new(options.environment.clone()),
+            bound_rules: Mutex::new(Vec::new()),
             key,
             options,
             paired: Mutex::new(HashSet::new()),
@@ -232,6 +242,10 @@ impl FakeMaster {
 
     pub(crate) fn seen(&self) -> Vec<Seen> {
         self.shared.seen.lock().unwrap().clone()
+    }
+
+    pub(crate) fn bound_rules(&self) -> Vec<Option<protocol::WireDigest>> {
+        self.shared.bound_rules.lock().unwrap().clone()
     }
 
     pub(crate) fn keys(&self) -> Vec<IdempotencyKey> {

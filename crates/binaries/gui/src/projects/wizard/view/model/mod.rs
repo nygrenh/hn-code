@@ -110,7 +110,7 @@ pub(super) fn mode<'a>(app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Messa
     let allowed = w
         .existing
         .as_deref()
-        .map(client_state::view::SessionPermissions::of);
+        .map(|rules| client_state::view::SessionPermissions::of(rules, w.environment));
     let mut cards = column![].spacing(l.space(Spacing::Sm));
     for mode in modes {
         let title = crate::labels::mode_name(mode);

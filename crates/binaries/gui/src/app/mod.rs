@@ -271,6 +271,12 @@ impl App {
                 iced::time::every(DEVICE_POLL).map(|_| crate::connection::DeviceMsg::Poll.into()),
             );
         }
+        if self.environment_watching() {
+            subs.push(
+                iced::time::every(crate::environment::TICK)
+                    .map(|now| Message::Environment(crate::environment::EnvironmentMsg::Tick(now))),
+            );
+        }
         if self.perf.reduced() {
             subs.push(
                 iced::time::every(perf::RECHECK).map(|_| Message::Perf(perf::PerfMsg::Recheck)),

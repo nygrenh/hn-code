@@ -8,6 +8,7 @@ use super::close::Prompt as ClosePrompt;
 use crate::approvals::{Draft, Key};
 use crate::connection::{AddForm, DeviceName, DeviceWizard, RemoveAsk};
 use crate::defaults::Defaults;
+use crate::environment::EnvironmentPage;
 use crate::folder_pick::FolderPicker;
 use crate::new_session::NewSession;
 use crate::palette::PaletteState;
@@ -49,6 +50,7 @@ pub(crate) enum Layer {
     FolderPicker(Box<FolderPicker>),
     NewSession(Box<NewSession>),
     Defaults(Box<Defaults>),
+    Environment(Box<EnvironmentPage>),
     ConnectForm(Box<AddForm>),
     DeviceRename(Box<DeviceName>),
     ProjectRename(Box<NameEdit<ProjectId>>),
@@ -560,6 +562,16 @@ surface!(
     [defaults_mut],
     set_defaults,
     take_defaults,
+    child
+);
+
+surface!(
+    Environment,
+    EnvironmentPage,
+    [environment],
+    [environment_mut],
+    set_environment,
+    take_environment,
     child
 );
 

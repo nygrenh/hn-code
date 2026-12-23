@@ -257,6 +257,38 @@ view_code!(
     }
 );
 view_code!(
+    /// Whether commands can use a project's captured environment.
+    EnvironmentStatus {
+        Baseline = 1 => "baseline",
+        Ready = 2 => "ready",
+        Unavailable = 3 => "unavailable",
+    }
+);
+view_code!(
+    /// Whether a capture of a project's environment runs.
+    CapturePhase { Idle = 1 => "idle", Running = 2 => "running", Failed = 3 => "failed" }
+);
+view_code!(
+    /// Why an environment could not be inspected, captured or activated.
+    EnvironmentProblem {
+        InvalidRequest = 1 => "invalid_request",
+        Unavailable = 2 => "unavailable",
+        UnsupportedPlatform = 3 => "unsupported_platform",
+        UnsupportedVersion = 4 => "unsupported_version",
+        DirtySource = 5 => "dirty_source",
+        UnpinnedSource = 6 => "unpinned_source",
+        SourceChanged = 7 => "source_changed",
+        TooLarge = 8 => "too_large",
+        Evaluation = 9 => "evaluation",
+        Secret = 10 => "secret",
+        TimedOut = 11 => "timed_out",
+        Cancelled = 12 => "cancelled",
+        Interrupted = 13 => "interrupted",
+        NotKept = 14 => "not_kept",
+        Internal = 15 => "internal",
+    }
+);
+view_code!(
     /// How a tool call ended; the turn continues either way.
     ToolStatus {
         Ok = 1 => "ok",

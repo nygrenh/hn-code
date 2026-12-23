@@ -95,6 +95,7 @@ impl RequestViews {
             | Intent::DiscardFailedDraft { .. }
             | Intent::ResolveConflict { .. }
             | Intent::SetSessionDefaults { .. }
+            | Intent::ChangeEnvironment { .. }
             | Intent::ProbeLocalModels { .. } => {}
         }
     }

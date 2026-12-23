@@ -141,7 +141,7 @@ fn missing(entity: NotFoundEntity) -> Wording {
         NotFoundEntity::Upload => "The upload is unavailable",
         NotFoundEntity::ToolCall => "The tool call no longer exists",
         NotFoundEntity::Subscription => "Live updates are unavailable",
-        NotFoundEntity::Environment => "The project environment no longer exists",
+        NotFoundEntity::Environment => "The project has no environment set up",
         NotFoundEntity::Unknown(_) => "The requested resource no longer exists",
     })
     .with_next(NextStep::Refresh)
@@ -195,6 +195,9 @@ fn precondition(current: &PreconditionView) -> Wording {
         PreconditionView::InviteConsumed => {
             Wording::label("The invitation was used, revoked or has expired")
         }
+        PreconditionView::CaptureRunning => Wording::label("A capture runs already")
+            .with_detail("Wait for it to end, or cancel it."),
+        PreconditionView::Environment(problem) => crate::environment_problem(*problem),
         PreconditionView::Other => {
             Wording::label("The request no longer applies").with_next(NextStep::Refresh)
         }

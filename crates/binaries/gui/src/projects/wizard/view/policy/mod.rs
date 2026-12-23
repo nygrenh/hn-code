@@ -5,7 +5,7 @@ use crate::theme::Type;
 
 use crate::ui::Spacing;
 
-use client_state::view::Mode;
+use client_state::view::{Mode, ToolEffect};
 use iced::widget::{Space, column, row};
 use iced::{Center, Element, Fill};
 
@@ -19,7 +19,9 @@ use crate::ui::{
 use crate::wizard::{choice_card, field, outline};
 
 use super::super::check::Field as DraftField;
-use super::super::{EFFECTS, Preset, RuleKind, Wait, Wizard, WizardMsg, describe, effect_label};
+use super::super::{
+    EFFECTS, Preset, RuleKind, Wait, Wizard, WizardMsg, describe, describe_existing, effect_label,
+};
 use super::{input, m};
 
 pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
@@ -35,7 +37,7 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
     let now = w
         .existing
         .as_deref()
-        .map(client_state::view::SessionPermissions::of);
+        .map(|rules| client_state::view::SessionPermissions::of(rules, w.environment));
     if let Some(now) = now {
         col = col.push(allowed_now(l, now));
     }
@@ -86,6 +88,19 @@ pub(super) fn permissions<'a>(_app: &'a App, l: Ctx, w: &'a Wizard) -> Element<'
     if w.inputs().preset == Preset::Custom {
         col = col.push(rules(l, w));
     }
+    let scoped = w
+        .rules_missing()
+        .iter()
+        .any(|rule| rule.environment.is_some());
+    if scoped {
+        let scope = client_present::rule_scope(ToolEffect::RunProcess, w.environment);
+        col = col.push(crate::ui::para(
+            l,
+            format!("Commands stay allowed only {}.", scope.unwrap_or_default()),
+            Type::Small,
+            p.muted,
+        ));
+    }
     col = col.push(current(l, w));
     col.into()
 }
@@ -121,17 +136,7 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
         (Some(rules), _) => {
             let mut col = column![].spacing(l.space(Spacing::Md));
             for rule in rules {
-                let text = rule.matcher.clone().map_or_else(
-                    || "A rule this version of hn-code cannot show".to_owned(),
-                    |matcher| {
-                        describe(&client_state::view::AllowRule {
-                            tool: rule.tool.clone(),
-                            effect: rule.effect,
-                            matcher,
-                            environment: None,
-                        })
-                    },
-                );
+                let text = describe_existing(rule);
                 let marked = w.inputs().remove.contains(&rule.id);
                 let label = if marked { "Keep it" } else { "Remove" };
                 let edit = Action::new(
@@ -140,6 +145,14 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
                     ActionState::Enabled(m(WizardMsg::RuleToggle(rule.id))),
                 );
                 col = col.push(ActionBar::new(l, Line::new(l, text), [edit]));
+                if let Some(why) = client_present::inactive_rule(rule, w.environment) {
+                    col = col.push(crate::ui::para(
+                        l,
+                        crate::errors::wording_text(why),
+                        Type::Caption,
+                        p.muted,
+                    ));
+                }
             }
             col.into()
         }

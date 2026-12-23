@@ -1,7 +1,7 @@
 //! The allow-rule being typed in the permissions step.
 use crate::prelude::*;
 
-use client_state::view::{AllowRule, RuleMatcher, ToolEffect};
+use client_state::view::{AllowRule, RuleMatcher, SessionRuleView, ToolEffect};
 
 /// Which arguments a rule covers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -112,6 +112,21 @@ impl RuleDraft {
             environment: None,
         })
     }
+}
+
+/// A rule the session has, in one plain line.
+pub(crate) fn describe_existing(rule: &SessionRuleView) -> String {
+    rule.matcher.clone().map_or_else(
+        || "A rule this version of hn-code cannot show".to_owned(),
+        |matcher| {
+            describe(&AllowRule {
+                tool: rule.tool.clone(),
+                effect: rule.effect,
+                matcher,
+                environment: rule.environment,
+            })
+        },
+    )
 }
 
 /// A rule in one plain line.

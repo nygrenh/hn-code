@@ -62,6 +62,8 @@ async fn execute_runs_in_the_workspace_lane_with_output_deltas() {
         let session = session(&master, &mut client).await;
         subscribed(&mut client, SUB, subscribe(session, None, DeltaMode::On)).await;
 
+        // Live output may be left out once the command ended, so it must not end yet.
+        master.command_gate.close();
         let item = enqueued(&mut client, execute(session, &["make", "test"])).await;
         let output = loop {
             match client.push(SUB).await {
@@ -76,6 +78,7 @@ async fn execute_runs_in_the_workspace_lane_with_output_deltas() {
         assert_eq!(output.stream, protocol::OutputStream::STDOUT);
         assert_eq!(output.offset, 0);
         assert_eq!(output.data.as_slice(), b"built\n");
+        master.command_gate.open();
         assert_eq!(
             finished(&mut client, item).await,
             WorkspaceOutcome::Succeeded

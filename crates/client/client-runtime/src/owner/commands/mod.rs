@@ -39,6 +39,7 @@ impl Owner {
                     | Intent::Read(_)
                     | Intent::ProbeLocalModels { .. }
                     | Intent::SetSessionDefaults { .. }
+                    | Intent::ChangeEnvironment { .. }
                     | Intent::SubscribeAttention(_)
                     | Intent::UnsubscribeAttention(_)
                     | Intent::DiscardFailedDraft { .. }

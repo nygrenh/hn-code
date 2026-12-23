@@ -183,6 +183,8 @@ fn bounded_key(query: &ReadRequest) -> bool {
         | ReadRequest::GetSession(_)
         | ReadRequest::ListProfiles(_)
         | ReadRequest::GetSessionDefaults(_)
+        | ReadRequest::GetProjectEnvironment(_)
+        | ReadRequest::InspectEnvironment(_)
         | ReadRequest::ListDevices(_)
         | ReadRequest::ListInvites(_)
         | ReadRequest::GetMasterInfo(_)

@@ -359,6 +359,8 @@ pub(crate) struct Master {
     pub(crate) blob_gate: WriteGate,
     /// Holds back every session commit while closed.
     pub(crate) session_gate: WriteGate,
+    /// Keeps commands running after their output while closed.
+    pub(crate) command_gate: WriteGate,
     pub(crate) data: PathBuf,
     pub(crate) repo: PathBuf,
     pub(crate) pool: BlockingPool,
@@ -417,8 +419,13 @@ impl Master {
 
     /// Stops this master and starts a new one on the same data directory.
     pub(crate) async fn restart(self) -> Self {
+        self.restart_with(|_| {}).await
+    }
+
+    /// [`Self::restart`] with other endpoint bounds.
+    pub(crate) async fn restart_with(self, change: impl FnOnce(&mut EndpointConfigParts)) -> Self {
         let root = self.stop_keeping().await;
-        Self::start_in(root, |_| {}, |_| {}).await
+        Self::start_in(root, |_| {}, change).await
     }
 
     async fn start_in(
@@ -449,7 +456,10 @@ impl Master {
                 Arc::clone(&catalog) as Arc<dyn agent::ModelCatalogSource>,
             )
             .expect("catalogue source");
-        let executor = Arc::new(FakeExecutor);
+        let command_gate = WriteGate::new();
+        let executor = Arc::new(FakeExecutor {
+            gate: command_gate.watch(),
+        });
         let tool = Arc::new(ProcessTool::new());
         let environments = Arc::new(FakeEnvironments::default());
         let tools = StaticToolRegistry::try_new(vec![Arc::clone(&tool) as Arc<dyn agent::Tool>])
@@ -539,6 +549,7 @@ impl Master {
             gate,
             blob_gate,
             session_gate,
+            command_gate,
             data,
             repo,
             pool,

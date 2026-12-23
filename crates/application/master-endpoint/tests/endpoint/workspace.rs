@@ -25,6 +25,7 @@ use id_base::ToolCallId;
 use master_runtime::SessionSpoolsFactory;
 use runtime_base::BlockingPool;
 use session_runtime::{SessionSpool, SessionSpools, SpoolKey};
+use tokio::sync::watch;
 
 /// Sees no changes in any folder.
 pub(crate) struct FakeTracker;
@@ -48,8 +49,11 @@ impl ChangeTracker for FakeTracker {
     }
 }
 
-/// Writes `built` to the spool and live progress, then exits 0, or 1 for `false`.
-pub(crate) struct FakeExecutor;
+/// Writes `built` to the spool and live progress, waits for `gate`, then exits 0, or 1
+/// for `false`.
+pub(crate) struct FakeExecutor {
+    pub(crate) gate: watch::Receiver<bool>,
+}
 
 impl CommandExecutor for FakeExecutor {
     fn execute<'a>(
@@ -63,9 +67,14 @@ impl CommandExecutor for FakeExecutor {
             Some((program, _)) if program == "false" => 1,
             _ => 0,
         };
+        let mut gate = self.gate.clone();
         Box::pin(async move {
             io.spool().append(bytes.clone()).await?;
             io.progress().output(OutputStream::Stdout, &bytes);
+            tokio::select! {
+                _ = gate.wait_for(|open| *open) => {}
+                () = io.cancellation().cancelled() => {}
+            }
             if io.cancellation().is_cancelled() {
                 return Ok(CommandResult::new(
                     CommandStatus::Cancelled {

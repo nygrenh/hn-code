@@ -299,7 +299,7 @@ pub(crate) fn respond(
         }
         ClientBody::ListApprovals(list) if shared.options.long_args => {
             let all = long_args();
-            let mut approval = pending(list.session_id.unwrap_or(SESSION));
+            let mut approval = pending(shared, list.session_id.unwrap_or(SESSION));
             approval.args_preview = all.chars().take(20).collect();
             approval.args_size = all.len() as u64;
             approval.args_digest = args_digest(&all);
@@ -314,7 +314,7 @@ pub(crate) fn respond(
             }))
         }
         ClientBody::ListApprovals(list) => reply(ServerBody::ApprovalList(ApprovalList {
-            approvals: vec![pending(list.session_id.unwrap_or(SESSION))],
+            approvals: vec![pending(shared, list.session_id.unwrap_or(SESSION))],
             next: None,
         })),
         ClientBody::Stop(_) => reply(ServerBody::StopAccepted(StopAccepted {
@@ -367,6 +367,10 @@ pub(crate) fn respond(
         _ => crate::pairing_script::respond(shared, peer, corr, body)
             .or_else(|| crate::queue_script::respond(shared, corr, body))
             .or_else(|| crate::profiles_script::respond(shared, corr, body))
+            .or_else(|| {
+                let answer = crate::environments_script::respond(shared, body)?;
+                Some(vec![(corr, SubId(0), answer)])
+            })
             .unwrap_or_default(),
     }
 }
@@ -396,7 +400,14 @@ fn args_digest(text: &str) -> protocol::WireDigest {
 }
 
 /// The one approval this master lists.
-fn pending(session_id: SessionId) -> ApprovalSummaryW {
+fn pending(shared: &Shared, session_id: SessionId) -> ApprovalSummaryW {
+    let environment = shared
+        .environment
+        .lock()
+        .unwrap()
+        .state
+        .as_ref()
+        .and_then(|state| Some(state.active.as_ref()?.captured.identity));
     ApprovalSummaryW {
         session_id,
         approval_id: APPROVAL,
@@ -408,7 +419,7 @@ fn pending(session_id: SessionId) -> ApprovalSummaryW {
         args: None,
         args_digest: protocol::WireDigest::from_bytes([5; 32]),
         args_size: 24,
-        environment: None,
+        environment,
         remember_scopes: Vec::new(),
         requested_seq: 6,
         requested_at_ms: UnixMillis(4_000),

@@ -143,6 +143,7 @@ Commands get the baseline environment (`exec::STANDARD_INHERITED`) unless a proj
 - **What is kept.** Only a fixed list of variables, with `PATH` from the dev shell alone; a value that looks like a credential refuses the capture. Clients, events and logs get names and identities, never values.
 - **Use.** Only `run_command` uses an active environment. Script helpers and `hn-code exec` keep the baseline. Each call checks that the declared inputs still match the captured source, unless the user accepted a changed one. A call that cannot use the environment ends as `environment_changed` before it is requested; nothing falls back to the baseline.
 - **Identity.** An `EnvironmentIdentity` covers the source, the system, the dev shell and the variables. The records of a call and its approval name it, and a remembered command rule applies only under the identity it was made with. A call approved under one identity never starts under another.
+- **Clients** see a summary of each project's environment in the pushed catalogue. The details, such as why a capture failed, are read on request, and polled only while a capture runs (`ProjectEnvironmentView::next_read`). A client finds staleness by comparing an inspection with the active capture.
 - **Without Nix** the master runs as usual, and only captures are refused. Windows has no captured environments.
 
 ### Model providers

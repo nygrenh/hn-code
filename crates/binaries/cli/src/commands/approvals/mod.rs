@@ -2,10 +2,10 @@
 use crate::prelude::*;
 
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::{ApprovalId, DeviceId, SessionId};
+use client_state::re_exports::{ApprovalId, DeviceId, EnvironmentIdentity, SessionId};
 use client_state::view::{
     AllowRule, ApprovalDecision, ApprovalFilter, ApprovalSummaryView, BlobTextStep, Intent,
-    IntentReply, Mutation, Q, ReadRequest, ToolArgsOf, ToolArgsText,
+    IntentReply, Mutation, Q, ReadRequest, ToolArgsOf, ToolArgsText, ToolEffect,
 };
 use serde_json::json;
 
@@ -15,6 +15,11 @@ use crate::args::{ApprovalsArgs, ApproveArgs, DenyArgs};
 use crate::client::Client;
 use crate::config::Settings;
 use crate::output;
+
+/// Most approvals one listing returns.
+const APPROVAL_PAGE: u16 = 64;
+/// Pages searched for the approval that a remembered rule belongs to.
+const MAX_APPROVAL_PAGES: usize = 8;
 
 /// Lists pending approvals, or with `--recent` recently resolved ones too.
 ///
@@ -214,6 +219,38 @@ async fn respond(
     result
 }
 
+/// The environment the approval's call would run in, which a remembered command rule must
+/// name; `None` for the baseline or an approval this master no longer lists.
+async fn environment_of(
+    client: &mut Client,
+    session: Q<SessionId>,
+    approval: ApprovalId,
+) -> Result<Option<EnvironmentIdentity>, Error> {
+    let mut before = None;
+    for _ in 0..MAX_APPROVAL_PAGES {
+        let read = ReadRequest::ListApprovals {
+            master: session.master(),
+            session: Some(*session.id()),
+            // An answer sent again with its key names an approval that is resolved by now.
+            filter: ApprovalFilter::Recent,
+            before,
+            limit: APPROVAL_PAGE,
+        };
+        let IntentReply::Approvals { approvals, next } = client.request(Intent::Read(read)).await?
+        else {
+            return Err(unexpected());
+        };
+        if let Some(found) = approvals.iter().find(|found| found.approval == approval) {
+            return Ok(found.environment);
+        }
+        if next.is_none() {
+            break;
+        }
+        before = next;
+    }
+    Ok(None)
+}
+
 async fn respond_on(
     client: &mut Client,
     master: MasterId,
@@ -222,6 +259,16 @@ async fn respond_on(
     remember: Option<AllowRule>,
     json: bool,
 ) -> Result<Exit, Error> {
+    let remember = match remember {
+        Some(rule) if rule.effect == ToolEffect::RunProcess => {
+            let environment = environment_of(client, Q::new(master, session), approval).await?;
+            Some(AllowRule {
+                environment,
+                ..rule
+            })
+        }
+        other => other,
+    };
     let rule = remember.as_ref().map(format_rule);
     let respond = Mutation::RespondApproval {
         session: Q::new(master, session),

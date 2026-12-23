@@ -38,6 +38,7 @@ mod defaults;
 mod demo;
 mod diff;
 mod dock;
+mod environment;
 mod errors;
 mod folder_pick;
 mod fonts;

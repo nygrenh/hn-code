@@ -185,6 +185,7 @@ fn approval_record(turn: &TurnView, call: &ToolCallView, approval: &ApprovalView
         "args_preview": approval.args_preview,
         "args_complete": matches!(call.args, ContentView::Inline(_)),
         "args_size": approval.args_size,
+        "environment": approval.environment.map(|identity| identity.to_string()),
         "remember": approval.remember_scopes.iter().map(format_rule).collect::<Vec<_>>(),
         "script": call.origin.parent().map(|parent| json!({
             "tool_call": parent.to_string(),

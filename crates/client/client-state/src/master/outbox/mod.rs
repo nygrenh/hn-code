@@ -307,6 +307,8 @@ impl MasterState {
                     | RpcFailureDetail::Precondition(PreconditionView::ActiveSessions(_))
                     | RpcFailureDetail::Precondition(PreconditionView::LastDevice)
                     | RpcFailureDetail::Precondition(PreconditionView::InviteConsumed)
+                    | RpcFailureDetail::Precondition(PreconditionView::CaptureRunning)
+                    | RpcFailureDetail::Precondition(PreconditionView::Environment(_))
                     | RpcFailureDetail::Precondition(PreconditionView::Other) => {
                         IntentFailure::Conflict(failure)
                     }
@@ -378,6 +380,8 @@ impl MasterState {
                     | RpcFailureDetail::Precondition(PreconditionView::ActiveSessions(_))
                     | RpcFailureDetail::Precondition(PreconditionView::LastDevice)
                     | RpcFailureDetail::Precondition(PreconditionView::InviteConsumed)
+                    | RpcFailureDetail::Precondition(PreconditionView::CaptureRunning)
+                    | RpcFailureDetail::Precondition(PreconditionView::Environment(_))
                     | RpcFailureDetail::Precondition(PreconditionView::Other) => return false,
                 }
                 Ok(())
@@ -560,6 +564,8 @@ const fn conflict_revision(failure: &RpcFailure) -> Option<u32> {
         | RpcFailureDetail::Precondition(PreconditionView::ActiveSessions(_))
         | RpcFailureDetail::Precondition(PreconditionView::LastDevice)
         | RpcFailureDetail::Precondition(PreconditionView::InviteConsumed)
+        | RpcFailureDetail::Precondition(PreconditionView::CaptureRunning)
+        | RpcFailureDetail::Precondition(PreconditionView::Environment(_))
         | RpcFailureDetail::Precondition(PreconditionView::Other) => None,
     }
 }

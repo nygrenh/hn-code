@@ -124,6 +124,28 @@ fn escape_closes_the_topmost_layer_first() {
 }
 
 #[test]
+fn escape_closes_a_clean_environment_page_and_asks_about_typed_inputs() {
+    use crate::environment::{EnvironmentMsg, EnvironmentPage};
+
+    let mut app = App::new(Model::default(), UiState::default(), true, None);
+    let project = client_state::view::Q::new(
+        client_state::re_exports::MasterId::from_bytes([1; 32]),
+        client_state::re_exports::ProjectId::from_bytes([1; 16]),
+    );
+    app.layers
+        .set_environment(Some(EnvironmentPage::new(project)));
+    drop(app.update(Message::Environment(EnvironmentMsg::Configure)));
+    drop(app.update(Message::Environment(EnvironmentMsg::Inputs("nix".into()))));
+    escape(&mut app);
+    assert!(app.layers.confirmation().is_some());
+    assert!(app.layers.environment().is_some());
+    escape(&mut app);
+    drop(app.update(Message::Environment(EnvironmentMsg::Back)));
+    escape(&mut app);
+    assert!(app.layers.environment().is_none());
+}
+
+#[test]
 fn cancel_and_escape_share_dirty_checks_and_allow_reverted_input_to_close() {
     let mut app = App::new(Model::default(), UiState::default(), true, None);
     drop(app.update(Message::Connection(ConnMsg::Open)));

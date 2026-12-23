@@ -23,6 +23,7 @@ pub(crate) use profiles::{
 };
 
 pub(crate) use defaults::{DefaultsCommand, DefaultsSet};
+pub(crate) use environment::{EnvActivate, EnvCapture, EnvCommand, EnvConfigure, EnvShow};
 pub(crate) use history::{
     BranchCommand, BranchList, BranchSwitch, EditResendArgs, OverrideArgs, PolicyCommand,
     PolicySet, RegenerateArgs, RetryArgs, SessionArg, TitleCommand,
@@ -35,6 +36,7 @@ pub(crate) use setup::SetupArgs;
 pub(crate) use work::{ApprovalsArgs, ApproveArgs, CallsArgs, DenyArgs, ExecArgs, ScriptsArgs};
 
 mod defaults;
+mod environment;
 mod history;
 mod master;
 mod pairing;
@@ -135,9 +137,10 @@ impl Command {
                     | SessionsCommand::Show(_)
                     | SessionsCommand::Search(_)
             ),
-            Self::Projects(command) => {
-                !matches!(command, ProjectsCommand::Setup | ProjectsCommand::Ls(_))
-            }
+            Self::Projects(command) => !matches!(
+                command,
+                ProjectsCommand::Setup | ProjectsCommand::Ls(_) | ProjectsCommand::Env(_)
+            ),
             Self::Profiles(command) => {
                 !matches!(command, ProfilesCommand::Ls | ProfilesCommand::Check(_))
             }
@@ -255,6 +258,9 @@ pub(crate) enum ProjectsCommand {
     Archive(ProjectArg),
     /// Unarchive an archived project.
     Unarchive(ProjectArg),
+    /// The captured dev shell that a project's commands run in.
+    #[command(subcommand)]
+    Env(EnvCommand),
 }
 
 #[derive(Debug, Args)]

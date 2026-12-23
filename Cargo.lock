@@ -2186,6 +2186,7 @@ dependencies = [
  "hn-code-event-log",
  "hn-code-event-records",
  "hn-code-id-base",
+ "hn-code-integrity-base",
  "hn-code-protocol",
  "hn-code-serde-base",
  "hn-code-time-base",

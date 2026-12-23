@@ -11,6 +11,12 @@ pub use chat::{
 };
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
+pub use environment::{
+    activation_effect, all_inputs, capture_facts, capture_state, capture_warning, clear_effect,
+    environment_badge, environment_failure, environment_intro, environment_problem,
+    environment_state, environment_title, inactive_rule, inactive_rules, rule_scope,
+    short_environment, short_source, source_facts, waiting_capture,
+};
 pub use event::{client_event, notification};
 pub use failure::{failure, intent_status};
 pub use folder::folder_problem;
@@ -58,6 +64,7 @@ pub use wording::{Case, NextStep, Wording};
 mod chat;
 mod close;
 mod ending;
+mod environment;
 mod event;
 mod failure;
 mod folder;

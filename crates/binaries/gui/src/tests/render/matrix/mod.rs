@@ -49,6 +49,8 @@ enum Surface {
     NewSession,
     FolderPicker,
     Defaults,
+    Environment,
+    EnvironmentReview,
     SessionSettings,
     Profiles,
     NewProfile,
@@ -76,7 +78,7 @@ enum Surface {
     LocalRecovery,
 }
 
-const SURFACES: [(&str, Surface); 40] = [
+const SURFACES: [(&str, Surface); 42] = [
     ("main", Surface::Main),
     ("offline", Surface::Offline),
     ("palette", Surface::Palette),
@@ -92,6 +94,8 @@ const SURFACES: [(&str, Surface); 40] = [
     ("new-session", Surface::NewSession),
     ("folder-picker", Surface::FolderPicker),
     ("defaults", Surface::Defaults),
+    ("environment", Surface::Environment),
+    ("environment-review", Surface::EnvironmentReview),
     ("session-settings", Surface::SessionSettings),
     ("profiles", Surface::Profiles),
     ("new-profile", Surface::NewProfile),
@@ -299,6 +303,13 @@ fn fixture(
         }
         Surface::Defaults => {
             drop(app.update(Message::Defaults(crate::defaults::DefaultsMsg::Open)))
+        }
+        Surface::Environment | Surface::EnvironmentReview => {
+            let project = app.model.list.projects[0].id;
+            let mut pages = crate::demo::environment::pages(project).expect("sample pages");
+            let page =
+                pages.swap_remove(usize::from(matches!(surface, Surface::EnvironmentReview)));
+            app.layers.set_environment(Some(page));
         }
         Surface::Profiles => drop(app.update(Message::Profiles(ProfilesMsg::Open))),
         Surface::NewProfile | Surface::EditProfile | Surface::ReplaceKey => {

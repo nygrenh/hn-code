@@ -6,8 +6,8 @@
 use crate::prelude::*;
 
 use catalog::{
-    CaptureFailure, CapturePhase, CaptureState, CapturedFacts, EnvironmentSummary,
-    ProjectEnvironment, Revision, StalePolicy,
+    CaptureFailure, CapturePhase, CaptureState, CapturedFacts, EnvironmentConfig,
+    EnvironmentSummary, ProjectEnvironment, Revision, StalePolicy,
 };
 use id_base::ProjectId;
 use integrity_base::EnvironmentIdentity;
@@ -85,17 +85,10 @@ fn state(environment: &ProjectEnvironment) -> EnvironmentStateW {
     EnvironmentStateW {
         revision: revision(environment.revision),
         shell: environment.config.shell().as_str().to_owned(),
-        inputs: environment
-            .config
-            .inputs()
-            .iter()
-            .map(|input| input.as_str().to_owned())
-            .collect(),
+        inputs: inputs(&environment.config),
         captured: environment.captured.as_ref().map(captured),
-        active: environment
-            .active
-            .as_ref()
-            .map(|active| ActiveEnvironmentW {
+        active: environment.active.as_ref().map(|active| {
+            Box::new(ActiveEnvironmentW {
                 captured: captured(&active.facts),
                 stale: match active.stale {
                     StalePolicy::Refuse => StaleSource::Refuse,
@@ -103,7 +96,8 @@ fn state(environment: &ProjectEnvironment) -> EnvironmentStateW {
                 },
                 activated_at_ms: millis(active.at),
                 activated_by: actor(active.by),
-            }),
+            })
+        }),
         capture: match &environment.capture {
             CaptureState::Idle => EnvironmentCaptureW::Idle,
             CaptureState::Running { source, at, by } => EnvironmentCaptureW::Running {
@@ -125,11 +119,20 @@ fn state(environment: &ProjectEnvironment) -> EnvironmentStateW {
     }
 }
 
+fn inputs(config: &EnvironmentConfig) -> Vec<String> {
+    config
+        .inputs()
+        .iter()
+        .map(|input| input.as_str().to_owned())
+        .collect()
+}
+
 fn captured(facts: &CapturedFacts) -> CapturedEnvironmentW {
     CapturedEnvironmentW {
         identity: environment_id(facts.identity),
         source: WireDigest::from_bytes(facts.source.into_bytes()),
         shell: facts.config.shell().as_str().to_owned(),
+        inputs: inputs(&facts.config),
         commit: facts.commit.as_str().to_owned(),
         system: facts.system.as_str().to_owned(),
         variables: facts

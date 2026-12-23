@@ -17,6 +17,7 @@ use crate::model::{MasterRow, Model};
 pub(crate) use stress::{OPEN_TEXT, Spec, stress};
 use transcript::transcript;
 
+pub(crate) mod environment;
 #[cfg(test)]
 mod script;
 #[cfg(test)]
@@ -56,6 +57,7 @@ pub(crate) fn model() -> Result<Model, Error> {
             created_by: Actor::Master,
             created_at: at(-10_000)?,
             revision: 1,
+            environment: None,
         })
     };
     let projects = vec![

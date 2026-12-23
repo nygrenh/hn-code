@@ -60,7 +60,7 @@ pub(crate) fn git_repo(dirs: &Dirs) -> PathBuf {
     repo
 }
 
-fn git(repo: &Path, args: &[&str]) -> String {
+pub(crate) fn git(repo: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)

@@ -292,6 +292,41 @@ impl Client {
     /// [`ErrorKind::Timeout`] when no final status arrives before the deadline;
     /// a change may still be applied then.
     pub(crate) async fn request(&mut self, intent: Intent) -> Result<IntentReply, Error> {
+        let master = intent.master();
+        let change = match &intent {
+            Intent::Mutate(mutation) | Intent::MutateKeyed { mutation, .. } => {
+                Some(mutation.kind())
+            }
+            Intent::Connect(..)
+            | Intent::Disconnect(..)
+            | Intent::Pair { .. }
+            | Intent::Read(..)
+            | Intent::OpenSession { .. }
+            | Intent::CloseSession(..)
+            | Intent::SubscribeAttention(..)
+            | Intent::UnsubscribeAttention(..)
+            | Intent::OpenQueue { .. }
+            | Intent::CloseQueue(..)
+            | Intent::DiscardFailedDraft { .. }
+            | Intent::ResolveConflict { .. } => None,
+            Intent::ProbeLocalModels { .. }
+            | Intent::SetSessionDefaults { .. }
+            | Intent::ChangeEnvironment { .. } => None,
+        };
+        self.outcome(intent)
+            .await?
+            .map_err(|failure| Error::intent(&failure, self.own_device(master), change))
+    }
+
+    /// As [`Client::request`], with a refusal by the master as a value.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Timeout`] as there; [`ErrorKind::Runtime`] when this client fails.
+    pub(crate) async fn outcome(
+        &mut self,
+        intent: Intent,
+    ) -> Result<Result<IntentReply, IntentFailure>, Error> {
         let deadline = self.deadline();
         let intent = match intent {
             Intent::Mutate(mutation) => match self.idempotency_key.take() {
@@ -311,28 +346,12 @@ impl Client {
             | Intent::CloseQueue(..)
             | Intent::DiscardFailedDraft { .. }
             | Intent::ResolveConflict { .. }) => other,
-            other @ (Intent::ProbeLocalModels { .. } | Intent::SetSessionDefaults { .. }) => other,
+            other @ (Intent::ProbeLocalModels { .. }
+            | Intent::SetSessionDefaults { .. }
+            | Intent::ChangeEnvironment { .. }) => other,
         };
         debug!(?intent, "sending");
         let master = intent.master();
-        let change = match &intent {
-            Intent::Mutate(mutation) | Intent::MutateKeyed { mutation, .. } => {
-                Some(mutation.kind())
-            }
-            Intent::Connect(..)
-            | Intent::Disconnect(..)
-            | Intent::Pair { .. }
-            | Intent::Read(..)
-            | Intent::OpenSession { .. }
-            | Intent::CloseSession(..)
-            | Intent::SubscribeAttention(..)
-            | Intent::UnsubscribeAttention(..)
-            | Intent::OpenQueue { .. }
-            | Intent::CloseQueue(..)
-            | Intent::DiscardFailedDraft { .. }
-            | Intent::ResolveConflict { .. } => None,
-            Intent::ProbeLocalModels { .. } | Intent::SetSessionDefaults { .. } => None,
-        };
         let id = self.handle.intent(intent).map_err(Error::runtime)?;
         loop {
             let event = tokio::time::timeout_at(deadline, self.next_event())
@@ -348,10 +367,8 @@ impl Client {
                     id: found, status, ..
                 })) if found == id => {
                     match status {
-                        IntentStatus::Completed(reply) => return Ok(reply),
-                        IntentStatus::Failed(failure) => {
-                            return Err(Error::intent(&failure, self.own_device(master), change));
-                        }
+                        IntentStatus::Completed(reply) => return Ok(Ok(reply)),
+                        IntentStatus::Failed(failure) => return Ok(Err(failure)),
                         // Rebases ran out: drop the held change so nothing lingers.
                         IntentStatus::Conflict(failure) => {
                             let discard = Intent::ResolveConflict {
@@ -362,11 +379,7 @@ impl Client {
                             if let Err(error) = self.handle.intent(discard) {
                                 warn!(%error, "conflicted change could not be discarded");
                             }
-                            return Err(Error::intent(
-                                &IntentFailure::Conflict(failure),
-                                self.own_device(master),
-                                change,
-                            ));
+                            return Ok(Err(IntentFailure::Conflict(failure)));
                         }
                         IntentStatus::Queued | IntentStatus::Uncertain => {}
                     }

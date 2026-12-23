@@ -35,7 +35,7 @@ impl App {
         if self.layers.wizard().is_some() {
             return Task::none();
         }
-        let mut wizard = Wizard::new(session);
+        let mut wizard = Wizard::new(session, self.active_environment(session));
         wizard.acknowledge();
         if let Some(parent) = self.layers.focus_key() {
             self.layers

@@ -7,7 +7,9 @@ use client_state::view::{Mode, Q, ToolEffect};
 
 use super::ProfileChoice;
 
-pub(crate) use draft::{EFFECTS, Preset, RuleKind, Wait, Wizard, describe, effect_label};
+pub(crate) use draft::{
+    EFFECTS, Preset, RuleKind, Wait, Wizard, describe, describe_existing, effect_label,
+};
 pub(crate) use run::Job;
 pub(crate) use view::view;
 

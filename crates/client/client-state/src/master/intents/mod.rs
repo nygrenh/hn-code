@@ -5,6 +5,7 @@
 )]
 use crate::prelude::*;
 
+use id_base::MasterId;
 use protocol::{ClientBody, Corr, SubId, Unsubscribe};
 
 use super::outbox::check_bounds;
@@ -57,55 +58,21 @@ impl MasterState {
                 base_url,
                 secret,
             } => {
-                if master != self.id || self.phase != MasterPhase::Ready {
-                    ctx.intent(id, IntentStatus::Failed(IntentFailure::NotConnected));
-                } else if self.corr.inflight()
-                    >= self
-                        .negotiated
-                        .as_ref()
-                        .map_or(0, |n| usize::from(n.limits.max_inflight))
-                {
-                    ctx.intent(id, IntentStatus::Failed(IntentFailure::Busy));
-                } else {
-                    let body = ClientBody::ProbeLocalModels(protocol::ProbeLocalModels {
-                        base_url,
-                        secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
-                    });
-                    if let Err(failure) = check_bounds(&body) {
-                        ctx.intent(id, IntentStatus::Failed(failure));
-                    } else {
-                        self.send_request(
-                            ctx,
-                            Purpose::Read(id),
-                            SubId(0),
-                            ctx.config.request_deadline,
-                            body,
-                        );
-                    }
-                }
+                let body = ClientBody::ProbeLocalModels(protocol::ProbeLocalModels {
+                    base_url,
+                    secret: secret.as_ref().map(crate::view::SecretBytes::to_wire),
+                });
+                self.send_once(ctx, id, master, body);
             }
             Intent::SetSessionDefaults { master, defaults } => {
-                if master != self.id || self.phase != MasterPhase::Ready {
-                    ctx.intent(id, IntentStatus::Failed(IntentFailure::NotConnected));
-                } else if self.corr.inflight()
-                    >= self
-                        .negotiated
-                        .as_ref()
-                        .map_or(0, |n| usize::from(n.limits.max_inflight))
-                {
-                    ctx.intent(id, IntentStatus::Failed(IntentFailure::Busy));
-                } else {
-                    let body = ClientBody::SetSessionDefaults(protocol::SetSessionDefaults {
-                        defaults: crate::wire::intent_out::wire_defaults(defaults),
-                    });
-                    self.send_request(
-                        ctx,
-                        Purpose::Read(id),
-                        SubId(0),
-                        ctx.config.request_deadline,
-                        body,
-                    );
-                }
+                let body = ClientBody::SetSessionDefaults(protocol::SetSessionDefaults {
+                    defaults: crate::wire::intent_out::wire_defaults(defaults),
+                });
+                self.send_once(ctx, id, master, body);
+            }
+            Intent::ChangeEnvironment { project, change } => {
+                let body = crate::wire::environment::change_body(*project.id(), change);
+                self.send_once(ctx, id, project.master(), body);
             }
             Intent::Read(read) => self.on_read(ctx, id, read),
             Intent::OpenSession {
@@ -166,6 +133,24 @@ impl MasterState {
         }
     }
 
+    /// Sends a request that is never queued or replayed.
+    fn send_once(&mut self, ctx: &mut Ctx<'_>, id: IntentId, master: MasterId, body: ClientBody) {
+        let max_inflight = self
+            .negotiated
+            .as_ref()
+            .map_or(0, |n| usize::from(n.limits.max_inflight));
+        if master != self.id || self.phase != MasterPhase::Ready {
+            ctx.intent(id, IntentStatus::Failed(IntentFailure::NotConnected));
+        } else if self.corr.inflight() >= max_inflight {
+            ctx.intent(id, IntentStatus::Failed(IntentFailure::Busy));
+        } else if let Err(failure) = check_bounds(&body) {
+            ctx.intent(id, IntentStatus::Failed(failure));
+        } else {
+            let deadline = ctx.config.request_deadline;
+            self.send_request(ctx, Purpose::Read(id), SubId(0), deadline, body);
+        }
+    }
+
     fn on_read(&mut self, ctx: &mut Ctx<'_>, id: IntentId, read: ReadRequest) {
         let Some(max_inflight) = self
             .negotiated
@@ -191,6 +176,8 @@ impl MasterState {
             | ReadRequest::GetSession(..)
             | ReadRequest::ListProfiles(..)
             | ReadRequest::GetSessionDefaults(..)
+            | ReadRequest::GetProjectEnvironment(..)
+            | ReadRequest::InspectEnvironment(..)
             | ReadRequest::ListDevices(..)
             | ReadRequest::ListInvites(..)
             | ReadRequest::GetMasterInfo(..)

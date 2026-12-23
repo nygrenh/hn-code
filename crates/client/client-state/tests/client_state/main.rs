@@ -21,6 +21,7 @@ mod correlation;
 mod defaults;
 mod devices;
 mod drafts;
+mod environments;
 mod fixtures;
 mod handshake;
 mod invite;

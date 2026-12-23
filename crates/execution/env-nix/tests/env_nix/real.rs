@@ -1,4 +1,5 @@
-//! Captures with the installed Nix; skipped without one. Nothing is downloaded.
+//! Captures with a real Nix. They add paths and roots to its store, so they run only on
+//! request; `scripts/test_real_nix.sh` gives them a private one. Nothing is downloaded.
 use std::{fs, path::Path, path::PathBuf, sync::Arc, time::Duration, time::Instant};
 
 use hn_code_env_nix::{
@@ -16,8 +17,15 @@ const SYSTEM: &str = if cfg!(target_arch = "x86_64") {
 /// A directory every garbage collection root is registered in.
 const ROOTS: &str = "/nix/var/nix/gcroots/auto";
 
+/// Set to run these tests against whatever store is at `/nix`.
+const REQUEST: &str = "HN_CODE_TEST_REAL_NIX";
+
 /// The world and a bash that is in the store already.
 fn world() -> Option<(World, String)> {
+    if std::env::var_os(REQUEST).is_none() {
+        eprintln!("skipped: writes to the nix store; run scripts/test_real_nix.sh");
+        return None;
+    }
     let nix = locate_nix();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let bash = std::env::split_paths(&path)

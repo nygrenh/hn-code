@@ -102,6 +102,18 @@ Sessions work directly in the project folder, your own checkout. Nothing is copi
 
 Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and removes the session's log and blobs on the master; the project folder stays. The eye button in the **Projects** header toggles **Show archived**. The search field filters the loaded sessions as you type; `Enter` searches every connected master. A master that cannot be reached shows its cached sessions and marks them `offline · cached`.
 
+### Command environment
+
+**Environment** on a project in **Manage projects** shows what the project's commands run with, and the project's row says when a capture runs, failed, waits or is in use. By default commands use the master's own environment; a project with a Nix flake can capture its dev shell instead.
+
+- **Set up** / **Change inputs** names the dev shell and the files it reads besides `flake.nix` and `flake.lock`.
+- **Capture…** first lists the commit, the files and the variables. **Capture** then runs the project's Nix code on the master, for exactly what was shown. A running capture can be cancelled, and it goes on when the page closes.
+- **Review** on a finished capture lists what it holds and which command rules of the project's most recent sessions stop applying. **Use it for commands** makes commands use it.
+- When an input changes, the page says that the environment is stale, and commands are refused until you capture again. **Use the old one anyway** keeps the old capture.
+- **Clear** goes back to the master's own environment.
+
+A failed capture shows its reason; so does a master without Nix or on a system without support. The page reads a running capture again at a slow interval, and stops when it closes or the master disconnects.
+
 ### Session defaults
 
 **Session defaults** in the command palette, or **Change this** where a screen shows the defaults, opens the defaults every new session starts with:
@@ -114,7 +126,7 @@ A change saves at once. The defaults live on the master and are shared by every 
 
 ### Session settings
 
-Open a session, then choose **Session settings** in the sidebar or command palette. Change its default model, mode and approval timeout, or its own allow-rules (a preset or your own rules; rules apply to this session only). The page opens with **Allowed without asking right now**, read from the session's live rules (reading, editing, running commands, and a note when narrower rules exist), so it matches what the session really does. Existing rules are kept unless you remove them (with a rule present, the first preset reads **Don't add anything**), and the change waits behind work already in the session's turn lane. The session-detail API does not report the current approval timeout; blank keeps it, `unlimited` removes the deadline, and a supported duration sets a new one.
+Open a session, then choose **Session settings** in the sidebar or command palette. Change its default model, mode and approval timeout, or its own allow-rules (a preset or your own rules; rules apply to this session only). The page opens with **Allowed without asking right now**, read from the session's live rules (reading, editing, running commands, and a note when narrower rules exist), so it matches what the session really does. Existing rules are kept unless you remove them (with a rule present, the first preset reads **Don't add anything**), a command rule made while the project uses a captured [command environment](#command-environment) holds only there, and rules that do not apply now say so. The change waits behind work already in the session's turn lane. The session-detail API does not report the current approval timeout; blank keeps it, `unlimited` removes the deadline, and a supported duration sets a new one.
 
 ### Composer and turns
 

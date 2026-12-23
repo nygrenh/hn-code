@@ -324,6 +324,9 @@ impl App {
                 Layer::Defaults(screen) => {
                     Some(crate::defaults::view(l, &self.defaults_props(screen)))
                 }
+                Layer::Environment(page) => {
+                    Some(crate::environment::view(l, &self.environment_props(page)))
+                }
                 Layer::Choices(menu) => self
                     .layers
                     .id_of(layer)

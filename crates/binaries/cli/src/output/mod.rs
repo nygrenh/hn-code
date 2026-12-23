@@ -17,9 +17,11 @@ use serde_json::{Value, json};
 
 use crate::approval::format_rule;
 
+pub(crate) use environment::{environment, environment_source, environment_text};
 pub(crate) use money::{model_list, model_text, usage_fields};
 pub(crate) use profile::{profile, profile_text};
 
+mod environment;
 mod money;
 mod profile;
 
@@ -106,6 +108,7 @@ pub(crate) fn project(project: &ProjectView) -> Value {
         "archived": project.archived,
         "created_at": project.created_at.to_string(),
         "revision": project.revision,
+        "environment": project.environment.as_ref().map(environment::environment_summary),
     })
 }
 
@@ -166,6 +169,7 @@ pub(crate) fn approval(approval: &ApprovalSummaryView, full: Option<&str>) -> Va
         "args": full,
         "args_complete": approval.args.is_none(),
         "args_size": approval.args_size,
+        "environment": approval.environment.map(|identity| identity.to_string()),
         "remember": approval.remember_scopes.iter().map(format_rule).collect::<Vec<_>>(),
         "args_blob": approval.args.as_ref().map(|blob| blob.digest.to_string()),
         "requested_seq": approval.requested_seq,

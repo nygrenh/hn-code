@@ -59,6 +59,7 @@ fn detail_json(detail: &SessionDetailView) -> serde_json::Value {
                 "tool": rule.tool,
                 "effect": rule.effect.wire_name(),
                 "rule": rule_text(rule),
+                "environment": rule.environment.map(|identity| identity.to_string()),
             })
         })
         .collect();
@@ -72,13 +73,13 @@ fn detail_json(detail: &SessionDetailView) -> serde_json::Value {
 }
 
 /// The rule as `--allow` text; `None` for a matcher this build does not know.
-fn rule_text(rule: &SessionRuleView) -> Option<String> {
+pub(super) fn rule_text(rule: &SessionRuleView) -> Option<String> {
     let matcher = rule.matcher.clone()?;
     Some(format_rule(&AllowRule {
         tool: rule.tool.clone(),
         effect: rule.effect,
         matcher,
-        environment: None,
+        environment: rule.environment,
     }))
 }
 
@@ -104,7 +105,13 @@ fn detail_text(detail: &SessionDetailView) -> Vec<String> {
                 client_present::tool_effect(rule.effect).headline(client_present::Case::Lower)
             )
         });
-        lines.push(format!("allow {}  {text}", rule.id));
+        let bound = rule.environment.map_or_else(String::new, |identity| {
+            format!(
+                "  (environment {})",
+                client_present::short_environment(identity)
+            )
+        });
+        lines.push(format!("allow {}  {text}{bound}", rule.id));
     }
     lines
 }

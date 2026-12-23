@@ -47,6 +47,7 @@ impl App {
         if self.launch_event(event)
             || self.setup_probe_event(event)
             || self.defaults_event(event)
+            || self.environment_event(event)
             || self.wizard_event(event)
         {
             return;

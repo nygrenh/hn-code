@@ -63,7 +63,7 @@ pub struct EnvironmentStateW {
     /// The newest capture; not in use until it is activated.
     pub captured: Option<CapturedEnvironmentW>,
     /// What commands use; `None` is the baseline.
-    pub active: Option<ActiveEnvironmentW>,
+    pub active: Option<Box<ActiveEnvironmentW>>,
     /// The current or last capture attempt.
     pub capture: EnvironmentCaptureW,
     /// Last change.
@@ -75,7 +75,9 @@ impl Validate for EnvironmentStateW {
         text("shell", &self.shell, 1, MAX_LABEL)?;
         inputs(&self.inputs)?;
         self.captured.validate()?;
-        self.active.validate()?;
+        if let Some(active) = &self.active {
+            active.validate()?;
+        }
         self.capture.validate()
     }
 }
@@ -90,6 +92,8 @@ pub struct CapturedEnvironmentW {
     pub source: WireDigest,
     /// The dev shell it was built from.
     pub shell: String,
+    /// The declared input paths it was built from, without the flake files.
+    pub inputs: Vec<String>,
     /// The commit the source was read from, at most 64 bytes.
     pub commit: String,
     /// The system it was built for, at most 64 bytes.
@@ -103,6 +107,7 @@ pub struct CapturedEnvironmentW {
 impl Validate for CapturedEnvironmentW {
     fn validate(&self) -> Result<(), Error> {
         text("shell", &self.shell, 1, MAX_LABEL)?;
+        inputs(&self.inputs)?;
         text("commit", &self.commit, 1, MAX_LABEL)?;
         text("system", &self.system, 1, MAX_LABEL)?;
         texts("variables", &self.variables, MAX_VARIABLES, 128)

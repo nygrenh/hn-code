@@ -32,6 +32,8 @@ pub(crate) enum DialogMsg {
     RenameSubmit,
     /// Drops the rename.
     RenameCancel,
+    /// Shows a project's command environment.
+    Environment(Q<ProjectId>),
     /// Archives a project.
     Archive(Q<ProjectId>),
     /// Unarchives a project.
