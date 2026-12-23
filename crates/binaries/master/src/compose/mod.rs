@@ -2,13 +2,14 @@
 use crate::prelude::*;
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use blobs_fs::{FileBlobStore, FileUploadStage, FsLimits};
 use catalog::MasterStore;
+use env_nix::{NixEnvironments, NixEnvironmentsConfig};
 use exec_local::{LocalExecutor, LocalExecutorConfig};
 use folder_git::GitChangeTracker;
 use key_store::FileKeyStore;
@@ -82,11 +83,11 @@ pub(crate) async fn open_data_dir(pool: &Pool, path: &Path) -> Result<DataDir, E
 
 /// Opens the adapters at the paths `dir` names and starts the runtime; the first
 /// start creates the master identity in the key store. `reaper` ends the processes of
-/// dropped commands and scripts, so its worker must outlive the runtime.
+/// dropped commands, scripts and captures, so its worker must outlive the runtime.
 ///
 /// # Errors
 ///
-/// `DataDir` for the key store, `Store` for `master.db`, then runtime start errors;
+/// `DataDir` for the key store or the kept environments, `Store` for `master.db`, then runtime start errors;
 /// `Timeout` past a deadline. Nothing keeps running on error.
 pub(crate) async fn start(
     pool: &Pool,
@@ -109,6 +110,8 @@ pub(crate) async fn start(
     let config = settings.runtime().clone();
     let operations = OperationIndex::default();
     let tools = script::tools(dir.root(), reaper.clone(), operations.clone())?;
+    let nix = pool.run("locate-nix", env_nix::locate_nix).await?;
+    let environments = environments(dir.root(), nix, reaper.clone()).await?;
     // The executor's slots are the only process bound (E-P4-1).
     let executor = LocalExecutor::new(
         LocalExecutorConfig::default().with_max_processes(config.parts().process_slots),
@@ -129,6 +132,7 @@ pub(crate) async fn start(
         tools: Arc::new(tools),
         tracker: Arc::new(GitChangeTracker::default()),
         executor: Arc::new(executor),
+        environments: Arc::new(environments),
         operations,
         spools: Arc::new(FsSpoolsFactory::new(blob_store(pool))),
         pool: pool.0.clone(),
@@ -137,6 +141,25 @@ pub(crate) async fn start(
         .await
         .map_err(|_elapsed| master_err!(Timeout, "master runtime did not start in time"))?
         .map_err(|error| Error::runtime(error, "master runtime not started"))
+}
+
+/// Opens the kept project environments. Without Nix the master runs, and only a capture
+/// is refused.
+pub(crate) async fn environments(
+    root: &Path,
+    nix: Option<PathBuf>,
+    reaper: TreeReaper,
+) -> Result<NixEnvironments, Error> {
+    let opening = NixEnvironments::open(NixEnvironmentsConfig {
+        nix,
+        git: "git".into(),
+        directory: root.join("environments"),
+        reaper,
+    });
+    tokio::time::timeout(OPEN_DEADLINE, opening)
+        .await
+        .map_err(|_elapsed| master_err!(Timeout, "project environments did not open in time"))?
+        .map_err(|error| master_err!(DataDir, "project environments not opened", error))
 }
 
 /// The blob store of one session directory, for the endpoint's `ReadBlob`.

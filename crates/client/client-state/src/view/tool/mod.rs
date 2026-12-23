@@ -175,7 +175,8 @@ pub struct ApprovalView {
     pub timeout_at: Option<Timestamp>,
     pub args_digest: event_records::re_exports::BlobDigest,
     pub args_size: u64,
-    pub environment: Option<String>,
+    /// The captured command environment the call was checked with; `None` for the baseline.
+    pub environment: Option<event_records::re_exports::EnvironmentIdentity>,
     pub remember_scopes: Vec<super::intent::AllowRule>,
     pub requested_seq: u64,
     /// When it was requested.
@@ -235,7 +236,8 @@ pub struct ToolCallView {
     pub subject: event_records::ToolSubject,
     pub args_digest: event_records::re_exports::BlobDigest,
     pub args_size: u64,
-    pub environment: Option<String>,
+    /// The captured command environment the call was checked with; `None` for the baseline.
+    pub environment: Option<event_records::re_exports::EnvironmentIdentity>,
     pub requested_seq: u64,
     pub child_summary: ChildSummaryView,
     /// Tool name.

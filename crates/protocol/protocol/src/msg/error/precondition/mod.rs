@@ -1,9 +1,11 @@
-//! Typed `precondition_failed.current` (`OpenEnum` tags 1-15).
+//! Typed `precondition_failed.current` (`OpenEnum` tags 1-17).
 use crate::prelude::*;
 
 use id_base::ProjectId;
 
-use crate::types::{ApprovalState, ItemStateW, OpenEnum, SessionStatus, WireActor};
+use crate::types::{
+    ApprovalState, EnvironmentProblemW, ItemStateW, OpenEnum, SessionStatus, WireActor,
+};
 
 /// What the server state was when a precondition failed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,6 +45,10 @@ pub enum PreconditionCurrent {
     Incomplete,
     /// The project is archived (tag 15).
     ProjectArchived,
+    /// An environment capture runs (tag 16).
+    CaptureRunning,
+    /// The environment cannot be used (tag 17).
+    Environment(EnvironmentProblemW),
 }
 
 impl Validate for PreconditionCurrent {
@@ -62,7 +68,9 @@ impl Validate for PreconditionCurrent {
             | Self::InviteConsumed
             | Self::ActiveSessions(_)
             | Self::Incomplete
-            | Self::ProjectArchived => Ok(()),
+            | Self::ProjectArchived
+            | Self::CaptureRunning
+            | Self::Environment(_) => Ok(()),
         }
     }
 }
@@ -90,6 +98,8 @@ impl PreconditionCurrent {
             Self::ActiveSessions(count) => OpenEnum::pack(13, count),
             Self::Incomplete => OpenEnum::pack(14, &()),
             Self::ProjectArchived => OpenEnum::pack(15, &()),
+            Self::CaptureRunning => OpenEnum::pack(16, &()),
+            Self::Environment(problem) => OpenEnum::pack(17, problem),
         }
     }
 
@@ -118,6 +128,8 @@ impl PreconditionCurrent {
             13 => Self::ActiveSessions(open.unpack()?),
             14 => unit(open, Self::Incomplete)?,
             15 => unit(open, Self::ProjectArchived)?,
+            16 => unit(open, Self::CaptureRunning)?,
+            17 => Self::Environment(open.unpack()?),
             _ => return Ok(None),
         }))
     }

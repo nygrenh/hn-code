@@ -73,6 +73,7 @@ pub(crate) fn parse_rule_of(text: &str, flag: &str) -> Result<AllowRule, Error> 
         tool: tool.to_owned(),
         effect,
         matcher,
+        environment: None,
     })
 }
 

@@ -25,6 +25,7 @@ use crate::{
 mod blob;
 mod defaults;
 mod devices;
+mod environment;
 mod lifecycle;
 mod profiles;
 mod queue;
@@ -104,6 +105,9 @@ fn pairing_rejected() -> WireError {
 
 #[expect(clippy::too_many_lines, reason = "one arm per request kind")]
 async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> {
+    if let Some(answer) = environment::answer(conn, &body).await {
+        return answer;
+    }
     let runtime: &MasterRuntime = &conn.shared.runtime;
     let kind = body.kind();
     let failed =

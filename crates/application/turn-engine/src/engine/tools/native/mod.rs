@@ -152,7 +152,10 @@ async fn execute(service: &ChildService<'_, '_>, child: &Child<'_>) -> Result<En
         deadline: child.deadline,
         deadline_class: ToolDeadline::Native,
     };
-    if let Err(error) = port.start_child(started_fact, token.clone()).await {
+    if let Err(error) = port
+        .start_child(started_fact, child.environment.clone(), token.clone())
+        .await
+    {
         return match error.kind() {
             ErrorKind::WorkspaceBusy => Ok(End::unstarted(
                 ToolStatus::WorkspaceBusy,
@@ -161,6 +164,11 @@ async fn execute(service: &ChildService<'_, '_>, child: &Child<'_>) -> Result<En
             ErrorKind::ResourceBusy => Ok(End::unstarted(
                 ToolStatus::ResourceBusy,
                 "a shared resource stayed busy",
+            )),
+            ErrorKind::EnvironmentChanged => Ok(End::unstarted(
+                ToolStatus::EnvironmentChanged,
+                "the project's command environment changed while the call waited; nothing ran, and \
+                 it can be called again",
             )),
             _ if token.is_cancelled() => Ok(End::unstarted(ToolStatus::Cancelled, CANCELLED)),
             _ => Err(error),
@@ -279,6 +287,10 @@ async fn invoke(
         token.clone(),
         std::time::Instant::now() + child.deadline,
     );
+    let context = match &child.environment {
+        Some(environment) => context.with_environment(environment.clone()),
+        None => context,
+    };
     let past_deadline = || {
         let text = format!(
             "{} ran past its deadline of {} s; read what it captured with \

@@ -234,6 +234,8 @@ pub struct AllowRuleSpecW {
     pub effect: ToolEffect,
     /// Argument matcher ([`RuleMatcher`]).
     pub matcher: OpenEnum,
+    /// The captured environment a process rule holds in; `None` is the baseline.
+    pub environment: Option<WireDigest>,
 }
 
 impl Validate for AllowRuleSpecW {
@@ -255,6 +257,8 @@ pub struct AllowRuleW {
     pub effect: ToolEffect,
     /// Argument matcher ([`RuleMatcher`]).
     pub matcher: OpenEnum,
+    /// The captured environment a process rule holds in; `None` is the baseline.
+    pub environment: Option<WireDigest>,
 }
 
 impl Validate for AllowRuleW {

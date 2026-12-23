@@ -15,7 +15,7 @@ pub use session::{
         TurnId,
     },
 };
-pub use turn_engine::{ContextBudget, TurnConfig, TurnPhase};
+pub use turn_engine::{ContextBudget, EnvironmentAnswer, TurnConfig, TurnPhase};
 pub use work_queue::{
     Actor, EnqueueCommand, QueueLimits, ResourceRequest, StateKind, StopScope, Title, WorkItem,
 };

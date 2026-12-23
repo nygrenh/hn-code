@@ -18,7 +18,7 @@ pub use id_base::{
     ApprovalId, AttemptId, BlockId, DeviceId, EventId, IdempotencyKey, ItemId, MasterId, MessageId,
     ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
 };
-pub use integrity_base::BlobDigest;
+pub use integrity_base::{BlobDigest, EnvironmentIdentity};
 pub use time_base::Timestamp;
 pub use work_queue::{
     Actor, AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Attribution, CommandDigest,

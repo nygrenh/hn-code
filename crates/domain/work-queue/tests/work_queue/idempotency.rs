@@ -65,6 +65,7 @@ fn add_rule(tool: &str, effect: Effect, matcher: AllowMatcher) -> SetPolicy {
             tool: AllowRuleTool::new(tool).unwrap(),
             effect,
             matcher,
+            environment: None,
         })],
     )
     .unwrap()

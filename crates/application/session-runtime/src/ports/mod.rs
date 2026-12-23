@@ -16,11 +16,13 @@ use session::{
 use turn_engine::ContextBudget;
 use work_queue::ResourceRequest;
 
+pub use environment::{BaselineEnvironment, CommandEnvironments};
 pub use physical::PhysicalOperations;
 pub use project::ProjectWorkspace;
 pub use spool::{SessionSpool, SessionSpools, SpoolKey};
 pub use store_blobs::StoreBlobs;
 
+mod environment;
 mod physical;
 mod project;
 mod spool;
@@ -219,6 +221,8 @@ pub struct SessionPorts {
     pub tracker: Arc<dyn ChangeTracker>,
     /// Runs `run_command` and `Execute` processes; its slots bound processes.
     pub executor: Arc<dyn CommandExecutor>,
+    /// What `run_command` processes run with; `Execute` always gets the baseline.
+    pub environment: Arc<dyn CommandEnvironments>,
     /// Output spools of running processes.
     pub spools: Arc<dyn SessionSpools>,
     /// Where blocking file work runs.

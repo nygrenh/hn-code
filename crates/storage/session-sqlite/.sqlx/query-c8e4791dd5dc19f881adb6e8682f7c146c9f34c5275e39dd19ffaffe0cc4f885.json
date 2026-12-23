@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT op, tool_name, effect, matcher, pattern, rule_id\n         FROM payload_set_policy_rules WHERE item_id = ?1 ORDER BY ordinal",
+  "query": "SELECT op, tool_name, effect, matcher, pattern, environment, rule_id\n         FROM payload_set_policy_rules WHERE item_id = ?1 ORDER BY ordinal",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,19 @@
         }
       },
       {
-        "name": "rule_id",
+        "name": "environment",
         "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_set_policy_rules",
+            "name": "environment"
+          }
+        }
+      },
+      {
+        "name": "rule_id",
+        "ordinal": 6,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -73,7 +84,7 @@
     "parameters": {
       "Right": 1
     },
-    "nullable": [false, true, true, true, true, true]
+    "nullable": [false, true, true, true, true, true, true]
   },
-  "hash": "64a9729d6f6170b3bd8c0459a1c92a3705ab500f6e6860e1d179fca544ed65ad"
+  "hash": "c8e4791dd5dc19f881adb6e8682f7c146c9f34c5275e39dd19ffaffe0cc4f885"
 }

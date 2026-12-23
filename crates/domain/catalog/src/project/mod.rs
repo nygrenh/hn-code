@@ -2,7 +2,8 @@
 use crate::prelude::*;
 
 use crate::{
-    Archival, Precondition, Revision, UnarchiveProject, UpdateProject, macros::reject_nul,
+    Archival, EnvironmentSummary, Precondition, Revision, UnarchiveProject, UpdateProject,
+    macros::reject_nul,
 };
 
 text_newtype!(
@@ -42,6 +43,8 @@ pub struct Project {
     pub revision: Revision,
     /// Set once archived; projects are never deleted.
     pub archived: Option<Archival>,
+    /// Its captured environment; `None` means commands use the baseline.
+    pub environment: Option<EnvironmentSummary>,
     /// Feed position of the last change.
     pub change_seq: ChangeSeq,
 }

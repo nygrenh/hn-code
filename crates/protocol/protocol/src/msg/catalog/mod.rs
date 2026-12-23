@@ -5,8 +5,8 @@ use id_base::{ApprovalId, IdempotencyKey, ProfileId, ProjectId, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    Archived, Ext, MAX_PATH, MAX_TITLE, Mode, Replayed, SessionFlags, SessionStatus, TitleSource,
-    UnixMillis, WireActor, ext_list,
+    Archived, CapturePhaseW, Ext, MAX_PATH, MAX_TITLE, Mode, Replayed, SessionFlags, SessionStatus,
+    TitleSource, UnixMillis, WireActor, WireDigest, ext_list,
 };
 use crate::validate::{list, opt_text, text};
 
@@ -36,6 +36,8 @@ pub struct ProjectInfo {
     pub created_at_ms: UnixMillis,
     /// Revision for `UpdateProject` preconditions.
     pub revision: u32,
+    /// Its captured environment; `None` when nothing is configured.
+    pub environment: Option<EnvironmentSummaryW>,
     /// Extensions.
     pub ext: Vec<Ext>,
 }
@@ -46,6 +48,20 @@ impl Validate for ProjectInfo {
         text("repo_path", &self.repo_path, 1, MAX_PATH)?;
         ext_list(&self.ext)
     }
+}
+
+/// What project listings show of a captured environment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentSummaryW {
+    /// Changes with every change of the environment.
+    pub revision: u32,
+    /// The newest capture.
+    pub captured: Option<WireDigest>,
+    /// What commands use; `None` is the baseline.
+    pub active: Option<WireDigest>,
+    /// The capture attempt.
+    pub capture: CapturePhaseW,
 }
 
 /// A session row in listings and feeds.
@@ -223,7 +239,8 @@ no_bounds!(
     ListProjects,
     ArchiveProject,
     UnarchiveProject,
-    SessionPolicySpec
+    SessionPolicySpec,
+    EnvironmentSummaryW
 );
 
 wire_body! {

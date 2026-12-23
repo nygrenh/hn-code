@@ -416,6 +416,7 @@ impl Harness {
             attempt_id: AttemptId::from_bytes(bytes),
             deadline_ms: 1000,
             deadline_class: event_records::ToolDeadline::TurnBudget,
+            environment: None,
         });
         id
     }
@@ -465,6 +466,7 @@ impl Harness {
             attempt_id,
             deadline_ms: 1000,
             deadline_class: event_records::ToolDeadline::Native,
+            environment: None,
         });
         attempt_id
     }
@@ -584,5 +586,6 @@ pub fn tool_completed(turn: TurnId, call: ToolCallId, status: ToolStatus) -> Too
         child_digest: None,
         capture: None,
         store_manifest: None,
+        environment: None,
     }
 }

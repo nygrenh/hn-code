@@ -5,7 +5,7 @@ use id_base::{
     ApprovalId, AttemptId, BlockId, ItemId, MasterId, MessageId, ProfileId, ProjectId, RuleId,
     ToolCallId, TurnId,
 };
-use integrity_base::BlobDigest;
+use integrity_base::{BlobDigest, EnvironmentIdentity};
 use time_base::Timestamp;
 
 /// Which side of the format a check runs on.
@@ -36,8 +36,24 @@ macro_rules! always_valid {
 }
 
 always_valid!(
-    bool, u32, u64, i32, ApprovalId, AttemptId, BlockId, BlobDigest, ItemId, MasterId, MessageId,
-    ProfileId, ProjectId, RuleId, Timestamp, ToolCallId, TurnId,
+    bool,
+    u32,
+    u64,
+    i32,
+    ApprovalId,
+    AttemptId,
+    BlockId,
+    BlobDigest,
+    EnvironmentIdentity,
+    ItemId,
+    MasterId,
+    MessageId,
+    ProfileId,
+    ProjectId,
+    RuleId,
+    Timestamp,
+    ToolCallId,
+    TurnId,
 );
 
 impl<T> Check for Option<T>

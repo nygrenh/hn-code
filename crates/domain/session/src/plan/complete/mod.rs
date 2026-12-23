@@ -5,7 +5,7 @@ use event_records::{
     BlockAbortReason, BoundedText, Content, DiffSummary, ModelCallStatus, StopResult, ToolStatus,
     Usage,
 };
-use id_base::{BlockId, ItemId, ToolCallId};
+use id_base::{BlockId, ItemId};
 use time_base::Timestamp;
 use work_queue::{
     Actor, Attribution, Effects, EndedBy, FailureClass, FailureMessage, FinishOutcome, StateKind,
@@ -147,7 +147,7 @@ pub(super) fn close_running(
             },
         )?;
     }
-    let mut open: Vec<(bool, u32, u32, ToolCallId, bool, bool)> = running
+    let mut open: Vec<_> = running
         .tools()
         .iter()
         .map(|(id, tool)| {
@@ -158,11 +158,12 @@ pub(super) fn close_running(
                 *id,
                 tool.attempt.is_some() && tool.effects.bits() & !33 != 0,
                 tool.attempt.is_some(),
+                tool.environment,
             )
         })
         .collect();
     open.sort_unstable();
-    for (_, _, _, tool_call_id, started, launched) in open {
+    for (_, _, _, tool_call_id, started, launched, environment) in open {
         let resolution = builder
             .session()
             .state()
@@ -222,6 +223,7 @@ pub(super) fn close_running(
                         })
                     }),
                 store_manifest: None,
+                environment,
                 // A started call may have had effects before it was cut off.
                 partial_effects: if started
                     || child_digest.as_ref().is_some_and(|digest| {

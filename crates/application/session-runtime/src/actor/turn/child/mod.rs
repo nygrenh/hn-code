@@ -62,6 +62,7 @@ impl SessionActor {
             operations: self.ports.operations.clone(),
             folder: self.folder.clone(),
             changes: Arc::clone(&changes),
+            environment: Arc::clone(&self.ports.environment),
             spools: Arc::clone(&self.ports.spools),
             blobs: Arc::clone(&self.ports.blobs),
             store_deadline: parts.store_op_deadline,

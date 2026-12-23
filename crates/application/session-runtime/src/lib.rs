@@ -64,8 +64,9 @@ pub use handle::{
 };
 pub use live::OutputChunk;
 pub use ports::{
-    MasterResources, ModelResolver, PhysicalOperations, ProjectWorkspace, ResolvedModel,
-    ResourcePermit, SessionBlobs, SessionPorts, SessionSpool, SessionSpools, SpoolKey, StoreBlobs,
+    BaselineEnvironment, CommandEnvironments, MasterResources, ModelResolver, PhysicalOperations,
+    ProjectWorkspace, ResolvedModel, ResourcePermit, SessionBlobs, SessionPorts, SessionSpool,
+    SessionSpools, SpoolKey, StoreBlobs,
 };
 pub use publish::{
     ApprovalNotice, IndexUpdate, IndexWatch, StatusView, StatusWatch, TurnEndNotice,

@@ -278,6 +278,7 @@ fn a_rule_remembered_after_the_decision_keeps_the_stricter_request_legal() {
         tool: work_queue::AllowRuleTool::new("edit").unwrap(),
         effect: work_queue::Effect::WriteWorkspace,
         matcher: work_queue::AllowMatcher::Any,
+        environment: None,
     };
     let plan = harness
         .session

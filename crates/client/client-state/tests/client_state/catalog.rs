@@ -28,6 +28,7 @@ fn project(name: &str, revision: u32) -> ProjectInfo {
         created_at_ms: UnixMillis(1),
         revision,
         ext: Vec::new(),
+        environment: None,
     }
 }
 
@@ -292,6 +293,7 @@ fn session_detail_reply_keeps_policy_rule_ids_and_unknown_matchers() {
         tool: String::from("run_command"),
         effect: ToolEffect::RUN_PROCESS,
         matcher,
+        environment: None,
     };
     let argv = RuleMatcher::ArgvPrefix(vec![String::from("cargo")]);
     let effects = harness.reply(

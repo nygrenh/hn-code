@@ -14,6 +14,7 @@ fn rule() -> AllowRuleW {
         tool: "run_command".to_owned(),
         effect: ToolEffect::RUN_PROCESS,
         matcher,
+        environment: None,
     }
 }
 

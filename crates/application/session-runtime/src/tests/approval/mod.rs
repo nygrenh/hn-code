@@ -43,7 +43,7 @@ async fn writing(scripts_after: Vec<Vec<super::fixtures::Step>>) -> Harness {
     harness
 }
 
-async fn pending_approval(handle: &SessionHandle) -> ApprovalId {
+pub(super) async fn pending_approval(handle: &SessionHandle) -> ApprovalId {
     let events = wait_events(handle, |events| {
         events
             .iter()
@@ -286,6 +286,7 @@ async fn remembered_rule_is_added_and_allows_the_next_call() {
         tool: AllowRuleTool::new("write").expect("tool"),
         effect: RuleEffect::WriteWorkspace,
         matcher: AllowMatcher::Any,
+        environment: None,
     };
     let answered = handle
         .respond_approval(RespondApprovalRequest {

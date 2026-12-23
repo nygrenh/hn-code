@@ -10,6 +10,7 @@ use std::{
     sync::{Arc, MutexGuard, PoisonError},
 };
 
+use agent::re_exports::CommandEnvironment;
 use event_records::Effect;
 use runtime_base::CancellationToken;
 use session::{
@@ -107,6 +108,7 @@ impl ActorTurnPort {
         &self,
         tool_call: ToolCallId,
         fact: TurnFact,
+        environment: Option<CommandEnvironment>,
         cancel: &CancellationToken,
     ) -> Result<(), turn_engine::Error> {
         let (effects, ticket) = self
@@ -136,6 +138,10 @@ impl ActorTurnPort {
         }
         if cancel.is_cancelled() {
             return Err(port_error("child cancelled before start"));
+        }
+        // Every wait is over; the executor asks once more right before the launch.
+        if environment.is_some_and(|environment| !environment.is_active()) {
+            return Err(turn_engine::Error::environment_changed());
         }
         self.commit_fact(fact).await?;
         let mut slots = self.slot();

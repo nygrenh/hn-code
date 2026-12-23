@@ -9,7 +9,7 @@ use id_base::{
     ApprovalId, AttemptId, BlockId, ItemId, MasterId, MessageId, ProfileId, ProjectId, RuleId,
     ToolCallId, TurnId,
 };
-use integrity_base::BlobDigest;
+use integrity_base::{BlobDigest, EnvironmentIdentity};
 use money_base::PicoUsd;
 use time_base::Timestamp;
 
@@ -60,6 +60,7 @@ max_value!(
     u64 => u64::MAX,
     i32 => i32::MIN,
     BlobDigest => BlobDigest::from_bytes([0xff; 32]),
+    EnvironmentIdentity => EnvironmentIdentity::from_bytes([0xff; 32]),
     MasterId => MasterId::from_bytes([0xff; 32]),
     Timestamp => Timestamp::MAX,
     EffectSet => EffectSet::KNOWN,
@@ -84,7 +85,7 @@ max_value!(
     ToolCapture => ToolCapture { state: CaptureState::Incomplete, retained_start: u64::MAX - 4096, retained_bytes: 4096, total_bytes: Some(u64::MAX), loss: Some(CaptureLoss::Interrupted), inline: Some(MaxInstance::max_instance()) },
     RoundAdmission => RoundAdmission { admitted: u32::MAX, cutoff: Some(RoundCutoff::Budget) },
     ToolOrigin => ToolOrigin::Model { provider_call_id: MaxInstance::max_instance(), ordinal: u32::MAX },
-    ChildDigest => ChildDigest { total: u32::MAX, started: u32::MAX, error: u32::MAX, peak_open: u32::MAX, undelivered: u32::MAX, unconsumed_reads: u32::MAX, unreleased_effects: u32::MAX, world_changing_started: true, partial_effects: Effects::Possible, groups: [ChildGroupCounts { admitted: u32::MAX, started: u32::MAX, statuses: [0,u32::MAX,0,0,0,0,0,0,0,0], nonzero_exit:u32::MAX }, ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default()], nonzero_exit: u32::MAX, notable: BoundedVec::new((0..4).map(|ordinal| NotableChild { id: MaxInstance::max_instance(), ordinal, group: ChildGroup::ReadFile, status: ToolStatus::Error, exit_code: Some(i32::MIN), partial_effects: Effects::Possible }).collect()).expect("bounded notable"), notable_omitted: u32::MAX-4, unreleased_first_names: MaxInstance::max_instance(), ..ChildDigest::default() },
+    ChildDigest => ChildDigest { total: u32::MAX, started: u32::MAX, error: u32::MAX, peak_open: u32::MAX, undelivered: u32::MAX, unconsumed_reads: u32::MAX, unreleased_effects: u32::MAX, world_changing_started: true, partial_effects: Effects::Possible, groups: [ChildGroupCounts { admitted: u32::MAX, started: u32::MAX, statuses: [0,u32::MAX,0,0,0,0,0,0,0,0,0], nonzero_exit:u32::MAX }, ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default()], nonzero_exit: u32::MAX, notable: BoundedVec::new((0..4).map(|ordinal| NotableChild { id: MaxInstance::max_instance(), ordinal, group: ChildGroup::ReadFile, status: ToolStatus::Error, exit_code: Some(i32::MIN), partial_effects: Effects::Possible }).collect()).expect("bounded notable"), notable_omitted: u32::MAX-4, unreleased_first_names: MaxInstance::max_instance(), ..ChildDigest::default() },
     Content => Content::Inline(MaxInstance::max_instance()),
     ArgsContent => ArgsContent::Inline(MaxInstance::max_instance()),
     ReplayContent => ReplayContent {
@@ -99,9 +100,10 @@ max_value!(
     AllowRule => AllowRule {
         rule_id: MaxInstance::max_instance(),
         tool_name: MaxInstance::max_instance(),
-        effect: MaxInstance::max_instance(),
+        effect: Effect::RunProcess,
         matcher: Matcher::PathGlob,
         pattern: MaxInstance::max_instance(),
+        environment: MaxInstance::max_instance(),
     },
     DiffSummary => DiffSummary {
         blob: MaxInstance::max_instance(),

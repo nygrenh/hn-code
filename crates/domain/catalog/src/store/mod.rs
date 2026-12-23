@@ -8,18 +8,19 @@ use crate::{
     ArchivedFilter, AttentionEntry, BootEpoch, CredentialRef, Device, FeedChange, FeedCursor,
     FeedPosition, FeedRead, IdempotencyRecord, IdempotencyRef, IdempotentWrite, IndexUpdate,
     IndexUpdateOutcome, Invite, MasterMetadata, ModelProfile, NewInvite, NewMaster, Page,
-    PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project, RepoPath,
-    SessionAvailability, SessionDefaults, SessionFilter, SessionIndexEntry, SessionPageCursor,
-    Tombstone, TombstoneFloor, TombstoneRetention,
+    PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project, ProjectEnvironment,
+    RepoPath, SessionAvailability, SessionDefaults, SessionFilter, SessionIndexEntry,
+    SessionPageCursor, Tombstone, TombstoneFloor, TombstoneRetention,
 };
 
 pub use commands::{
     AbortProfileCredentialReplacement, AddProfile, AdoptSession, ArchiveProject, ArchiveSession,
-    BeginProfileCredentialReplacement, CancelInvite, CreateSessionBegin, CreateSessionFinish,
-    DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
+    BeginProfileCredentialReplacement, CancelInvite, ClearEnvironment, CreateSessionBegin,
+    CreateSessionFinish, DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
     PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
-    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SetProfileCredential,
-    TitleSearch, UnarchiveProject, UnarchiveSession, UpdateProfile, UpdateProject,
+    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SaveEnvironment,
+    SetProfileCredential, TitleSearch, UnarchiveProject, UnarchiveSession, UpdateProfile,
+    UpdateProject,
 };
 
 mod commands;
@@ -155,6 +156,33 @@ pub trait MasterStore: Send + Sync {
         command: UnarchiveProject,
         write: IdempotentWrite,
     ) -> BoxFuture<'_, Result<Project, Error>>;
+
+    /// Writes a project's environment and gives the project a new feed position.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` on `Project`; `Conflict` on `revision` of `Environment` when the
+    /// stored row is not the expected one. Archived projects are not refused, so that a
+    /// running capture can always end.
+    fn save_environment(
+        &self,
+        command: SaveEnvironment,
+    ) -> BoxFuture<'_, Result<ProjectEnvironment, Error>>;
+
+    /// Deletes a project's environment and gives the project a new feed position.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` on `Project`; `Conflict` on `revision` of `Environment` when the
+    /// stored row is not the expected one.
+    fn clear_environment(&self, command: ClearEnvironment) -> BoxFuture<'_, Result<(), Error>>;
+
+    /// Lists the environment of every project that has one.
+    ///
+    /// # Errors
+    ///
+    /// Only the common errors.
+    fn list_environments(&self) -> BoxFuture<'_, Result<Vec<ProjectEnvironment>, Error>>;
 
     /// Reads a project.
     ///

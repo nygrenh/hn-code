@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use id_base::{ItemId, RuleId};
-use integrity_base::BlobDigest;
+use integrity_base::{BlobDigest, EnvironmentIdentity};
 use money_base::PicoUsd;
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +109,9 @@ pub struct AllowRule {
     pub matcher: Matcher,
     /// Match pattern; empty exactly when `matcher` is `Any`.
     pub pattern: BoundedText<512>,
+    /// The only command environment a process rule matches in; `None` is the baseline.
+    #[serde(with = "crate::serde_with::option_environment")]
+    pub environment: Option<EnvironmentIdentity>,
 }
 
 /// Inline summary of a diff whose full form is a blob.
@@ -200,6 +203,14 @@ impl Check for AllowRule {
             return Err(records_err!(
                 InvalidField { field: "tool_name" },
                 "allow-rule tool name must not be empty"
+            ));
+        }
+        if self.environment.is_some() && self.effect != Effect::RunProcess {
+            return Err(records_err!(
+                InvalidField {
+                    field: "environment"
+                },
+                "only a process rule is bound to an environment"
             ));
         }
         let pattern_ok = match self.matcher {

@@ -53,7 +53,7 @@ pub(super) async fn insert(conn: &mut SqliteConnection, call: &ToolCallRecord) -
     let subject = serde_base::encode(&call.subject).stored(ENTITY, "subject")?;
     let args_digest = blob(&call.args_digest);
     let args_size = crate::columns::int(call.args_size, "args_size")?;
-    let environment = call.environment.as_ref().map(|value| value.as_str());
+    let environment = optional_blob(call.environment.as_ref());
     let requested = seq(call.requested_seq)?;
     let started = optional_seq(call.started_seq)?;
     sqlx::query!(

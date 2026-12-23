@@ -137,6 +137,8 @@ pub enum SubCallStatus {
     WorkspaceBusy,
     /// A shared resource stayed busy; never started.
     ResourceBusy,
+    /// The project's command environment changed while it waited; never started.
+    EnvironmentChanged,
 }
 
 /// The committed end of one child.

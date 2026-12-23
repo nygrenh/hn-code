@@ -50,6 +50,7 @@ impl Halt {
             ErrorKind::WorkspaceBusy => (FailureClass::WorkspaceBusy, None),
             ErrorKind::ResourceBusy => (FailureClass::ResourceBusy, None),
             ErrorKind::Port
+            | ErrorKind::EnvironmentChanged
             | ErrorKind::InvalidConfig { .. }
             | ErrorKind::CorruptView { .. }
             | ErrorKind::Entropy => (FailureClass::Internal, None),

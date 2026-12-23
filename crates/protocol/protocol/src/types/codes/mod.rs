@@ -6,6 +6,38 @@ pub use provider::*;
 mod provider;
 
 open_code!(
+    /// The phase of a capture attempt.
+    CapturePhaseW { IDLE = 1 => "idle", RUNNING = 2 => "running", FAILED = 3 => "failed" }
+);
+open_code!(
+    /// Whether commands can use a project's environment.
+    EnvironmentStatusW {
+        BASELINE = 1 => "baseline",
+        READY = 2 => "ready",
+        UNAVAILABLE = 3 => "unavailable",
+    }
+);
+open_code!(
+    /// Why an environment could not be inspected, captured or activated.
+    EnvironmentProblemW {
+        INVALID_REQUEST = 1 => "invalid_request",
+        UNAVAILABLE = 2 => "unavailable",
+        UNSUPPORTED_PLATFORM = 3 => "unsupported_platform",
+        UNSUPPORTED_VERSION = 4 => "unsupported_version",
+        DIRTY_SOURCE = 5 => "dirty_source",
+        UNPINNED_SOURCE = 6 => "unpinned_source",
+        SOURCE_CHANGED = 7 => "source_changed",
+        TOO_LARGE = 8 => "too_large",
+        EVALUATION = 9 => "evaluation",
+        SECRET = 10 => "secret",
+        TIMED_OUT = 11 => "timed_out",
+        CANCELLED = 12 => "cancelled",
+        INTERRUPTED = 13 => "interrupted",
+        NOT_KEPT = 14 => "not_kept",
+        INTERNAL = 15 => "internal",
+    }
+);
+open_code!(
     /// Session policy mode (D5.3).
     Mode { ASK = 1 => "ask", PLAN = 2 => "plan", AGENT = 3 => "agent" }
 );

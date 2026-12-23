@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use event_records::{self as records, EffectSet};
 use id_base::{ItemId, ProfileId, RuleId};
+use integrity_base::EnvironmentIdentity;
 use work_queue::{
     ApprovalTimeout, Effect, Mode, PolicyRuleChange, ProfileChoice, SetPolicy, TimeoutChoice,
 };
@@ -155,13 +156,14 @@ impl Policy {
     ///
     /// Stored words are exact, so a prefix rule they cover also matches the full command.
     /// A longer pattern, or a path rule with omitted paths, cannot be checked and needs
-    /// an approval.
+    /// an approval. A process rule matches only in the `environment` it was given for.
     pub fn evaluate_subject(
         &self,
         mode: Mode,
         tool: &str,
         effects: EffectSet,
         subject: &records::ToolSubject,
+        environment: Option<EnvironmentIdentity>,
     ) -> ToolDecision {
         let argv: Option<Vec<String>> = match subject {
             records::ToolSubject::Argv { words, .. } => {
@@ -178,6 +180,7 @@ impl Policy {
         let args = ToolArgs {
             argv: argv.as_deref(),
             paths: &paths,
+            environment,
         };
         self.evaluate_call(mode, tool, effects, &args)
     }
@@ -347,12 +350,11 @@ pub(crate) fn remember_matches(tool: &crate::ToolRun, rule: &AllowRule) -> bool 
     if tool.name_digest != integrity_base::BlobDigest::of(rule.tool.as_str().as_bytes()) {
         return false;
     }
-    let spec = work_queue::AllowRuleSpec {
-        tool: rule.tool.clone(),
-        effect: rule.effect,
-        matcher: rule.matcher.clone(),
-    };
-    if !spec.can_apply() {
+    if !rule_spec(rule).can_apply() {
+        return false;
+    }
+    // A process rule holds for the environment the user approved the call in.
+    if rule.effect == Effect::RunProcess && rule.environment != tool.environment {
         return false;
     }
     let (matcher, pattern) = match &rule.matcher {
@@ -376,5 +378,14 @@ fn rule_spec(rule: &AllowRule) -> work_queue::AllowRuleSpec {
         tool: rule.tool.clone(),
         effect: rule.effect,
         matcher: rule.matcher.clone(),
+        environment: rule.environment,
     }
+}
+
+/// Only a call that runs a process has a command environment.
+pub(crate) fn environment_fits(
+    environment: Option<EnvironmentIdentity>,
+    effects: EffectSet,
+) -> bool {
+    environment.is_none() || effects.contains(records::Effect::RunProcess)
 }

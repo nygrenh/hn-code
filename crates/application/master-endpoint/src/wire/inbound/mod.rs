@@ -13,6 +13,7 @@ use catalog::{
     ProjectName, Revision,
 };
 use id_base::SessionId;
+use integrity_base::EnvironmentIdentity;
 use master_runtime::{CreateInvite, CreateSession, PairRequest, RegisterProject, UpdateProject};
 use protocol::WireError;
 use session::{ApprovalDecision, DenyReason};
@@ -28,6 +29,7 @@ use work_queue::{
 
 use crate::wire::errors::malformed_request;
 
+pub(crate) use environment::{activate_environment, capture_environment, configure_environment};
 pub(crate) use models::{MODEL_TOKEN_LEN, ModelsRequest, list_models};
 pub(crate) use profile::{
     add_profile, probe_local_models, provider_kind, provider_secret, update_profile,
@@ -35,6 +37,7 @@ pub(crate) use profile::{
 pub(crate) use script::{approval_before, child_cursor, script_cursor};
 pub(crate) use work::{edit_and_resend, generate_title, regenerate, set_active_branch, set_policy};
 
+mod environment;
 mod models;
 mod profile;
 pub(crate) mod queue;
@@ -322,6 +325,9 @@ pub(crate) fn allow_rule(
         tool: AllowRuleTool::new(spec.tool.as_str()).map_err(|_rejected| invalid("tool"))?,
         effect,
         matcher,
+        environment: spec
+            .environment
+            .map(|identity| EnvironmentIdentity::from_bytes(identity.into_bytes())),
     })
 }
 

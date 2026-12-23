@@ -105,6 +105,7 @@ fn a_denied_call_can_only_complete_without_running() {
         attempt_id: hn_code_session::re_exports::AttemptId::from_bytes([1; 16]),
         deadline_ms: 1,
         deadline_class: event_records::ToolDeadline::Native,
+        environment: None,
     };
     let id = hn_code_session::re_exports::EventId::from_bytes([1; 16]);
     let at = harness.session.summary().unwrap().last_activity_at;
@@ -179,6 +180,7 @@ fn remember_mints_the_rule_id_and_adds_the_rule_in_the_same_commit() {
         tool: AllowRuleTool::new("edit").unwrap(),
         effect: Effect::WriteWorkspace,
         matcher: AllowMatcher::Any,
+        environment: None,
     };
     let decision = ApprovalDecision::Approve {
         remember: Some(spec),
@@ -346,4 +348,167 @@ fn approval_digests_differ_by_decision_and_repeat_for_the_same_one() {
         approval_digest(ApprovalId::from_bytes([2; 16]), &deny),
         approval_digest(id, &deny)
     );
+}
+
+mod environments {
+    use event_records::{BoundedText, EffectSet};
+    use hn_code_session::{
+        ToolCallStarted, ToolDecision, ValidationRule,
+        re_exports::{AttemptId, EnvironmentIdentity, ToolCallId, TurnId},
+    };
+
+    use super::*;
+    use crate::fixtures::{rule_of, tool_completed};
+
+    const A: Option<EnvironmentIdentity> = Some(EnvironmentIdentity::from_bytes([1; 32]));
+    const B: Option<EnvironmentIdentity> = Some(EnvironmentIdentity::from_bytes([2; 32]));
+
+    fn process() -> EffectSet {
+        EffectSet::default().with(event_records::Effect::RunProcess)
+    }
+
+    /// A command waiting for approval in environment `A`.
+    fn waiting() -> (Harness, TurnId, ToolCallId, ApprovalId) {
+        let mut harness = Harness::new();
+        let (_, turn) = harness.start_turn();
+        let round = harness.open_round(turn);
+        harness.ensure_parent(turn, round);
+        let mut request =
+            harness.child_request(turn, round, 1, process(), ToolDecision::NeedsApproval);
+        request.environment = A;
+        harness.event(request);
+        let call = ToolCallId::from_bytes([1; 16]);
+        let approval = ApprovalId::from_bytes([1; 16]);
+        let asked = |environment| hn_code_session::ApprovalRequested {
+            approval_id: approval,
+            turn_id: turn,
+            tool_call_id: call,
+            tool_name: BoundedText::new("edit").unwrap(),
+            effects: process(),
+            args_preview: BoundedText::new("{}").unwrap(),
+            args: None,
+            args_digest: integrity_base::BlobDigest::of(b"{}"),
+            args_size: 2,
+            environment,
+            remember_scopes: event_records::BoundedVec::new(vec![event_records::ApprovalScope {
+                effect: event_records::Effect::RunProcess,
+                matcher: event_records::Matcher::Any,
+                pattern: BoundedText::default(),
+            }])
+            .unwrap(),
+            timeout_at: None,
+        };
+        for other in [None, B] {
+            assert_eq!(
+                refused(&harness, asked(other)),
+                ValidationRule::InvalidApprovalRequest
+            );
+        }
+        harness.event(asked(A));
+        (harness, turn, call, approval)
+    }
+
+    fn refused(
+        harness: &Harness,
+        event: impl Into<hn_code_session::SessionEvent>,
+    ) -> ValidationRule {
+        let at = harness.session.summary().unwrap().last_activity_at;
+        rule_of(harness.session.begin(at).event(
+            hn_code_session::re_exports::EventId::from_bytes([1; 16]),
+            hn_code_session::re_exports::Actor::Master,
+            event,
+        ))
+    }
+
+    fn remembering(environment: Option<EnvironmentIdentity>) -> ApprovalDecision {
+        ApprovalDecision::Approve {
+            remember: Some(AllowRuleSpec {
+                tool: AllowRuleTool::new("edit").unwrap(),
+                effect: Effect::RunProcess,
+                matcher: AllowMatcher::Any,
+                environment,
+            }),
+        }
+    }
+
+    #[test]
+    fn remember_is_refused_for_another_environment_than_the_approved_one() {
+        let (mut harness, _, _, approval) = waiting();
+        for other in [None, B] {
+            let error = respond(&mut harness, approval, &remembering(other)).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                ErrorKind::Validation {
+                    rule: ValidationRule::UnrememberedRule
+                }
+            );
+        }
+        let plan = respond(&mut harness, approval, &remembering(A)).unwrap();
+        harness.commit(plan);
+        let rule = harness.session.state().policy().rules().next().unwrap();
+        assert_eq!(rule.environment, A);
+    }
+
+    #[test]
+    fn started_and_completed_must_name_the_requested_environment() {
+        let (mut harness, turn, call, approval) = waiting();
+        let plan = respond(&mut harness, approval, &approve()).unwrap();
+        harness.commit(plan);
+        let start = |environment| ToolCallStarted {
+            turn_id: turn,
+            tool_call_id: call,
+            attempt_id: AttemptId::from_bytes([1; 16]),
+            deadline_ms: 1,
+            deadline_class: event_records::ToolDeadline::Native,
+            environment,
+        };
+        for other in [None, B] {
+            let rule = refused(&harness, start(other));
+            assert_eq!(rule, ValidationRule::InvalidToolCallState);
+        }
+        harness.event(start(A));
+        let mut done = tool_completed(turn, call, ToolStatus::Ok);
+        assert_eq!(
+            refused(&harness, done.clone()),
+            ValidationRule::InvalidToolCallState
+        );
+        done.environment = A;
+        harness.event(done);
+    }
+
+    #[test]
+    fn a_changed_environment_closes_a_command_that_never_started() {
+        let (mut harness, turn, call, approval) = waiting();
+        let plan = respond(&mut harness, approval, &approve()).unwrap();
+        harness.commit(plan);
+        let mut done = tool_completed(turn, call, ToolStatus::EnvironmentChanged);
+        done.environment = A;
+        harness.event(done);
+        let digest = harness
+            .session
+            .state()
+            .running()
+            .unwrap()
+            .tools()
+            .values()
+            .find(|tool| tool.parent.is_none())
+            .unwrap()
+            .digest
+            .clone();
+        assert_eq!((digest.environment_changed, digest.started), (1, 0));
+        assert!(digest.counts_consistent(0));
+    }
+
+    #[test]
+    fn only_a_command_has_an_environment() {
+        let mut harness = Harness::new();
+        let (_, turn) = harness.start_turn();
+        let round = harness.open_round(turn);
+        harness.ensure_parent(turn, round);
+        let effects = crate::fixtures::write_effects();
+        let mut request =
+            harness.child_request(turn, round, 1, effects, ToolDecision::NeedsApproval);
+        request.environment = A;
+        assert_eq!(refused(&harness, request), ValidationRule::DecisionMismatch);
+    }
 }

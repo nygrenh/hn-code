@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects SET change_seq = ?2, updated_at = MAX(updated_at, ?3)\n         WHERE project_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "43895fbc76d6e4a71ac2980a60f138ee9202430b263fbd675e4986458813d613"
+}

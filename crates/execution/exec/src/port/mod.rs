@@ -5,6 +5,8 @@ use std::{fmt, path::Path, sync::Arc};
 
 use base::BoxFuture;
 
+use crate::LaunchCheck;
+
 /// Which pipe a chunk came from.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum OutputStream {
@@ -59,6 +61,7 @@ pub struct ExecutionIo<'a> {
     progress: &'a dyn OutputProgress,
     cancellation: CancellationToken,
     closed: Option<ClosedNotice>,
+    launch: Option<LaunchCheck>,
 }
 
 impl<'a> ExecutionIo<'a> {
@@ -73,6 +76,7 @@ impl<'a> ExecutionIo<'a> {
             progress,
             cancellation,
             closed: None,
+            launch: None,
         }
     }
 
@@ -88,6 +92,17 @@ impl<'a> ExecutionIo<'a> {
     /// Returns the notice for an abandoned execution, if one was asked for.
     pub const fn closed_notice(&self) -> Option<&ClosedNotice> {
         self.closed.as_ref()
+    }
+
+    /// Starts the command only if `check` answers true right before the start.
+    pub fn with_launch_check(mut self, check: LaunchCheck) -> Self {
+        self.launch = Some(check);
+        self
+    }
+
+    /// Returns whether the command may start now. Asked after every wait.
+    pub fn may_launch(&self) -> bool {
+        self.launch.as_ref().is_none_or(|check| check())
     }
 
     /// Returns the full-output spool.
@@ -111,6 +126,7 @@ impl fmt::Debug for ExecutionIo<'_> {
         f.debug_struct("ExecutionIo")
             .field("cancellation", &self.cancellation)
             .field("closed_notice", &self.closed.is_some())
+            .field("launch_check", &self.launch.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -128,6 +144,8 @@ pub trait CommandExecutor: Send + Sync {
     /// - [`ErrorKind::InvalidDirectory`]: the directory is missing, not a directory, or
     ///   resolves outside `root`; nothing started.
     /// - [`ErrorKind::Spawn`] or [`ErrorKind::Unsupported`]: nothing started.
+    /// - [`ErrorKind::EnvironmentChanged`]: [`ExecutionIo::may_launch`] refused right before
+    ///   the start; nothing started.
     /// - [`ErrorKind::Spool`]: a spool write or publish failed; a started command was
     ///   stopped and reaped first.
     /// - [`ErrorKind::Io`] or [`ErrorKind::Cleanup`]: reading output or stopping the group

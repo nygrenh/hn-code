@@ -12,6 +12,7 @@ mod context;
 mod continuation;
 mod contracts;
 mod deadlines;
+mod environments;
 mod errors;
 mod fixtures;
 mod replay;

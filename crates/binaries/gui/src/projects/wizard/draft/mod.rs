@@ -124,6 +124,7 @@ impl Wizard {
             tool: "*".into(),
             effect,
             matcher: RuleMatcher::Any,
+            environment: None,
         };
         match self.inputs().preset {
             Preset::Ask => Vec::new(),

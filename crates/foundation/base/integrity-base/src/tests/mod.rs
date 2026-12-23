@@ -1,5 +1,7 @@
 use crate::prelude::*;
 
+use crate::{EnvironmentIdentity, SourceIdentity};
+
 #[test]
 fn event_hash_matches_known_answer_vectors() {
     assert_eq!(
@@ -38,6 +40,14 @@ fn registered_tags_are_exact_and_distinct() {
     assert_eq!(DomainTag::MASTER_ID_V1.as_bytes(), b"hn-code:master-id:v1");
     assert_eq!(DomainTag::DEVICE_ID_V1.as_bytes(), b"hn-code:device-id:v1");
     assert_eq!(DomainTag::INVITE_CODE_V1.as_bytes(), b"hn-code:invite:v1");
+    assert_eq!(
+        DomainTag::ENVIRONMENT_V1.as_bytes(),
+        b"hn-code:environment:v1\0"
+    );
+    assert_eq!(
+        DomainTag::ENVIRONMENT_SOURCE_V1.as_bytes(),
+        b"hn-code:environment-source:v1\0"
+    );
     for (index, tag) in DomainTag::ALL.iter().enumerate() {
         for other in DomainTag::ALL.iter().skip(index + 1) {
             assert_ne!(tag, other);
@@ -77,6 +87,23 @@ fn digest_from_slice_rejects_wrong_length() {
     assert_eq!(error.to_string(), "digest must contain exactly 32 bytes");
     let digest = BlobDigest::try_from([9_u8; 32].as_slice()).unwrap();
     assert_eq!(digest.into_bytes(), [9; 32]);
+}
+
+#[test]
+fn an_identity_parses_only_the_hex_it_displays() {
+    let identity = EnvironmentIdentity::from_bytes([0xa5; 32]);
+    let parsed: EnvironmentIdentity = identity.to_string().parse().unwrap();
+    assert_eq!(parsed, identity);
+    for text in [
+        "",
+        "a5",
+        &"A5".repeat(32),
+        &"g0".repeat(32),
+        &"a5".repeat(33),
+    ] {
+        let error = text.parse::<SourceIdentity>().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidHex);
+    }
 }
 
 #[test]

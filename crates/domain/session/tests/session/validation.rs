@@ -599,6 +599,7 @@ fn a_rule_decision_must_follow_from_the_stored_subject() {
             tool: AllowRuleTool::new("edit").unwrap(),
             effect: Effect::WriteWorkspace,
             matcher,
+            environment: None,
         };
         let rules = vec![PolicyRuleChange::Add(spec)];
         let change = SetPolicy::new(None, ProfileChoice::Keep, TimeoutChoice::Keep, rules);
@@ -693,6 +694,7 @@ fn a_tool_starts_only_when_allowed_or_approved() {
         attempt_id: AttemptId::from_bytes([1; 16]),
         deadline_ms: 1,
         deadline_class: event_records::ToolDeadline::Native,
+        environment: None,
     };
     assert_eq!(
         rule_of(try_event(&harness, start(ToolCallId::from_bytes([9; 16])))),
@@ -779,6 +781,7 @@ fn policy_rows_refuse_dead_removals_and_reused_ids() {
         tool: work_queue::AllowRuleTool::new("t").unwrap(),
         effect: work_queue::Effect::RunProcess,
         matcher: work_queue::AllowMatcher::Any,
+        environment: None,
     };
     assert_eq!(
         rule_of(try_event(&harness, policy(vec![], vec![id]))),
@@ -815,6 +818,7 @@ fn live_rule_count_is_bounded() {
         tool: work_queue::AllowRuleTool::new("t").unwrap(),
         effect: work_queue::Effect::RunProcess,
         matcher: work_queue::AllowMatcher::Any,
+        environment: None,
     };
     let event = |range: std::ops::Range<u16>| PolicySet {
         item_id: None,
@@ -845,6 +849,7 @@ fn allow_rule_added_needs_the_approval_that_remembered_it() {
             tool: work_queue::AllowRuleTool::new("t").unwrap(),
             effect: work_queue::Effect::RunProcess,
             matcher: work_queue::AllowMatcher::Any,
+            environment: None,
         },
         approval_id: None,
     };

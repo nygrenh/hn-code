@@ -15,17 +15,23 @@ pub struct DomainTag(&'static [u8]);
 
 impl DomainTag {
     /// Every registered tag.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::COMMAND_V1,
         Self::EVENT_V1,
         Self::MASTER_ID_V1,
         Self::DEVICE_ID_V1,
         Self::INVITE_CODE_V1,
+        Self::ENVIRONMENT_V1,
+        Self::ENVIRONMENT_SOURCE_V1,
     ];
     /// Idempotency digest over a validated domain command.
     pub const COMMAND_V1: Self = Self(b"hn-code:command:v1\0");
     /// `DeviceId = SHA-256(tag ‖ device_static_pub)`; distinct from the master tag.
     pub const DEVICE_ID_V1: Self = Self(b"hn-code:device-id:v1");
+    /// Declared input files of a captured project environment.
+    pub const ENVIRONMENT_SOURCE_V1: Self = Self(b"hn-code:environment-source:v1\0");
+    /// Captured project environment: source, system, dev shell, variables, shell policy.
+    pub const ENVIRONMENT_V1: Self = Self(b"hn-code:environment:v1\0");
     /// Stored event record hash, event format 1 (S3-3 §4.1).
     pub const EVENT_V1: Self = Self(b"hn-code:event:v1\0");
     /// Invite `code_hash = SHA-256(tag ‖ salt ‖ code)`.

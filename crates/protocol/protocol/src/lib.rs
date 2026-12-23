@@ -49,6 +49,7 @@ pub use msg::blob::*;
 pub use msg::catalog::*;
 pub use msg::connection::*;
 pub use msg::delta::*;
+pub use msg::environment::*;
 pub use msg::error::*;
 pub use msg::models::*;
 pub use msg::pairing::*;

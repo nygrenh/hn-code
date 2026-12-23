@@ -51,6 +51,7 @@ fn header(call: &ToolCallRecord) -> String {
         Some(ToolStatus::ApprovalTimedOut) => "tool call approval timed out",
         Some(ToolStatus::WorkspaceBusy) => "tool call failed: the workspace stayed busy",
         Some(ToolStatus::ResourceBusy) => "tool call failed: a resource stayed busy",
+        Some(ToolStatus::EnvironmentChanged) => "tool call failed: the command environment changed",
         Some(ToolStatus::Unknown(_)) => "tool call ended with an unknown status",
     }
     .to_owned();
@@ -133,6 +134,7 @@ fn children(call: &ToolCallRecord, digest: &ChildDigest, ok: bool, lines: &mut V
             (digest.interrupted, "interrupted"),
             (digest.workspace_busy, "workspace busy"),
             (digest.resource_busy, "resource busy"),
+            (digest.environment_changed, "environment changed"),
         ];
         let counts: Vec<String> = counts
             .iter()
@@ -225,6 +227,7 @@ const fn status(status: ToolStatus) -> &'static str {
         ToolStatus::ApprovalTimedOut => "approval timed out",
         ToolStatus::WorkspaceBusy => "workspace busy",
         ToolStatus::ResourceBusy => "resource busy",
+        ToolStatus::EnvironmentChanged => "environment changed",
         ToolStatus::Unknown(_) => "unknown status",
     }
 }

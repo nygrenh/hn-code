@@ -50,10 +50,12 @@ use crate::{
     ids::OsIds,
 };
 
+pub(crate) use environment::{FakeEnvironments, Kept};
 pub(crate) use faults::{BlobGate, Fault, FaultyStore, Rule, Target};
 use script::composition;
 pub(crate) use workspace::{Act, Command, FakeExecutor, FakeTool, FakeTracker, FsSpools, Run};
 
+mod environment;
 mod faults;
 mod script;
 mod workspace;
@@ -369,6 +371,7 @@ pub(crate) struct Harness {
     pub(crate) spools: Option<Arc<dyn crate::SessionSpools>>,
     /// Replaces each open's own blob port when set, so a test shares the actor's.
     pub(crate) blobs: Option<Arc<dyn crate::SessionBlobs>>,
+    pub(crate) environment: Arc<FakeEnvironments>,
 }
 
 impl Harness {
@@ -448,6 +451,7 @@ impl Harness {
             store: Arc::new(FaultyStore::default()),
             spools: None,
             blobs: None,
+            environment: Arc::new(FakeEnvironments::default()),
         }
     }
 
@@ -499,6 +503,7 @@ impl Harness {
                 .unwrap_or_else(|| Arc::new(FsSpools(self.blob_store()))),
             blocking: self.pool.clone(),
             project,
+            environment: Arc::clone(&self.environment) as _,
         }
     }
 

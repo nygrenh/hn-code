@@ -1,0 +1,206 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT project_id AS \"project_id!\", revision, shell, inputs, capture,\n                 capture_source, capture_at, capture_by_kind, capture_by_device,\n                 capture_failure, capture_message, active_stale, activated_at,\n                 activated_by_kind, activated_by_device, updated_at\n               FROM project_environments ORDER BY project_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_id!",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "revision",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "name": "shell",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "shell"
+          }
+        }
+      },
+      {
+        "name": "inputs",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "inputs"
+          }
+        }
+      },
+      {
+        "name": "capture",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "capture"
+          }
+        }
+      },
+      {
+        "name": "capture_source",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "capture_source"
+          }
+        }
+      },
+      {
+        "name": "capture_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "capture_at"
+          }
+        }
+      },
+      {
+        "name": "capture_by_kind",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "capture_by_kind"
+          }
+        }
+      },
+      {
+        "name": "capture_by_device",
+        "ordinal": 8,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "capture_by_device"
+          }
+        }
+      },
+      {
+        "name": "capture_failure",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "capture_failure"
+          }
+        }
+      },
+      {
+        "name": "capture_message",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "capture_message"
+          }
+        }
+      },
+      {
+        "name": "active_stale",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "active_stale"
+          }
+        }
+      },
+      {
+        "name": "activated_at",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "activated_at"
+          }
+        }
+      },
+      {
+        "name": "activated_by_kind",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "activated_by_kind"
+          }
+        }
+      },
+      {
+        "name": "activated_by_device",
+        "ordinal": 14,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "activated_by_device"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "bd893f86cbafbbd665d1ccb4a72f8ac79db54e7a5ec603104ab3e66ea39e670a"
+}

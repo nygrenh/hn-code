@@ -64,7 +64,7 @@ open_code!(
         CANCELLED = 4 => "cancelled", INTERRUPTED = 5 => "interrupted",
         NOT_PERMITTED = 6 => "not_permitted", DENIED = 7 => "denied",
         APPROVAL_TIMED_OUT = 8 => "approval_timed_out", WORKSPACE_BUSY = 9 => "workspace_busy",
-        RESOURCE_BUSY = 10 => "resource_busy",
+        RESOURCE_BUSY = 10 => "resource_busy", ENVIRONMENT_CHANGED = 11 => "environment_changed",
     }
 );
 
@@ -135,7 +135,7 @@ impl Validate for CaptureW {
 pub struct ChildGroupCountsW {
     pub admitted: u32,
     pub started: u32,
-    pub statuses: [u32; 10],
+    pub statuses: [u32; 11],
     pub nonzero_exit: u32,
 }
 
@@ -167,7 +167,7 @@ pub struct NotableChildW {
 pub struct ChildDigestW {
     pub total: u32,
     pub started: u32,
-    pub statuses: [u32; 10],
+    pub statuses: [u32; 11],
     pub peak_open: u32,
     pub undelivered: u32,
     pub unconsumed_reads: u32,

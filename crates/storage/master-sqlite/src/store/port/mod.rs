@@ -5,16 +5,16 @@ use base::BoxFuture;
 use catalog::{
     AbortProfileCredentialReplacement, AddProfile, AdoptSession, ArchiveProject, ArchiveSession,
     ArchivedFilter, AttentionEntry, BeginProfileCredentialReplacement, BootEpoch, CancelInvite,
-    CreateSessionBegin, CreateSessionFinish, CredentialRef, DeleteSessionBegin,
+    ClearEnvironment, CreateSessionBegin, CreateSessionFinish, CredentialRef, DeleteSessionBegin,
     DeleteSessionFinish, Device, Error, FeedChange, FeedCursor, FeedPosition, FeedRead,
     IdempotencyRecord, IdempotencyRef, IdempotentWrite, IndexUpdate, IndexUpdateOutcome, Invite,
     MasterMetadata, MasterProfileSelection, MasterStore, ModelProfile, NewInvite, NewMaster, Page,
-    PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project,
+    PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project, ProjectEnvironment,
     PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
-    RemoveProfile, RenameDevice, RepoPath, RetiredCredential, RevokeDevice, SessionAvailability,
-    SessionDefaults, SessionFilter, SessionIndexEntry, SessionPageCursor, SetProfileCredential,
-    TitleSearch, Tombstone, TombstoneFloor, TombstoneRetention, UnarchiveProject, UnarchiveSession,
-    UpdateProfile, UpdateProject,
+    RemoveProfile, RenameDevice, RepoPath, RetiredCredential, RevokeDevice, SaveEnvironment,
+    SessionAvailability, SessionDefaults, SessionFilter, SessionIndexEntry, SessionPageCursor,
+    SetProfileCredential, TitleSearch, Tombstone, TombstoneFloor, TombstoneRetention,
+    UnarchiveProject, UnarchiveSession, UpdateProfile, UpdateProject,
 };
 use id_base::{DeviceId, InviteId, ProfileId, ProjectId, SessionId};
 
@@ -75,6 +75,21 @@ impl MasterStore for SqliteMasterStore {
         write: IdempotentWrite,
     ) -> BoxFuture<'_, Result<Project, Error>> {
         Box::pin(self.unarchive_project(command, write))
+    }
+
+    fn save_environment(
+        &self,
+        command: SaveEnvironment,
+    ) -> BoxFuture<'_, Result<ProjectEnvironment, Error>> {
+        Box::pin(self.save_environment(command))
+    }
+
+    fn clear_environment(&self, command: ClearEnvironment) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(self.clear_environment(command))
+    }
+
+    fn list_environments(&self) -> BoxFuture<'_, Result<Vec<ProjectEnvironment>, Error>> {
+        Box::pin(self.list_environments())
     }
 
     fn get_project(&self, project_id: ProjectId) -> BoxFuture<'_, Result<Project, Error>> {

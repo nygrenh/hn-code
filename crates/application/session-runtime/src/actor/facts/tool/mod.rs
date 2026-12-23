@@ -110,6 +110,19 @@ impl SessionActor {
         Ok((event, timeout.map(|timeout| Instant::now() + timeout)))
     }
 
+    /// The environment the open call was requested with.
+    pub(super) fn call_environment(
+        &self,
+        tool_call: ToolCallId,
+    ) -> Option<session::re_exports::EnvironmentIdentity> {
+        self.session
+            .state()
+            .running()?
+            .tools()
+            .get(&tool_call)?
+            .environment
+    }
+
     /// `ToolCallCompleted` with the output blob and the diff written as a blob first.
     pub(super) async fn completed_event(
         &self,
@@ -140,6 +153,7 @@ impl SessionActor {
             child_digest: None,
             capture: None,
             store_manifest: None,
+            environment: self.call_environment(tool_call),
         })
     }
     /// Places the native result itself, including raw capture when the command preview was lossy.

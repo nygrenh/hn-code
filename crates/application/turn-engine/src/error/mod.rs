@@ -20,6 +20,14 @@ impl Error {
         turn_engine_err!(ResourceBusy, "resource stayed busy")
     }
 
+    /// The project got another command environment before a call started.
+    pub fn environment_changed() -> Self {
+        turn_engine_err!(
+            EnvironmentChanged,
+            "the project's command environment changed"
+        )
+    }
+
     /// Wraps a provider or tool port error, keeping its kind and safe message.
     pub(crate) fn from_agent(source: agent::Error) -> Self {
         let kind = source.kind();

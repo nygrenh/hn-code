@@ -11,7 +11,7 @@ use event_records::{
     ApprovalScope, ArgsContent, BoundedText, BoundedVec, EffectSet, FinishReason, ToolSubject,
 };
 use id_base::{ApprovalId, AttemptId, BlockId, ItemId, ToolCallId, TurnId};
-use integrity_base::BlobDigest;
+use integrity_base::{BlobDigest, EnvironmentIdentity};
 use work_queue::Mode;
 
 use crate::{ApprovalResolution, ApprovalResolved, ProjectionChange, ToolDecision, TurnRecord};
@@ -49,7 +49,7 @@ pub struct ToolRun {
     pub approval_id: Option<ApprovalId>,
     pub subject: ToolSubject,
     pub group: event_records::ChildGroup,
-    pub environment: Option<BoundedText<128>>,
+    pub environment: Option<EnvironmentIdentity>,
     pub remember_scopes: BoundedVec<ApprovalScope, 3>,
     /// The effects.
     pub effects: EffectSet,
@@ -243,7 +243,7 @@ impl RunningTurn {
                         approval_id: None,
                         subject: call.subject.clone(),
                         group: event_records::ChildGroup::from_name(call.tool_name.as_str()),
-                        environment: call.environment.clone(),
+                        environment: call.environment,
                         remember_scopes: BoundedVec::default(),
                         effects: call.effects,
                         decision: call.decision,
@@ -393,6 +393,7 @@ fn fold_completion(
         S::ApprovalTimedOut => digest.approval_timed_out += 1,
         S::WorkspaceBusy => digest.workspace_busy += 1,
         S::ResourceBusy => digest.resource_busy += 1,
+        S::EnvironmentChanged => digest.environment_changed += 1,
         S::Unknown(_) => {}
     }
     let nonzero = event.exit_code.is_some_and(|code| code != 0);

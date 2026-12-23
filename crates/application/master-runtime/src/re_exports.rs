@@ -14,7 +14,7 @@ pub use catalog::{
     ProviderSettings, SessionFilter, SessionIndexEntry, SessionPageCursor,
 };
 pub use crypto::NoiseKeyPair;
-pub use exec::CommandExecutor;
+pub use exec::{CommandExecutor, EnvironmentProblem, EnvironmentStore, SourceReport};
 pub use folder::{ChangeTracker, FileLimits};
 pub use id_base::{
     DeviceId, IdempotencyKey, InviteId, ItemId, MasterId, ProfileId, ProjectId, SessionId,

@@ -128,6 +128,7 @@ fn current<'a>(l: Ctx, w: &'a Wizard) -> Element<'a, Message> {
                             tool: rule.tool.clone(),
                             effect: rule.effect,
                             matcher,
+                            environment: None,
                         })
                     },
                 );

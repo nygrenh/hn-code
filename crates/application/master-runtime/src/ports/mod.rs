@@ -7,7 +7,7 @@ use agent::{LocalModel, ModelProvider, ToolComposition};
 use base::{BoxError, BoxFuture};
 use blobs::BlobStore;
 use catalog::{BaseUrl, MasterStore, ModelProfile};
-use exec::CommandExecutor;
+use exec::{CommandExecutor, EnvironmentStore};
 use folder::ChangeTracker;
 use key_store::{KeyStore, ProviderSecret};
 use runtime_base::{BlockingPool, CancellationToken};
@@ -181,6 +181,8 @@ pub struct MasterPorts {
     pub executor: Arc<dyn CommandExecutor>,
     /// Each session's physical operations; the script tool registers its helpers here.
     pub operations: OperationIndex,
+    /// Captures and keeps project environments; [`exec::NoEnvironments`] has none.
+    pub environments: Arc<dyn EnvironmentStore>,
     /// Opens each session's output spools.
     pub spools: Arc<dyn SessionSpoolsFactory>,
     /// Runs key-store, filesystem and reconcile work off the executor.
@@ -193,6 +195,7 @@ impl fmt::Debug for MasterPorts {
             .debug_struct("MasterPorts")
             .field("keys", &self.keys)
             .field("catalogs", &self.catalogs)
+            .field("environments", &self.environments)
             .field("tools", &self.tools.advertised().len())
             .finish_non_exhaustive()
     }

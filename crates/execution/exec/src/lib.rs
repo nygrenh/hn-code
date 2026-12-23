@@ -8,7 +8,11 @@
 //! not fit it, the published spool blob.
 #![forbid(unsafe_code)]
 
-pub use integrity_base::BlobDigest;
+pub use environment::{
+    CommandEnvironment, EnvironmentControl, EnvironmentFreshness, EnvironmentProblem,
+    EnvironmentSpec, EnvironmentStore, KeptEnvironment, LaunchCheck, NoEnvironments, SourceReport,
+};
+pub use integrity_base::{BlobDigest, EnvironmentIdentity, SourceIdentity};
 pub use outcome::{CommandOutput, CommandResult, CommandStatus, SpooledOutput, Termination};
 pub use port::{
     ClosedNotice, CommandExecutor, ExecutionIo, NoProgress, OutputProgress, OutputSpool,
@@ -27,6 +31,9 @@ error_base::define_error!(
         InvalidRequest,
         InvalidDirectory,
         Unsupported,
+        // The project's environment changed while the command waited; nothing started.
+        EnvironmentChanged,
+        Environment { problem: EnvironmentProblem },
         Spawn,
         Spool,
         Io,
@@ -35,6 +42,7 @@ error_base::define_error!(
     }
 );
 
+mod environment;
 mod outcome;
 mod port;
 mod request;

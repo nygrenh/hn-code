@@ -1,7 +1,8 @@
 //! SHA-256 digests and domain-separated hashing for hn-code.
 //!
 //! Each hashed meaning has its own type: [`EventHash`] (stored event record,
-//! tag [`DomainTag::EVENT_V1`]) and [`BlobDigest`] (untagged content address).
+//! tag [`DomainTag::EVENT_V1`]), [`BlobDigest`] (untagged content address), and
+//! [`EnvironmentIdentity`] with its [`SourceIdentity`] (captured command environments).
 //! [`Sha256Digest`] is the output of [`Sha256Hasher`] for domain hashes owned
 //! by other crates (fingerprints, command and invite digests); those crates
 //! wrap it in their own semantic type. Every tag lives in [`DomainTag`], so
@@ -21,11 +22,12 @@ error_base::define_error!(
     Error,
     ErrorKind,
     integrity_err {
-        InvalidLength { expected: usize, actual: usize }
+        InvalidLength { expected: usize, actual: usize },
+        InvalidHex
     }
 );
 
-pub use digest::{BlobDigest, EventHash, Sha256Digest};
+pub use digest::{BlobDigest, EnvironmentIdentity, EventHash, Sha256Digest, SourceIdentity};
 pub use hasher::{BlobHasher, Sha256Hasher};
 pub use tag::DomainTag;
 

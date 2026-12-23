@@ -87,6 +87,10 @@ pub struct RuntimeConfigParts {
     pub catalog_fetch_timeout: Duration,
     /// Fetches of one catalogue start at most this often, refreshes and retries included.
     pub catalog_min_refresh: Duration,
+    /// One capture of a project environment, which may download and build.
+    pub environment_capture_deadline: Duration,
+    /// One check of a project environment's inputs; shorter than a client request.
+    pub environment_check_deadline: Duration,
     /// Largest blob a session writes.
     pub blob_max_bytes: u64,
     /// Read and write bounds of the tools' file access.
@@ -129,6 +133,8 @@ impl RuntimeConfigParts {
             catalog_ttl: Duration::from_secs(3600),
             catalog_fetch_timeout: Duration::from_secs(30),
             catalog_min_refresh: Duration::from_secs(60),
+            environment_capture_deadline: Duration::from_secs(1800),
+            environment_check_deadline: Duration::from_secs(10),
             blob_max_bytes: 64 * 1024 * 1024,
             file_limits: FileLimits::DEFAULT,
             display_name,
@@ -178,6 +184,14 @@ impl RuntimeConfig {
             ("catalog_ttl", parts.catalog_ttl),
             ("catalog_fetch_timeout", parts.catalog_fetch_timeout),
             ("catalog_min_refresh", parts.catalog_min_refresh),
+            (
+                "environment_capture_deadline",
+                parts.environment_capture_deadline,
+            ),
+            (
+                "environment_check_deadline",
+                parts.environment_check_deadline,
+            ),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));

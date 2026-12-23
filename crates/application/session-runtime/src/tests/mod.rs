@@ -14,6 +14,7 @@ mod changes;
 mod children;
 mod collect;
 mod edits;
+mod environments;
 mod faults;
 mod feed;
 mod fixtures;

@@ -130,6 +130,7 @@ pub(crate) fn respond(shared: &Shared, corr: Corr, body: &ClientBody) -> Option<
                     matcher: RuleMatcher::ArgvPrefix(vec![String::from("cargo")])
                         .to_open()
                         .unwrap(),
+                    environment: None,
                 }],
                 approval_timeout_s: Some(600),
                 as_of_seq: 6,

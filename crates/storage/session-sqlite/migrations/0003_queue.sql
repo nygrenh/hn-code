@@ -125,9 +125,11 @@ CREATE TABLE payload_set_policy_rules (
   effect    TEXT NULL CHECK (effect IN ('read_workspace','write_workspace','run_process','network','external')),
   matcher   TEXT NULL CHECK (matcher IN ('any','argv_prefix','path_glob')),
   pattern   TEXT NULL CHECK (length(CAST(pattern AS BLOB)) <= 512),
+  environment BLOB NULL CHECK (environment IS NULL OR length(environment) = 32),
   rule_id   BLOB NULL CHECK (rule_id IS NULL OR length(rule_id) = 16),
   CHECK (op <> 'add' OR (tool_name IS NOT NULL AND effect IS NOT NULL AND matcher IS NOT NULL AND pattern IS NOT NULL AND rule_id IS NULL)),
-  CHECK (op <> 'remove' OR (rule_id IS NOT NULL AND tool_name IS NULL AND effect IS NULL AND matcher IS NULL AND pattern IS NULL)),
+  CHECK (op <> 'remove' OR (rule_id IS NOT NULL AND tool_name IS NULL AND effect IS NULL AND matcher IS NULL AND pattern IS NULL AND environment IS NULL)),
+  CHECK (environment IS NULL OR effect = 'run_process'),
   CHECK (matcher IS NULL OR (matcher = 'any') = (pattern = '')),
   PRIMARY KEY (item_id, ordinal)
 ) STRICT, WITHOUT ROWID;

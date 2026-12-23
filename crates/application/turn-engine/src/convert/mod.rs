@@ -99,5 +99,6 @@ pub fn sub_call_status(status: ToolStatus) -> SubCallStatus {
         ToolStatus::Interrupted | ToolStatus::Unknown(_) => SubCallStatus::Interrupted,
         ToolStatus::WorkspaceBusy => SubCallStatus::WorkspaceBusy,
         ToolStatus::ResourceBusy => SubCallStatus::ResourceBusy,
+        ToolStatus::EnvironmentChanged => SubCallStatus::EnvironmentChanged,
     }
 }

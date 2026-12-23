@@ -2,8 +2,11 @@
 //! kind the outbox stores.
 use crate::prelude::*;
 
+use event_records::re_exports::EnvironmentIdentity;
 use id_base::{IdempotencyKey, MasterId};
-use protocol::{AllowRuleSpecW, ClientBody, Decision, MessageContent, MoveTo, ProfileChoice};
+use protocol::{
+    AllowRuleSpecW, ClientBody, Decision, MessageContent, MoveTo, ProfileChoice, WireDigest,
+};
 
 use crate::view::{
     AllowRule, ApprovalDecision, ApprovalTimeoutChange, Delivery, Mode, Mutation, ProfileChange,
@@ -36,6 +39,10 @@ fn markdown(content: MessageContent) -> Option<String> {
     }
 }
 
+pub(crate) const fn environment_id(identity: WireDigest) -> EnvironmentIdentity {
+    EnvironmentIdentity::from_bytes(identity.into_bytes())
+}
+
 pub(crate) fn rule(rule: AllowRuleSpecW) -> Option<AllowRule> {
     let matcher = match protocol::RuleMatcher::from_open(&rule.matcher).ok()?? {
         protocol::RuleMatcher::Any => RuleMatcher::Any,
@@ -46,6 +53,7 @@ pub(crate) fn rule(rule: AllowRuleSpecW) -> Option<AllowRule> {
         tool: rule.tool,
         effect: ToolEffect::from_code(rule.effect.get()),
         matcher,
+        environment: rule.environment.map(environment_id),
     })
 }
 

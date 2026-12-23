@@ -26,11 +26,13 @@ fn policy() -> SetPolicy {
         tool: AllowRuleTool::new("edit").unwrap(),
         effect: Effect::WriteWorkspace,
         matcher: AllowMatcher::PathGlob(RulePattern::new("src/**").unwrap()),
+        environment: None,
     };
     let any = AllowRuleSpec {
         tool: AllowRuleTool::new("*").unwrap(),
         effect: Effect::RunProcess,
         matcher: AllowMatcher::Any,
+        environment: Some(integrity_base::EnvironmentIdentity::from_bytes([4; 32])),
     };
     SetPolicy::new(
         Some(Mode::Plan),

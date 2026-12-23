@@ -8,6 +8,7 @@
     reason = "test assertions and fixtures"
 )]
 
+mod environments;
 mod files;
 mod fixtures;
 mod read_windows;

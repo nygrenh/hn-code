@@ -20,6 +20,7 @@ fn remember_rules_parse_every_matcher_form() {
                 tool: String::from("run_command"),
                 effect: ToolEffect::RunProcess,
                 matcher: RuleMatcher::Any,
+                environment: None,
             },
         ),
         (
@@ -28,6 +29,7 @@ fn remember_rules_parse_every_matcher_form() {
                 tool: String::from("*"),
                 effect: ToolEffect::WriteWorkspace,
                 matcher: RuleMatcher::Any,
+                environment: None,
             },
         ),
         (
@@ -36,6 +38,7 @@ fn remember_rules_parse_every_matcher_form() {
                 tool: String::from("run_command"),
                 effect: ToolEffect::RunProcess,
                 matcher: RuleMatcher::ArgvPrefix(vec![String::from("cargo"), String::from("test")]),
+                environment: None,
             },
         ),
         (
@@ -44,6 +47,7 @@ fn remember_rules_parse_every_matcher_form() {
                 tool: String::from("write_file"),
                 effect: ToolEffect::WriteWorkspace,
                 matcher: RuleMatcher::PathGlob(String::from("src/**/*.rs")),
+                environment: None,
             },
         ),
     ];

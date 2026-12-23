@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::fmt;
 
-use agent::re_exports::{BoxFuture, OutputSpool};
+use agent::re_exports::{BoxFuture, CommandEnvironment, OutputSpool};
 use session::{
     BranchLimits, BranchView, Policy,
     re_exports::{ApprovalId, BlobRef, ItemId, ToolCallId},
@@ -43,6 +43,15 @@ impl fmt::Debug for ApprovalVerdict {
             Self::Interrupted => "Interrupted",
         })
     }
+}
+
+/// What the commands of a new call run with.
+#[derive(Clone, Debug)]
+pub enum EnvironmentAnswer {
+    /// Held by the call until its end.
+    Ready(CommandEnvironment),
+    /// The call must not be requested; the text tells the model why.
+    Refused(String),
 }
 
 /// Why the engine gives up on a pending approval.
@@ -102,14 +111,24 @@ pub trait TurnPort: Send + Sync {
         parent: ToolCallId,
     ) -> BoxFuture<'_, Result<session::re_exports::ChildDigest, Error>>;
 
+    /// Asks once per call that runs processes, before policy decides it. The answer is
+    /// part of what policy and the user approve.
+    ///
+    /// Bounded by the port. Dropping the future changes nothing.
+    fn command_environment(&self) -> BoxFuture<'_, EnvironmentAnswer>;
+
     /// Acquires the child folder ticket and commits Started, respecting cancellation.
+    /// `environment` is checked after the last wait, so a call approved for one
+    /// environment never starts in another.
     /// The actor retains an accepted ticket until terminal commit.
     /// # Errors
     /// [`ErrorKind::WorkspaceBusy`] or [`ErrorKind::ResourceBusy`] if the wait expired,
-    /// or [`ErrorKind::Port`] on commit failure.
+    /// [`ErrorKind::EnvironmentChanged`] if the project uses another environment now, or
+    /// [`ErrorKind::Port`] on commit failure. Only a port error may leave Started behind.
     fn start_child(
         &self,
         fact: TurnFact,
+        environment: Option<CommandEnvironment>,
         cancel: runtime_base::CancellationToken,
     ) -> BoxFuture<'_, Result<(), Error>>;
 

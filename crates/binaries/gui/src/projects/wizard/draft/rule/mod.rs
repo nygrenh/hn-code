@@ -109,6 +109,7 @@ impl RuleDraft {
             tool: tool.to_owned(),
             effect: self.effect,
             matcher,
+            environment: None,
         })
     }
 }

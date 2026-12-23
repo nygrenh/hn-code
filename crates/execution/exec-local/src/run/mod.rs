@@ -66,6 +66,13 @@ async fn supervise(
         permit = executor.process_slots().acquire() => permit.map_err(into_port)?,
     };
 
+    // Every wait is over, so nothing can change between this answer and the start.
+    if !io.may_launch() {
+        return Err(into_port(exec_local_err!(
+            EnvironmentChanged,
+            "the project's environment changed before the command started"
+        )));
+    }
     watch.hold(permit);
     let tree = watch
         .spawn(&mut command(executor, &request, &directory))

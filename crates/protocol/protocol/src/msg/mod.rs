@@ -11,6 +11,7 @@ pub(crate) mod blob;
 pub(crate) mod catalog;
 pub(crate) mod connection;
 pub(crate) mod delta;
+pub(crate) mod environment;
 pub(crate) mod error;
 pub(crate) mod models;
 pub(crate) mod pairing;

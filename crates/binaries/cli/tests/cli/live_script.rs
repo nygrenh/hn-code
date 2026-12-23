@@ -84,6 +84,7 @@ fn bodies(master: client_state::re_exports::MasterId) -> Vec<EventBody> {
             deadline_ms: 60_000,
             deadline_class: ToolDeadline::Native,
             ext: ExtList::empty(),
+            environment: None,
         }
         .into(),
         WorkspaceActionStarted {

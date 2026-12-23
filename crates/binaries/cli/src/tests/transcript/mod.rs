@@ -193,6 +193,7 @@ pub(crate) fn tool_call(completed: bool) -> ToolCallView {
                 tool: String::from("run_command"),
                 effect: ToolEffect::RunProcess,
                 matcher: RuleMatcher::ArgvPrefix(vec![String::from("cargo")]),
+                environment: None,
             }],
             requested_seq: 4,
             requested_at: epoch(),

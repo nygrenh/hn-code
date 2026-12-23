@@ -24,6 +24,7 @@ fn project(name: &str, revision: u32, archived: Archived) -> ProjectInfo {
         created_at_ms: UnixMillis(1),
         revision,
         ext: Vec::new(),
+        environment: None,
     }
 }
 

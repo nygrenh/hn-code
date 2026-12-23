@@ -9,7 +9,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use id_base::SessionId;
+use id_base::{ProjectId, SessionId};
 use observe_base::tracing::warn;
 use runtime_base::CancellationToken;
 use session::SessionKey;
@@ -126,7 +126,7 @@ async fn run(
         Ok(spools) => spools,
         Err(error) => return Exit::OpenFailed(error),
     };
-    let (project, archived) = match project_workspace(shared, session_id, &dir).await {
+    let (project, project_id, archived) = match project_workspace(shared, session_id, &dir).await {
         Ok(found) => found,
         Err(error) => return Exit::OpenFailed(error),
     };
@@ -142,6 +142,7 @@ async fn run(
         spools,
         blocking: shared.ports.pool.clone(),
         project,
+        environment: context.environments.commands(project_id),
     };
     let key = SessionKey {
         session_id,
@@ -198,13 +199,13 @@ fn close_gate(handle: &SessionHandle) {
     }
 }
 
-/// Resolves the session's project folder (S3-1 §2.12), and
-/// whether the session is archived.
+/// Resolves the session's project and its folder (S3-1 §2.12), and whether the session
+/// is archived.
 async fn project_workspace(
     shared: &Shared,
     session_id: SessionId,
     session_dir: &Path,
-) -> Result<(ProjectWorkspace, bool), Error> {
+) -> Result<(ProjectWorkspace, ProjectId, bool), Error> {
     let entry = shared
         .call(
             shared.store().get_session(session_id),
@@ -235,7 +236,7 @@ async fn project_workspace(
         tracking_dir: session_dir.join("changes"),
         data_dir: shared.dir.root().to_path_buf(),
     };
-    Ok((workspace, archived))
+    Ok((workspace, project_id, archived))
 }
 
 /// Forwards coalesced index updates until the actor stops publishing.

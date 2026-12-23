@@ -85,7 +85,19 @@ const OUTPUT: &[Decl] = &[
         REQ,
         "Invalid UTF-8 in the text was replaced.",
     ),
+    (
+        "hint",
+        FieldType::Text,
+        OPT,
+        "Why a program was not found, when known.",
+    ),
 ];
+/// What a POSIX shell exits with when it does not find the program.
+const NOT_FOUND: i32 = 127;
+const CAPTURED_PATH_HINT: &str = "a program was not found: commands of this project run in its \
+captured Nix dev shell, and PATH has only the programs of that shell, not the ones installed on \
+the computer. git and every other tool must be added to the dev shell in flake.nix, which the \
+user then captures and activates again.";
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(120);
 const MAX_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
@@ -194,14 +206,33 @@ impl RunCommandTool {
             .executor()
             .execute(context.workspace().root(), request, io)
             .await;
-        guard.finish(if result.is_ok() {
+        // A refused launch leaves no process behind to account for.
+        let unlaunched = |error: &exec::Error| error.kind() == exec::ErrorKind::EnvironmentChanged;
+        guard.finish(if result.as_ref().err().is_none_or(unlaunched) {
             OperationEnd::Completed
         } else {
             OperationEnd::Failed
         });
-        let result = result
-            .map_err(|error| tools_workspace_err!(Command, "command could not run", error))?;
-        outcome(result)
+        let result = match result {
+            Err(error) if unlaunched(&error) => {
+                let text = "the project's command environment changed before the command started; \
+                            nothing ran, and it can be called again";
+                return Ok(ToolOutcome::new(
+                    ToolStatus::Error {
+                        message: text.to_owned(),
+                    },
+                    text,
+                ));
+            }
+            result => result
+                .map_err(|error| tools_workspace_err!(Command, "command could not run", error))?,
+        };
+        let captured = context.environment().identity().is_some();
+        let not_found = result.status() == CommandStatus::Exited { code: NOT_FOUND };
+        outcome(
+            result,
+            (captured && not_found).then_some(CAPTURED_PATH_HINT),
+        )
     }
 }
 
@@ -275,7 +306,7 @@ fn lossy(bytes: &[u8], cut_prefix: bool) -> bool {
         .is_some_and(|rest| std::str::from_utf8(rest).is_err())
 }
 
-fn outcome(result: CommandResult) -> Result<ToolOutcome, Error> {
+fn outcome(result: CommandResult, hint: Option<&'static str>) -> Result<ToolOutcome, Error> {
     let status = result.status();
     let output = result.into_output();
     let spooled = output.blob();
@@ -355,13 +386,16 @@ fn outcome(result: CommandResult) -> Result<ToolOutcome, Error> {
             if native_loss { "truncated" } else { "complete" },
         )
         .maybe_label("capture_loss", native_loss.then_some("capture_limit"))
-        .flag("lossy_utf8", invalid);
+        .flag("lossy_utf8", invalid)
+        .maybe_label("hint", hint);
     let mut script = meta.apply(ScriptResult::new(truncation))?;
     script = match &blob {
         Some(blob) => script.with_blob(blob.clone()),
         None => typed(script.with_text(preview.as_str()))?,
     };
-    let mut outcome = ToolOutcome::new(tool_status, format!("{header}{note}"))
+    let hint = hint.map_or_else(String::new, |hint| format!("; {hint}"));
+    let summary = format!("{header}{note}{hint}");
+    let mut outcome = ToolOutcome::new(tool_status, summary)
         .with_preview(preview)
         .with_result(script);
     if let Some(code) = exit_code {

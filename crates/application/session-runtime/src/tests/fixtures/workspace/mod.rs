@@ -84,6 +84,10 @@ pub(crate) struct FakeExecutor {
     pub(crate) calls: AtomicUsize,
     /// The notice of the last uncleaned command.
     pub(crate) closed: Mutex<Option<exec::ClosedNotice>>,
+    /// Each launch waits for a permit and uses it up.
+    pub(crate) slot: Mutex<Option<Arc<Semaphore>>>,
+    /// What the last launched command got.
+    pub(crate) environment: Mutex<Option<exec::Environment>>,
 }
 
 impl Default for FakeExecutor {
@@ -92,6 +96,8 @@ impl Default for FakeExecutor {
             run: Mutex::new(Run::Exit(b"ok\n".to_vec(), 0)),
             calls: AtomicUsize::new(0),
             closed: Mutex::new(None),
+            slot: Mutex::new(None),
+            environment: Mutex::new(None),
         }
     }
 }
@@ -100,12 +106,23 @@ impl CommandExecutor for FakeExecutor {
     fn execute<'a>(
         &'a self,
         _root: &'a std::path::Path,
-        _request: CommandRequest,
+        request: CommandRequest,
         io: ExecutionIo<'a>,
     ) -> BoxFuture<'a, Result<CommandResult, exec::Error>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let slot = self.slot.lock().expect("lock").clone();
         let run = self.run.lock().expect("lock").clone();
         Box::pin(async move {
+            if let Some(slot) = slot {
+                slot.acquire_owned().await.expect("open").forget();
+            }
+            if !io.may_launch() {
+                return Err(exec::Error::new(
+                    exec::ErrorKind::EnvironmentChanged,
+                    "changed",
+                ));
+            }
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            *self.environment.lock().expect("lock") = Some(request.environment().clone());
             let (bytes, code) = match run {
                 Run::Exit(bytes, code) => (bytes, Some(code)),
                 Run::Hang(bytes) => (bytes, None),
@@ -314,8 +331,11 @@ impl Tool for FakeTool {
                     let io = ExecutionIo::new(context.spool(), context.progress(), token);
                     let root = context.workspace().root();
                     let result = context.executor().execute(root, request, io).await;
-                    operation.finish(match result {
+                    operation.finish(match &result {
                         Ok(_) => OperationEnd::Completed,
+                        Err(error) if error.kind() == exec::ErrorKind::EnvironmentChanged => {
+                            OperationEnd::Completed
+                        }
                         Err(_) => OperationEnd::Failed,
                     });
                     let status = match result {

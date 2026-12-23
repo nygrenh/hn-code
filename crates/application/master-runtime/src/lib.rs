@@ -15,7 +15,8 @@
 //! `Timeout` (`store_op_deadline`), `Io`, `Entropy`, `Catalog` (a catalog rule or store
 //! kind), `StaleRevision` (a project edit against an older revision; carries the current
 //! one), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
-//! (a provider factory failure), `ModelCatalogUnavailable` (no model catalogue for a
+//! (a provider factory failure), `Environment` (why a captured environment cannot be
+//! used), `ModelCatalogUnavailable` (no model catalogue for a
 //! provider kind) and `Internal`.
 #![forbid(unsafe_code)]
 
@@ -41,6 +42,7 @@ error_base::define_error!(
         KeyStore { kind: key_store::ErrorKind },
         MissingActiveSecret,
         Provider,
+        Environment { problem: exec::EnvironmentProblem },
         ModelCatalogUnavailable,
         Internal
     }
@@ -57,6 +59,10 @@ pub use commands::{
 };
 pub use config::{RuntimeCapacities, RuntimeConfig, RuntimeConfigParts};
 pub use data_dir::DataDir;
+pub use environments::{
+    ActivateEnvironment, CaptureEnvironment, ConfigureEnvironment, EnvironmentStatus,
+    EnvironmentView,
+};
 pub use feeds::FeedWatch;
 pub use models::{LocalModelsReport, LocalModelsStatus};
 pub use pairing::LocalRevocation;
@@ -81,6 +87,7 @@ mod data_dir;
 mod defaults;
 mod delete;
 mod digest;
+mod environments;
 mod error;
 mod feeds;
 mod ids;

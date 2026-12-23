@@ -118,7 +118,7 @@ pub struct ChildGroupCounts {
     pub admitted: u32,
     pub started: u32,
     /// Status counters indexed by registered ToolStatus code minus one.
-    pub statuses: [u32; 10],
+    pub statuses: [u32; 11],
     pub nonzero_exit: u32,
 }
 
@@ -155,6 +155,7 @@ pub struct ChildDigest {
     pub approval_timed_out: u32,
     pub workspace_busy: u32,
     pub resource_busy: u32,
+    pub environment_changed: u32,
     pub peak_open: u32,
     pub undelivered: u32,
     pub unconsumed_reads: u32,
@@ -198,6 +199,7 @@ impl Default for ChildDigest {
             approval_timed_out: 0,
             workspace_busy: 0,
             resource_busy: 0,
+            environment_changed: 0,
             peak_open: 0,
             undelivered: 0,
             unconsumed_reads: 0,
@@ -227,6 +229,7 @@ impl ChildDigest {
             self.approval_timed_out,
             self.workspace_busy,
             self.resource_busy,
+            self.environment_changed,
         ]
         .into_iter()
         .map(u64::from)
@@ -242,6 +245,7 @@ impl ChildDigest {
             self.approval_timed_out,
             self.workspace_busy,
             self.resource_busy,
+            self.environment_changed,
         ];
         let group_total = self
             .groups

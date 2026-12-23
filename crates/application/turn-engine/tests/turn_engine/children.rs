@@ -18,7 +18,7 @@ fn tool(name: &str, effects: EffectSet, behavior: Behavior) -> Arc<FakeTool> {
 }
 
 /// One round with a script that logs what its calls returned, then a text round.
-fn log_provider(calls: &[(&str, &str)]) -> FakeProvider {
+pub fn log_provider(calls: &[(&str, &str)]) -> FakeProvider {
     let source = serde_json::to_string(calls).expect("source");
     let args = serde_json::json!({ "code": format!("log:{source}") }).to_string();
     let mut steps = tool_steps("parent", "run_script", &args);

@@ -7,5 +7,7 @@ use crate::prelude::*;
 
 mod args;
 mod config;
+#[cfg(unix)]
+mod environments;
 mod providers;
 mod tuning;

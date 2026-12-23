@@ -13,6 +13,7 @@ mod actor_fields;
 mod bootstrap;
 mod common;
 mod contracts;
+mod environment;
 mod header;
 mod json_size;
 mod kinds;

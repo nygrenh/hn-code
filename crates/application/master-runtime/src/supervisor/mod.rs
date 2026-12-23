@@ -8,7 +8,10 @@ use id_base::SessionId;
 use session_runtime::SessionHandle;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{catalog_actor::CatalogHandle, models::Resolver, resources::Resources, shared::Shared};
+use crate::{
+    catalog_actor::CatalogHandle, environments::Environments, models::Resolver,
+    resources::Resources, shared::Shared,
+};
 
 pub(crate) use registry::Registry;
 
@@ -25,6 +28,7 @@ pub(crate) struct ActorContext {
     pub(crate) catalog: CatalogHandle,
     pub(crate) resources: Arc<Resources>,
     pub(crate) models: Arc<Resolver>,
+    pub(crate) environments: Arc<Environments>,
 }
 
 /// Held while a caller uses an actor in a way that must keep it open, such as a

@@ -94,9 +94,7 @@ impl SessionModel {
             subject: body.subject,
             args_digest: body.args_digest,
             args_size: body.args_size,
-            environment: body
-                .environment
-                .map(event_records::BoundedText::into_string),
+            environment: body.environment,
             requested_seq: seq,
             child_summary: Default::default(),
             tool: body.tool_name.into_string(),
@@ -319,11 +317,7 @@ impl SessionModel {
             || call.args_digest != body.args_digest
             || call.args_size != body.args_size
             || call.tool != body.tool_name.as_str()
-            || call.environment.as_deref()
-                != body
-                    .environment
-                    .as_ref()
-                    .map(event_records::BoundedText::as_str)
+            || call.environment != body.environment
             || body
                 .args
                 .as_ref()
@@ -340,9 +334,7 @@ impl SessionModel {
             timeout_at: body.timeout_at,
             args_digest: body.args_digest,
             args_size: body.args_size,
-            environment: body
-                .environment
-                .map(event_records::BoundedText::into_string),
+            environment: body.environment,
             remember_scopes: body
                 .remember_scopes
                 .into_vec()
@@ -370,6 +362,11 @@ impl SessionModel {
                         tool: call.tool.clone(),
                         effect: ToolEffect::from_code(scope.effect.code()),
                         matcher,
+                        // Only process rules are bound to an environment.
+                        environment: match scope.effect {
+                            event_records::Effect::RunProcess => body.environment,
+                            _ => None,
+                        },
                     })
                 })
                 .collect(),

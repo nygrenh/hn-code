@@ -165,6 +165,7 @@ pub fn policy_with(mode: Mode, rules: &[(&str, Effect, Matcher)]) -> Policy {
                         AllowMatcher::PathGlob(RulePattern::new(*text).expect("pattern"))
                     }
                 },
+                environment: None,
             })
         })
         .collect();

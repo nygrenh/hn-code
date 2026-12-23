@@ -190,7 +190,7 @@ async fn fed_projects(runtime: &MasterRuntime, cursor: catalog::FeedCursor) -> V
     page.items
         .into_iter()
         .filter_map(|change| match change.change {
-            CatalogChange::ProjectUpsert(project) => Some(project),
+            CatalogChange::ProjectUpsert(project) => Some(*project),
             _ => None,
         })
         .collect()

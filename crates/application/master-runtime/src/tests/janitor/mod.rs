@@ -153,7 +153,12 @@ async fn collection_removes_unregistered_aged_blobs_and_keeps_registered_ones() 
     let orphan = orphan(&env, session_id, "orphan").await;
     sleep(Duration::from_millis(20)).await;
 
-    let report = run_pass(&runtime, &mut BlobGc::default()).await;
+    // An actor whose title job still runs skips the pass.
+    let report = wait_for("a pass over an idle actor", || async {
+        let report = run_pass(&runtime, &mut BlobGc::default()).await;
+        (report.lookups > 0).then_some(report)
+    })
+    .await;
     assert_eq!(report.removed, 1);
     let left = digests(&env, session_id).await;
     assert!(!left.contains(&orphan), "the orphan is removed");

@@ -15,7 +15,10 @@ use protocol::{
 use session::{AllowRule, ApprovalRecord, ApprovalResolution};
 use work_queue::{AllowMatcher, Effect};
 
-use super::{actor, failure_class, millis, queue_actor, session_detail_base, truncate};
+use super::{
+    actor, environment::environment_id, failure_class, millis, queue_actor, session_detail_base,
+    truncate,
+};
 
 /// `GetSession`: the index row plus the session database's head and policy.
 pub(crate) fn session_detail(
@@ -54,6 +57,7 @@ fn allow_rule(rule: &AllowRule) -> Option<AllowRuleW> {
         tool: rule.tool.as_str().to_owned(),
         effect: tool_effect(rule.effect),
         matcher: matcher.to_open().ok()?,
+        environment: None,
     })
 }
 
@@ -93,14 +97,11 @@ pub(crate) fn approval_summary(session_id: SessionId, record: &ApprovalRecord) -
         args: record.args.as_ref().map(blob_ref),
         args_digest: WireDigest::from_bytes(record.args_digest.into_bytes()),
         args_size: record.args_size,
-        environment: record
-            .environment
-            .as_ref()
-            .map(|environment| environment.as_str().to_owned()),
+        environment: record.environment.map(environment_id),
         remember_scopes: record
             .remember_scopes
             .iter()
-            .filter_map(|scope| remember_scope(record.tool_name.as_str(), scope))
+            .filter_map(|scope| remember_scope(record, scope))
             .collect(),
         requested_seq: record.requested_seq.get(),
         requested_at_ms: millis(record.requested_at),
@@ -117,7 +118,10 @@ pub(crate) fn approval_summary(session_id: SessionId, record: &ApprovalRecord) -
 }
 
 /// A rule choice the master offers; one this build cannot express is left out.
-fn remember_scope(tool: &str, scope: &event_records::ApprovalScope) -> Option<AllowRuleSpecW> {
+fn remember_scope(
+    record: &ApprovalRecord,
+    scope: &event_records::ApprovalScope,
+) -> Option<AllowRuleSpecW> {
     let pattern = scope.pattern.as_str();
     let matcher = match scope.matcher {
         event_records::Matcher::Any => RuleMatcher::Any,
@@ -128,9 +132,14 @@ fn remember_scope(tool: &str, scope: &event_records::ApprovalScope) -> Option<Al
         event_records::Matcher::Unknown(_) => return None,
     };
     Some(AllowRuleSpecW {
-        tool: tool.to_owned(),
+        tool: record.tool_name.as_str().to_owned(),
         effect: ToolEffect::new(scope.effect.code()),
         matcher: matcher.to_open().ok()?,
+        // Only process rules are bound to an environment.
+        environment: match scope.effect {
+            event_records::Effect::RunProcess => record.environment.map(environment_id),
+            _ => None,
+        },
     })
 }
 

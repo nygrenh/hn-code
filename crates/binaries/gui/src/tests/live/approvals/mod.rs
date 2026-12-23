@@ -184,6 +184,7 @@ fn approve_and_remember_sends_the_narrowest_offer() {
         tool: "write".into(),
         effect: ToolEffect::WriteWorkspace,
         matcher: RuleMatcher::PathGlob("crates/binaries/gui/src/palette/mod.rs".into()),
+        environment: None,
     };
     assert_eq!(
         respond(&recorder.take()),

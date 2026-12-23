@@ -68,7 +68,7 @@ pub(super) fn pending(call: &mut ToolCallView, approval: ApprovalId, offers: Vec
         timeout_at: None,
         args_digest: call.args_digest,
         args_size: call.args_size,
-        environment: call.environment.clone(),
+        environment: call.environment,
         remember_scopes: offers,
         requested_seq: call.requested_seq,
         requested_at: call.requested_at,
@@ -114,6 +114,7 @@ pub(super) fn live_tools() -> Result<Vec<TranscriptEntry>, Error> {
         tool: "write".into(),
         effect: ToolEffect::WriteWorkspace,
         matcher,
+        environment: None,
     };
     pending(
         &mut waiting,

@@ -63,6 +63,7 @@ pub(crate) fn started(call: ToolCallId) -> EventBody {
         deadline_ms: 60_000,
         deadline_class: event_records::ToolDeadline::Native,
         ext: ExtList::empty(),
+        environment: None,
     }
     .into()
 }
@@ -96,6 +97,7 @@ pub(crate) fn completed(call: ToolCallId, status: ToolStatus) -> EventBody {
         }),
         duration_ms: Some(12),
         ext: ExtList::empty(),
+        environment: None,
     }
     .into()
 }
@@ -118,6 +120,7 @@ pub(crate) fn small_completed(call: ToolCallId, status: ToolStatus) -> EventBody
         diff: None,
         duration_ms: None,
         ext: ExtList::empty(),
+        environment: None,
     }
     .into()
 }

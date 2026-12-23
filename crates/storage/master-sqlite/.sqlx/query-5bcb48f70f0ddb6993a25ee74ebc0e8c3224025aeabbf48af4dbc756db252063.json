@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT revision FROM project_environments WHERE project_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "revision",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "project_environments",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "5bcb48f70f0ddb6993a25ee74ebc0e8c3224025aeabbf48af4dbc756db252063"
+}

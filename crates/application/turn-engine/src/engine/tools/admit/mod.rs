@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
+use agent::re_exports::CommandEnvironment;
 use agent::{Dispatch, RUN_SCRIPT_NAME, SubCallTicket, Tool, ToolArgs, ToolName};
 use session::{
     ToolDecision,
@@ -16,7 +17,7 @@ use super::{
     schema,
     service::ChildService,
 };
-use crate::TurnFact;
+use crate::{EnvironmentAnswer, TurnFact};
 
 // Names listed in an unknown-tool refusal.
 const MAX_LISTED_NAMES: usize = 16;
@@ -31,6 +32,8 @@ pub(super) struct Child<'a> {
     pub(super) decision: ToolDecision,
     pub(super) scopes: BoundedVec<event_records::ApprovalScope, 3>,
     pub(super) deadline: Duration,
+    /// What its commands run with; held until the call ended.
+    pub(super) environment: Option<CommandEnvironment>,
     pub(super) outcome: oneshot::Sender<Delivery>,
     _reservation: OwnedSemaphorePermit,
 }
@@ -113,14 +116,36 @@ pub(super) async fn admit<'a>(
     {
         return reject(reply, invalid(problem));
     }
+    let environment = match tool {
+        Some(tool) if refusal.is_none() && runs_processes(tool) => {
+            let answer = tokio::select! {
+                biased;
+                () = service.intake.token.cancelled() => return reject(reply, closed()),
+                answer = service.run.ports.port.command_environment() => answer,
+            };
+            match answer {
+                EnvironmentAnswer::Ready(environment) => Some(environment),
+                EnvironmentAnswer::Refused(text) => {
+                    return reject(reply, invalid(format!("{name} did not run: {text}")));
+                }
+            }
+        }
+        _ => None,
+    };
+    let identity = environment.as_ref().and_then(CommandEnvironment::identity);
     let id =
         ToolCallId::random().map_err(|error| turn_engine_err!(Entropy, "no child id", error))?;
     let (effects, subject, decision, deadline) = if let Some(tool) = tool {
         let effects = effect_set_to_record(tool.descriptor().effects());
         let stored = bind_subject(&tool.policy_subject(&args));
         let policy = service.run.ports.port.read_policy().await?;
-        let decision =
-            policy.evaluate_subject(service.run.spec.mode, name.as_str(), effects, &stored);
+        let decision = policy.evaluate_subject(
+            service.run.spec.mode,
+            name.as_str(),
+            effects,
+            &stored,
+            identity,
+        );
         let deadlines = tool.descriptor().deadlines();
         let deadline = tool
             .requested_deadline(&args)
@@ -175,6 +200,7 @@ pub(super) async fn admit<'a>(
             args: args.clone(),
             subject,
             decision,
+            environment: identity,
         })
         .await?;
     let read = is_read_only(effects);
@@ -197,6 +223,7 @@ pub(super) async fn admit<'a>(
         decision,
         scopes,
         deadline,
+        environment,
         outcome: send,
         _reservation: reservation,
     }))
@@ -209,6 +236,12 @@ fn reject<'a>(
     // The adapter may have dropped its submit already.
     let _gone = reply.send(Err(error));
     Ok(None)
+}
+
+fn runs_processes(tool: &dyn Tool) -> bool {
+    tool.descriptor()
+        .effects()
+        .contains(agent::Effect::RunProcess)
 }
 
 /// Whether the call can only read the workspace.

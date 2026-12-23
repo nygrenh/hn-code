@@ -49,6 +49,12 @@ pub use device::{
     Device, DeviceKind, DeviceName, DeviceParts, DeviceStaticPub, LAST_SEEN_WRITE_INTERVAL,
     NewDevice, Revocation, RevokeOrigin,
 };
+pub use environment::{
+    ActiveEnvironment, CaptureFailure, CapturePhase, CaptureState, CapturedFacts,
+    EnvironmentConfig, EnvironmentInput, EnvironmentLabel, EnvironmentMessage, EnvironmentSummary,
+    MAX_ENVIRONMENT_INPUT_BYTES, MAX_ENVIRONMENT_INPUTS, MAX_ENVIRONMENT_VARIABLES,
+    ProjectEnvironment, ShellName, StalePolicy, VariableName,
+};
 pub use failure::{CatalogEntity, CatalogLimit, Precondition};
 pub use feed::{
     CatalogChange, FeedChange, FeedPage, FeedPosition, FeedRead, FeedResume, TOMBSTONE_KEEP_AGE,
@@ -92,11 +98,12 @@ pub use session::{
 };
 pub use store::{
     AbortProfileCredentialReplacement, AddProfile, AdoptSession, ArchiveProject, ArchiveSession,
-    BeginProfileCredentialReplacement, CancelInvite, CreateSessionBegin, CreateSessionFinish,
-    DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection, MasterStore,
-    PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
-    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SetProfileCredential,
-    TitleSearch, UnarchiveProject, UnarchiveSession, UpdateProfile, UpdateProject,
+    BeginProfileCredentialReplacement, CancelInvite, ClearEnvironment, CreateSessionBegin,
+    CreateSessionFinish, DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
+    MasterStore, PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
+    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SaveEnvironment,
+    SetProfileCredential, TitleSearch, UnarchiveProject, UnarchiveSession, UpdateProfile,
+    UpdateProject,
 };
 
 // Declared first so the generators are in textual scope for every other module.
@@ -106,6 +113,7 @@ mod macros;
 mod actor;
 mod attention;
 mod device;
+mod environment;
 mod failure;
 mod feed;
 mod idempotency;

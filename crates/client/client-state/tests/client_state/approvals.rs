@@ -124,6 +124,7 @@ fn respond_approval_sends_one_keyed_request_with_its_rule_and_completes_typed() 
         tool: String::from("run_command"),
         effect: ToolEffect::RunProcess,
         matcher: RuleMatcher::ArgvPrefix(vec![String::from("cargo"), String::from("test")]),
+        environment: None,
     };
     let (id, effects) = harness.intent(respond(ApprovalDecision::Approve, Some(rule)));
     assert_eq!(statuses(&effects, id), [&IntentStatus::Queued]);
@@ -336,6 +337,7 @@ fn malformed_remember_rule_is_refused_locally_and_nothing_is_sent() {
         tool: String::from("run_command"),
         effect: ToolEffect::RunProcess,
         matcher: RuleMatcher::ArgvPrefix(Vec::new()),
+        environment: None,
     };
     let (id, effects) = harness.intent(respond(ApprovalDecision::Approve, Some(rule)));
     assert!(matches!(

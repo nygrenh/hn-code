@@ -204,6 +204,10 @@ fn policy(builder: &mut CommandDigestBuilder, value: &SetPolicy) {
                         builder.text("path_glob").text(pattern.as_str())
                     }
                 };
+                match &rule.environment {
+                    Some(environment) => builder.bytes(environment.as_bytes()),
+                    None => builder.absent(),
+                };
             }
         }
     }

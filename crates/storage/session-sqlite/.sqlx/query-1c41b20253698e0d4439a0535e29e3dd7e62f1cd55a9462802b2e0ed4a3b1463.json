@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT rule_id, tool_name, effect, matcher, pattern, added_seq, removed_seq,\n                added_by_kind, added_by_device\n         FROM allow_rules ORDER BY rule_id",
+  "query": "SELECT rule_id, tool_name, effect, matcher, pattern, environment, added_seq, removed_seq,\n                added_by_kind, added_by_device\n         FROM allow_rules ORDER BY rule_id",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,19 @@
         }
       },
       {
-        "name": "added_seq",
+        "name": "environment",
         "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "allow_rules",
+            "name": "environment"
+          }
+        }
+      },
+      {
+        "name": "added_seq",
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "removed_seq",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "added_by_kind",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "added_by_device",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -106,7 +117,7 @@
     "parameters": {
       "Right": 0
     },
-    "nullable": [false, false, false, false, false, false, true, false, true]
+    "nullable": [false, false, false, false, false, true, false, true, false, true]
   },
-  "hash": "b079453b4cdec4e68f813fdca61633f476aef86c6491bdca550ef27cfba6695e"
+  "hash": "1c41b20253698e0d4439a0535e29e3dd7e62f1cd55a9462802b2e0ed4a3b1463"
 }

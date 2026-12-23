@@ -16,7 +16,7 @@ use work_queue::{
     WorkItem,
 };
 
-use super::{mode, tool_effect};
+use super::{environment::environment_id, mode, tool_effect};
 
 /// The typed payload of `item`; `None` for a value the wire cannot carry.
 ///
@@ -160,5 +160,6 @@ fn rule_spec(spec: &AllowRuleSpec) -> Option<AllowRuleSpecW> {
         tool: spec.tool.as_str().to_owned(),
         effect: tool_effect(spec.effect),
         matcher: matcher.to_open().ok()?,
+        environment: spec.environment.map(environment_id),
     })
 }

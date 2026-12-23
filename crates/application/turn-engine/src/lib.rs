@@ -9,7 +9,8 @@
 //!
 //! Error kinds: `InvalidConfig` (a rejected [`TurnConfigParts`] value), `Port` (the
 //! actor could not commit or read), `WorkspaceBusy` and `ResourceBusy` (a resource
-//! wait expired behind the port), `Agent` (a provider or tool port error, with its
+//! wait expired behind the port), `EnvironmentChanged` (the project got another command
+//! environment while a call waited), `Agent` (a provider or tool port error, with its
 //! kind), `CorruptView` (a stored value the context cannot use), `Entropy`.
 #![forbid(unsafe_code)]
 
@@ -21,6 +22,7 @@ error_base::define_error!(
         Port,
         WorkspaceBusy,
         ResourceBusy,
+        EnvironmentChanged,
         Agent { kind: agent::ErrorKind },
         CorruptView { field: &'static str },
         Entropy
@@ -39,8 +41,8 @@ pub use engine::{TurnPorts, TurnSpec, run_turn, script_prompt};
 pub use failure::{Disposition, disposition};
 pub use outcome::{Outcome, PartialBlock, TurnFailure, TurnReport};
 pub use port::{
-    ApprovalCancel, ApprovalVerdict, MAX_DELTA_BYTES, ScriptResources, ScriptSeal, TurnDelta,
-    TurnFact, TurnPhase, TurnPort,
+    ApprovalCancel, ApprovalVerdict, EnvironmentAnswer, MAX_DELTA_BYTES, ScriptResources,
+    ScriptSeal, TurnDelta, TurnFact, TurnPhase, TurnPort,
 };
 
 mod chunk;

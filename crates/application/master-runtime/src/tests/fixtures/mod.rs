@@ -32,10 +32,12 @@ use crate::{
     ModelProviderFactory, RegisterProject, RuntimeConfig, RuntimeConfigParts, StoreBlobsFactory,
 };
 
+pub(crate) use environment::{FakeStore, environment_id, source_id};
 pub(crate) use provider::{FakeFactory, Step, hanging_round, text_round};
 pub(crate) use tool::{LingeringTool, ProcessTool, script_round, tool_round};
 pub(crate) use workspace::{FakeExecutor, FakeTracker, FsSpoolsFactory};
 
+mod environment;
 pub(crate) mod folder;
 mod provider;
 mod tool;
@@ -51,6 +53,7 @@ pub(crate) struct Env {
     pub(crate) repo: PathBuf,
     pub(crate) factory: Arc<FakeFactory>,
     pub(crate) executor: Arc<FakeExecutor>,
+    pub(crate) environments: Arc<FakeStore>,
     pub(crate) pool: BlockingPool,
     /// The tools offered to models; empty unless a test adds one.
     pub(crate) tools: Arc<StaticToolRegistry>,
@@ -72,6 +75,7 @@ impl Env {
             repo,
             factory: Arc::new(FakeFactory::new(scripts)),
             executor: Arc::new(FakeExecutor::default()),
+            environments: Arc::new(FakeStore::default()),
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
             tools: Arc::new(StaticToolRegistry::empty()),
             catalogs: ModelCatalogs::new(),
@@ -137,6 +141,7 @@ impl Env {
             tracker: Arc::new(FakeTracker),
             executor: Arc::clone(&self.executor) as Arc<dyn exec::CommandExecutor>,
             operations: crate::OperationIndex::default(),
+            environments: Arc::clone(&self.environments) as Arc<dyn exec::EnvironmentStore>,
             spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool,
         };

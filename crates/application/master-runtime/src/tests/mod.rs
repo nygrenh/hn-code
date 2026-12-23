@@ -13,6 +13,7 @@ mod create;
 mod defaults;
 mod delete;
 mod devices;
+mod environments;
 mod fixtures;
 mod folder;
 mod janitor;

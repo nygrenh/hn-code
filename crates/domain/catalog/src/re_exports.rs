@@ -5,5 +5,6 @@ pub use id_base::{
     ApprovalId, DeviceId, IdempotencyKey, InviteId, MasterId, ProfileId, ProjectId, SessionId,
     TurnId,
 };
+pub use integrity_base::{EnvironmentIdentity, SourceIdentity};
 pub use money_base::PicoUsd;
 pub use time_base::Timestamp;

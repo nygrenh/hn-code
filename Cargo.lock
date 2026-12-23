@@ -2088,6 +2088,7 @@ dependencies = [
  "hn-code-base",
  "hn-code-error-base",
  "hn-code-id-base",
+ "hn-code-integrity-base",
  "hn-code-money-base",
  "hn-code-time-base",
 ]
@@ -2237,6 +2238,23 @@ dependencies = [
  "rand_core 0.9.5",
  "snow",
  "zeroize",
+]
+
+[[package]]
+name = "hn-code-env-nix"
+version = "0.1.0"
+dependencies = [
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-exec",
+ "hn-code-integrity-base",
+ "hn-code-process-tree-base",
+ "hn-code-runtime-base",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2391,6 +2409,7 @@ dependencies = [
  "hn-code-base",
  "hn-code-blobs-fs",
  "hn-code-catalog",
+ "hn-code-env-nix",
  "hn-code-error-base",
  "hn-code-exec",
  "hn-code-exec-local",
@@ -2498,6 +2517,7 @@ dependencies = [
  "hn-code-catalog",
  "hn-code-error-base",
  "hn-code-id-base",
+ "hn-code-integrity-base",
  "hn-code-money-base",
  "hn-code-storage-base",
  "hn-code-time-base",

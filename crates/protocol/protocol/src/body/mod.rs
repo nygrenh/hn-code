@@ -10,8 +10,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::bootstrap::{Hello, Reject, Welcome};
 use crate::kind::Direction;
 use crate::msg::{
-    approval::*, blob::*, catalog::*, connection::*, delta::*, error::*, models::*, pairing::*,
-    profile::*, push::*, queue::*, script::*, subscribe::*, work::*,
+    approval::*, blob::*, catalog::*, connection::*, delta::*, environment::*, error::*, models::*,
+    pairing::*, profile::*, push::*, queue::*, script::*, subscribe::*, work::*,
 };
 
 /// A DTO that is the body of exactly one kind.
@@ -126,6 +126,13 @@ body_enum!(
         UnarchiveProject,
         GetSessionDefaults,
         SetSessionDefaults,
+        GetProjectEnvironment,
+        ConfigureEnvironment,
+        InspectEnvironment,
+        CaptureEnvironment,
+        CancelEnvironmentCapture,
+        ActivateEnvironment,
+        ClearEnvironment,
         ListProfiles,
         AddProfile,
         UpdateProfile,
@@ -192,6 +199,8 @@ body_enum!(
         SessionDetail,
         SessionPolicyInfo,
         SessionDefaultsInfo,
+        ProjectEnvironmentInfo,
+        EnvironmentSource,
         ProfileList,
         ProfileUpdated,
         ProfileRemoved,

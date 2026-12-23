@@ -393,6 +393,7 @@ async fn a_remembered_rule_is_listed_in_the_session_detail() {
             tool: String::from("run_command"),
             effect: protocol::ToolEffect::RUN_PROCESS,
             matcher: protocol::RuleMatcher::Any.to_open().unwrap(),
+            environment: None,
         };
         let mut answer = respond(session, approval, Decision::Approve);
         if let ClientBody::RespondApproval(body) = &mut answer {

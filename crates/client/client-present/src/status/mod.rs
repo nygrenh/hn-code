@@ -197,6 +197,7 @@ pub const fn tool_status(status: ToolStatus) -> Wording {
         ToolStatus::ApprovalTimedOut => "Approval timed out",
         ToolStatus::WorkspaceBusy => "Workspace busy",
         ToolStatus::ResourceBusy => "Shared resource busy",
+        ToolStatus::EnvironmentChanged => "Project environment changed",
         ToolStatus::Unknown(_) => "Unknown tool status",
     })
 }

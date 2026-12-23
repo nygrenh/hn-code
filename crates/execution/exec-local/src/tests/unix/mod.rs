@@ -665,3 +665,34 @@ fn zero_limits_are_rejected() {
         assert_eq!(error.kind(), ErrorKind::InvalidConfiguration);
     }
 }
+
+#[tokio::test]
+async fn an_environment_that_changes_during_the_slot_wait_starts_nothing() {
+    let fixture = Fixture::new();
+    let executor = executor(fast());
+    let mut held = Vec::new();
+    while executor.process_slots().available() > 0 {
+        held.push(executor.process_slots().acquire().await.expect("slot"));
+    }
+    let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let check = {
+        let active = std::sync::Arc::clone(&active);
+        std::sync::Arc::new(move || active.load(Ordering::SeqCst))
+    };
+    let spool = MemorySpool::default();
+    let io =
+        ExecutionIo::new(&spool, &NoProgress, CancellationToken::new()).with_launch_check(check);
+    let mut run = executor.execute(fixture.path(), shell("touch started", BOUND), io);
+    tokio::time::timeout(Duration::from_millis(100), &mut run)
+        .await
+        .expect_err("waits for a slot");
+    active.store(false, Ordering::SeqCst);
+    held.clear();
+    let error = tokio::time::timeout(BOUND, run)
+        .await
+        .expect("bounded")
+        .expect_err("refused");
+    assert_eq!(error.kind(), exec::ErrorKind::EnvironmentChanged);
+    assert!(!fixture.path().join("started").exists());
+    assert!(executor.process_slots().available() > 0, "the slot is free");
+}

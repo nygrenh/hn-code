@@ -306,6 +306,7 @@ fn restore_tools(
             || call.store_manifest.is_some()
             || call.output.is_some()
             || call.partial_effects != work_queue::Effects::None
+            || !crate::policy::environment_fits(call.environment, call.effects)
             || started != attempt.is_some()
             || started != call.started_seq.is_some()
             || (started
@@ -370,7 +371,7 @@ fn restore_tools(
             approval_id: approval.map(|approval| approval.approval_id),
             subject: call.subject.clone(),
             group: event_records::ChildGroup::from_name(call.tool_name.as_str()),
-            environment: call.environment.clone(),
+            environment: call.environment,
             remember_scopes: approval.map_or_else(event_records::BoundedVec::default, |approval| {
                 approval.remember_scopes.clone()
             }),

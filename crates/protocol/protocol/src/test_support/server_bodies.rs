@@ -125,6 +125,8 @@ pub fn server_bodies() -> Vec<ServerBody> {
             replayed: Replayed::Yes,
         }
         .into(),
+        project_environment().into(),
+        environment_source().into(),
         ProjectList {
             projects: vec![project()],
         }
@@ -250,7 +252,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
                 args: Some(blob_ref()),
                 args_digest: dig(),
                 args_size: u64::MAX,
-                environment: Some(s(128)),
+                environment: Some(dig()),
                 remember_scopes: vec![rule_spec(); 3],
                 requested_seq: u64::MAX,
                 requested_at_ms: ms(),
@@ -484,7 +486,7 @@ fn script_row(origin: ToolOriginW) -> ScriptCallW {
         *other = ChildGroupCountsW {
             admitted: u32::MAX,
             started: u32::MAX,
-            statuses: [0, u32::MAX, 0, 0, 0, 0, 0, 0, 0, 0],
+            statuses: [0, u32::MAX, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             nonzero_exit: u32::MAX,
         };
     }
@@ -525,7 +527,7 @@ fn script_row(origin: ToolOriginW) -> ScriptCallW {
         child_digest: model.then(|| ChildDigestW {
             total: u32::MAX,
             started: u32::MAX,
-            statuses: [0, u32::MAX, 0, 0, 0, 0, 0, 0, 0, 0],
+            statuses: [0, u32::MAX, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             peak_open: u32::MAX,
             undelivered: u32::MAX,
             unconsumed_reads: u32::MAX,

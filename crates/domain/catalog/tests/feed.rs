@@ -35,7 +35,7 @@ fn session_id() -> SessionId {
 fn project(id: ProjectId) -> FeedChange {
     FeedChange {
         seq: seq(3),
-        change: CatalogChange::ProjectUpsert(Project {
+        change: CatalogChange::ProjectUpsert(Box::new(Project {
             project_id: id,
             name: ProjectName::try_from("p").expect("name"),
             repo_path: RepoPath::try_from("/repo").expect("path"),
@@ -45,7 +45,8 @@ fn project(id: ProjectId) -> FeedChange {
             revision: Revision::MIN,
             archived: None,
             change_seq: seq(3),
-        }),
+            environment: None,
+        })),
     }
 }
 

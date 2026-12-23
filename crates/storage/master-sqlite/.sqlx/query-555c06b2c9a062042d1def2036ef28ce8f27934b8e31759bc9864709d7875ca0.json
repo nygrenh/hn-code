@@ -1,0 +1,101 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT identity, source, shell, inputs, commit_name, system, variables, captured_at\n         FROM project_environment_captures WHERE project_id = ?1 AND role = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "identity",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "project_environment_captures",
+            "name": "identity"
+          }
+        }
+      },
+      {
+        "name": "source",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "project_environment_captures",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "shell",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environment_captures",
+            "name": "shell"
+          }
+        }
+      },
+      {
+        "name": "inputs",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environment_captures",
+            "name": "inputs"
+          }
+        }
+      },
+      {
+        "name": "commit_name",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environment_captures",
+            "name": "commit_name"
+          }
+        }
+      },
+      {
+        "name": "system",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environment_captures",
+            "name": "system"
+          }
+        }
+      },
+      {
+        "name": "variables",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_environment_captures",
+            "name": "variables"
+          }
+        }
+      },
+      {
+        "name": "captured_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "project_environment_captures",
+            "name": "captured_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false, false, false, false, false, false, false]
+  },
+  "hash": "555c06b2c9a062042d1def2036ef28ce8f27934b8e31759bc9864709d7875ca0"
+}

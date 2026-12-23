@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO allow_rules (rule_id, tool_name, effect, matcher, pattern, added_seq,\n           added_by_kind, environment)\n         VALUES (zeroblob(16), 'edit', 'write_workspace', 'any', '', 1, 'master', zeroblob(32))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "6cf5d38191ea24118e6b64f01668f215e31b59026e32be7b3e849b0483d7b4a0"
+}

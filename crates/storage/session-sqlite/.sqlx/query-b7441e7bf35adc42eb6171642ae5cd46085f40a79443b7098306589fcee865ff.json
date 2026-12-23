@@ -94,7 +94,7 @@
       {
         "name": "environment",
         "ordinal": 8,
-        "type_info": "Text",
+        "type_info": "Blob",
         "origin": {
           "Table": {
             "table": "approvals",

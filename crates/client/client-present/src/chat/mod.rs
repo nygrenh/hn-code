@@ -375,6 +375,7 @@ mod tests {
             tool: tool.into(),
             effect: client_state::view::ToolEffect::RunProcess,
             matcher,
+            environment: None,
         };
         let prefix = rule("run_command", RuleMatcher::ArgvPrefix(vec!["git".into()]));
         assert_eq!(

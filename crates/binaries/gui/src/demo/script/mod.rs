@@ -53,6 +53,7 @@ fn child(parent: ToolCallId, n: u32) -> Result<ToolCallView, Error> {
                 tool: "run_command".into(),
                 effect: ToolEffect::RunProcess,
                 matcher,
+                environment: None,
             };
             let offers = vec![
                 rule(RuleMatcher::ArgvPrefix(vec!["cargo".into(), "test".into()])),

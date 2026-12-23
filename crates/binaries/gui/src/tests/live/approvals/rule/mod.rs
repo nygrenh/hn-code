@@ -17,6 +17,7 @@ fn rule(matcher: RuleMatcher) -> AllowRule {
         tool: "run_command".into(),
         effect: ToolEffect::RunProcess,
         matcher,
+        environment: None,
     }
 }
 

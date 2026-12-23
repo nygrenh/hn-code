@@ -11,11 +11,14 @@ use agent::{
     OutputKind, PolicySubject, ProviderCallId, ProviderCaps, ReasoningReplay, StaticToolRegistry,
     TokenUsage, Tool, ToolArgs, ToolContext, ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome,
     ToolStatus as AgentToolStatus,
-    re_exports::{BoxFuture, BoxStream, CancellationToken, OutputSpool, OutputStream},
+    re_exports::{
+        BoxFuture, BoxStream, CancellationToken, CommandEnvironment, OutputSpool, OutputStream,
+    },
 };
 use hn_code_turn_engine::{
-    ApprovalCancel, ApprovalVerdict, ContextBudget, Error, ErrorKind, TurnConfig, TurnConfigParts,
-    TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec, run_turn,
+    ApprovalCancel, ApprovalVerdict, ContextBudget, EnvironmentAnswer, Error, ErrorKind,
+    TurnConfig, TurnConfigParts, TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec,
+    run_turn,
 };
 use session::{
     BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, MessageOrigin, MessageRecord,
@@ -519,6 +522,10 @@ pub struct PortState {
     /// Each `read_blob` call's byte limit.
     pub blob_reads: Vec<usize>,
     pub fail_blob: bool,
+    /// What `command_environment` answers; the baseline when `None`.
+    pub environment: Option<EnvironmentAnswer>,
+    /// How often it was asked.
+    pub environments_asked: usize,
 }
 
 /// Plays the actor: commits facts into an in-memory current turn.
@@ -598,6 +605,7 @@ impl FakePort {
                 effects,
                 args,
                 decision,
+                environment,
             } => {
                 current.tool_calls.push(ToolCallRecord {
                     tool_call_id: *tool_call,
@@ -610,7 +618,7 @@ impl FakePort {
                     subject: subject.clone(),
                     args_digest: BlobDigest::of(args.as_str().as_bytes()),
                     args_size: args.as_str().len() as u64,
-                    environment: None,
+                    environment: *environment,
                     deadline_class: None,
                     deadline_ms: None,
                     decision: *decision,
@@ -761,6 +769,7 @@ impl TurnPort for FakePort {
                     ToolStatus::ApprovalTimedOut => digest.approval_timed_out += 1,
                     ToolStatus::WorkspaceBusy => digest.workspace_busy += 1,
                     ToolStatus::ResourceBusy => digest.resource_busy += 1,
+                    ToolStatus::EnvironmentChanged => digest.environment_changed += 1,
                     ToolStatus::Unknown(_) => panic!("unknown test status"),
                 }
                 if result.1 == session::re_exports::Effects::Possible {
@@ -772,11 +781,26 @@ impl TurnPort for FakePort {
             Ok(digest)
         })
     }
+    fn command_environment(&self) -> BoxFuture<'_, EnvironmentAnswer> {
+        Box::pin(async {
+            let mut state = self.state.lock().expect("lock");
+            state.environments_asked += 1;
+            state
+                .environment
+                .clone()
+                .unwrap_or_else(|| EnvironmentAnswer::Ready(CommandEnvironment::default()))
+        })
+    }
+
     fn start_child(
         &self,
         fact: TurnFact,
+        environment: Option<CommandEnvironment>,
         _: CancellationToken,
     ) -> BoxFuture<'_, Result<(), Error>> {
+        if environment.is_some_and(|environment| !environment.is_active()) {
+            return Box::pin(async { Err(Error::environment_changed()) });
+        }
         self.commit(fact)
     }
 

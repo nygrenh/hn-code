@@ -229,6 +229,7 @@ fn argv_rule(words: &[&str]) -> AllowRuleSpecW {
         matcher: RuleMatcher::ArgvPrefix(words.iter().map(|word| (*word).to_owned()).collect())
             .to_open()
             .unwrap(),
+        environment: None,
     }
 }
 

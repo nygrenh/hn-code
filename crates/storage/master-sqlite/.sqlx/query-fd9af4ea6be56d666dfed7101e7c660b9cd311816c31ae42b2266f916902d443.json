@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO project_environment_captures (project_id, role, identity, source, shell,\n           inputs, commit_name, system, variables, captured_at)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "fd9af4ea6be56d666dfed7101e7c660b9cd311816c31ae42b2266f916902d443"
+}

@@ -118,8 +118,8 @@ pub struct ApprovalSummaryW {
     /// SHA-256 and length of exact committed arguments.
     pub args_digest: WireDigest,
     pub args_size: u64,
-    /// Environment bound to the approved invocation, when applicable.
-    pub environment: Option<String>,
+    /// The captured environment the call runs in; `None` is the baseline.
+    pub environment: Option<WireDigest>,
     /// Scope choices offered by the master.
     pub remember_scopes: Vec<AllowRuleSpecW>,
     /// Sequence of the `ApprovalRequested` event, the listing order.
@@ -141,9 +141,6 @@ impl Validate for ApprovalSummaryW {
         count("effects", self.effects.len(), 0, MAX_EFFECTS)?;
         text("args_preview", &self.args_preview, 0, MAX_PREVIEW)?;
         self.args.validate()?;
-        if let Some(environment) = &self.environment {
-            text("environment", environment, 1, 128)?;
-        }
         list("remember_scopes", &self.remember_scopes, 0, 3)
     }
 }

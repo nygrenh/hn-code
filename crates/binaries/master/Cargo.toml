@@ -19,6 +19,8 @@ agent-script = { workspace = true }
 base = { workspace = true }
 blobs-fs = { workspace = true }
 catalog = { workspace = true }
+# Project environments captured from Nix dev shells.
+env-nix = { workspace = true }
 error-base = { workspace = true }
 # The process executor port and its spool type.
 exec = { workspace = true }

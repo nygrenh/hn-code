@@ -149,7 +149,7 @@
       {
         "name": "environment",
         "ordinal": 13,
-        "type_info": "Text",
+        "type_info": "Blob",
         "origin": {
           "Table": {
             "table": "tool_calls",

@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use id_base::{ProfileId, RuleId};
+use integrity_base::EnvironmentIdentity;
 
 use crate::{Mode, text::invalid_value};
 
@@ -64,13 +65,19 @@ pub struct AllowRuleSpec {
     pub effect: Effect,
     /// The argument matcher.
     pub matcher: AllowMatcher,
+    /// The only command environment a process rule matches in; `None` is the baseline.
+    pub environment: Option<EnvironmentIdentity>,
 }
 
 impl AllowRuleSpec {
     /// Whether the rule can ever change a decision. Reads are always allowed, and
-    /// network or external effects need a rule that names the tool.
+    /// network or external effects need a rule that names the tool. Only a process rule
+    /// is bound to an environment.
     pub fn can_apply(&self) -> bool {
         if self.tool.as_str() == "run_script" {
+            return false;
+        }
+        if self.environment.is_some() && self.effect != Effect::RunProcess {
             return false;
         }
         match self.effect {

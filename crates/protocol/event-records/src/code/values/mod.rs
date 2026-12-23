@@ -90,6 +90,7 @@ open_code!(
         ApprovalTimedOut = 8,
         WorkspaceBusy = 9,
         ResourceBusy = 10,
+        EnvironmentChanged = 11,
     }
 );
 open_code!(

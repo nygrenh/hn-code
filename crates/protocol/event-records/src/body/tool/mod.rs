@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use id_base::{ApprovalId, AttemptId, RuleId, ToolCallId, TurnId};
-use integrity_base::BlobDigest;
+use integrity_base::{BlobDigest, EnvironmentIdentity};
 use time_base::Timestamp;
 
 use crate::{
@@ -25,7 +25,8 @@ event_body!(
         #[serde(with = "crate::serde_with::blob_digest")]
         args_digest: BlobDigest,
         args_size: u64,
-        environment: Option<BoundedText<128>>,
+        #[serde(with = "crate::serde_with::option_environment")]
+        environment: Option<EnvironmentIdentity>,
         decision: PolicyDecision,
         matched_rule: Option<RuleId>,
     }
@@ -39,6 +40,8 @@ event_body!(
         attempt_id: AttemptId,
         deadline_ms: u64,
         deadline_class: ToolDeadline,
+        #[serde(with = "crate::serde_with::option_environment")]
+        environment: Option<EnvironmentIdentity>,
     }
 );
 
@@ -59,6 +62,8 @@ event_body!(
         child_digest: Option<ChildDigest>,
         capture: Option<ToolCapture>,
         store_manifest: Option<BlobRef>,
+        #[serde(with = "crate::serde_with::option_environment")]
+        environment: Option<EnvironmentIdentity>,
     }
 );
 
@@ -75,7 +80,8 @@ event_body!(
         #[serde(with = "crate::serde_with::blob_digest")]
         args_digest: BlobDigest,
         args_size: u64,
-        environment: Option<BoundedText<128>>,
+        #[serde(with = "crate::serde_with::option_environment")]
+        environment: Option<EnvironmentIdentity>,
         remember_scopes: BoundedVec<ApprovalScope, 3>,
         #[serde(with = "crate::serde_with::option_timestamp")]
         timeout_at: Option<Timestamp>,

@@ -247,16 +247,18 @@ async fn insert_policy(
                 let tool = rule.tool.as_str();
                 let effect = rule.effect.as_str();
                 let (matcher, pattern) = projection_matcher_columns(&rule.matcher);
+                let environment = optional_blob(rule.environment.as_ref());
                 sqlx::query!(
                     "INSERT INTO payload_set_policy_rules
-                       (item_id, ordinal, op, tool_name, effect, matcher, pattern)
-                     VALUES (?1, ?2, 'add', ?3, ?4, ?5, ?6)",
+                       (item_id, ordinal, op, tool_name, effect, matcher, pattern, environment)
+                     VALUES (?1, ?2, 'add', ?3, ?4, ?5, ?6, ?7)",
                     id,
                     ordinal,
                     tool,
                     effect,
                     matcher,
                     pattern,
+                    environment,
                 )
                 .execute(&mut *conn)
                 .await

@@ -8,12 +8,14 @@ use crate::prelude::*;
 
 use catalog::{CatalogEntity, CatalogLimit, Precondition, SessionActivity};
 use id_base::ProjectId;
-use master_runtime::{ErrorKind as RuntimeKind, RepoPathProblem, RuntimeCapacities};
+use master_runtime::{
+    ErrorKind as RuntimeKind, RepoPathProblem, RuntimeCapacities, re_exports::EnvironmentProblem,
+};
 use observe_base::tracing::warn;
 use protocol::{
-    BusyScope, ErrorDetail, InvalidRequestReason, Kind, LimitKind, NotFoundEntity, OpenEnum,
-    PreconditionCurrent, SessionStatus, SubscriptionErrorReason, TimeoutOp, UnauthorizedReason,
-    UnavailableWhat, WireError,
+    BusyScope, EnvironmentProblemW, ErrorDetail, InvalidRequestReason, Kind, LimitKind,
+    NotFoundEntity, OpenEnum, PreconditionCurrent, SessionStatus, SubscriptionErrorReason,
+    TimeoutOp, UnauthorizedReason, UnavailableWhat, WireError,
 };
 use session::{SessionEntity, SessionLimit, ValidationRule};
 use session_runtime::{ErrorKind as SessionKind, RuntimeEntity};
@@ -176,6 +178,7 @@ fn classify(
             "model catalogue is unavailable",
         ),
         RuntimeKind::Catalog { kind } => catalog(kind, request, existing),
+        RuntimeKind::Environment { problem } => environment(*problem),
         RuntimeKind::StaleRevision { current } => (
             precondition(&PreconditionCurrent::Revision(
                 u32::try_from(current.get()).unwrap_or(u32::MAX),
@@ -230,6 +233,18 @@ fn catalog(
             ),
             None => (invalid("repo_path"), "repository is already registered"),
         },
+        Catalog::Conflict {
+            entity: CatalogEntity::Environment,
+            field: "identity",
+        } => (
+            not_found(NotFoundEntity::ENVIRONMENT),
+            "the project has no such capture",
+        ),
+        // Another change won the race.
+        Catalog::Conflict {
+            entity: CatalogEntity::Environment,
+            ..
+        } => (busy(BusyScope::MASTER), "environment is changing"),
         Catalog::Conflict { .. } => (
             precondition(&PreconditionCurrent::NameTaken),
             "name is taken",
@@ -414,6 +429,66 @@ fn queue(kind: &QueueKind, capacities: RuntimeCapacities) -> (ErrorDetail, &'sta
     }
 }
 
+/// The text is fixed, so nothing the project's code printed can reach a client here.
+fn environment(problem: EnvironmentProblem) -> (ErrorDetail, &'static str) {
+    use EnvironmentProblem as Problem;
+    let (code, message) = match problem {
+        Problem::InvalidRequest => (
+            EnvironmentProblemW::INVALID_REQUEST,
+            "environment configuration is unusable",
+        ),
+        Problem::Unavailable => (
+            EnvironmentProblemW::UNAVAILABLE,
+            "nix is not available on the master",
+        ),
+        Problem::UnsupportedPlatform => (
+            EnvironmentProblemW::UNSUPPORTED_PLATFORM,
+            "the master's platform has no captured environments",
+        ),
+        Problem::UnsupportedVersion => (
+            EnvironmentProblemW::UNSUPPORTED_VERSION,
+            "the master's nix version is not supported",
+        ),
+        Problem::DirtySource => (
+            EnvironmentProblemW::DIRTY_SOURCE,
+            "a declared input differs from the current commit",
+        ),
+        Problem::UnpinnedSource => (
+            EnvironmentProblemW::UNPINNED_SOURCE,
+            "an input is not pinned to a commit",
+        ),
+        Problem::SourceChanged => (
+            EnvironmentProblemW::SOURCE_CHANGED,
+            "the declared inputs changed",
+        ),
+        Problem::TooLarge => (
+            EnvironmentProblemW::TOO_LARGE,
+            "the environment or its inputs are too large",
+        ),
+        Problem::Evaluation => (
+            EnvironmentProblemW::EVALUATION,
+            "nix could not build the environment",
+        ),
+        Problem::Secret => (
+            EnvironmentProblemW::SECRET,
+            "the environment holds a credential",
+        ),
+        Problem::TimedOut => (EnvironmentProblemW::TIMED_OUT, "nix or git took too long"),
+        Problem::Cancelled => (EnvironmentProblemW::CANCELLED, "cancelled"),
+        Problem::NotFound => (
+            EnvironmentProblemW::NOT_KEPT,
+            "the capture is not kept on the master",
+        ),
+        Problem::InvalidOutput | Problem::Cleanup | Problem::InUse | Problem::Io => {
+            return internal_detail();
+        }
+    };
+    (
+        precondition(&PreconditionCurrent::Environment(code)),
+        message,
+    )
+}
+
 fn repository_path(problem: RepoPathProblem) -> (ErrorDetail, &'static str) {
     let (reason, message) = match problem {
         RepoPathProblem::Missing => (InvalidRequestReason::PATH_MISSING, "path does not exist"),
@@ -486,6 +561,7 @@ fn catalog_entity(entity: CatalogEntity) -> NotFoundEntity {
         CatalogEntity::Device => NotFoundEntity::DEVICE,
         CatalogEntity::Invite => NotFoundEntity::INVITE,
         CatalogEntity::Profile => NotFoundEntity::PROFILE,
+        CatalogEntity::Environment => NotFoundEntity::ENVIRONMENT,
         CatalogEntity::Master | CatalogEntity::Idempotency => NotFoundEntity::new(0),
     }
 }
@@ -524,6 +600,7 @@ fn catalog_precondition(reason: Precondition) -> PreconditionCurrent {
         Precondition::ActiveSessions { count } => PreconditionCurrent::ActiveSessions(count),
         Precondition::ProfileInUse { count } => PreconditionCurrent::InUse(count),
         Precondition::LastDevice => PreconditionCurrent::LastDevice,
+        Precondition::CaptureRunning => PreconditionCurrent::CaptureRunning,
         // The caller's archived view is out of date.
         Precondition::ProjectOpen { current } => {
             PreconditionCurrent::Revision(u32::try_from(current.get()).unwrap_or(u32::MAX))

@@ -69,18 +69,21 @@ fn rules() -> Vec<AllowRule> {
             tool: tool.clone(),
             effect: Effect::RunProcess,
             matcher: AllowMatcher::ArgvPrefix(pattern.clone()),
+            environment: None,
         },
         AllowRule {
             id: RuleId::from_bytes([2; 16]),
             tool: tool.clone(),
             effect: Effect::WriteWorkspace,
             matcher: AllowMatcher::PathGlob(pattern),
+            environment: None,
         },
         AllowRule {
             id: RuleId::from_bytes([3; 16]),
             tool,
             effect: Effect::Network,
             matcher: AllowMatcher::Any,
+            environment: None,
         },
     ]
 }
@@ -324,6 +327,7 @@ fn every_event() -> Vec<SessionEvent> {
             attempt_id: AttemptId::from_bytes([1; 16]),
             deadline_ms: 1,
             deadline_class: event_records::ToolDeadline::Native,
+            environment: None,
         }
         .into(),
         ToolCallCompleted {
@@ -348,6 +352,7 @@ fn every_event() -> Vec<SessionEvent> {
                 inline: None,
             }),
             store_manifest: None,
+            environment: None,
         }
         .into(),
         ApprovalRequested {

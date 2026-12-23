@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use agent::re_exports::{BoxFuture, OutputSpool};
+use agent::re_exports::{BoxFuture, CommandEnvironment, OutputSpool};
 use event_records::Effect;
 use runtime_base::CancellationToken;
 use session::{
@@ -26,7 +26,8 @@ use session::{
 };
 use tokio::{sync::mpsc, sync::oneshot, time::timeout};
 use turn_engine::{
-    ApprovalCancel, ApprovalVerdict, ParentEnd, TurnDelta, TurnFact, TurnPhase, TurnPort,
+    ApprovalCancel, ApprovalVerdict, EnvironmentAnswer, ParentEnd, TurnDelta, TurnFact, TurnPhase,
+    TurnPort,
 };
 use work_queue::ResourceRequest;
 
@@ -103,6 +104,7 @@ pub(crate) struct ActorTurnPort {
     pub(crate) operations: crate::PhysicalOperations,
     pub(crate) folder: FolderLock,
     pub(crate) changes: Arc<ChangeRecorder>,
+    pub(crate) environment: Arc<dyn crate::CommandEnvironments>,
     pub(crate) spools: Arc<dyn SessionSpools>,
     pub(crate) blobs: Arc<dyn SessionBlobs>,
     pub(crate) cancel: CancellationToken,
@@ -129,6 +131,7 @@ pub(crate) struct TurnPortParts {
     pub(crate) operations: crate::PhysicalOperations,
     pub(crate) folder: FolderLock,
     pub(crate) changes: Arc<ChangeRecorder>,
+    pub(crate) environment: Arc<dyn crate::CommandEnvironments>,
     pub(crate) spools: Arc<dyn SessionSpools>,
     pub(crate) blobs: Arc<dyn SessionBlobs>,
     pub(crate) store_deadline: Duration,
@@ -148,6 +151,7 @@ impl ActorTurnPort {
             operations: parts.operations,
             folder: parts.folder,
             changes: parts.changes,
+            environment: parts.environment,
             spools: parts.spools,
             blobs: parts.blobs,
             cancel,
@@ -249,16 +253,21 @@ impl TurnPort for ActorTurnPort {
         Box::pin(self.ask(move |reply| ChildRequest::ChildDigest(parent, reply)))
     }
 
+    fn command_environment(&self) -> BoxFuture<'_, EnvironmentAnswer> {
+        self.environment.acquire()
+    }
+
     fn start_child(
         &self,
         fact: TurnFact,
+        environment: Option<CommandEnvironment>,
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
         Box::pin(async move {
             let TurnFact::ToolCallStarted { tool_call, .. } = fact else {
                 return Err(port_error("invalid child start"));
             };
-            self.start_tool(tool_call, fact, &cancel).await
+            self.start_tool(tool_call, fact, environment, &cancel).await
         })
     }
 
@@ -301,7 +310,7 @@ impl TurnPort for ActorTurnPort {
                     self.commit_fact(fact).await
                 }
                 TurnFact::ToolCallStarted { tool_call, .. } => {
-                    self.start_tool(tool_call, fact, &self.cancel).await
+                    self.start_tool(tool_call, fact, None, &self.cancel).await
                 }
                 TurnFact::ToolCallCompleted { tool_call, .. } => {
                     self.complete_tool(tool_call, fact).await

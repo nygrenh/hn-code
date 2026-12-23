@@ -42,6 +42,17 @@ impl Error {
         error_base::translate(source, kind, message)
     }
 
+    /// Translates a failure of the environment store. Its text is safe and tells the user
+    /// what to fix, so it is kept.
+    pub(crate) fn environment(source: exec::Error) -> Self {
+        let kind = match source.kind() {
+            exec::ErrorKind::Environment { problem } => ErrorKind::Environment { problem },
+            _ => ErrorKind::Internal,
+        };
+        let message = source.to_string();
+        error_base::translate(source, kind, message)
+    }
+
     /// Translates a blocking pool or task error.
     pub(crate) fn runtime(source: runtime_base::Error, message: &'static str) -> Self {
         let kind = match source.kind() {

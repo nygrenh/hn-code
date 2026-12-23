@@ -445,6 +445,7 @@ fn remembering_is_offered_in_plain_words() {
                 tool: tool.into(),
                 effect: ToolEffect::RunProcess,
                 matcher,
+                environment: None,
             });
             assert!(!text.contains("glob") && !text.contains("argv") && !text.contains("prefix"));
         }

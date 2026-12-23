@@ -189,6 +189,7 @@ impl SessionActor {
                 effects,
                 args,
                 decision,
+                environment,
             } => {
                 let (stored_args, _) = self.place_args(args.as_str()).await?;
                 ToolCallRequested {
@@ -199,7 +200,7 @@ impl SessionActor {
                     subject,
                     args_digest: session::re_exports::BlobDigest::of(args.as_str().as_bytes()),
                     args_size: args.as_str().len() as u64,
-                    environment: None,
+                    environment,
                     tool_name: BoundedText::truncated(tool_name.as_str()),
                     effects,
                     args: stored_args,
@@ -223,6 +224,7 @@ impl SessionActor {
                 attempt_id: attempt,
                 deadline_ms: millis(deadline),
                 deadline_class,
+                environment: self.call_environment(tool_call),
             }
             .into(),
             TurnFact::ToolCallCompleted {

@@ -2,10 +2,12 @@
 use crate::prelude::*;
 
 use catalog::{
-    Archival, ArchiveProject, ArchivedFilter, IdempotentWrite, PageLimit, Project, ProjectName,
-    RegisterProject, RepoPath, Revision, UnarchiveProject, UpdateProject,
+    Archival, ArchiveProject, ArchivedFilter, CapturePhase, EnvironmentSummary, IdempotentWrite,
+    PageLimit, Project, ProjectName, RegisterProject, RepoPath, Revision, UnarchiveProject,
+    UpdateProject,
 };
 use id_base::ProjectId;
+use integrity_base::EnvironmentIdentity;
 
 use crate::{
     columns::{
@@ -25,9 +27,17 @@ macro_rules! select_projects {
     ($tail:literal $(, $arg:expr)* $(,)?) => {
         sqlx::query_as!(
             ProjectRow,
-            r#"SELECT project_id AS "project_id!", name, repo_path, created_by_kind, created_by_device, created_at, updated_at, revision, archived_at,
-                archived_by_kind, archived_by_device, change_seq
-               FROM projects "# + $tail
+            r#"SELECT p.project_id AS "project_id!", p.name, p.repo_path, p.created_by_kind,
+                p.created_by_device, p.created_at, p.updated_at, p.revision, p.archived_at,
+                p.archived_by_kind, p.archived_by_device, p.change_seq,
+                e.revision AS "environment_revision?", e.capture AS "environment_capture?",
+                c.identity AS "environment_captured?", a.identity AS "environment_active?"
+               FROM projects p
+               LEFT JOIN project_environments e ON e.project_id = p.project_id
+               LEFT JOIN project_environment_captures c
+                 ON c.project_id = p.project_id AND c.role = 'captured'
+               LEFT JOIN project_environment_captures a
+                 ON a.project_id = p.project_id AND a.role = 'active' "# + $tail
             $(, $arg)*
         )
     };
@@ -41,6 +51,10 @@ struct ProjectRow {
     created_at: i64,
     created_by_device: Option<Vec<u8>>,
     created_by_kind: String,
+    environment_active: Option<Vec<u8>>,
+    environment_capture: Option<String>,
+    environment_captured: Option<Vec<u8>>,
+    environment_revision: Option<i64>,
     name: String,
     project_id: Vec<u8>,
     repo_path: String,
@@ -64,6 +78,26 @@ impl TryFrom<ProjectRow> for Project {
             (None, None) => None,
             _ => return Err(corrupt(ENTITY, "archived_at")),
         };
+        let identity = |value: Option<Vec<u8>>| {
+            value
+                .map(|bytes| bytes_from(bytes, CatalogEntity::Environment, "identity"))
+                .transpose()
+                .map(|bytes| bytes.map(EnvironmentIdentity::from_bytes))
+        };
+        let environment = match row.environment_revision {
+            None => None,
+            Some(revision) => Some(EnvironmentSummary {
+                revision: Revision::try_from(revision)
+                    .stored(CatalogEntity::Environment, "revision")?,
+                captured: identity(row.environment_captured)?,
+                active: identity(row.environment_active)?,
+                capture: CapturePhase::ALL
+                    .iter()
+                    .copied()
+                    .find(|phase| Some(phase.as_str()) == row.environment_capture.as_deref())
+                    .ok_or_else(|| corrupt(CatalogEntity::Environment, "capture"))?,
+            }),
+        };
         Ok(Self {
             project_id: ProjectId::from_bytes(bytes_from(row.project_id, ENTITY, "project_id")?),
             name: ProjectName::try_from(row.name).stored(ENTITY, "name")?,
@@ -78,6 +112,7 @@ impl TryFrom<ProjectRow> for Project {
             updated_at: time_from(row.updated_at, ENTITY, "updated_at")?,
             revision: Revision::try_from(row.revision).stored(ENTITY, "revision")?,
             archived,
+            environment,
             change_seq: ChangeSeq::try_from(row.change_seq).stored(ENTITY, "change_seq")?,
         })
     }
@@ -114,7 +149,7 @@ impl SqliteMasterStore {
     ) -> StoreResult<Option<Project>> {
         let mut tx = self.begin_read().await?;
         let repo_path_arg = repo_path.as_str();
-        select_projects!("WHERE repo_path = ?1", repo_path_arg)
+        select_projects!("WHERE p.repo_path = ?1", repo_path_arg)
             .fetch_optional(&mut *tx)
             .await
             .sql(ENTITY)?
@@ -136,7 +171,7 @@ impl SqliteMasterStore {
         let include = i64::from(archived == ArchivedFilter::Include);
         let count = list_count(limit);
         select_projects!(
-            "WHERE ?1 OR archived_at IS NULL ORDER BY created_at, rowid LIMIT ?2",
+            "WHERE ?1 OR p.archived_at IS NULL ORDER BY p.created_at, p.rowid LIMIT ?2",
             include,
             count,
         )
@@ -226,7 +261,7 @@ pub(crate) async fn changed_after(
     count: i64,
 ) -> StoreResult<Vec<Project>> {
     select_projects!(
-        "WHERE change_seq > ?1 ORDER BY change_seq LIMIT ?2",
+        "WHERE p.change_seq > ?1 ORDER BY p.change_seq LIMIT ?2",
         after,
         count,
     )
@@ -244,7 +279,7 @@ pub(crate) async fn load_required(
     project_id: ProjectId,
 ) -> StoreResult<Project> {
     let project_id_arg = project_id.as_bytes().as_slice();
-    select_projects!("WHERE project_id = ?1", project_id_arg)
+    select_projects!("WHERE p.project_id = ?1", project_id_arg)
         .fetch_optional(conn)
         .await
         .sql(ENTITY)?
@@ -266,6 +301,33 @@ async fn non_archived_sessions(
     .await
     .sql(CatalogEntity::Session)?;
     int_from(count, CatalogEntity::Session, "project session count")
+}
+
+/// Gives the project a new feed position after its environment changed.
+pub(crate) async fn touch(
+    conn: &mut SqliteConnection,
+    project_id: ProjectId,
+    at: Timestamp,
+) -> StoreResult<()> {
+    let seq = take_seq(conn).await?.get();
+    let at = at.unix_millis();
+    let project_id = project_id.as_bytes().as_slice();
+    let changed = sqlx::query!(
+        "UPDATE projects SET change_seq = ?2, updated_at = MAX(updated_at, ?3)
+         WHERE project_id = ?1",
+        project_id,
+        seq,
+        at,
+    )
+    .execute(conn)
+    .await
+    .sql(ENTITY)?
+    .rows_affected();
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(not_found(ENTITY))
+    }
 }
 
 async fn store_changes(conn: &mut SqliteConnection, project: &Project) -> StoreResult<()> {

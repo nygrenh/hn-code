@@ -10,7 +10,7 @@ use work_queue::{
 };
 
 use crate::{
-    columns::{blob, bytes_from, int_from, optional_text_from, text_from},
+    columns::{blob, bytes_from, int_from, optional_bytes_from, optional_text_from, text_from},
     error::corrupt,
 };
 
@@ -208,7 +208,7 @@ async fn read_policy(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<SetP
         _ => return Err(corrupt(ENTITY, "approval_timeout")),
     };
     let rules = sqlx::query!(
-        "SELECT op, tool_name, effect, matcher, pattern, rule_id
+        "SELECT op, tool_name, effect, matcher, pattern, environment, rule_id
          FROM payload_set_policy_rules WHERE item_id = ?1 ORDER BY ordinal",
         id,
     )
@@ -231,6 +231,11 @@ async fn read_policy(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<SetP
                         tool: AllowRuleTool::new(tool).stored(ENTITY, "tool_name")?,
                         effect: text_from(effect, ENTITY, "effect")?,
                         matcher: matcher_from(matcher, pattern)?,
+                        environment: optional_bytes_from(
+                            row.environment.as_deref(),
+                            ENTITY,
+                            "environment",
+                        )?,
                     }))
                 }
                 ("remove", None, None, None, None, Some(rule)) => Ok(PolicyRuleChange::Remove(

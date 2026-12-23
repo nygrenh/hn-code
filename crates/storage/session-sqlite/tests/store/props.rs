@@ -193,6 +193,7 @@ async fn run_policy(fixture: &mut Fixture) {
         tool: AllowRuleTool::new("*").unwrap(),
         effect: Effect::RunProcess,
         matcher: AllowMatcher::Any,
+        environment: None,
     })];
     rules.extend(removable.map(PolicyRuleChange::Remove));
     let policy = SetPolicy::new(

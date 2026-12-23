@@ -8,8 +8,9 @@ use id_base::InviteId;
 use crate::{
     BaseUrl, CommandDigest, CredentialRef, Device, DeviceName, IdempotencyClaim,
     IdempotencyCompletion, IdempotencyOutcome, IdempotencyRef, InviteCodeHash, InviteRejection,
-    ModelName, NewDevice, PageLimit, ProfileName, ProfileParams, ProjectName, ProviderSettings,
-    RepoPath, Revision, RevokeOrigin, SecretState, SessionFilter, SessionSummary, TitleSearchQuery,
+    ModelName, NewDevice, PageLimit, ProfileName, ProfileParams, ProjectEnvironment, ProjectName,
+    ProviderSettings, RepoPath, Revision, RevokeOrigin, SecretState, SessionFilter, SessionSummary,
+    TitleSearchQuery,
 };
 
 /// `RegisterProject`.
@@ -58,6 +59,26 @@ pub struct UnarchiveProject {
     pub project_id: ProjectId,
     /// Revision the caller saw.
     pub expected_revision: Revision,
+    /// When.
+    pub at: Timestamp,
+}
+
+/// Writes a changed [`ProjectEnvironment`] over the revision it was read with.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SaveEnvironment {
+    /// The new state.
+    pub environment: ProjectEnvironment,
+    /// The revision that was read; `None` creates the row.
+    pub expected: Option<Revision>,
+}
+
+/// Deletes a [`ProjectEnvironment`], which returns the project to the baseline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClearEnvironment {
+    /// Target.
+    pub project_id: ProjectId,
+    /// The revision that was read.
+    pub expected: Revision,
     /// When.
     pub at: Timestamp,
 }

@@ -30,7 +30,7 @@ struct ApprovalRow {
     effects: i64,
     args_digest: Vec<u8>,
     args_size: i64,
-    environment: Option<String>,
+    environment: Option<Vec<u8>>,
     remember_scopes: Vec<u8>,
     args_preview: String,
     args_blob: Option<Vec<u8>>,
@@ -91,7 +91,7 @@ impl TryFrom<ApprovalRow> for ApprovalRecord {
             effects: EffectSet::from_bits(int_from(row.effects, ENTITY, "effects")?),
             args_digest: bytes_from(&row.args_digest, ENTITY, "args_digest")?,
             args_size: int_from(row.args_size, ENTITY, "args_size")?,
-            environment: optional_bounded(row.environment, ENTITY, "environment")?,
+            environment: optional_bytes_from(row.environment.as_deref(), ENTITY, "environment")?,
             remember_scopes: serde_base::decode_strict(&row.remember_scopes)
                 .stored(ENTITY, "remember_scopes")?,
             args_preview: bounded(row.args_preview, ENTITY, "args_preview")?,
@@ -151,7 +151,7 @@ pub(super) async fn insert(
     let actor = ActorColumns::from(approval.resolved_by);
     let args_digest = blob(&approval.args_digest);
     let args_size = crate::columns::int(approval.args_size, "args_size")?;
-    let environment = approval.environment.as_ref().map(|value| value.as_str());
+    let environment = optional_blob(approval.environment.as_ref());
     let remember_scopes =
         serde_base::encode(&approval.remember_scopes).stored(ENTITY, "remember_scopes")?;
     sqlx::query!(

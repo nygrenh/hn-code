@@ -60,7 +60,9 @@ pub(super) fn settle(
                     value::result(tool, outcome, body).map_err(|error| unusable(error.to_string()))
                 })
         }
-        SubCallStatus::WorkspaceBusy | SubCallStatus::ResourceBusy => Err(raise(
+        SubCallStatus::WorkspaceBusy
+        | SubCallStatus::ResourceBusy
+        | SubCallStatus::EnvironmentChanged => Err(raise(
             RaisedKind::Runtime,
             format!("{name} did not run: {said}"),
         )),

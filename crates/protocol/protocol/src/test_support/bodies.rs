@@ -102,6 +102,32 @@ pub fn client_bodies() -> Vec<ClientBody> {
             idempotency_key: key(),
         }
         .into(),
+        GetProjectEnvironment { project_id: pid() }.into(),
+        ConfigureEnvironment {
+            project_id: pid(),
+            expected_revision: Some(u32::MAX),
+            shell: s(MAX_NAME),
+            inputs: environment_texts(MAX_ENVIRONMENT_INPUTS),
+        }
+        .into(),
+        InspectEnvironment { project_id: pid() }.into(),
+        CaptureEnvironment {
+            project_id: pid(),
+            source: dig(),
+        }
+        .into(),
+        CancelEnvironmentCapture { project_id: pid() }.into(),
+        ActivateEnvironment {
+            project_id: pid(),
+            identity: dig(),
+            stale: StaleSource::Accept,
+        }
+        .into(),
+        ClearEnvironment {
+            project_id: pid(),
+            expected_revision: u32::MAX,
+        }
+        .into(),
         ListProjects {
             include_archived: Archived::Yes,
         }

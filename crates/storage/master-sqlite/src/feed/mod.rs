@@ -152,7 +152,7 @@ impl SqliteMasterStore {
                 seq: project.change_seq,
                 item: Some(FeedChange {
                     seq: project.change_seq,
-                    change: CatalogChange::ProjectUpsert(project),
+                    change: CatalogChange::ProjectUpsert(Box::new(project)),
                 }),
             });
         }

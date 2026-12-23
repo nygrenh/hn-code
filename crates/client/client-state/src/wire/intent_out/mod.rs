@@ -81,6 +81,9 @@ fn wire_rule(rule: &AllowRule, field: &str) -> Result<AllowRuleSpecW, IntentFail
         tool: rule.tool.clone(),
         effect: protocol::ToolEffect::new(rule.effect.code()),
         matcher,
+        environment: rule
+            .environment
+            .map(|identity| protocol::WireDigest::from_bytes(identity.into_bytes())),
     })
 }
 

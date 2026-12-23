@@ -15,6 +15,7 @@ fn add(tool: &str, effect: Effect) -> Result<SetPolicy, hn_code_work_queue::Erro
             tool: tool.clone(),
             effect,
             matcher: AllowMatcher::Any,
+            environment: None,
         })],
     )
 }

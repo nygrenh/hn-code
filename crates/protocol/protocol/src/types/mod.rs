@@ -10,10 +10,11 @@ pub use choice::{
     Page, Present, Replayed,
 };
 pub use codes::{
-    ApprovalOutcome, ApprovalState, AttemptState, BlockKind, CatalogStale, DataCollectionCode,
-    DeviceKind, Effects, EndReason, FailureClass, FallbackPolicyCode, GoodbyeReason, ItemKind,
-    ItemState, LaneKind, LocalModelListStatus, ModalityCode, Mode, ModelParamCode, OutputStream,
-    PageReset, ParameterPolicyCode, Permission, PriceKind, ProviderKindCode, QuantizationCode,
+    ApprovalOutcome, ApprovalState, AttemptState, BlockKind, CapturePhaseW, CatalogStale,
+    DataCollectionCode, DeviceKind, Effects, EndReason, EnvironmentProblemW, EnvironmentStatusW,
+    FailureClass, FallbackPolicyCode, GoodbyeReason, ItemKind, ItemState, LaneKind,
+    LocalModelListStatus, ModalityCode, Mode, ModelParamCode, OutputStream, PageReset,
+    ParameterPolicyCode, Permission, PriceKind, ProviderKindCode, QuantizationCode,
     ReasoningBudgetSupport, ReasoningLevel, ReasoningModeCode, ReasoningRequirement,
     ReasoningVisibilityCode, RefreshCatalog, ResetReason, RetentionCode, SessionStatus, SortByCode,
     SortPartitionCode, TitleSource, ToolEffect, TurnPhase,

@@ -195,6 +195,7 @@ fn digest(digest: &records::ChildDigest) -> ChildDigestW {
             digest.approval_timed_out,
             digest.workspace_busy,
             digest.resource_busy,
+            digest.environment_changed,
         ],
         peak_open: digest.peak_open,
         undelivered: digest.undelivered,

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO project_environments (project_id, revision, shell, inputs, capture,\n           capture_source, capture_at, capture_by_kind, capture_by_device, capture_failure,\n           capture_message, active_stale, activated_at, activated_by_kind, activated_by_device,\n           updated_at)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 16
+    },
+    "nullable": []
+  },
+  "hash": "b4a2714172b5aa74c3721c14b3d049d099e56507d68814ac9253b0e01e8d9b00"
+}

@@ -191,6 +191,9 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             if !valid {
                 return Err(violated(ValidationRule::InvalidToolCallOrder));
             }
+            if !crate::policy::environment_fits(event.environment, event.effects) {
+                return Err(violated(ValidationRule::DecisionMismatch));
+            }
             let identity = crate::state::args_identity(&event.args);
             if identity != (event.args_digest, event.args_size) {
                 return Err(violated(ValidationRule::DecisionMismatch));
@@ -237,7 +240,10 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             } else {
                 event_records::ToolDeadline::Native
             };
-            if event.deadline_class != deadline || event.deadline_ms == 0 {
+            if event.deadline_class != deadline
+                || event.deadline_ms == 0
+                || event.environment != tool.environment
+            {
                 return Err(violated(ValidationRule::InvalidToolCallState));
             }
             let allowed = match tool.phase {
@@ -259,6 +265,9 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             use ToolStatus as S;
             let tool = tool(running(state, event.turn_id)?, event.tool_call_id)?;
             if tool.open_children != 0
+                || event.environment != tool.environment
+                || (event.status == S::EnvironmentChanged
+                    && !tool.effects.contains(event_records::Effect::RunProcess))
                 || (event.store_manifest.is_some()
                     && (tool.decision != ToolDecision::Delegated || event.status != ToolStatus::Ok))
             {
@@ -314,7 +323,12 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             }
             let prestart_failure = matches!(
                 event.status,
-                S::Cancelled | S::Interrupted | S::WorkspaceBusy | S::ResourceBusy | S::Error
+                S::Cancelled
+                    | S::Interrupted
+                    | S::WorkspaceBusy
+                    | S::ResourceBusy
+                    | S::EnvironmentChanged
+                    | S::Error
             );
             let allowed = match tool.phase {
                 ToolPhase::Running => matches!(
@@ -524,6 +538,7 @@ fn check_decision(
         event.tool_name.as_str(),
         event.effects,
         &event.subject,
+        event.environment,
     );
     // A rule remembered after the engine decided leaves the stricter decision valid.
     let stricter = event.decision == ToolDecision::NeedsApproval

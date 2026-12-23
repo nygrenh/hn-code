@@ -72,6 +72,7 @@ code_text!(tool_status_text, tool_status_from, ToolStatus, SessionEntity::ToolCa
     ToolStatus::ApprovalTimedOut => "approval_timed_out",
     ToolStatus::WorkspaceBusy => "workspace_busy",
     ToolStatus::ResourceBusy => "resource_busy",
+    ToolStatus::EnvironmentChanged => "environment_changed",
 });
 
 /// Reads a `stop_targets` state as its stored code.

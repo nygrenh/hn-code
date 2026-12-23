@@ -36,6 +36,7 @@ use tempfile::TempDir;
 use tokio::sync::{Semaphore, watch};
 
 use crate::{
+    environments::FakeEnvironments,
     models::FakeCatalog,
     stall::GatedSessions,
     workspace::{FakeExecutor, FakeTracker, FsSpoolsFactory, ProcessTool, TestScript},
@@ -352,6 +353,7 @@ pub(crate) struct Master {
     /// The OpenRouter catalogue source.
     pub(crate) catalog: Arc<FakeCatalog>,
     pub(crate) tool: Arc<ProcessTool>,
+    pub(crate) environments: Arc<FakeEnvironments>,
     pub(crate) gate: WriteGate,
     /// Holds back blob reads while closed.
     pub(crate) blob_gate: WriteGate,
@@ -449,6 +451,7 @@ impl Master {
             .expect("catalogue source");
         let executor = Arc::new(FakeExecutor);
         let tool = Arc::new(ProcessTool::new());
+        let environments = Arc::new(FakeEnvironments::default());
         let tools = StaticToolRegistry::try_new(vec![Arc::clone(&tool) as Arc<dyn agent::Tool>])
             .expect("tools");
         let blob_pool = pool.clone();
@@ -475,6 +478,7 @@ impl Master {
             ),
             tracker: Arc::new(FakeTracker),
             executor: Arc::clone(&executor) as Arc<dyn exec::CommandExecutor>,
+            environments: Arc::clone(&environments) as Arc<dyn exec::EnvironmentStore>,
             operations: master_runtime::OperationIndex::default(),
             spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool: pool.clone(),
@@ -531,6 +535,7 @@ impl Master {
             factory,
             catalog,
             tool,
+            environments,
             gate,
             blob_gate,
             session_gate,

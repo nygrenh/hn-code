@@ -8,7 +8,7 @@ use event_records::{
 };
 use event_records::{ApprovalScope, BoundedVec, ToolCapture, ToolDeadline, ToolSubject};
 use id_base::{ApprovalId, AttemptId, RuleId, ToolCallId, TurnId};
-use integrity_base::BlobDigest;
+use integrity_base::{BlobDigest, EnvironmentIdentity};
 use time_base::Timestamp;
 
 use work_queue::Effects;
@@ -39,7 +39,7 @@ pub struct ToolCallRequested {
     pub subject: ToolSubject,
     pub args_digest: BlobDigest,
     pub args_size: u64,
-    pub environment: Option<BoundedText<128>>,
+    pub environment: Option<EnvironmentIdentity>,
     /// The policy decision.
     pub decision: ToolDecision,
 }
@@ -103,6 +103,8 @@ mirror_event!(
         /// The tool's deadline.
         deadline_ms: u64,
         deadline_class: ToolDeadline,
+        /// The command environment of its request.
+        environment: Option<EnvironmentIdentity>,
     }
 );
 debug_fields!(ToolCallStarted: turn_id, tool_call_id, attempt_id, deadline_ms);
@@ -135,6 +137,8 @@ pub struct ToolCallCompleted {
     pub child_digest: Option<event_records::ChildDigest>,
     pub capture: Option<ToolCapture>,
     pub store_manifest: Option<BlobRef>,
+    /// The command environment of its request.
+    pub environment: Option<EnvironmentIdentity>,
 }
 debug_fields!(ToolCallCompleted: turn_id, tool_call_id, status, exit_code, duration_ms, partial_effects);
 
@@ -157,6 +161,7 @@ impl TryFrom<records::ToolCallCompleted> for ToolCallCompleted {
             child_digest: body.child_digest,
             capture: body.capture,
             store_manifest: body.store_manifest,
+            environment: body.environment,
         })
     }
 }
@@ -180,6 +185,7 @@ impl TryFrom<ToolCallCompleted> for records::ToolCallCompleted {
             child_digest: event.child_digest,
             capture: event.capture,
             store_manifest: event.store_manifest,
+            environment: event.environment,
             ext: records::ExtList::empty(),
         })
     }
@@ -204,7 +210,7 @@ mirror_event!(
         args: Option<BlobRef>,
         args_digest: BlobDigest,
         args_size: u64,
-        environment: Option<BoundedText<128>>,
+        environment: Option<EnvironmentIdentity>,
         remember_scopes: BoundedVec<ApprovalScope, 3>,
         /// When the optional per-session timeout ends the wait.
         timeout_at: Option<Timestamp>,

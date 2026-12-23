@@ -31,6 +31,7 @@ error_base::define_error!(
         InvalidConfiguration,
         InvalidDirectory,
         Spawn,
+        EnvironmentChanged,
         Io,
         Cleanup,
         Internal

@@ -50,6 +50,7 @@ async fn allow_writes(harness: &Harness, handle: &SessionHandle) {
         tool: AllowRuleTool::new("*").expect("tool"),
         effect: RuleEffect::WriteWorkspace,
         matcher: AllowMatcher::Any,
+        environment: None,
     };
     let policy = SetPolicy::new(
         None,

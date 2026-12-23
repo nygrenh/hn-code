@@ -49,6 +49,7 @@ fn digest(value: wire::ChildDigestW) -> Result<records::ChildDigest, Error> {
         approval_timed_out,
         workspace_busy,
         resource_busy,
+        environment_changed,
     ] = value.statuses;
     let notable = value
         .notable
@@ -75,6 +76,7 @@ fn digest(value: wire::ChildDigestW) -> Result<records::ChildDigest, Error> {
         approval_timed_out,
         workspace_busy,
         resource_busy,
+        environment_changed,
         peak_open: value.peak_open,
         undelivered: value.undelivered,
         unconsumed_reads: value.unconsumed_reads,

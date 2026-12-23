@@ -14,6 +14,7 @@ base = { workspace = true }
 catalog = { workspace = true }
 error-base = { workspace = true }
 id-base = { workspace = true }
+integrity-base = { workspace = true }
 money-base = { workspace = true }
 sqlx = { workspace = true, features = [
   "sqlite",

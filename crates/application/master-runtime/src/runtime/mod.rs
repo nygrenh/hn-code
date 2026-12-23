@@ -14,6 +14,7 @@ use crate::{
     catalog_actor::{CatalogActor, CatalogHandle},
     catalogue::Catalogs,
     delete::Deletions,
+    environments::Environments,
     feeds::Feeds,
     janitor,
     models::Resolver,
@@ -31,6 +32,7 @@ pub use queue::SessionQueueFeed;
 mod api;
 mod approvals;
 mod devices;
+mod environments;
 mod lifecycle;
 mod profiles;
 mod queue;
@@ -40,10 +42,10 @@ mod sessions;
 ///
 /// # Task tree
 ///
-/// The runtime owns four task owners: model catalogue fetches, the janitor (trash
-/// purge, tombstone pruning), the catalog actor, and the supervisor whose own owner
-/// holds every session actor. Nothing is detached. [`Self::shutdown`] stops catalogue
-/// fetches and the janitor, then the
+/// The runtime owns five task owners: model catalogue fetches, environment captures, the
+/// janitor (trash purge, tombstone pruning), the catalog actor, and the supervisor whose
+/// own owner holds every session actor. Nothing is detached. [`Self::shutdown`] stops
+/// catalogue fetches, captures and the janitor, then the
 /// supervisor (draining actors within `actor_shutdown_deadline`), then the catalog
 /// actor after it has applied the actors' final summaries. Dropping the runtime
 /// without `shutdown` aborts the tasks; the next start recovers through the leases.
@@ -71,6 +73,8 @@ pub struct MasterRuntime {
     resources: Arc<Resources>,
     models: Arc<Resolver>,
     catalogs: Catalogs,
+    environments: Arc<Environments>,
+    captures: tokio::sync::Mutex<TaskOwner>,
     deletions: Arc<Deletions>,
     supervisor_owner: TaskOwner,
     catalog_owner: TaskOwner,
@@ -165,11 +169,13 @@ impl MasterRuntime {
         catalog_owner
             .spawn("catalog-actor", move |token| catalog_actor.run(token))
             .map_err(|source| Error::runtime(source, "catalog actor not started"))?;
+        let (environments, captures) = Environments::load(Arc::clone(&shared)).await?;
         let (supervisor, registry) = Supervisor::new(ActorContext {
             shared: Arc::clone(&shared),
             catalog: catalog.clone(),
             resources: Arc::clone(&resources),
             models: Arc::clone(&models),
+            environments: Arc::clone(&environments),
         });
         let mut supervisor_owner = TaskOwner::new("supervisor", NonZeroUsize::MIN);
         supervisor_owner
@@ -197,6 +203,8 @@ impl MasterRuntime {
             resources,
             models,
             catalogs,
+            environments,
+            captures: tokio::sync::Mutex::new(captures),
             deletions,
             supervisor_owner,
             catalog_owner,
@@ -249,8 +257,8 @@ impl MasterRuntime {
         self.shared.master_id
     }
 
-    /// Stops the runtime (S3-1 §5.3 steps 3-6): running model catalogue fetches are
-    /// cancelled and joined, actors stop claiming, drain within
+    /// Stops the runtime (S3-1 §5.3 steps 3-6): running model catalogue fetches and
+    /// environment captures are cancelled and joined, actors stop claiming, drain within
     /// `actor_shutdown_deadline`, record `interrupted{shutdown}` and close cleanly;
     /// stragglers are aborted and joined. The catalog actor then applies their final
     /// summaries and stops, and the data-directory lock is released.
@@ -272,6 +280,11 @@ impl MasterRuntime {
             .catalogs
             .shutdown(Instant::now() + parts.store_op_deadline)
             .await;
+        let captures = self
+            .captures
+            .get_mut()
+            .shutdown(Instant::now() + parts.store_op_deadline.saturating_mul(2))
+            .await;
         let janitor_deadline = Instant::now() + parts.store_op_deadline;
         let swept = self.janitor_owner.shutdown(janitor_deadline).await;
         let supervisor_deadline =
@@ -284,6 +297,7 @@ impl MasterRuntime {
         info!("master runtime stopped");
         swept
             .into_result()
+            .and(captures.into_result())
             .and(supervised.into_result())
             .and(catalogued.into_result())
             .map_err(|source| Error::runtime(source, "runtime tasks did not stop cleanly"))
@@ -309,6 +323,15 @@ impl MasterRuntime {
         session_id: id_base::SessionId,
     ) -> Result<session_runtime::SessionHandle, Error> {
         Ok(self.supervisor.activate(session_id).await?.handle)
+    }
+
+    /// What the project's sessions ask for their commands' environment.
+    #[cfg(test)]
+    pub(crate) fn commands_of(
+        &self,
+        project_id: id_base::ProjectId,
+    ) -> Arc<dyn session_runtime::CommandEnvironments> {
+        self.environments.commands(project_id)
     }
 
     /// How many sessions the catalog actor keeps attention state for.

@@ -16,6 +16,8 @@ pub enum CatalogEntity {
     Project,
     /// A session index row.
     Session,
+    /// The captured environment of a project.
+    Environment,
     /// A paired device.
     Device,
     /// A pairing invite.
@@ -59,6 +61,8 @@ pub enum Precondition {
         /// Session defaults plus master default and title selections.
         count: u32,
     },
+    /// An environment capture of the project runs.
+    CaptureRunning,
     /// Only the local master CLI may revoke the last active device.
     LastDevice,
 }

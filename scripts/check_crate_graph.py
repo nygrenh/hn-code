@@ -19,6 +19,7 @@ ADAPTERS = frozenset(
         "hn-code-agent-script",
         "hn-code-agent-openrouter",
         "hn-code-blobs-fs",
+        "hn-code-env-nix",
         "hn-code-exec-local",
         "hn-code-folder-git",
         "hn-code-tools-workspace",

@@ -23,6 +23,7 @@ fn project() -> Project {
         revision: Revision::MIN,
         archived: None,
         change_seq: ChangeSeq::MIN,
+        environment: None,
     }
 }
 

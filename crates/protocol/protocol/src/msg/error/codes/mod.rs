@@ -73,6 +73,7 @@ open_code!(
         UPLOAD = 10 => "upload",
         SUBSCRIPTION = 11 => "subscription",
         TOOL_CALL = 12 => "tool_call",
+        ENVIRONMENT = 13 => "environment",
     }
 );
 open_code!(

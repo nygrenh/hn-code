@@ -324,7 +324,8 @@ pub struct ApprovalSummaryView {
     pub args: Option<BlobRefView>,
     pub args_digest: BlobDigest,
     pub args_size: u64,
-    pub environment: Option<String>,
+    /// The captured command environment it would run in; `None` for the baseline.
+    pub environment: Option<event_records::re_exports::EnvironmentIdentity>,
     pub remember_scopes: Vec<super::intent::AllowRule>,
     /// Sequence of the request, the listing order.
     pub requested_seq: u64,

@@ -9,8 +9,8 @@ use work_queue::Effects;
 use crate::{
     columns::{
         JoinedBlob, args_from, blob, bounded, bytes_from, diff_from, flag_from, int_from,
-        optional_bounded, optional_int_from, optional_seq_from, seq_from, text_from,
-        tool_status_from,
+        optional_bounded, optional_bytes_from, optional_int_from, optional_seq_from, seq_from,
+        text_from, tool_status_from,
     },
     error::corrupt,
 };
@@ -31,7 +31,7 @@ struct ToolRow {
     subject: Vec<u8>,
     args_digest: Vec<u8>,
     args_size: i64,
-    environment: Option<String>,
+    environment: Option<Vec<u8>>,
     deadline_class: Option<Vec<u8>>,
     deadline_ms: Option<i64>,
     capture: Option<Vec<u8>>,
@@ -137,7 +137,7 @@ impl TryFrom<ToolRow> for ToolCallRecord {
             subject: serde_base::decode_strict(&row.subject).stored(ENTITY, "subject")?,
             args_digest: bytes_from(&row.args_digest, ENTITY, "args_digest")?,
             args_size: int_from(row.args_size, ENTITY, "args_size")?,
-            environment: optional_bounded(row.environment, ENTITY, "environment")?,
+            environment: optional_bytes_from(row.environment.as_deref(), ENTITY, "environment")?,
             deadline_class: row
                 .deadline_class
                 .as_deref()

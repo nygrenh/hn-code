@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use event_records::{self as records, BoundedText, PolicyDecision};
 use id_base::RuleId;
+use integrity_base::EnvironmentIdentity;
 use work_queue::{AllowMatcher, AllowRuleSpec, AllowRuleTool, Effect, RulePattern};
 
 use crate::convert::{effect_from_record, effect_to_record, record_error};
@@ -23,6 +24,8 @@ pub struct AllowRule {
     pub effect: Effect,
     /// The argument matcher.
     pub matcher: AllowMatcher,
+    /// The only command environment a process rule matches in; `None` is the baseline.
+    pub environment: Option<EnvironmentIdentity>,
 }
 
 impl AllowRule {
@@ -33,12 +36,17 @@ impl AllowRule {
             tool: spec.tool.clone(),
             effect: spec.effect,
             matcher: spec.matcher.clone(),
+            environment: spec.environment,
         }
     }
 
     pub(super) fn matches(&self, tool: &str, effect: Effect, args: &ToolArgs<'_>) -> bool {
         if self.effect != effect || !(self.tool.as_str() == ANY_TOOL || self.tool.as_str() == tool)
         {
+            return false;
+        }
+        // A command means something else in another environment, whatever its text.
+        if effect == Effect::RunProcess && self.environment != args.environment {
             return false;
         }
         match &self.matcher {
@@ -90,6 +98,7 @@ impl TryFrom<records::AllowRule> for AllowRule {
             tool: AllowRuleTool::new(rule.tool_name.as_str()).map_err(invalid("tool_name"))?,
             effect: effect_from_record(rule.effect)?,
             matcher,
+            environment: rule.environment,
         })
     }
 }
@@ -109,6 +118,7 @@ impl TryFrom<AllowRule> for records::AllowRule {
             effect: effect_to_record(rule.effect),
             matcher,
             pattern: BoundedText::new(pattern).map_err(record_error)?,
+            environment: rule.environment,
         })
     }
 }
@@ -121,6 +131,8 @@ pub struct ToolArgs<'a> {
     pub argv: Option<&'a [String]>,
     /// The folder-relative paths the call touches. `PathGlob` needs every one to match.
     pub paths: &'a [String],
+    /// The command environment a process would run in; `None` is the baseline.
+    pub environment: Option<EnvironmentIdentity>,
 }
 
 /// The policy's decision on one tool call.

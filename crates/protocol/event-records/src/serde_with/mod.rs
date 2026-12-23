@@ -25,6 +25,37 @@ pub(crate) mod blob_digest {
     }
 }
 
+/// `Option<EnvironmentIdentity>` as an optional list of 32 raw bytes.
+pub(crate) mod option_environment {
+    use integrity_base::{DIGEST_LEN, EnvironmentIdentity};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Bytes(#[serde(with = "serde_base::fixed_bytes")] [u8; DIGEST_LEN]);
+
+    pub(crate) fn serialize<S>(
+        value: &Option<EnvironmentIdentity>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        value
+            .map(|identity| Bytes(identity.into_bytes()))
+            .serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D>(
+        deserializer: D,
+    ) -> Result<Option<EnvironmentIdentity>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Option::<Bytes>::deserialize(deserializer)?
+            .map(|bytes| EnvironmentIdentity::from_bytes(bytes.0)))
+    }
+}
+
 /// `Option<Timestamp>` as `Option<i64>` Unix milliseconds (zigzag varint).
 pub(crate) mod option_timestamp {
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de};

@@ -95,6 +95,15 @@ kinds! {
     GET_SESSION_DEFAULTS = 0x021E, "GetSessionDefaults", ClientToServer, REQ, Some(Kind::SESSION_DEFAULTS_INFO), Bounded;
     SESSION_DEFAULTS_INFO = 0x021F, "SessionDefaultsInfo", ServerToClient, RESP, None, Bounded;
     SET_SESSION_DEFAULTS = 0x0220, "SetSessionDefaults", ClientToServer, REQ, Some(Kind::SESSION_DEFAULTS_INFO), Bounded;
+    GET_PROJECT_ENVIRONMENT = 0x0221, "GetProjectEnvironment", ClientToServer, REQ, Some(Kind::PROJECT_ENVIRONMENT_INFO), Bounded;
+    PROJECT_ENVIRONMENT_INFO = 0x0222, "ProjectEnvironmentInfo", ServerToClient, RESP, None, Bounded;
+    CONFIGURE_ENVIRONMENT = 0x0223, "ConfigureEnvironment", ClientToServer, REQ, Some(Kind::PROJECT_ENVIRONMENT_INFO), Bounded;
+    INSPECT_ENVIRONMENT = 0x0224, "InspectEnvironment", ClientToServer, REQ, Some(Kind::ENVIRONMENT_SOURCE), Bounded;
+    ENVIRONMENT_SOURCE = 0x0225, "EnvironmentSource", ServerToClient, RESP, None, Bounded;
+    CAPTURE_ENVIRONMENT = 0x0226, "CaptureEnvironment", ClientToServer, REQ, Some(Kind::PROJECT_ENVIRONMENT_INFO), Bounded;
+    CANCEL_ENVIRONMENT_CAPTURE = 0x0227, "CancelEnvironmentCapture", ClientToServer, REQ, Some(Kind::PROJECT_ENVIRONMENT_INFO), Bounded;
+    ACTIVATE_ENVIRONMENT = 0x0228, "ActivateEnvironment", ClientToServer, REQ, Some(Kind::PROJECT_ENVIRONMENT_INFO), Bounded;
+    CLEAR_ENVIRONMENT = 0x0229, "ClearEnvironment", ClientToServer, REQ, Some(Kind::PROJECT_ENVIRONMENT_INFO), Bounded;
 
     LIST_PROFILES = 0x0301, "ListProfiles", ClientToServer, REQ, Some(Kind::PROFILE_LIST), Bounded;
     PROFILE_LIST = 0x0302, "ProfileList", ServerToClient, RESP, None, Encoded;

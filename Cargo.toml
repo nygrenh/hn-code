@@ -243,6 +243,9 @@ package = "hn-code-exec"
 [workspace.dependencies.exec-local]
 path = "crates/execution/exec-local"
 package = "hn-code-exec-local"
+[workspace.dependencies.env-nix]
+path = "crates/execution/env-nix"
+package = "hn-code-env-nix"
 [workspace.dependencies.key-store]
 path = "crates/platform/key-store"
 package = "hn-code-key-store"

@@ -122,7 +122,67 @@ pub fn project() -> ProjectInfo {
         created_by: actor(),
         created_at_ms: ms(),
         revision: u32::MAX,
+        environment: Some(EnvironmentSummaryW {
+            revision: u32::MAX,
+            captured: Some(digest()),
+            active: Some(digest()),
+            capture: CapturePhaseW::new(u16::MAX),
+        }),
         ext: ext(),
+    }
+}
+
+/// `count` paths that together reach the byte bound of an environment list.
+pub fn environment_texts(count: usize) -> Vec<String> {
+    vec![s(MAX_ENVIRONMENT_TEXT / count); count]
+}
+
+pub fn captured_environment() -> CapturedEnvironmentW {
+    CapturedEnvironmentW {
+        identity: digest(),
+        source: digest(),
+        shell: s(MAX_NAME),
+        commit: s(MAX_NAME),
+        system: s(MAX_NAME),
+        variables: environment_texts(64),
+        captured_at_ms: ms(),
+    }
+}
+
+pub fn project_environment() -> ProjectEnvironmentInfo {
+    ProjectEnvironmentInfo {
+        project_id: ProjectId::from_bytes(id16()),
+        status: EnvironmentStatusW::new(u16::MAX),
+        environment: Some(EnvironmentStateW {
+            revision: u32::MAX,
+            shell: s(MAX_NAME),
+            inputs: environment_texts(MAX_ENVIRONMENT_INPUTS),
+            captured: Some(captured_environment()),
+            active: Some(ActiveEnvironmentW {
+                captured: captured_environment(),
+                stale: StaleSource::Accept,
+                activated_at_ms: ms(),
+                activated_by: actor(),
+            }),
+            capture: EnvironmentCaptureW::Failed {
+                problem: EnvironmentProblemW::new(u16::MAX),
+                message: s(MAX_ENVIRONMENT_MESSAGE),
+                at_ms: ms(),
+            },
+            updated_at_ms: ms(),
+        }),
+    }
+}
+
+pub fn environment_source() -> EnvironmentSource {
+    EnvironmentSource {
+        project_id: ProjectId::from_bytes(id16()),
+        source: digest(),
+        commit: s(MAX_NAME),
+        inputs: environment_texts(MAX_ENVIRONMENT_INPUTS),
+        files: environment_texts(MAX_ENVIRONMENT_FILES),
+        files_total: u32::MAX,
+        variables: environment_texts(64),
     }
 }
 
@@ -162,6 +222,7 @@ pub fn rule_spec() -> AllowRuleSpecW {
         tool: s(MAX_NAME),
         effect: ToolEffect::new(u16::MAX),
         matcher: matcher(),
+        environment: Some(digest()),
     }
 }
 
@@ -174,6 +235,7 @@ pub fn policy() -> SessionPolicyW {
             tool: s(MAX_NAME),
             effect: ToolEffect::new(u16::MAX),
             matcher: matcher(),
+            environment: Some(digest()),
         }],
         approval_timeout_s: Some(u32::MAX),
         as_of_seq: u64::MAX,

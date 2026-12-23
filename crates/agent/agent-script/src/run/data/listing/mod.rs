@@ -66,6 +66,7 @@ const fn status(state: CallState) -> &'static str {
             SubCallStatus::Interrupted => "interrupted",
             SubCallStatus::WorkspaceBusy => "workspace busy",
             SubCallStatus::ResourceBusy => "resource busy",
+            SubCallStatus::EnvironmentChanged => "environment changed",
         },
     }
 }

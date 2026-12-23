@@ -23,6 +23,7 @@ pub(crate) fn policy(defaults: &SessionDefaults) -> Result<Option<SetPolicy>, Er
             tool: tool.clone(),
             effect,
             matcher: AllowMatcher::Any,
+            environment: None,
         })
     })
     .collect();

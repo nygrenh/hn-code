@@ -18,7 +18,7 @@ pub const TOMBSTONE_KEEP_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CatalogChange {
     /// A project in its current state.
-    ProjectUpsert(Project),
+    ProjectUpsert(Box<Project>),
     /// A session in its current state.
     SessionUpsert(Box<SessionIndexEntry>),
     /// A session is gone or being deleted.

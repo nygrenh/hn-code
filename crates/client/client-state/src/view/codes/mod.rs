@@ -253,6 +253,7 @@ view_code!(
         Upload = 10 => "upload",
         Subscription = 11 => "subscription",
         ToolCall = 12 => "tool_call",
+        Environment = 13 => "environment",
     }
 );
 view_code!(
@@ -268,6 +269,7 @@ view_code!(
         ApprovalTimedOut = 8 => "approval_timed_out",
         WorkspaceBusy = 9 => "workspace_busy",
         ResourceBusy = 10 => "resource_busy",
+        EnvironmentChanged = 11 => "environment_changed",
     }
 );
 view_code!(

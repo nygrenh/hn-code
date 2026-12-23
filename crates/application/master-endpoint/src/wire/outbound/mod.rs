@@ -20,6 +20,7 @@ use time_base::Timestamp;
 use work_queue::{Delivery, ItemPayload, Lane, MessageContent, StateKind, TurnPayload, WorkItem};
 
 pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_effect};
+pub(crate) use environment::{environment_source, project_environment};
 pub(crate) use models::{model_info, model_page, model_page_token};
 pub(crate) use pairing::{device_info, invite_info};
 pub(crate) use payload::work_item_payload;
@@ -27,6 +28,7 @@ pub(crate) use profile::{profile_info, profile_revision, provider_kind_info};
 pub(crate) use script::{children_page, open_script, scripts_page, tool_args};
 
 mod detail;
+mod environment;
 mod models;
 mod pairing;
 mod payload;
@@ -90,6 +92,10 @@ pub(crate) fn project_info(project: &Project) -> ProjectInfo {
         created_by: actor(project.created_by),
         created_at_ms: millis(project.created_at),
         revision: u32::try_from(project.revision.get()).unwrap_or(u32::MAX),
+        environment: project
+            .environment
+            .as_ref()
+            .map(environment::environment_summary),
         ext: Vec::new(),
     }
 }

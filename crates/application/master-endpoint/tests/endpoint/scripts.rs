@@ -178,7 +178,7 @@ async fn a_script_reads_back(codec: WireCodec) {
     let parent = parents(&mut client, session, turn).await.remove(0);
     let digest = parent.child_digest.expect("final counts");
     assert_eq!((digest.total, digest.started), (5, 5));
-    assert_eq!(digest.statuses, [5, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(digest.statuses, [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
     let mut seen = Vec::new();
     let mut cursor = None;

@@ -81,6 +81,37 @@ digest_type!(
     EventHash
 );
 
+digest_type!(
+    /// Identifies the environment a command runs in: source, system, dev shell, variables
+    /// and shell policy, hashed under [`DomainTag::ENVIRONMENT_V1`].
+    ///
+    /// Commands without one run in the baseline environment of the master.
+    EnvironmentIdentity
+);
+
+digest_type!(
+    /// Identifies the declared input files of a captured environment: paths, executable
+    /// bits and bytes, hashed under [`DomainTag::ENVIRONMENT_SOURCE_V1`].
+    SourceIdentity
+);
+
+/// Parses the lowercase hex that `Display` writes.
+macro_rules! from_hex {
+    ($($name:ident),+) => {
+        $(
+            impl std::str::FromStr for $name {
+                type Err = Error;
+
+                fn from_str(text: &str) -> Result<Self, Error> {
+                    read_hex(text).map(Self)
+                }
+            }
+        )+
+    };
+}
+
+from_hex!(EnvironmentIdentity, SourceIdentity);
+
 impl BlobDigest {
     /// Starts an incremental blob digest for streamed content.
     pub fn hasher() -> BlobHasher {
@@ -109,6 +140,24 @@ fn write_hex(formatter: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result {
     bytes
         .iter()
         .try_for_each(|byte| write!(formatter, "{byte:02x}"))
+}
+
+fn read_hex(text: &str) -> Result<[u8; DIGEST_LEN], Error> {
+    let invalid = || integrity_err!(InvalidHex, "digest must be 64 lowercase hex digits");
+    let digit = |byte: u8| match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        _ => Err(invalid()),
+    };
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    if pairs.len() != DIGEST_LEN || !rest.is_empty() {
+        return Err(invalid());
+    }
+    let mut bytes = [0; DIGEST_LEN];
+    for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
+        *byte = digit(*high)? << 4 | digit(*low)?;
+    }
+    Ok(bytes)
 }
 
 fn array_from_slice(bytes: &[u8]) -> Result<[u8; DIGEST_LEN], Error> {

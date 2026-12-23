@@ -21,6 +21,7 @@ pub use store::SqliteMasterStore;
 
 mod columns;
 mod device;
+mod environment;
 mod error;
 mod feed;
 mod idempotency;

@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use base::BoxFuture;
-use exec::{CommandExecutor, OutputProgress, OutputSpool};
+use exec::{CommandEnvironment, CommandExecutor, OutputProgress, OutputSpool};
 use folder::WorkspaceHandle;
 use id_base::{SessionId, ToolCallId};
 use integrity_base::BlobDigest;
@@ -150,6 +150,7 @@ pub struct ToolContext<'a> {
     progress: &'a dyn OutputProgress,
     cancellation: CancellationToken,
     deadline: Instant,
+    environment: CommandEnvironment,
 }
 
 impl<'a> ToolContext<'a> {
@@ -171,7 +172,15 @@ impl<'a> ToolContext<'a> {
             progress,
             cancellation,
             deadline,
+            environment: CommandEnvironment::default(),
         }
+    }
+
+    /// Runs this call's commands in `environment` instead of the baseline.
+    #[must_use]
+    pub fn with_environment(mut self, environment: CommandEnvironment) -> Self {
+        self.environment = environment;
+        self
     }
 
     /// Returns the session this call belongs to.
@@ -194,12 +203,18 @@ impl<'a> ToolContext<'a> {
         self.ports.blocking
     }
 
-    /// Returns the process executor, bound to this call's operation supervisor.
+    /// Returns the process executor, bound to this call's supervisor and environment.
     pub fn executor(&self) -> CallExecutor<'a> {
         CallExecutor::new(
             self.ports.executor,
             self.ports.operations.closed_notice(self.call_id),
+            self.environment.clone(),
         )
+    }
+
+    /// Returns the environment this call was admitted with.
+    pub const fn environment(&self) -> &CommandEnvironment {
+        &self.environment
     }
 
     /// Returns the blob port.
@@ -265,6 +280,7 @@ impl fmt::Debug for ToolContext<'_> {
             .field("ports", &self.ports)
             .field("cancellation", &self.cancellation)
             .field("deadline", &self.deadline)
+            .field("environment", &self.environment)
             .finish_non_exhaustive()
     }
 }

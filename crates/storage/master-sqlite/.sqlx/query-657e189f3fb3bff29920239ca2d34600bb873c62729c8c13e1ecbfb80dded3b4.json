@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE project_environments SET inputs = '../outside'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "657e189f3fb3bff29920239ca2d34600bb873c62729c8c13e1ecbfb80dded3b4"
+}

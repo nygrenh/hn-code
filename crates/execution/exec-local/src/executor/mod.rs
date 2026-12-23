@@ -114,6 +114,7 @@ pub(crate) fn into_port(error: Error) -> exec::Error {
     let kind = match error.kind() {
         ErrorKind::InvalidDirectory => exec::ErrorKind::InvalidDirectory,
         ErrorKind::Spawn => exec::ErrorKind::Spawn,
+        ErrorKind::EnvironmentChanged => exec::ErrorKind::EnvironmentChanged,
         ErrorKind::Io => exec::ErrorKind::Io,
         ErrorKind::Cleanup => exec::ErrorKind::Cleanup,
         ErrorKind::InvalidConfiguration | ErrorKind::Internal => exec::ErrorKind::Internal,

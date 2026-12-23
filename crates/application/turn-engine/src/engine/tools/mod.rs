@@ -149,6 +149,7 @@ impl Run<'_> {
             } else {
                 ToolDecision::NotPermitted
             },
+            environment: None,
         })
         .await?;
         let (tool, (source, options)) = match accepted {

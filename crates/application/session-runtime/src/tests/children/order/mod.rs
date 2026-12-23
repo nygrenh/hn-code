@@ -205,6 +205,7 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
                 ports.blocking,
                 parts.workspace_op_deadline,
             )),
+            environment: Arc::new(crate::BaselineEnvironment),
             spools: ports.spools,
             blobs: ports.blobs,
             store_deadline: parts.store_op_deadline,
@@ -222,12 +223,12 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
     ] {
         port.commit(request(call, effect)).await.expect("requested");
     }
-    let mut writing = port.start_child(start(write), cancel.clone());
+    let mut writing = port.start_child(start(write), None, cancel.clone());
     tokio::select! {
         started = &mut writing => panic!("the write overtook the read: {started:?}"),
         () = tokio::time::sleep(Duration::from_millis(50)) => {}
     }
-    timeout(WAIT, port.start_child(start(read), cancel))
+    timeout(WAIT, port.start_child(start(read), None, cancel))
         .await
         .expect("the read holds the first place")
         .expect("read started");
@@ -263,6 +264,7 @@ fn request(tool_call: ToolCallId, effect: event_records::Effect) -> TurnFact {
         effects: event_records::EffectSet::default().with(effect),
         args: agent::ToolArgs::try_new("{}").expect("args"),
         decision: ToolDecision::AutoAllowed,
+        environment: None,
     }
 }
 

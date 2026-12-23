@@ -381,6 +381,7 @@ pub(crate) fn project() -> ProjectInfo {
         created_at_ms: UnixMillis(1_000),
         revision: 1,
         ext: Vec::new(),
+        environment: None,
     }
 }
 

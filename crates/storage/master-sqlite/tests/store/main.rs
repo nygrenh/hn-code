@@ -3,6 +3,7 @@
 
 mod attention;
 mod device;
+mod environment;
 mod feed;
 mod idempotency;
 mod invite;

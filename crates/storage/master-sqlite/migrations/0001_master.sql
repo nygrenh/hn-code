@@ -37,6 +37,49 @@ CREATE TABLE projects (
   CHECK ((archived_at IS NULL) = (archived_by_kind IS NULL))
 ) STRICT;
 
+-- The captured command environment of a project; without a row commands use the baseline.
+-- Lists are separated by newlines, which their entries cannot hold.
+CREATE TABLE project_environments (
+  project_id          BLOB PRIMARY KEY REFERENCES projects(project_id) ON DELETE RESTRICT,
+  revision            INTEGER NOT NULL CHECK (revision >= 1),
+  shell               TEXT NOT NULL CHECK (length(shell) BETWEEN 1 AND 64),
+  inputs              TEXT NOT NULL CHECK (length(CAST(inputs AS BLOB)) <= 8448),
+  capture             TEXT NOT NULL CHECK (capture IN ('idle','running','failed')),
+  capture_source      BLOB NULL CHECK (capture_source IS NULL OR length(capture_source) = 32),
+  capture_at          INTEGER NULL CHECK (capture_at >= 0),
+  capture_by_kind     TEXT NULL CHECK (capture_by_kind IN ('master','device')),
+  capture_by_device   BLOB NULL CHECK (capture_by_device IS NULL OR length(capture_by_device) = 32) REFERENCES devices(device_id),
+  capture_failure     TEXT NULL CHECK (length(capture_failure) <= 32),
+  capture_message     TEXT NULL CHECK (length(CAST(capture_message AS BLOB)) BETWEEN 1 AND 512),
+  active_stale        TEXT NULL CHECK (active_stale IN ('refuse','accept')),
+  activated_at        INTEGER NULL CHECK (activated_at >= 0),
+  activated_by_kind   TEXT NULL CHECK (activated_by_kind IN ('master','device')),
+  activated_by_device BLOB NULL CHECK (activated_by_device IS NULL OR length(activated_by_device) = 32) REFERENCES devices(device_id),
+  updated_at          INTEGER NOT NULL CHECK (updated_at >= 0),
+  CHECK ((capture = 'idle') = (capture_at IS NULL)),
+  CHECK ((capture = 'running') = (capture_source IS NOT NULL)),
+  CHECK ((capture = 'running') = (capture_by_kind IS NOT NULL)),
+  CHECK ((capture = 'failed') = (capture_failure IS NOT NULL)),
+  CHECK ((capture = 'failed') = (capture_message IS NOT NULL)),
+  CHECK ((capture_by_kind IS 'device') = (capture_by_device IS NOT NULL)),
+  CHECK ((active_stale IS NULL) = (activated_at IS NULL)),
+  CHECK ((active_stale IS NULL) = (activated_by_kind IS NULL)),
+  CHECK ((activated_by_kind IS 'device') = (activated_by_device IS NOT NULL))
+) STRICT;
+CREATE TABLE project_environment_captures (
+  project_id  BLOB NOT NULL REFERENCES project_environments(project_id) ON DELETE CASCADE,
+  role        TEXT NOT NULL CHECK (role IN ('captured','active')),
+  identity    BLOB NOT NULL CHECK (length(identity) = 32),
+  source      BLOB NOT NULL CHECK (length(source) = 32),
+  shell       TEXT NOT NULL CHECK (length(shell) BETWEEN 1 AND 64),
+  inputs      TEXT NOT NULL CHECK (length(CAST(inputs AS BLOB)) <= 8448),
+  commit_name TEXT NOT NULL CHECK (length(CAST(commit_name AS BLOB)) BETWEEN 1 AND 64),
+  system      TEXT NOT NULL CHECK (length(CAST(system AS BLOB)) BETWEEN 1 AND 64),
+  variables   TEXT NOT NULL CHECK (length(CAST(variables AS BLOB)) <= 8448),
+  captured_at INTEGER NOT NULL CHECK (captured_at >= 0),
+  PRIMARY KEY (project_id, role)
+) STRICT;
+
 CREATE TABLE devices (
   device_id          BLOB PRIMARY KEY CHECK (length(device_id) = 32),
   static_pub         BLOB NOT NULL UNIQUE CHECK (length(static_pub) = 32),

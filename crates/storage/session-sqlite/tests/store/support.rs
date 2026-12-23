@@ -185,6 +185,7 @@ pub fn tool_completed(turn: TurnId, call: ToolCallId, status: ToolStatus) -> Too
         child_digest: None,
         capture: None,
         store_manifest: None,
+        environment: None,
     }
 }
 
@@ -515,6 +516,7 @@ impl Fixture {
             attempt_id: AttemptId::from_bytes(parent_bytes),
             deadline_ms: 1000,
             deadline_class: event_records::ToolDeadline::TurnBudget,
+            environment: None,
         })
         .await;
         parent
@@ -566,6 +568,7 @@ impl Fixture {
             attempt_id,
             deadline_ms: 1000,
             deadline_class: event_records::ToolDeadline::Native,
+            environment: None,
         })
         .await;
         attempt_id

@@ -10,7 +10,7 @@ use event_records::{
     EventSeq, FinishReason, ModelCallStatus, ReplayContent, ToolStatus, Usage,
 };
 use id_base::{ApprovalId, AttemptId, BlockId, ItemId, MessageId, ProfileId, ToolCallId, TurnId};
-use integrity_base::BlobDigest;
+use integrity_base::{BlobDigest, EnvironmentIdentity};
 use time_base::Timestamp;
 use work_queue::{Actor, Effects, FailureClass, Mode};
 
@@ -238,7 +238,7 @@ pub struct ToolCallRecord {
     pub subject: ToolSubject,
     pub args_digest: BlobDigest,
     pub args_size: u64,
-    pub environment: Option<BoundedText<128>>,
+    pub environment: Option<EnvironmentIdentity>,
     pub deadline_class: Option<ToolDeadline>,
     pub deadline_ms: Option<u64>,
     /// The decision and its matched rule.
@@ -295,7 +295,7 @@ pub struct ApprovalRecord {
     pub args: Option<BlobRef>,
     pub args_digest: BlobDigest,
     pub args_size: u64,
-    pub environment: Option<BoundedText<128>>,
+    pub environment: Option<EnvironmentIdentity>,
     pub remember_scopes: BoundedVec<ApprovalScope, 3>,
     /// The resolution; `None` while pending.
     pub resolution: Option<ApprovalResolution>,

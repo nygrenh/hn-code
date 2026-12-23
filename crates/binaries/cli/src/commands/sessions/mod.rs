@@ -78,6 +78,7 @@ fn rule_text(rule: &SessionRuleView) -> Option<String> {
         tool: rule.tool.clone(),
         effect: rule.effect,
         matcher,
+        environment: None,
     }))
 }
 

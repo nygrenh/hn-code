@@ -12,8 +12,9 @@ use session::{
     ToolDecision,
     re_exports::{
         ApprovalId, ApprovalScope, AttemptId, BlobRef, BlockId, BlockKind, BoundedVec, ChildDigest,
-        EffectSet, Effects, FailureClass, FinishReason, ModelCallStatus, RoundAdmission,
-        ToolCallId, ToolCapture, ToolDeadline, ToolOrigin, ToolStatus, ToolSubject, Usage,
+        EffectSet, Effects, EnvironmentIdentity, FailureClass, FinishReason, ModelCallStatus,
+        RoundAdmission, ToolCallId, ToolCapture, ToolDeadline, ToolOrigin, ToolStatus, ToolSubject,
+        Usage,
     },
 };
 
@@ -72,6 +73,9 @@ pub enum TurnFact {
         /// The policy decision with its matched rule; `NotPermitted` for a tool that
         /// is not in the registry or was not offered this round.
         decision: ToolDecision,
+        /// The captured environment it was decided with; the actor repeats it in the
+        /// approval, the start and the completion.
+        environment: Option<EnvironmentIdentity>,
     },
     /// `ApprovalRequested` for a `NeedsApproval` call. The actor adds the args
     /// preview and the policy's `timeout_at`, and starts the session timeout.

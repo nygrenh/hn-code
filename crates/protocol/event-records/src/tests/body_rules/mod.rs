@@ -46,7 +46,25 @@ fn rule(matcher: Matcher, pattern: &str) -> AllowRule {
         effect: Effect::RunProcess,
         matcher,
         pattern: BoundedText::new(pattern).unwrap(),
+        environment: None,
     }
+}
+
+#[test]
+fn only_a_process_rule_names_an_environment() {
+    let added = |effect| AllowRuleAdded {
+        rule: AllowRule {
+            effect,
+            environment: Some(integrity_base::EnvironmentIdentity::from_bytes([1; 32])),
+            ..rule(Matcher::Any, "")
+        },
+        approval_id: None,
+        ext: ExtList::empty(),
+    };
+    write(added(Effect::RunProcess)).unwrap();
+    let error = write(added(Effect::WriteWorkspace)).unwrap_err();
+    let field = "environment";
+    assert_eq!(error.kind(), ErrorKind::InvalidField { field });
 }
 
 #[test]

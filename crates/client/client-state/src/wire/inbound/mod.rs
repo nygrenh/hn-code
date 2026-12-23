@@ -464,7 +464,7 @@ fn approval_summary(
         args: approval.args.map(blob_ref),
         args_digest: BlobDigest::from_bytes(approval.args_digest.into_bytes()),
         args_size: approval.args_size,
-        environment: approval.environment,
+        environment: approval.environment.map(super::intent_in::environment_id),
         remember_scopes: approval
             .remember_scopes
             .into_iter()
@@ -513,6 +513,10 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
         PreconditionCurrent::ActiveSessions(count) => PreconditionView::ActiveSessions(count),
         PreconditionCurrent::LastDevice => PreconditionView::LastDevice,
         PreconditionCurrent::InviteConsumed => PreconditionView::InviteConsumed,
+        // No client request here can meet these yet.
+        PreconditionCurrent::CaptureRunning | PreconditionCurrent::Environment(_) => {
+            PreconditionView::Other
+        }
     }
 }
 

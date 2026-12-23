@@ -200,6 +200,8 @@ fn precondition_current_round_trips_every_tag() {
         PreconditionCurrent::ActiveSessions(4),
         PreconditionCurrent::Incomplete,
         PreconditionCurrent::ProjectArchived,
+        PreconditionCurrent::CaptureRunning,
+        PreconditionCurrent::Environment(EnvironmentProblemW::SOURCE_CHANGED),
     ];
     for (index, current) in all.into_iter().enumerate() {
         let open = current.to_open().expect("encode");
@@ -304,6 +306,7 @@ fn rule_matcher_round_trips_and_bounds_its_pattern() {
         matcher: RuleMatcher::ArgvPrefix(vec!["a".to_owned(); MAX_MATCHER_ARGS + 1])
             .to_open()
             .expect("encode"),
+        environment: None,
     };
     assert_eq!(
         too_many.validate().map_err(|e| e.kind()),
