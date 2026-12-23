@@ -181,7 +181,7 @@ Messages and answers are shown as Markdown: headings, lists, quotes, tables, str
 
 What the assistant does appears between its messages as short rows:
 
-- A tool call is one row: a verb and its subject (`Read src/main.rs`, `Searched`, `Edited`, `Wrote`, `Ran cargo test`, or `Used` for other tools). While it runs the verb is in the present tense and the last lines of output show. A finished edit shows how many lines it added and removed; a command shows **Done** or **Failed**.
+- A tool call is one row: a verb and its subject (`Read src/main.rs`, `Searched`, `Listed files`, `Edited`, `Wrote`, `Ran cargo test`, or `Used` for other tools). While it runs the verb is in the present tense and the last lines of output show. A finished edit shows how many lines it added and removed; a command shows **Done** or **Failed**.
 - A script is one **Ran script** row named after its first comment or statement. While it runs it shows how many calls have finished, the calls in flight and the elapsed time; afterwards how many calls it made, and how many failed or were denied. A failed script says so and never **Done**. Opened, it shows the source, what the script printed and its calls, a page at a time.
 - The chevron opens what the call did: the change as a diff, else the command's output (the first lines until you **Expand** it), else why it failed.
 - A **Thought** row is the model's reasoning, one line until opened.

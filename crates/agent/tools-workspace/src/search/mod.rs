@@ -1,4 +1,4 @@
-//! `search{pattern, path_glob?, literal?}`: a bounded in-process walk and line match.
+//! `search{pattern, path_glob?, literal?, include_ignored?}`: a bounded in-process walk and line match.
 use crate::prelude::*;
 
 use agent::{
@@ -6,37 +6,35 @@ use agent::{
     ToolOutcome, Truncation,
 };
 use base::BoxFuture;
-use folder::{EntryKind, ReadWindow, WalkLimits, WorkspaceHandle, WorkspacePath};
+use folder::{Listing, ReadWindow, WorkspaceHandle, WorkspacePath};
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use std::{fmt, time::Duration};
 
 use crate::{
-    args::{from_folder, parse, slash_path},
+    args::parse,
     bounded::{Stop, blocking},
     glob,
     registry::describe,
     report::{Meta, finish, text, unfinished},
     shape::{Decl, OPT, REQ, signature},
+    walk::{MAX_WALK_ENTRIES, WALK_CUT, files, walk},
 };
 
 const NAME: &str = "search";
 const DESCRIPTION: &str = "Search the workspace's text files line by line. `pattern` is a \
     regular expression, or plain text when `literal` is true. `path_glob` limits the files: \
     `*` and `?` match within a path segment, `**` spans segments, and a glob without `/` \
-    matches file names. Results are bounded by a match limit and a file-walk limit; when the \
+    matches file names. Files that git ignores are left out unless `include_ignored` is true. \
+    Results are bounded by a match limit and a file-walk limit; when the \
     result is truncated, matches were left out, so narrow `path_glob` or `pattern`. Scripts must \
     check `truncated`. Files over 1 MiB and binary files are skipped and counted in `skipped`.";
-const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false}},"required":["pattern"],"additionalProperties":false}"#;
+const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false},"include_ignored":{"type":"boolean","default":false,"description":"Also search files that git ignores, such as build output"}},"required":["pattern"],"additionalProperties":false}"#;
 
-/// Longest accepted pattern or glob, in bytes.
+/// Longest accepted pattern, in bytes.
 const MAX_PATTERN_BYTES: usize = 1024;
 /// Compiled regex size bound.
 const MAX_REGEX_BYTES: usize = 1024 * 1024;
-/// Entries the walk visits at most.
-const MAX_WALK_ENTRIES: usize = 20_000;
-/// Directory depth the walk descends to.
-const MAX_WALK_DEPTH: usize = 64;
 /// Larger files are skipped.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// Matches reported at most.
@@ -65,6 +63,12 @@ const INPUT: &[Decl] = &[
         FieldType::Bool,
         OPT,
         "Treat pattern as plain text.",
+    ),
+    (
+        "include_ignored",
+        FieldType::Bool,
+        OPT,
+        "Also search files that git ignores.",
     ),
 ];
 const OUTPUT: &[Decl] = &[
@@ -110,6 +114,8 @@ struct Args {
     path_glob: Option<String>,
     #[serde(default)]
     literal: bool,
+    #[serde(default)]
+    include_ignored: bool,
 }
 
 /// Searches workspace files; see the crate docs.
@@ -142,11 +148,12 @@ impl SearchTool {
             pattern,
             path_glob,
             literal,
+            include_ignored,
         } = parse(&args)?;
         let matcher = compile(&pattern, literal)?;
         if path_glob
             .as_ref()
-            .is_some_and(|glob| glob.len() > MAX_PATTERN_BYTES)
+            .is_some_and(|glob| glob.len() > glob::MAX_GLOB_BYTES)
         {
             return Err(tools_workspace_err!(
                 InvalidArguments,
@@ -155,7 +162,14 @@ impl SearchTool {
         }
         let stop = Stop::of(&context);
         let step = blocking(&context, NAME, move |workspace| {
-            scan(workspace, &matcher, path_glob.as_deref(), &stop)
+            let listing = walk(workspace, &WorkspacePath::root(), include_ignored)?;
+            Ok(scan(
+                workspace,
+                &listing,
+                &matcher,
+                path_glob.as_deref(),
+                &stop,
+            ))
         })
         .await;
         let found = match unfinished(step, NAME) {
@@ -243,9 +257,7 @@ impl Found {
             ));
         }
         if self.walk_bound {
-            header.push_str(&format!(
-                "; truncated: the walk stopped at {MAX_WALK_ENTRIES} entries, later files were not searched"
-            ));
+            header.push_str(&format!("; {WALK_CUT}, later files were not searched"));
         }
         if self.stopped {
             header.push_str("; truncated: stopped early by the deadline or a stop");
@@ -283,27 +295,17 @@ fn compile(pattern: &str, literal: bool) -> Result<Regex, Error> {
 
 fn scan(
     workspace: &dyn WorkspaceHandle,
+    listing: &Listing,
     matcher: &Regex,
     path_glob: Option<&str>,
     stop: &Stop,
-) -> Result<Found, Error> {
-    let limits = WalkLimits::new(MAX_WALK_ENTRIES, MAX_WALK_DEPTH);
-    let listing = workspace
-        .walk(&WorkspacePath::root(), limits)
-        .map_err(from_folder)?;
+) -> Found {
     let max_bytes = MAX_FILE_BYTES.min(workspace.limits().max_read_bytes());
     let mut found = Found {
         walk_bound: listing.is_truncated(),
         ..Found::default()
     };
-    for entry in listing.entries() {
-        if entry.kind() != EntryKind::File {
-            continue;
-        }
-        let path = slash_path(entry.path());
-        if path_glob.is_some_and(|glob| !glob::matches(glob, &path)) {
-            continue;
-        }
+    for (entry, path) in files(listing, path_glob) {
         if stop.reached() {
             found.stopped = true;
             break;
@@ -345,7 +347,7 @@ fn scan(
             break;
         }
     }
-    Ok(found)
+    found
 }
 
 fn cut(line: &str) -> &str {

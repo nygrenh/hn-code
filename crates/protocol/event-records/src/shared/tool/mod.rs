@@ -91,7 +91,8 @@ impl ChildGroup {
     pub fn from_name(name: &str) -> Self {
         match name {
             "read_file" => Self::ReadFile,
-            "search" => Self::Search,
+            // Both look through the project, so they share a counter.
+            "search" | "find_files" => Self::Search,
             "edit" => Self::Edit,
             "write" => Self::Write,
             "run_command" => Self::RunCommand,

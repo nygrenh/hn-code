@@ -7,7 +7,7 @@
 )]
 
 use hn_code_folder::{
-    EntryKind, ErrorKind, FileLimits, LocalWorkspaceHandle, ReadWindow, WalkLimits,
+    EntryKind, ErrorKind, FileLimits, IgnoredFiles, LocalWorkspaceHandle, ReadWindow, WalkLimits,
     WorkspaceHandle, WorkspacePath,
 };
 use std::{
@@ -96,7 +96,10 @@ fn symlink_to_outside_is_refused_for_every_operation() {
         ErrorKind::PathEscape
     );
     assert_eq!(
-        escape_kind(handle.walk(&path("dir-link"), WalkLimits::new(10, 4))),
+        escape_kind(handle.walk(
+            &path("dir-link"),
+            WalkLimits::new(10, 4, IgnoredFiles::Skip)
+        )),
         ErrorKind::PathEscape
     );
     assert_eq!(
@@ -280,7 +283,10 @@ fn walk_is_bounded_skips_git_and_does_not_follow_symlinks() {
     symlink(fixture.outside(), root.join("c-link")).expect("link");
     let handle = fixture.handle(FileLimits::DEFAULT);
     let all = handle
-        .walk(&WorkspacePath::root(), WalkLimits::new(100, 10))
+        .walk(
+            &WorkspacePath::root(),
+            WalkLimits::new(100, 10, IgnoredFiles::Skip),
+        )
         .expect("walk");
     let names: Vec<String> = all
         .entries()
@@ -308,12 +314,15 @@ fn walk_is_bounded_skips_git_and_does_not_follow_symlinks() {
     let shallow = handle.list(&WorkspacePath::root(), 100).expect("list");
     assert_eq!(shallow.entries().len(), 3);
     let bounded = handle
-        .walk(&WorkspacePath::root(), WalkLimits::new(2, 10))
+        .walk(
+            &WorkspacePath::root(),
+            WalkLimits::new(2, 10, IgnoredFiles::Skip),
+        )
         .expect("bounded");
     assert_eq!(bounded.entries().len(), 2);
     assert!(bounded.is_truncated());
     assert_eq!(
-        escape_kind(handle.walk(&path("b"), WalkLimits::new(1, 1))),
+        escape_kind(handle.walk(&path("b"), WalkLimits::new(1, 1, IgnoredFiles::Skip))),
         ErrorKind::InvalidRequest { field: "path" }
     );
 }
@@ -351,7 +360,10 @@ fn a_hidden_directory_is_neither_reachable_nor_listed() {
         );
     }
     let listing = handle
-        .walk(&WorkspacePath::root(), WalkLimits::new(100, 10))
+        .walk(
+            &WorkspacePath::root(),
+            WalkLimits::new(100, 10, IgnoredFiles::Skip),
+        )
         .expect("walk");
     assert_eq!(listing.entries().len(), 1, "only the link");
 }

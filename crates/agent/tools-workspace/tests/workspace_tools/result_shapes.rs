@@ -56,7 +56,7 @@ fn every_tool_declares_a_signature() {
 #[test]
 fn descriptions_teach_checking_truncation() {
     let fixture = Fixture::new();
-    for name in ["read_file", "search"] {
+    for name in ["read_file", "search", "find_files"] {
         let tool = fixture.registry.get(name).expect("tool");
         let description = tool.descriptor().description();
         assert!(description.contains("truncated"), "{name}");
@@ -112,7 +112,38 @@ async fn search_walk_ceiling_is_reported() {
     assert_eq!(shape.truncation(), Truncation::Truncated);
     assert_eq!(label(shape, "reason").as_deref(), Some("walk_limit"));
     assert_eq!(int(shape, "walk_limit"), Some(20_000));
+    assert!(outcome.summary().contains("the project walk stopped"));
     conforms(&fixture, "search", &outcome);
+
+    let listed = fixture
+        .call("find_files", r#"{"pattern":"late.txt"}"#)
+        .await;
+    let shape = result(&listed);
+    assert_eq!(shape.truncation(), Truncation::Truncated);
+    assert_eq!(label(shape, "reason").as_deref(), Some("walk_limit"));
+    assert!(listed.summary().starts_with("0 files; truncated"));
+    let narrowed = fixture.call("find_files", r#"{"path":"zzz"}"#).await;
+    assert_eq!(body(&narrowed), "zzz/late.txt");
+}
+
+#[tokio::test]
+async fn an_ignored_folder_above_the_walk_ceiling_hides_no_source() {
+    let fixture = Fixture::new();
+    fixture.write(".gitignore", "a-out/\n");
+    for index in 0..20_100 {
+        fixture.write(&format!("a-out/d{}/f{index}.txt", index % 50), "x\n");
+    }
+    fixture.write("a-out/found.txt", "needle\n");
+    fixture.write("src/late.txt", "needle\n");
+    let outcome = fixture.call("search", r#"{"pattern":"needle"}"#).await;
+    assert_eq!(result(&outcome).truncation(), Truncation::Complete);
+    assert_eq!(body(&outcome), "src/late.txt:1: needle");
+    let all = fixture
+        .call("search", r#"{"pattern":"needle","include_ignored":true}"#)
+        .await;
+    assert_eq!(result(&all).truncation(), Truncation::Truncated);
+    assert!(body(&all).contains("a-out/found.txt:1: needle"));
+    conforms(&fixture, "search", &all);
 }
 
 #[tokio::test]

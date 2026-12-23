@@ -42,7 +42,7 @@ pub(crate) fn tail_lines(data: &[u8], max: usize) -> String {
 pub(crate) const fn icon_of(kind: ToolKind) -> Icon {
     match kind {
         ToolKind::Read => Icon::File,
-        ToolKind::Search => Icon::Search,
+        ToolKind::Search | ToolKind::Find => Icon::Search,
         ToolKind::Edit | ToolKind::Write => Icon::Pencil,
         ToolKind::Run => Icon::Terminal,
         ToolKind::Script => Icon::FileCode,

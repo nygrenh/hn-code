@@ -92,6 +92,8 @@ async fn malformed_arguments_are_error_outcomes() {
         ),
         ("read_file", "{}"),
         ("search", r#"{"pattern":"x","literal":"yes"}"#),
+        ("search", r#"{"pattern":"x","include_ignored":1}"#),
+        ("find_files", r#"{"pattern":7}"#),
         ("edit", r#"{"path":"a.txt","old":"x"}"#),
         ("edit", r#"{"path":"a.txt","old":"","new":"y"}"#),
         ("edit", r#"{"path":"a.txt","old":"x","new":"x"}"#),

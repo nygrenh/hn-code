@@ -8,11 +8,11 @@ use agent::{
 use std::{fmt, sync::Arc, time::Duration};
 
 use crate::{
-    EditTool, ReadFileTool, RunCommandTool, SearchTool, WriteTool,
+    EditTool, FindFilesTool, ReadFileTool, RunCommandTool, SearchTool, WriteTool,
     args::{slash_path, workspace_path},
 };
 
-/// `read_file`, `search`, `edit`, `write` and `run_command`, in that order.
+/// `read_file`, `search`, `find_files`, `edit`, `write` and `run_command`, in that order.
 ///
 /// Dispatch goes only through [`ToolRegistry::get`]; an unknown name is `None`.
 pub struct WorkspaceTools {
@@ -39,6 +39,7 @@ impl WorkspaceTools {
         Ok(vec![
             Arc::new(ReadFileTool::try_new()?),
             Arc::new(SearchTool::try_new()?),
+            Arc::new(FindFilesTool::try_new()?),
             Arc::new(EditTool::try_new()?),
             Arc::new(WriteTool::try_new()?),
             Arc::new(RunCommandTool::try_new()?),

@@ -207,7 +207,7 @@ fn counted(count: u32, noun: &str) -> String {
 const fn group(group: ChildGroup) -> &'static str {
     match group {
         ChildGroup::ReadFile => "read_file",
-        ChildGroup::Search => "search",
+        ChildGroup::Search => "search or find_files",
         ChildGroup::Edit => "edit",
         ChildGroup::Write => "write",
         ChildGroup::RunCommand => "run_command",

@@ -1,7 +1,7 @@
 //! Built-in workspace tools for the agent turn engine.
 //!
-//! [`WorkspaceTools`] is the registry of `read_file`, `search`, `edit`, `write`
-//! and `run_command`. Each tool parses its JSON arguments strictly (unknown
+//! [`WorkspaceTools`] is the registry of `read_file`, `search`, `find_files`,
+//! `edit`, `write` and `run_command`. Each tool parses its JSON arguments strictly (unknown
 //! fields are refused), runs filesystem work on the context's blocking pool and
 //! processes through the context's executor, and reports model-actionable
 //! failures (bad arguments, path escapes, size bounds, no or ambiguous match)
@@ -35,6 +35,7 @@ error_base::define_error!(
 );
 
 pub use edit::EditTool;
+pub use find_files::FindFilesTool;
 pub use read_file::ReadFileTool;
 pub use registry::WorkspaceTools;
 pub use run_command::RunCommandTool;
@@ -45,6 +46,7 @@ mod args;
 mod bounded;
 mod diff;
 mod edit;
+mod find_files;
 mod glob;
 mod read_file;
 mod registry;
@@ -52,6 +54,7 @@ mod report;
 mod run_command;
 mod search;
 mod shape;
+mod walk;
 mod write;
 
 pub mod prelude;

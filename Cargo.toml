@@ -121,6 +121,7 @@ regex = { version = "1.13.2", default-features = false, features = [
   "std",
   "unicode",
 ] }
+ignore = { version = "0.4.35", default-features = false }
 similar = { version = "3.3.0", default-features = false, features = ["text"] }
 
 [workspace.dependencies.base]

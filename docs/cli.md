@@ -421,8 +421,8 @@ A session has a mode; `hn-code send --mode` overrides it for one turn.
 
 | mode    | calls a script may make                                                                 |
 | ------- | --------------------------------------------------------------------------------------- |
-| `ask`   | read-only tools: `read_file`, `search`                                                  |
-| `plan`  | read-only tools: `read_file`, `search`                                                  |
+| `ask`   | read-only tools: `read_file`, `search`, `find_files`                                    |
+| `plan`  | read-only tools: `read_file`, `search`, `find_files`                                    |
 | `agent` | all built-in tools; edits and commands gated by the session's allow-rules and approvals |
 
 The model works by running Python scripts (`run_script`) that call these tools; each call is checked, approved and recorded by itself. `run_script` has no permission of its own, and no rule can be made for it. See [Scripts](architecture.md#scripts).
@@ -431,9 +431,12 @@ Built-in workspace tools (`hn-code-tools-workspace`):
 
 - `read_file`: read a UTF-8 text file in the project folder (`read_workspace`).
 - `search`: search the project folder's text files line by line (`read_workspace`).
+- `find_files`: list the project folder's files, optionally by glob or below one folder (`read_workspace`).
 - `edit`: replace text that occurs exactly once in a file (`write_workspace`).
 - `write`: create a file or replace its whole contents (`write_workspace`).
 - `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds (`run_process`, `write_workspace`).
+
+`search` and `find_files` leave out what git ignores unless the call sets `include_ignored`. They follow the `.gitignore` files inside the project folder and its `.git/info/exclude`, and nothing outside it: not your global git ignore file, not the `.gitignore` files above a project that is a subfolder of its repository, and not `info/exclude` in a linked worktree. A file that git tracks although a pattern ignores it is left out too. Naming an ignored folder as `find_files`' `path` lists it, and `read_file` reads ignored files as usual.
 
 Reads are always allowed. In `agent` mode editing and running commands need a matching session allow-rule or an approval, unless the [saved defaults](#defaults-for-new-sessions) already allow them for new sessions; `ask` and `plan` allow neither. A rule for `run_process` also covers the writes of the same command. **Commands are not sandboxed**: a command can do anything your account can, including outside the project folder. There is no network tool, so there is no network permission. A rule that could never apply (a read rule, or one for an effect no tool declares) is refused instead of stored.
 

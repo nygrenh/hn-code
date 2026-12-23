@@ -14,6 +14,8 @@ pub enum ToolKind {
     Read,
     /// Searches the project.
     Search,
+    /// Lists files of the project.
+    Find,
     /// Changes part of a file.
     Edit,
     /// Writes a whole file.
@@ -31,6 +33,7 @@ pub fn tool_kind(name: &str) -> ToolKind {
     match name {
         "read_file" => ToolKind::Read,
         "search" => ToolKind::Search,
+        "find_files" => ToolKind::Find,
         "edit" => ToolKind::Edit,
         "write" => ToolKind::Write,
         "run_command" => ToolKind::Run,
@@ -46,6 +49,8 @@ pub const fn tool_verb(kind: ToolKind, done: bool) -> &'static str {
         (ToolKind::Read, false) => "Reading",
         (ToolKind::Search, true) => "Searched",
         (ToolKind::Search, false) => "Searching",
+        (ToolKind::Find, true) => "Listed files",
+        (ToolKind::Find, false) => "Listing files",
         (ToolKind::Edit, true) => "Edited",
         (ToolKind::Edit, false) => "Editing",
         (ToolKind::Write, true) => "Wrote",
@@ -64,6 +69,7 @@ pub const fn tool_request(kind: ToolKind) -> &'static str {
     match kind {
         ToolKind::Read => "Read",
         ToolKind::Search => "Search",
+        ToolKind::Find => "List files",
         ToolKind::Edit => "Edit",
         ToolKind::Write => "Write",
         ToolKind::Run => "Run",
@@ -72,18 +78,19 @@ pub const fn tool_request(kind: ToolKind) -> &'static str {
     }
 }
 
-/// The argument that names what a `kind` of call acts on.
-const fn subject_field(kind: ToolKind) -> Option<&'static str> {
+/// The arguments that name what a `kind` of call acts on; the first one given counts.
+const fn subject_fields(kind: ToolKind) -> &'static [&'static str] {
     match kind {
-        ToolKind::Run => Some("command"),
-        ToolKind::Search => Some("pattern"),
-        ToolKind::Read | ToolKind::Edit | ToolKind::Write => Some("path"),
-        ToolKind::Script => Some("code"),
-        ToolKind::Other => None,
+        ToolKind::Run => &["command"],
+        ToolKind::Search => &["pattern"],
+        ToolKind::Find => &["pattern", "path"],
+        ToolKind::Read | ToolKind::Edit | ToolKind::Write => &["path"],
+        ToolKind::Script => &["code"],
+        ToolKind::Other => &[],
     }
 }
 
-/// What a call acts on: the command, the path, the search text or a script's first line.
+/// What a call acts on: the command, the path, the search text, the glob or a script's first line.
 pub fn tool_subject(call: &ToolCallView) -> String {
     let args = match &call.args {
         ContentView::Inline(text) => Some(text.as_str()),
@@ -107,10 +114,11 @@ fn subject(tool: &str, subject: &ToolSubject, args: Option<&str>) -> Option<Stri
     {
         return derived;
     }
-    let Some(field) = subject_field(kind) else {
+    let fields = subject_fields(kind);
+    if fields.is_empty() {
         return Some(tool.to_owned());
-    };
-    let named = args.and_then(|args| json_str_field(args, field));
+    }
+    let named = args.and_then(|args| fields.iter().find_map(|field| json_str_field(args, field)));
     match kind {
         ToolKind::Script => named.map(|source| crate::script_title(&source)),
         // The generic text of an unnamed subject says nothing.
@@ -128,9 +136,12 @@ pub fn tool_change(call: &ToolCallView) -> Option<(String, String)> {
     match tool_kind(&call.tool) {
         ToolKind::Edit => Some((call.arg_str("old")?, call.arg_str("new")?)),
         ToolKind::Write => Some((String::new(), call.arg_str("content")?)),
-        ToolKind::Read | ToolKind::Search | ToolKind::Run | ToolKind::Script | ToolKind::Other => {
-            None
-        }
+        ToolKind::Read
+        | ToolKind::Search
+        | ToolKind::Find
+        | ToolKind::Run
+        | ToolKind::Script
+        | ToolKind::Other => None,
     }
 }
 
@@ -149,6 +160,7 @@ pub const fn approval_question(kind: ToolKind) -> &'static str {
     match kind {
         ToolKind::Read => "Let hn-code read this file?",
         ToolKind::Search => "Let hn-code search the project?",
+        ToolKind::Find => "Let hn-code list the project's files?",
         ToolKind::Edit => "Let hn-code edit this file?",
         ToolKind::Write => "Let hn-code write this file?",
         ToolKind::Run => "Let hn-code run this command?",
@@ -339,6 +351,13 @@ mod tests {
         assert_eq!(tool_change(&write), Some((String::new(), "hi".into())));
         assert_eq!(tool_subject(&call("read_file", "{")), "");
         assert_eq!(tool_subject(&call("mystery", "{}")), "mystery");
+        for (args, subject) in [
+            (r#"{"pattern":"*.rs","path":"src"}"#, "*.rs"),
+            (r#"{"path":"src"}"#, "src"),
+            ("{}", ""),
+        ] {
+            assert_eq!(tool_subject(&call("find_files", args)), subject);
+        }
         let script = call(
             "run_script",
             r##"{"code":"# Find users\nawait tools.search()"}"##,
@@ -427,6 +446,8 @@ mod tests {
     fn rows_read_in_both_tenses() {
         assert_eq!(tool_verb(tool_kind("run_command"), false), "Running");
         assert_eq!(tool_verb(tool_kind("edit"), true), "Edited");
+        assert_eq!(tool_verb(tool_kind("find_files"), true), "Listed files");
+        assert_eq!(tool_verb(tool_kind("find_files"), false), "Listing files");
         assert_eq!(tool_verb(tool_kind("mystery"), true), "Used");
     }
 

@@ -58,7 +58,10 @@ async fn the_prompt_declares_the_calls_of_the_mode_and_no_others() {
     for (mode, changes) in [("ask", false), ("plan", false), ("agent", true)] {
         world.turn_with(&session, &["--mode", mode]).await;
         let system = world.model.last_request()["messages"][0].to_string();
-        assert!(system.contains("async def read_file("), "{mode}: {system}");
+        for name in ["read_file", "search", "find_files"] {
+            let declared = system.contains(&format!("async def {name}("));
+            assert!(declared, "{mode} {name}: {system}");
+        }
         for name in ["edit", "write", "run_command"] {
             let declared = system.contains(&format!("async def {name}("));
             assert_eq!(declared, changes, "{mode} {name}: {system}");

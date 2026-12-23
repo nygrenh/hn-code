@@ -244,7 +244,7 @@ impl WorkspaceHandle for LocalWorkspaceHandle {
                 "workspace path is not a directory"
             ));
         }
-        walk::walk(&real, path, limits, self.hidden.as_deref())
+        walk::walk(&self.root, &real, path, limits, self.hidden.as_deref())
     }
 }
 

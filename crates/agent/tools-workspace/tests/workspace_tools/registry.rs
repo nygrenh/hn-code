@@ -14,7 +14,7 @@ fn args(json: &str) -> ToolArgs {
 }
 
 #[test]
-fn registry_lists_the_five_tools_with_their_effects_and_outputs() {
+fn registry_lists_the_tools_with_their_effects_and_outputs() {
     let registry = registry();
     let table: Vec<(&str, EffectSet, OutputKind)> = registry
         .descriptors()
@@ -29,6 +29,7 @@ fn registry_lists_the_five_tools_with_their_effects_and_outputs() {
         [
             ("read_file", read, OutputKind::Text),
             ("search", read, OutputKind::Text),
+            ("find_files", read, OutputKind::Text),
             ("edit", write, OutputKind::Diff),
             ("write", write, OutputKind::Diff),
             ("run_command", process, OutputKind::Process),
@@ -148,9 +149,12 @@ fn file_tool_subjects_are_normalized_paths_and_opaque_when_invalid() {
             "{name}"
         );
     }
-    let search = registry.get("search").expect("search");
-    assert_eq!(
-        search.policy_subject(&args(r#"{"pattern":"x"}"#)),
-        PolicySubject::opaque()
-    );
+    for name in ["search", "find_files"] {
+        let tool = registry.get(name).expect(name);
+        assert_eq!(
+            tool.policy_subject(&args(r#"{"pattern":"x"}"#)),
+            PolicySubject::opaque(),
+            "{name}"
+        );
+    }
 }

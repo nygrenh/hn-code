@@ -10,6 +10,7 @@
 
 mod environments;
 mod files;
+mod find_files;
 mod fixtures;
 mod read_windows;
 mod registry;

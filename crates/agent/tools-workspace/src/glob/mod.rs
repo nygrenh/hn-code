@@ -1,6 +1,9 @@
-//! Path globs for `search`, in time bounded by pattern × path length.
+//! Path globs for `search` and `find_files`, in time bounded by pattern × path length.
 #![expect(unused_imports, reason = "the mandatory prelude import is unused here")]
 use crate::prelude::*;
+
+/// Longest accepted glob, in bytes.
+pub(crate) const MAX_GLOB_BYTES: usize = 1024;
 
 /// Matches a `/`-separated path. `*` and `?` stay within a segment and a whole
 /// `**` segment spans any number of segments. A pattern without `/` matches

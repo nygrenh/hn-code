@@ -3,9 +3,11 @@ use crate::prelude::*;
 
 use std::{fmt, path::Path};
 
+pub use limits::{IgnoredFiles, WalkLimits};
 pub use local::LocalWorkspaceHandle;
 pub use path::WorkspacePath;
 
+mod limits;
 mod local;
 mod path;
 mod walk;
@@ -60,19 +62,34 @@ pub trait WorkspaceHandle: Send + Sync {
     /// subdirectories, depth first. Directories at the depth bound are listed
     /// but not entered. Symlinks are reported, never followed; `.git` is skipped.
     ///
+    /// [`IgnoredFiles::Skip`] leaves out what `.gitignore` files and
+    /// `.git/info/exclude` ignore: such folders are not entered and nothing in
+    /// them counts as an entry. A tracked file that a pattern ignores is left
+    /// out too, because the git index is not read. Naming an ignored folder as
+    /// `path` lists it.
+    ///
+    /// Rules come only from regular files inside the root. A project folder
+    /// below its repository's top therefore misses the rules above it, and a
+    /// linked worktree misses `info/exclude`. Global git rules are not read. An
+    /// ignore file that is a symlink, unreadable or too large has no effect; an
+    /// invalid line is passed over.
+    ///
+    /// The names read and the patterns checked are bounded too. A walk that
+    /// reaches either bound ends early and reports itself truncated.
+    ///
     /// # Errors
     ///
     /// `PathEscape`, `NotFound`, `InvalidRequest{path}` for a non-directory,
     /// `Io`. No side effects.
     fn walk(&self, path: &WorkspacePath, limits: WalkLimits) -> Result<Listing, Error>;
 
-    /// Lists one directory: [`Self::walk`] with depth 1.
+    /// Lists one directory, ignored entries included: [`Self::walk`] with depth 1.
     ///
     /// # Errors
     ///
     /// As [`Self::walk`].
     fn list(&self, path: &WorkspacePath, max_entries: usize) -> Result<Listing, Error> {
-        self.walk(path, WalkLimits::new(max_entries, 1))
+        self.walk(path, WalkLimits::new(max_entries, 1, IgnoredFiles::Include))
     }
 }
 
@@ -124,33 +141,6 @@ impl FileLimits {
 impl Default for FileLimits {
     fn default() -> Self {
         Self::DEFAULT
-    }
-}
-
-/// Entry and depth bounds of one walk. Zero values are raised to one.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct WalkLimits {
-    max_entries: usize,
-    max_depth: usize,
-}
-
-impl WalkLimits {
-    /// Creates bounds; depth 1 lists only the directory's own entries.
-    pub fn new(max_entries: usize, max_depth: usize) -> Self {
-        Self {
-            max_entries: max_entries.max(1),
-            max_depth: max_depth.max(1),
-        }
-    }
-
-    /// Returns the most entries returned.
-    pub const fn max_entries(&self) -> usize {
-        self.max_entries
-    }
-
-    /// Returns the deepest level descended into.
-    pub const fn max_depth(&self) -> usize {
-        self.max_depth
     }
 }
 
@@ -306,7 +296,7 @@ impl Listing {
         &self.entries
     }
 
-    /// Returns whether the entry bound left entries out.
+    /// Returns whether an entry or work bound left entries out.
     pub const fn is_truncated(&self) -> bool {
         self.truncated
     }

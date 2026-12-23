@@ -87,7 +87,7 @@ fn action(tool: &str, args: &str) -> Action {
         ToolKind::Run => Action::Run(Object::program(&subject)),
         ToolKind::Edit => Action::Edit(Object::file(&subject)),
         ToolKind::Write => Action::Write(Object::file(&subject)),
-        ToolKind::Read | ToolKind::Search | ToolKind::Script | ToolKind::Other => {
+        ToolKind::Read | ToolKind::Search | ToolKind::Find | ToolKind::Script | ToolKind::Other => {
             Action::Tool(Object::tool(tool))
         }
     }

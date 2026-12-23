@@ -266,3 +266,16 @@ fn hash_is_the_tagged_hash_of_the_exact_bytes() {
     let encoded = genesis(session_created());
     assert_eq!(encoded.hash(), EventHash::of_record(encoded.as_bytes()));
 }
+
+#[test]
+fn both_ways_to_look_through_a_project_share_a_counter() {
+    use crate::ChildGroup;
+    for (name, group) in [
+        ("search", ChildGroup::Search),
+        ("find_files", ChildGroup::Search),
+        ("read_file", ChildGroup::ReadFile),
+        ("Find_files", ChildGroup::Other),
+    ] {
+        assert_eq!(ChildGroup::from_name(name), group, "{name}");
+    }
+}

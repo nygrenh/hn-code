@@ -89,6 +89,7 @@ async fn every_tool_registers_and_finishes_its_operation() {
     for (name, args) in [
         ("read_file", r#"{"path":"a.txt"}"#),
         ("search", r#"{"pattern":"needle"}"#),
+        ("find_files", "{}"),
         ("edit", r#"{"path":"a.txt","old":"needle","new":"pin"}"#),
         ("write", r#"{"path":"b.txt","content":"x"}"#),
         ("run_command", r#"{"command":"true"}"#),

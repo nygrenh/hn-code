@@ -33,6 +33,26 @@ print("was", before["text"].count("hello"), "now", ran["output"], ran["exitCode"
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_script_finds_project_files_without_ignored_ones() {
+    let world = World::new(Defaults::Allow).await;
+    let session = world.session("agent").await;
+    let code = r#"
+await tools.write(path=".gitignore", content="out/\n")
+await tools.write(path="out/made.txt", content="hello\n")
+found = await tools.find_files()
+print(found["text"].splitlines(), found["files"], found["truncated"])
+every = await tools.find_files(pattern="*.txt", include_ignored=True)
+print(every["text"].splitlines())
+hits = await tools.search(pattern="hello")
+print(hits["matches"], hits["text"])
+"#;
+    let told = world.script(&session, code).await;
+    assert!(told.contains("['.gitignore', 'README'] 2 False"), "{told}");
+    assert!(told.contains("['out/made.txt']"), "{told}");
+    assert!(told.contains("1 README:1: hello"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failing_command_is_a_result_and_its_output_stays_readable() {
     let world = World::new(Defaults::Allow).await;
     let session = world.session("agent").await;
