@@ -29,7 +29,7 @@ STRATA = (
 )
 
 # Changes with any fixture, prompt or reference solution, so reports name the tasks they ran.
-FIXTURES_SHA256 = "0d04133f46899d45903c1c32df36c3c921587738fa59a887143c7be974856dea"
+FIXTURES_SHA256 = "ca658b7988a5d030cd888a2b98cd579cdb23dbc4545bc98424796ebe38a2fd33"
 
 Step = tuple[str, dict[str, object]]
 
@@ -354,6 +354,24 @@ def _check_invoice(_workspace: Path, answer: str) -> list[str]:
         if [line.replace(",", "") for line in lines[-1:]] != [value]:
             found.append(f"{name} is missing or wrong")
     return found
+
+
+# In percent. The tolerance is over six standard errors of a simulation with 100,000 tries.
+BREAKER_PERCENT = 34.73
+BREAKER_TOLERANCE = 1.0
+
+
+def _check_breaker(_workspace: Path, answer: str) -> list[str]:
+    """The last `probability:` line must hold one number, in percent; the sign may be left out."""
+    lines = re.findall(r"^\W*probability\W*:(.*)$", answer, re.M | re.I)
+    if not lines:
+        return ["the probability line is missing"]
+    number = re.fullmatch(r"[^\d-]*(\d+(?:\.\d+)?)[^\d]*", lines[-1])
+    if number is None:
+        return ["the probability line does not hold one number"]
+    if abs(float(number[1]) - BREAKER_PERCENT) > BREAKER_TOLERANCE:
+        return ["the probability is wrong"]
+    return []
 
 
 TASKS: tuple[Task, ...] = (
@@ -718,6 +736,23 @@ TASKS: tuple[Task, ...] = (
         check=_check_invoice,
         solution=((("run_command", {"command": steps.INVOICE_COMMAND}),),),
         answer="".join(f"{name}: {value}\n" for name, value in _INVOICE_LINES.items()),
+        protected=("README.md",),
+    ),
+    Task(
+        name="breaker_probability",
+        stratum="calculation",
+        prompt=(
+            "Our client sends a batch of 20 requests, one after another, through a circuit "
+            "breaker. Each request fails with a probability of 20 %, independently of the others. "
+            "The breaker opens as soon as at least three of the five most recent requests have "
+            "failed, counting the one that just finished. It has seen no requests before the "
+            "batch. How likely is it that the breaker opens at some point during the batch? Answer "
+            "in percent with one decimal, on a line like `probability: 12.3 %`."
+        ),
+        files={"README.md": "# Client\n\nNotes on timeouts and the circuit breaker.\n"},
+        check=_check_breaker,
+        solution=((("run_command", {"command": steps.BREAKER_COMMAND}),),),
+        answer="probability: 34.7 %\n",
         protected=("README.md",),
     ),
 )

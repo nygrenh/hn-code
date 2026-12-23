@@ -442,3 +442,20 @@ days = (date(2026, 11, 5) - date(2026, 3, 17)).days
 print(f"total: {total}\\nfirst: {first}\\nlast: {total - 6 * first}\\ndays: {days}")
 """
 )
+
+# Follows the outcomes of the last four requests; `opened` collects the chance of each opening.
+BREAKER_COMMAND = python_command(
+    """states, opened = {(0, 0, 0, 0): 1.0}, 0.0
+for _ in range(20):
+    following = {}
+    for recent, chance in states.items():
+        for failed, share in ((1, 0.2), (0, 0.8)):
+            if sum(recent) + failed >= 3:
+                opened += chance * share
+            else:
+                state = (*recent[1:], failed)
+                following[state] = following.get(state, 0.0) + chance * share
+    states = following
+print(f"probability: {100 * opened:.1f} %")
+"""
+)

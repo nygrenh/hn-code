@@ -45,9 +45,11 @@ Nothing is downloaded: bring your own weights.
 | `combinable`           | many calls that can be planned up front: find, read or edit each, join    |
 | `look_first`           | the right next step depends on what a file, format or earlier step shows  |
 | `costly_output`        | long output of a command that is slow or gives another result next time   |
-| `calculation`          | a plain question whose answer needs several exact calculations            |
+| `calculation`          | a plain question whose answer has to be calculated, not estimated         |
 
 `combinable`, `look_first` and `costly_output` compare few large steps with many small ones. A prompt says what to do, never how to divide the work. In `look_first`, acting before looking gives a wrong count, state or claim, and the check catches it: an edit that the project's rules forbid, or a total that lacks a file. In `costly_output`, only the answer decides whether a trial is correct; running the command again shows in `costly_runs`.
+
+`breaker_probability` asks for a probability that a quick estimate gets wrong. The accepted range around the exact value is wide enough for a simulation with 100,000 tries and excludes the usual shortcuts. A right answer counts however it was found; `scripts_calculating` tells whether a script did a calculation. The answer must be in percent: a fraction is wrong.
 
 The fixtures are pinned by `FIXTURES_SHA256`. Changing a task changes the digest, and results with different digests are not comparable.
 
@@ -84,6 +86,7 @@ These cover the calls that reached a tool. In a build with direct tools that is 
 
 - `command_reruns` compares whole command lines, so the same program with another pipe is not a rerun. `costly_runs` is exact: the program itself logs each start. It is null for tasks without such a program.
 - `scripts_reading_output`, `scripts_recalling_results` and `scripts_loading_values` count scripts whose source calls `read_output`, `recall` or `load`, except those that failed without a tool call. `scripts_calling_shape` does the same for `shape`; a high figure in tasks whose form is known means wasted rounds. `results_with_form` counts scripts after which the host added the form of a result by itself. Nothing records the reads themselves, so a call in a branch that did not run or in a comment counts, and a loop counts as one.
+- `scripts_calculating` counts scripts that ended `ok` and whose source multiplies, divides, takes a power or imports `math` or `random`. It does not tell whether the calculation was the right one, ran or led to the answer. It misses scripts that only add, subtract or count, and calculations inside a command, so it is always 0 for a build with direct tools. `breaker_probability` needs no tools, so when this is 0 and `tool_calls` is not, look at the commands.
 - Calls that ran at the same time are ordered by when they were requested, so `max_consecutive_errors` is about order, not time.
 - A test run repeated on purpose is among `repeated_effects`. Arguments compare as JSON. The CLI cuts long arguments short; when two cut calls look the same the figure is null, because they may differ further on.
 - All of these but `first_request_s` are null when a timed-out turn did not report its end within the harness's limit, because calls may be missing.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import statistics
@@ -12,7 +13,7 @@ from scripts.eval.driver import SCRIPT_TOOL, Trial, unfinished
 
 # Compared between arms task by task.
 PAIRED = ("rounds", "input_tokens", "output_tokens", "run_script_calls", "calls_per_script",
-          "costly_runs")  # fmt: skip
+          "scripts_calculating", "costly_runs")  # fmt: skip
 MUTATING = frozenset({"edit", "write", "run_command"})
 # Statuses of calls that never started.
 REFUSED = frozenset({"denied", "not_permitted", "approval_timed_out"})
@@ -20,6 +21,8 @@ REFUSED = frozenset({"denied", "not_permitted", "approval_timed_out"})
 NOTHING_RAN = "No tool calls ran."
 # Begins the form of a result that the host adds by itself.
 FORM = "\n[form of its `"
+CALCULATING = frozenset({"math", "random"})
+OPERATORS = (ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)
 EFFECTS_REMAIN = "Calls made before failure (effects are not undone)"
 
 
@@ -145,6 +148,10 @@ def _scripts(conversation: Mapping[str, object]) -> dict[str, object]:
         "scripts_calling_shape": _using("shape", seen),
         "results_with_form": sum(FORM in result for _, result in seen),
         "scripts_loading_values": _using("load", seen),
+        "scripts_calculating": sum(
+            result.startswith("ok") and _calculates(_code(arguments) or "")
+            for arguments, result in seen
+        ),
         "script_bytes": sum(size for size, _ in sizes),
         "script_escape_bytes": sum(escape for _, escape in sizes),
         "script_malformed_args": sum(size == 0 for size, _ in sizes),
@@ -157,6 +164,36 @@ def _using(function: str, seen: Iterable[tuple[str, str]]) -> int:
     return sum(
         NOTHING_RAN not in result and pattern.search(_code(arguments) or "") is not None
         for arguments, result in seen
+    )
+
+
+def _calculates(code: str) -> bool:
+    """Whether the source multiplies, divides, takes a power or uses `math` or `random`."""
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    return any(_arithmetic(node) for node in nodes)
+
+
+def _arithmetic(node: ast.AST) -> bool:
+    if isinstance(node, ast.Import):
+        return any(alias.name in CALCULATING for alias in node.names)
+    if isinstance(node, ast.ImportFrom):
+        return node.module in CALCULATING
+    if isinstance(node, ast.AugAssign):
+        return isinstance(node.op, OPERATORS)
+    # `"-" * 40` and `"%d" % n` build text.
+    return (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, OPERATORS)
+        and not any(_text(side) for side in (node.left, node.right))
+    )
+
+
+def _text(node: ast.expr) -> bool:
+    return isinstance(node, ast.JoinedStr) or (
+        isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
     )
 
 

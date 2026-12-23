@@ -11,7 +11,9 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -20,6 +22,7 @@ import time
 import unittest
 import urllib.request
 from collections.abc import Callable, Iterable
+from fractions import Fraction
 from pathlib import Path
 from unittest import mock
 
@@ -30,6 +33,8 @@ from scripts.eval.fake_model import FakeModel, reply, script
 from scripts.eval.metrics import by_task, measure, summarize, table, task_table
 from scripts.eval.proxy import ModelCall, RecordingProxy
 from scripts.eval.tasks import (
+    BREAKER_PERCENT,
+    BREAKER_TOLERANCE,
     FIXTURES_SHA256,
     STRATA,
     TASKS,
@@ -228,6 +233,51 @@ WRONG_INVOICES = [
     ("a digit off in one product", invoice("11103.39", "1586.19", "1586.25", "233")),
     ("no days", "total: 11090.84\nfirst: 1584.40\nlast: 1584.44\n"),
 ]
+
+
+def breaker_opens(requests: int = 20, needed: int = 3, window: int = 5) -> Fraction:
+    """The exact chance that some `window` successive requests hold `needed` failures."""
+    fails = Fraction(1, 5)
+    closed = {(0,) * (window - 1): Fraction(1)}
+    for _ in range(requests):
+        following: collections.defaultdict[tuple[int, ...], Fraction] = collections.defaultdict(Fraction)
+        for recent, chance in closed.items():
+            for failed, share in ((1, fails), (0, 1 - fails)):
+                if sum(recent) + failed < needed:
+                    following[(*recent, failed)[1:]] += chance * share
+        closed = dict(following)
+    return 1 - sum(closed.values(), Fraction(0))
+
+
+def simulated_breaker(tries: int) -> float:
+    """The task's wording, played out: the share of batches in which the breaker opens."""
+    chance = random.Random(1)
+    opened = 0
+    for _ in range(tries):
+        outcomes: list[bool] = []
+        for _ in range(20):
+            outcomes.append(chance.random() < 0.2)
+            if sum(outcomes[-5:]) >= 3:
+                opened += 1
+                break
+    return opened / tries
+
+
+def at_least(failures: int, requests: int) -> float:
+    return sum(math.comb(requests, k) * 0.2**k * 0.8 ** (requests - k) for k in range(failures, requests + 1))
+
+
+# The shortcut taken, and the probability it gives.
+WRONG_BREAKERS = [
+    ("one window only", at_least(3, 5)),
+    ("the sixteen windows as independent", 1 - (1 - at_least(3, 5)) ** 16),
+    ("four separate windows", 1 - (1 - at_least(3, 5)) ** 4),
+    ("the windows added up", 16 * at_least(3, 5)),
+    ("three failures anywhere in the batch", at_least(3, 20)),
+    ("three failures in a row", float(breaker_opens(window=3))),
+    ("more than three failures", float(breaker_opens(needed=4))),
+    ("the failure rate itself", 0.2),
+]
 COMPARED = ("combinable", "look_first", "costly_output")
 
 
@@ -281,6 +331,39 @@ class Tasks(unittest.TestCase):
         task = next(task for task in TASKS if task.name == "invoice_figures")
         printed = subprocess.run(["/bin/sh", "-c", steps.INVOICE_COMMAND], capture_output=True, text=True, check=True)
         self.assertEqual(printed.stdout, task.answer)
+
+    def test_the_breaker_probability_is_exact_and_matches_a_simulation(self) -> None:
+        exact = 100 * float(breaker_opens())
+        self.assertAlmostEqual(BREAKER_PERCENT, exact, delta=0.005)
+        tries = 100_000
+        error = 100 * math.sqrt(exact / 100 * (1 - exact / 100) / tries)
+        self.assertGreater(BREAKER_TOLERANCE, 4 * error + 0.05)  # 0.05 for the rounding
+        self.assertAlmostEqual(100 * simulated_breaker(tries), exact, delta=4 * error)
+        task = next(task for task in TASKS if task.name == "breaker_probability")
+        printed = subprocess.run(["/bin/sh", "-c", steps.BREAKER_COMMAND], capture_output=True, text=True, check=True)
+        self.assertEqual(printed.stdout, task.answer)
+
+    def test_the_breaker_answer_must_be_one_right_percentage(self) -> None:
+        task = next(task for task in TASKS if task.name == "breaker_probability")
+        self.assertNotRegex(task.prompt.lower(), r"\b(simulat\w*|scripts?|code|python|run|exact\w*|calculat\w*)\b")
+        right = ("probability: 34.7 %", "It is 0.347.\n\n**Probability:** about 34.73%\n", "- probability: 34.7",
+                 "`probability: 35.1 %`", "**Probability**: 34.2 %", "probability: 61.5 %\nprobability: 34.7 %")
+        wrong = ["", "34.7 %", "The breaker opens in 34.7 % of batches.", "probability: unknown", "probability: 0.347",
+                 "probability: 0.347 %", "probability: 34,7 %", "probability: -34.7 %", "probability: 30 to 40 %",
+                 "probability: 34.7 %\nprobability: 61.5 %", "probability: 33.6 %", "probability: 35.8 %"]
+        wrong += [f"probability: {100 * chance:.1f} %" for _, chance in WRONG_BREAKERS]
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            write_fixture(task, workspace)
+            for answer in right:
+                with self.subTest(right=answer):
+                    self.assertEqual(problems(task, workspace, answer), [])
+            for answer in wrong:
+                with self.subTest(wrong=answer):
+                    self.assertNotEqual(problems(task, workspace, answer), [])
+        for shortcut, chance in WRONG_BREAKERS:
+            with self.subTest(shortcut=shortcut):
+                self.assertGreater(abs(100 * chance - BREAKER_PERCENT), 10 * BREAKER_TOLERANCE)
 
     def test_prompts_do_not_mention_how_to_work(self) -> None:
         for task in TASKS:
@@ -489,6 +572,26 @@ class Metrics(unittest.TestCase):
         self.assertEqual(found["scripts_recalling_results"], 1)
         self.assertEqual((found["scripts_calling_shape"], found["results_with_form"]), (1, 1))
 
+    def test_scripts_that_calculate_are_counted(self) -> None:
+        def calculating(code: str, result: str = "ok; 0.1 s") -> object:
+            trial = Trial()
+            trial.recording.conversation = {"messages": [
+                {"role": "assistant", "tool_calls": [script_call("a", code)]},
+                {"role": "tool", "tool_call_id": "a", "content": result},
+            ]}  # fmt: skip
+            return measure(trial)["scripts_calculating"]
+
+        for code in ("print(1 - 0.942 ** 16)", "import random", "from math import comb", "x = 1\nx *= 2",
+                     "r = await tools.read_file(path='a')\nprint(len(r) / 2)"):  # fmt: skip
+            with self.subTest(code):
+                self.assertEqual(calculating(code), 1)
+        for code in ('print("probability: 34.7 %")', 'print("-" * 40)', 'print("%d" % n)', "n = 1 + 2", "2 *",
+                     'await tools.run_command(command="python3 -c \'print(2 * 3)\'")'):  # fmt: skip
+            with self.subTest(code):
+                self.assertEqual(calculating(code), 0)
+        self.assertEqual(calculating("print(2 * 3)", "tool call failed\nNo tool calls ran."), 0)
+        self.assertEqual(measure(Trial())["scripts_calculating"], 0)
+
     def test_calls_of_an_unfinished_turn_are_unknown(self) -> None:
         trial = self.scripted([child("read_file", "{}")])
         trial.records.pop()
@@ -561,12 +664,12 @@ class Metrics(unittest.TestCase):
             found["t"]["b"],
             {"trials": 2, "correct": 1, "harness_errors": 0, "rounds": 3.5,
              "input_tokens": 1234567, "output_tokens": None, "run_script_calls": 3,
-             "calls_per_script": None, "costly_runs": None},
+             "calls_per_script": None, "scripts_calculating": None, "costly_runs": None},
         )  # fmt: skip
         self.assertEqual((found["t"]["a"]["rounds"], found["t"]["a"]["harness_errors"]), (9, 1))
         self.assertEqual(
             task_table(found).splitlines()[2:],
-            ["| t | b | 1/2 | 3.5 | 1234567 | - | 3 | - | - |", "| t | a | 0/2 | 9 | - | - | - | - | - |"],
+            ["| t | b | 1/2 | 3.5 | 1234567 | - | 3 | - | - | - |", "| t | a | 0/2 | 9 | - | - | - | - | - | - |"],
         )
 
 
