@@ -2,11 +2,34 @@
 #![expect(unused_imports, reason = "the mandatory prelude import is unused here")]
 use crate::prelude::*;
 
-const POSIX_DESCRIPTION: &str = "Run a shell command with /bin/sh -c in the workspace root. \
-    Output of stdout and stderr is combined; the end of it is shown. `timeout` is in seconds.";
-const CMD_DESCRIPTION: &str = "Run a shell command with cmd.exe /D /S /C in the workspace \
-    root; use cmd syntax. Output of stdout and stderr is combined; the end of it is shown. \
-    `timeout` is in seconds.";
+/// Appends the text both shells share, naming the search commands it replaces.
+macro_rules! describe_shell {
+    ($intro:literal, $grep:literal, $find:literal) => {
+        concat!(
+            $intro,
+            " Output of stdout and stderr is combined; the end of it is shown. \
+             `timeout` is in seconds. When installed, prefer `rg` to `",
+            $grep,
+            "` and `fd` to `",
+            $find,
+            "`: they are faster and skip ignored and hidden files (`rg -uu` and `fd -u` \
+             include those); use `ast-grep` for structural code search and rewrites, and \
+             `uv run` for one-off Python scripts with dependencies. The project's own \
+             tooling comes first."
+        )
+    };
+}
+
+const POSIX_DESCRIPTION: &str = describe_shell!(
+    "Run a shell command with /bin/sh -c in the workspace root.",
+    "grep",
+    "find"
+);
+const CMD_DESCRIPTION: &str = describe_shell!(
+    "Run a shell command with cmd.exe /D /S /C in the workspace root; use cmd syntax.",
+    "findstr",
+    "dir /s"
+);
 
 /// The shell the executor runs a command line in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

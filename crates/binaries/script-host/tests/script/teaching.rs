@@ -160,3 +160,21 @@ async fn every_prompt_example_runs() {
         assert!(!engine.started().is_empty());
     }
 }
+
+#[test]
+fn the_prompt_names_the_preferred_command_line_tools() {
+    use agent::DelegatedTool as _;
+    let prompt = crate::support::fixture()
+        .tool
+        .prompt_fragment(&crate::support::callables())
+        .unwrap();
+    // The last sentence fails here if the description is clipped.
+    for text in [
+        "When installed, prefer `rg` to `",
+        "use `ast-grep` for",
+        "`uv run` for",
+        "The project's own tooling comes first.",
+    ] {
+        assert!(prompt.contains(text), "{text}\n{prompt}");
+    }
+}

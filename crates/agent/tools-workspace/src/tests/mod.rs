@@ -111,10 +111,18 @@ fn run_command_description_names_the_shell() {
     let posix = description(Posix);
     assert!(posix.contains("/bin/sh -c"), "{posix}");
     assert!(!posix.contains("cmd.exe"), "{posix}");
+    assert!(
+        posix.contains("When installed, prefer `rg` to `grep` and `fd` to `find`:"),
+        "{posix}"
+    );
     let cmd = description(Cmd);
     assert!(cmd.contains("cmd.exe /D /S /C"), "{cmd}");
     assert!(cmd.contains("use cmd syntax"), "{cmd}");
     assert!(!cmd.contains("/bin/sh"), "{cmd}");
+    assert!(
+        cmd.contains("When installed, prefer `rg` to `findstr` and `fd` to `dir /s`:"),
+        "{cmd}"
+    );
     assert_eq!(Shell::HOST, if cfg!(windows) { Cmd } else { Posix });
 }
 
