@@ -5,6 +5,7 @@ hn-code is a coding-agent system. A master process on your machine runs agent se
 - [docs/architecture.md](docs/architecture.md): crates, the session actor, storage, protocol, clients and security.
 - [docs/cli.md](docs/cli.md): the `hn-code` CLI and inline TUI.
 - [docs/gui.md](docs/gui.md): the desktop client.
+- [docs/evaluation.md](docs/evaluation.md): comparing builds on real models.
 - `AGENTS.md`: development conventions.
 
 ## Get started
@@ -14,11 +15,20 @@ hn-code is a coding-agent system. A master process on your machine runs agent se
 The toolchain comes from the Nix flake. Build, then put the binaries on your `PATH`:
 
 ```text
-nix develop --command cargo build --workspace     # hn-code-master, hn-code, hn-code-gui
+nix develop --command cargo build --workspace     # hn-code-master, hn-code-script-host, hn-code, hn-code-gui
 export PATH="$PWD/.local/cargo-target/debug:$PATH"
 ```
 
-The dev shell sets `CARGO_TARGET_DIR` to `.local/cargo-target`, so the binaries land in its `debug/` directory. `hn-code` starts the master from `hn-code-master` beside it or on `PATH`, so keep them together. To install instead, run `nix develop --command cargo install --locked --root ~/.local --path crates/binaries/<master|cli|gui>` for each and add `~/.local/bin` to `PATH`.
+The dev shell sets `CARGO_TARGET_DIR` to `.local/cargo-target`, so the binaries land in its `debug/` directory. `hn-code` starts the master from `hn-code-master` beside it or on `PATH`, and the master starts `hn-code-script-host` beside itself, so keep them together. To install instead, run `nix develop --command cargo install --locked --root ~/.local --path crates/binaries/<master|script-host|cli|gui>` for each and add `~/.local/bin` to `PATH`.
+
+### Install with Nix
+
+```text
+nix profile install .                # every program; or .#hn-code-master, .#hn-code-cli, .#hn-code-gui
+nix run .#hn-code-gui
+```
+
+`hn-code-master` contains the master and its script helper, which must stay in one directory. The CLI and GUI packages find the master of the same build, and the GUI needs no dev shell. On a system other than NixOS the GUI may not be able to load the host's graphics drivers; set `ICED_BACKEND=tiny-skia` to draw in software.
 
 ### Set up and chat
 
@@ -87,7 +97,7 @@ More wizards: `hn-code profiles setup` (add a model), `hn-code projects setup`, 
 
 ## Run a master by hand
 
-`hn-code master start` is the normal way to run a master. To run one in the foreground, or to expose it to other machines:
+`hn-code master start` is the normal way to run a master. `hn-code-script-host` must sit beside `hn-code-master`, from the same build: it runs the model's scripts. To run one in the foreground, or to expose it to other machines:
 
 ```text
 export HN_CODE_DATA_DIR=~/.local/share/hn-code/master   # also the default
@@ -111,6 +121,27 @@ To reach a master from another machine, bind a reachable address and advertise i
 
 Logs go to stderr, and a background master also writes `logs/master.log` in its data directory. `-v` raises verbosity, `HN_CODE_LOG` takes a `tracing` filter (for example `debug` or `hn_code_master=debug`), and `HN_CODE_LOG_FILE` also appends them to a file.
 
+### As a user service
+
+On Linux, the flake's Home Manager module runs the master as a systemd user service, as you:
+
+```nix
+{
+  imports = [ hn-code.homeModules.default ];
+
+  services.hn-code-master = {
+    enable = true;
+    listen = "127.0.0.1:4321";
+    settings.runtime.actor_shutdown_deadline_s = 30;           # the tables of master.toml
+    environmentFiles = [ "/run/user/1000/secrets/hn-code.env" ]; # read at start, never stored
+  };
+}
+```
+
+It uses the default data directory, so `hn-code setup` and `hn-code master status` find it. Stop a master started with `hn-code master start` first: only one may hold the directory. With `settings`, the module links `master.toml` and refuses to replace a file already there.
+
+Stopping the service drains the master before anything else in its control group is killed, and the stop timeout follows the configured shutdown deadlines. Commands run with the service's `searchPath`, not your shell's `PATH`; add the directories your projects need. Everything in `settings` ends up in the world-readable Nix store. Values that must not go there belong in `environmentFiles`, and provider keys go to the master through a client as usual. A user service runs while you are logged in; `loginctl enable-linger` keeps it running after that.
+
 ## Verify
 
 ```text
@@ -133,6 +164,6 @@ On Linux, run it from the Nix dev shell, which puts the windowing and graphics l
 
 ## Development session
 
-`scripts/hn-code-dev-zellij.sh` starts a Zellij session with a master pane and a client pane, each rebuilt by `watchexec` when sources change. State lives in `.hn-code/` (`HN_CODE_DATA_DIR=.hn-code/master`, `HN_CODE_CONFIG_DIR=.hn-code/client`). On first run the client pane runs `hn-code setup --non-interactive`: it pairs with the master pane's server and creates a model profile, a project for this repository and an `agent` session.
+`scripts/hn-code-dev-zellij.sh` starts a Zellij session with a master pane and a client pane, each rebuilt by `watchexec` when sources change; the master pane builds the script helper too. State lives in `.hn-code/` (`HN_CODE_DATA_DIR=.hn-code/master`, `HN_CODE_CONFIG_DIR=.hn-code/client`). On first run the client pane runs `hn-code setup --non-interactive`: it pairs with the master pane's server and creates a model profile, a project for this repository and an `agent` session.
 
 The profile points at an OpenAI-compatible server set by `HN_CODE_OPENAI_BASE_URL`, `HN_CODE_OPENAI_MODEL` and `HN_CODE_OPENAI_API_KEY`. Logs go to `.hn-code/master/logs/`; read them there rather than from the panes, since the inline TUI draws into its terminal. `--dry-run` prints the layout without starting Zellij.

@@ -6,6 +6,14 @@
 
     flake-parts.url = "github:hercules-ci/flake-parts";
 
+    crane.url = "github:ipetkov/crane";
+
+    # Only evaluates the Home Manager module in `nix flake check`.
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -20,6 +28,7 @@
 
   outputs =
     inputs@{
+      self,
       flake-parts,
       ...
     }:
@@ -34,6 +43,8 @@
       imports = [
         inputs.hk-nix.flakeModules.default
       ];
+
+      flake.homeModules.default = import ./nix/home-manager.nix (system: self.packages.${system});
 
       perSystem =
         {
@@ -67,41 +78,47 @@
             ];
           };
 
-          # Nix check derivations run in a network-isolated sandbox and cannot
-          # see a developer's Cargo registry cache. Vendor the locked workspace
-          # dependencies once in the Nix store so hk's per-crate Clippy steps
-          # remain reproducible and offline.
-          cargoVendor = pkgs.rustPlatform.fetchCargoVendor {
-            name = "hn-code-cargo-vendor";
-            src = ./.;
-            hash = "sha256-Gr1CgwYFnMBoTKoPpDo9MML/4hnHkutp1U+Z6YXFETg=";
+          craneLib = (inputs.crane.mkLib pkgs).overrideToolchain rustToolchain;
+
+          # Only what Cargo reads, so other edits do not rebuild the packages.
+          cargoSource = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./Cargo.lock
+              ./Cargo.toml
+              ./crates
+            ];
           };
 
-          # libsqlite3-sys's build script copies bindings with std::fs::copy, which
-          # keeps the store's read-only mode, so a rerun can't overwrite its own
-          # output. Patch it to replace the file with a writable one.
-          cargoVendorDir = pkgs.runCommand "hn-code-cargo-vendor-patched" { } ''
-            mkdir -p "$out"
-            for crate in ${cargoVendor}/source-registry-0/*; do
-              ln -s "$crate" "$out/''${crate##*/}"
-            done
-            for crate in ${cargoVendor}/source-registry-0/libsqlite3-sys-*; do
-              name="''${crate##*/}"
-              rm "$out/$name"
-              cp -R "$crate" "$out/$name"
-              chmod -R u+w "$out/$name"
-              substituteInPlace "$out/$name/build.rs" --replace-fail \
-                'std::fs::copy(from, out_path).expect("Could not copy bindings to output directory");' \
-                'let out_path = out_path.as_ref(); let _ = std::fs::remove_file(out_path); std::fs::write(out_path, std::fs::read(from).expect("Could not read bindings")).expect("Could not copy bindings to output directory");'
-            done
-          '';
+          # Check derivations have no network and no Cargo registry. Crane vendors from the
+          # checksums and git revisions in Cargo.lock, so there is no hash to maintain here.
+          cargoVendorDir = craneLib.vendorCargoDeps {
+            src = cargoSource;
 
-          cargoHome = pkgs.runCommand "hn-code-cargo-home" { } ''
-            mkdir -p "$out"
-            substitute ${cargoVendor}/.cargo/config.toml "$out/config.toml" \
-              --replace-fail '@vendor@/source-registry-0' '${cargoVendorDir}' \
-              --replace-fail '@vendor@' '${cargoVendor}'
-          '';
+            # libsqlite3-sys's build script copies bindings with std::fs::copy, which
+            # keeps the store's read-only mode, so a rerun can't overwrite its own
+            # output. Patch it to replace the file with a writable one.
+            overrideVendorCargoPackage =
+              package: vendored:
+              if package.name != "libsqlite3-sys" then
+                vendored
+              else
+                vendored.overrideAttrs (old: {
+                  postPatch = (old.postPatch or "") + ''
+                    substituteInPlace build.rs --replace-fail \
+                      'std::fs::copy(from, out_path).expect("Could not copy bindings to output directory");' \
+                      'let out_path = out_path.as_ref(); let _ = std::fs::remove_file(out_path); std::fs::write(out_path, std::fs::read(from).expect("Could not read bindings")).expect("Could not copy bindings to output directory");'
+                  '';
+                });
+          };
+
+          # callPackage adds override helpers beside the derivations.
+          callPackages = path: args: lib.filterAttrs (_: lib.isDerivation) (pkgs.callPackage path args);
+
+          hnCodePackages = callPackages ./nix/package.nix {
+            inherit craneLib cargoVendorDir guiRuntimeLibraries;
+            src = cargoSource;
+          };
 
           # The manual hn-code convention checker uses a Nix-provided Python environment so
           # hk-nix and CI never need to install Python packages at hook time.
@@ -210,7 +227,7 @@
               package = cargoClippyPackage;
             };
             "cargo-clippy".env.CC = "cc";
-            "cargo-clippy".env.CARGO_HOME = "${cargoHome}";
+            "cargo-clippy".env.CARGO_HOME = "${cargoVendorDir}";
             "cargo-clippy".env.CARGO_NET_OFFLINE = "true";
             # Keep Nix-vendored build outputs out of Cargo's ordinary target.
             "cargo-clippy".env.CARGO_TARGET_DIR = "target/hk-clippy";
@@ -372,21 +389,6 @@
 
               paths = packages;
             };
-
-          cargoOfflineCheck =
-            pkgs.runCommand "hn-code-cargo-offline-check"
-              {
-                nativeBuildInputs = [ rustToolchain ];
-                CARGO_HOME = "${cargoHome}";
-                CARGO_NET_OFFLINE = "true";
-              }
-              ''
-                cp -R ${./.} ./src
-                chmod -R +w ./src
-                cd ./src
-                cargo metadata --locked --offline --format-version 1 >/dev/null
-                touch "$out"
-              '';
         in
         {
           # Share this pkgs (with rust-overlay) with hk-nix and other modules.
@@ -458,7 +460,7 @@
                   };
 
                   "check-conventions-types" = {
-                    check = "cd {{root}} && MYPYPATH={{root}}/scripts ${conventionPython}/bin/mypy --strict scripts/check_conventions.py scripts/test_check_conventions.py && MYPYPATH={{root}}/scripts ${conventionPython}/bin/mypy --strict scripts/gui_conventions.py";
+                    check = "cd {{root}} && MYPYPATH={{root}}/scripts ${conventionPython}/bin/mypy --strict scripts/check_conventions.py scripts/test_check_conventions.py && MYPYPATH={{root}}/scripts ${conventionPython}/bin/mypy --strict scripts/gui_conventions.py && ${conventionPython}/bin/mypy --strict -p scripts.eval -m scripts.test_eval";
                   };
                 };
               };
@@ -477,6 +479,18 @@
                 (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.minimal))
                 pkgs.cargo-fuzz
               ];
+            };
+
+            # Model evaluation, docs/evaluation.md. Runs outside the Nix sandbox, which has no
+            # GPU, network or model weights; no hooks, so a run changes nothing in the checkout.
+            eval = pkgs.mkShell {
+              packages = [
+                rustToolchain
+                pkgs.git
+                pkgs.llama-cpp
+                pkgs.python3
+              ]
+              ++ lib.optional pkgs.stdenv.isLinux pkgs.bubblewrap;
             };
           }
           // lib.optionalAttrs pkgs.stdenv.isLinux {
@@ -497,13 +511,33 @@
             });
           };
 
-          packages = {
+          packages = hnCodePackages // {
+            # Every program in one profile entry.
+            default = pkgs.symlinkJoin {
+              name = "hn-code";
+              paths = lib.attrValues hnCodePackages;
+              meta.mainProgram = "hn-code";
+            };
+
             dev-tools = mkToolEnv "hn-code-dev-tools" corePackages;
 
             full-dev-tools = mkToolEnv "hn-code-full-dev-tools" fullPackages;
           };
 
-          checks.cargo-offline = cargoOfflineCheck;
+          checks =
+            callPackages ./nix/checks.nix {
+              inherit craneLib cargoVendorDir rustToolchain;
+              src = ./.;
+              packages = hnCodePackages;
+              allPackages = config.packages.default;
+            }
+            // lib.optionalAttrs pkgs.stdenv.isLinux {
+              home-manager = pkgs.callPackage ./nix/home-manager-check.nix {
+                inherit (inputs) home-manager;
+                inherit (hnCodePackages) hn-code-master;
+                module = self.homeModules.default;
+              };
+            };
         };
     };
 }
