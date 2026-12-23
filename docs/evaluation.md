@@ -45,8 +45,9 @@ Nothing is downloaded: bring your own weights.
 | `combinable`           | many calls that can be planned up front: find, read or edit each, join    |
 | `look_first`           | the right next step depends on what a file, format or earlier step shows  |
 | `costly_output`        | long output of a command that is slow or gives another result next time   |
+| `calculation`          | a plain question whose answer needs several exact calculations            |
 
-The last three compare few large steps with many small ones. A prompt says what to do, never how to divide the work. In `look_first`, acting before looking gives a wrong count, state or claim, and the check catches it: an edit that the project's rules forbid, or a total that lacks a file. In `costly_output`, only the answer decides whether a trial is correct; running the command again shows in `costly_runs`.
+`combinable`, `look_first` and `costly_output` compare few large steps with many small ones. A prompt says what to do, never how to divide the work. In `look_first`, acting before looking gives a wrong count, state or claim, and the check catches it: an edit that the project's rules forbid, or a total that lacks a file. In `costly_output`, only the answer decides whether a trial is correct; running the command again shows in `costly_runs`.
 
 The fixtures are pinned by `FIXTURES_SHA256`. Changing a task changes the digest, and results with different digests are not comparable.
 

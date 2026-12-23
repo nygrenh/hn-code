@@ -517,6 +517,129 @@ fn script_results_are_bounded_typed_data() {
 }
 
 #[test]
+fn result_lists_are_kept_whole_or_refused() {
+    let empty = || ScriptResult::new(Truncation::Complete);
+    let text = |bytes: usize| FieldValue::Text("x".repeat(bytes));
+    let ints = |count| FieldValue::List(vec![FieldValue::Int(1); count]);
+    let mut records = Records::new(["path", "line"]);
+    for _ in 0..MAX_RESULT_LIST_ITEMS {
+        records.push(vec![text(3), FieldValue::Int(1)]).unwrap();
+    }
+    records.push(vec![text(3), FieldValue::Null]).unwrap_err();
+    assert_eq!((records.len(), records.names().len()), (5000, 2));
+    assert!(!format!("{records:?}").contains("xxx"));
+
+    let full = empty()
+        .with_field("ints", ints(MAX_RESULT_LIST_ITEMS))
+        .unwrap();
+    let full = full
+        .with_field("rows", FieldValue::Records(records))
+        .unwrap();
+    assert_eq!(full.structure_bytes(), 5000 * 8 + 5000 * 11);
+    let sized = full.with_text("body").unwrap();
+    assert_eq!(sized.held_bytes(), sized.structure_bytes() + 4);
+
+    let nested = FieldValue::List(vec![ints(1)]);
+    for refused in [
+        ints(MAX_RESULT_LIST_ITEMS + 1),
+        nested,
+        FieldValue::List(vec![text(MAX_RESULT_FIELD_TEXT_BYTES + 1)]),
+    ] {
+        assert_eq!(
+            empty().with_field("x", refused).unwrap_err().kind(),
+            ErrorKind::InvalidRequest
+        );
+    }
+    let mut short = Records::new(["a"]);
+    short.push(Vec::new()).unwrap_err();
+    short.push(vec![ints(1)]).unwrap_err();
+    assert!(short.is_empty());
+    // The bound holds over all fields together.
+    let half = FieldValue::List(vec![text(MAX_RESULT_STRUCTURE_BYTES / 64); 32]);
+    let two = empty().with_field("a", half.clone()).unwrap();
+    let two = two.with_field("b", half.clone()).unwrap();
+    assert_eq!(two.structure_bytes(), MAX_RESULT_STRUCTURE_BYTES);
+    two.clone().with_field("b", half).unwrap();
+    two.with_field("c", FieldValue::Null).unwrap_err();
+}
+
+#[test]
+fn results_say_why_and_where_data_is_missing() {
+    let whole = ScriptResult::new(Truncation::Complete);
+    for bad in ["", "a\nb", &"x".repeat(MAX_RESULT_REASON_BYTES + 1)] {
+        whole.clone().with_reason(bad).unwrap_err();
+    }
+    let cut = whole.with_cut_fields().with_reason("change_limit").unwrap();
+    assert_eq!(cut.reason(), Some("change_limit"));
+    assert_eq!(cut.truncation(), Truncation::Truncated);
+    assert_eq!(cut.body_truncation(), Truncation::Complete);
+    let raw = cut.with_raw_output(RawOutput::new(9, true)).raw_output();
+    assert!(raw.is_some_and(|raw| raw.total_bytes() == 9 && raw.is_lossy()));
+}
+
+#[test]
+fn signatures_check_every_item_of_a_list() {
+    let field =
+        |name: &str, ty, presence| FieldDecl::try_new(name, ty, presence, None, "").unwrap();
+    let row = vec![
+        field("path", FieldType::Text, Presence::Required),
+        field("size", FieldType::Int, Presence::Optional),
+    ];
+    let record = RecordDecl::try_new("file", row.clone()).unwrap();
+    let list = |item| field("files", FieldType::List(item), Presence::Required);
+    let signature =
+        |item| ToolSignature::try_new(Vec::new(), vec![list(item)], BodyKind::Kept).unwrap();
+    let files = signature(ItemType::Record(record));
+    let check = |signature: &ToolSignature, value| {
+        let result = ScriptResult::new(Truncation::Complete);
+        signature.check(&result.with_field("files", value).unwrap())
+    };
+    let records = |names: [&str; 2], row: Vec<FieldValue>| {
+        let mut records = Records::new(names);
+        records.push(row).unwrap();
+        FieldValue::Records(records)
+    };
+    let path = || FieldValue::Text("a".to_owned());
+    let int = FieldValue::Int(1);
+    check(&files, records(["path", "size"], vec![path(), int.clone()])).unwrap();
+    check(
+        &files,
+        records(["path", "size"], vec![path(), FieldValue::Null]),
+    )
+    .unwrap();
+    check(&files, FieldValue::Records(Records::new(["path", "size"]))).unwrap();
+    for bad in [
+        records(["size", "path"], vec![int.clone(), path()]),
+        records(["path", "size"], vec![FieldValue::Null, int.clone()]),
+        records(["path", "size"], vec![int.clone(), int.clone()]),
+        FieldValue::List(vec![path()]),
+        path(),
+        FieldValue::Null,
+    ] {
+        check(&files, bad).unwrap_err();
+    }
+    check(
+        &signature(ItemType::Int),
+        FieldValue::List(vec![int.clone()]),
+    )
+    .unwrap();
+    check(&signature(ItemType::Text), FieldValue::List(vec![int])).unwrap_err();
+    assert_eq!(
+        files.max_result_bytes(),
+        MAX_RESULT_STRUCTURE_BYTES + MAX_RESULT_INLINE_BYTES
+    );
+
+    for bad in [
+        Vec::new(),
+        [row.clone(), row.clone()].concat(),
+        vec![list(ItemType::Int)],
+    ] {
+        RecordDecl::try_new("file", bad).unwrap_err();
+    }
+    RecordDecl::try_new("", row).unwrap_err();
+}
+
+#[test]
 fn an_outcome_carries_the_result_apart_from_summary_and_preview() {
     let result = ScriptResult::new(Truncation::Complete)
         .with_text("body")
@@ -666,6 +789,8 @@ const _: () = {
     assert_send_sync::<ScriptContext<'static>>();
     assert_send_sync::<ScriptPorts<'static>>();
     assert_send_sync::<CallableSet>();
+    assert_send_sync::<ScriptResult>();
+    assert_send_sync::<ToolSignature>();
     assert_send_sync::<ToolComposition>();
     assert_send_sync::<SubCallRequest>();
     assert_send_sync::<SubCallOutcome>();

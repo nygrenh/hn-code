@@ -69,11 +69,11 @@ impl Intents {
 
     /// Takes a call: queues it if it may start now, holds it otherwise.
     ///
-    /// Returns `false`, keeping nothing, when the table is full.
-    pub fn offer(&mut self, intent: Intent) -> bool {
+    /// Gives the call back when the table is full.
+    pub fn offer(&mut self, intent: Intent) -> Result<(), Intent> {
         let bytes = self.bytes.saturating_add(cost(&intent));
         if bytes > self.limit {
-            return false;
+            return Err(intent);
         }
         self.bytes = bytes;
         if intent.kind == CallKind::Read || may_start(intent.site, intent.range, None) {
@@ -81,7 +81,7 @@ impl Intents {
         } else {
             self.held.insert(intent.call_id, intent);
         }
-        true
+        Ok(())
     }
 
     /// Queues the effects that blocking on `await_range` releases, in call order.

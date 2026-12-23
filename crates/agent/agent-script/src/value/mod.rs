@@ -1,11 +1,20 @@
 //! Conversion between native results, stored values and helper values.
 use crate::prelude::*;
 
-use agent::{BodyKind, FieldValue, SubCallOutcome, Truncation};
-use frame_protocol::MAX_STORED_LEVELS;
+use agent::{
+    BodyKind, FieldValue, ScriptResult, ToolSignature, Truncation, re_exports::ToolCallId,
+};
+use frame_protocol::{MAX_STORED_LEVELS, MAX_VALUE_TOKENS};
 use serde_json::{Value as Json, json};
 
 const MAX_INTEGER: i64 = 9_007_199_254_740_991;
+
+/// Reason of a result whose text is longer than a script gets.
+const TEXT_LIMIT: &str = "text_limit";
+/// Reason of a cut result whose tool gave none.
+const UNKNOWN_LIMIT: &str = "unknown_limit";
+/// Reason of a whole text in which invalid UTF-8 was replaced.
+const INVALID_UTF8: &str = "invalid_utf8";
 
 /// The text of a result, as far as it is loaded.
 #[derive(Debug, Default)]
@@ -13,65 +22,134 @@ pub(crate) struct Body {
     pub(crate) text: String,
     /// Whether the stored text goes on.
     pub(crate) cut: bool,
+    /// Whether invalid UTF-8 was replaced.
+    pub(crate) lossy: bool,
 }
 
-/// Builds what the script receives: every declared field, absent ones as `None`.
-pub(crate) fn result(
+/// Whether a script gets the text of `tool`'s results.
+pub(crate) fn has_text(tool: &ToolDescriptor) -> bool {
+    tool.signature()
+        .is_none_or(|signature| signature.body() == BodyKind::Text)
+}
+
+/// Whether requested data is missing from `result` or its `body`.
+pub(crate) fn is_truncated(result: Option<&ScriptResult>, body: &Body) -> bool {
+    body.cut || result.is_some_and(|result| result.truncation() == Truncation::Truncated)
+}
+
+/// The `reason` a result has: the limit that cut it, or what else is wrong with it.
+pub(crate) fn reason<'a>(result: Option<&'a ScriptResult>, body: &Body) -> Option<&'a str> {
+    let told = result.and_then(ScriptResult::reason);
+    if result.is_some_and(|result| result.truncation() == Truncation::Truncated) {
+        return told.or(Some(UNKNOWN_LIMIT));
+    }
+    if body.cut {
+        return Some(TEXT_LIMIT);
+    }
+    told.or(body.lossy.then_some(INVALID_UTF8))
+}
+
+/// Builds the dict a call returns from its structure and its text.
+///
+/// Every declared field is present, absent ones as `None`.
+///
+/// # Errors
+///
+/// [`ErrorKind::InvalidValue`] when `result` does not have the declared shape, or the dict is
+/// too large for the helper.
+pub(crate) fn build(
     tool: &ToolDescriptor,
-    outcome: &SubCallOutcome,
+    call_id: ToolCallId,
+    result: Option<&ScriptResult>,
     body: Body,
 ) -> Result<Value, Error> {
-    let mut fields = vec![(
-        "call_id".to_owned(),
-        Value::String(outcome.call_id().to_string()),
-    )];
-    let result = outcome.result();
-    if let Some(signature) = tool.signature() {
-        for field in signature.output() {
-            let value = result.and_then(|result| result.field(field.name()));
-            fields.push((field.name().to_owned(), scalar(value)?));
+    let reason = reason(result, &body).map_or(Value::None, |text| Value::String(text.to_owned()));
+    let mut fields = vec![
+        ("call_id".to_owned(), Value::String(call_id.to_string())),
+        (
+            "truncated".to_owned(),
+            Value::Bool(is_truncated(result, &body)),
+        ),
+        ("reason".to_owned(), reason),
+    ];
+    match tool.signature() {
+        Some(signature) => fields.extend(declared(signature, result)?),
+        None => {
+            for (name, value) in result.into_iter().flat_map(ScriptResult::fields) {
+                // The engine's own fields win over an undeclared one.
+                if !fields.iter().any(|(existing, _)| existing == name) {
+                    fields.push((name.clone(), converted(value)?));
+                }
+            }
         }
-    } else if let Some(result) = result {
-        for (name, value) in result.fields() {
-            fields.push((name.clone(), scalar(Some(value))?));
-        }
     }
-    let has_body = tool
-        .signature()
-        .is_none_or(|signature| signature.body() == BodyKind::Text);
-    if has_body {
-        fields.push((
-            crate::catalog::body_key(tool).to_owned(),
-            Value::String(body.text),
-        ));
+    if has_text(tool) {
+        let key = crate::catalog::body_key(tool);
+        fields.retain(|(existing, _)| existing != key);
+        fields.push((key.to_owned(), Value::String(body.text)));
     }
-    let output_ref = outcome.output_ref().map_or(Value::None, |handle| {
-        Value::String(handle.call_id().to_string())
-    });
-    let truncated =
-        body.cut || result.is_some_and(|result| result.truncation() == Truncation::Truncated);
-    for (name, value) in [
-        ("output_ref", output_ref),
-        ("truncated", Value::Bool(truncated)),
-    ] {
-        fields.retain(|(existing, _)| existing != name);
-        fields.push((name.to_owned(), value));
+    let value = Value::Map(fields);
+    if value.tokens() > MAX_VALUE_TOKENS {
+        return Err(script_err!(InvalidValue, "the result has too many items"));
     }
-    Ok(Value::Map(fields))
+    Ok(value)
 }
 
-fn scalar(value: Option<&FieldValue>) -> Result<Value, Error> {
+fn declared(
+    signature: &ToolSignature,
+    result: Option<&ScriptResult>,
+) -> Result<Vec<(String, Value)>, Error> {
+    if let Some(result) = result {
+        signature.check(result).map_err(|error| {
+            script_err!(
+                InvalidValue,
+                "the result is not of the declared shape",
+                error
+            )
+        })?;
+    }
+    signature
+        .output()
+        .iter()
+        .map(|field| {
+            let value = result.and_then(|result| result.field(field.name()));
+            Ok((
+                field.name().to_owned(),
+                value.map_or(Ok(Value::None), converted)?,
+            ))
+        })
+        .collect()
+}
+
+fn converted(value: &FieldValue) -> Result<Value, Error> {
     match value {
-        None | Some(FieldValue::Null) => Ok(Value::None),
-        Some(FieldValue::Bool(value)) => Ok(Value::Bool(*value)),
-        Some(FieldValue::Int(value)) if (-MAX_INTEGER..=MAX_INTEGER).contains(value) => {
+        FieldValue::Null => Ok(Value::None),
+        FieldValue::Bool(value) => Ok(Value::Bool(*value)),
+        FieldValue::Int(value) if (-MAX_INTEGER..=MAX_INTEGER).contains(value) => {
             Ok(Value::Integer(*value))
         }
-        Some(FieldValue::Int(_)) => Err(script_err!(
+        FieldValue::Int(_) => Err(script_err!(
             InvalidValue,
             "a result integer exceeds the exact range"
         )),
-        Some(FieldValue::Text(value)) => Ok(Value::String(value.clone())),
+        FieldValue::Text(value) => Ok(Value::String(value.clone())),
+        FieldValue::List(items) => items
+            .iter()
+            .map(converted)
+            .collect::<Result<_, _>>()
+            .map(Value::List),
+        FieldValue::Records(records) => records
+            .rows()
+            .iter()
+            .map(|row| {
+                let cells = records.names().iter().zip(row);
+                cells
+                    .map(|(name, value)| Ok((name.clone(), converted(value)?)))
+                    .collect::<Result<_, Error>>()
+                    .map(Value::Map)
+            })
+            .collect::<Result<_, _>>()
+            .map(Value::List),
     }
 }
 

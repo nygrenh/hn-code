@@ -13,5 +13,7 @@ mod data;
 mod effects;
 mod lifecycle;
 mod limits;
+mod shapes;
 mod support;
 mod teaching;
+mod typed;

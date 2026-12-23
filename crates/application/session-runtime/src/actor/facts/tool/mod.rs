@@ -168,22 +168,15 @@ impl SessionActor {
         if let Some(result) = outcome.result()
             && let Some(body) = result.body()
         {
-            let lossy = matches!(
-                result.field("lossy_utf8"),
-                Some(agent::FieldValue::Bool(true))
-            );
-            let native_loss = result.truncation() == Truncation::Truncated;
-            let original = match result.field("original_bytes") {
-                Some(agent::FieldValue::Int(bytes)) => u64::try_from(*bytes).ok(),
-                _ => None,
-            };
+            let raw = result.raw_output();
+            let native_loss = result.body_truncation() == Truncation::Truncated;
             let mut inline = None;
             let size = match body {
                 ResultBody::Blob(blob) => {
                     event.output = Some(blob_from_agent(blob)?);
                     blob.size()
                 }
-                ResultBody::Text(_) if lossy && result.field("captured_bytes").is_some() => {
+                ResultBody::Text(_) if raw.is_some_and(|raw| raw.is_lossy()) => {
                     let owner = SpoolOwner::ToolCall(event.tool_call_id);
                     let Some(spool) = self.spooled_outputs(&[owner]).await.pop() else {
                         event.output = None;
@@ -215,7 +208,11 @@ impl SessionActor {
                 },
                 retained_start: 0,
                 retained_bytes: size,
-                total_bytes: if native_loss { original } else { Some(size) },
+                total_bytes: if native_loss {
+                    raw.map(|raw| raw.total_bytes())
+                } else {
+                    Some(size)
+                },
                 loss: native_loss.then_some(CaptureLoss::Limit),
                 inline,
             });

@@ -11,7 +11,7 @@ use super::{Answer, integer, options::DEFAULT_LIMIT, raise, refused};
 use crate::value::Body;
 
 /// Largest stored body a result carries; the rest is paged with `read_output`.
-pub(in crate::run) const MAX_INLINE_BODY: u64 = 8 * 1024 * 1024;
+const MAX_INLINE_BODY: u64 = 8 * 1024 * 1024;
 
 /// Reads one page of text; offsets count the stored bytes.
 pub(super) async fn page(
@@ -96,16 +96,20 @@ async fn range(
     }
 }
 
-/// Loads the text body of a call's result; empty when it has none.
+/// Loads the text a script gets of a call's result; empty when it gets none.
 pub(in crate::run) async fn body(
     reads: &dyn BranchReads,
+    tool: &ToolDescriptor,
     outcome: &SubCallOutcome,
 ) -> Result<Body, agent::Error> {
+    if !crate::value::has_text(tool) {
+        return Ok(Body::default());
+    }
     match outcome.result().and_then(|result| result.body()) {
         None => Ok(Body::default()),
         Some(ResultBody::Text(text)) => Ok(Body {
             text: text.clone(),
-            cut: false,
+            ..Body::default()
         }),
         Some(ResultBody::Blob(_)) => {
             let handle = outcome.output_ref().ok_or_else(|| {
@@ -116,8 +120,10 @@ pub(in crate::run) async fn body(
             if cut {
                 bytes.truncate(bytes.len() - incomplete_tail(&bytes));
             }
+            let text = String::from_utf8_lossy(&bytes);
             Ok(Body {
-                text: String::from_utf8_lossy(&bytes).into_owned(),
+                lossy: matches!(text, std::borrow::Cow::Owned(_)),
+                text: text.into_owned(),
                 cut,
             })
         }

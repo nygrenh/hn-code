@@ -70,14 +70,15 @@ pub use request::{
 pub use served::{MAX_SERVED_MODEL_BYTES, MAX_SERVED_PROVIDER_BYTES, ServedModel, ServedProvider};
 pub use tool::{
     BlobRef, BlobSink, BodyKind, CallExecutor, Effect, EffectSet, Entry, FieldDecl, FieldType,
-    FieldValue, MAX_RESULT_FIELD_NAME_BYTES, MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_FIELDS,
-    MAX_RESULT_INLINE_BYTES, MAX_SIGNATURE_FIELDS, MAX_TOOL_ARGS_BYTES,
+    FieldValue, ItemType, MAX_RESULT_FIELD_NAME_BYTES, MAX_RESULT_FIELD_TEXT_BYTES,
+    MAX_RESULT_FIELDS, MAX_RESULT_INLINE_BYTES, MAX_RESULT_LIST_ITEMS, MAX_RESULT_REASON_BYTES,
+    MAX_RESULT_STRUCTURE_BYTES, MAX_SIGNATURE_FIELDS, MAX_TOOL_ARGS_BYTES,
     MAX_TOOL_ERROR_MESSAGE_BYTES, MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, OperationEnd,
     OperationGuard, OperationKind, OperationLedger, OperationRecord, OperationRequest,
     OperationSupervisor, OutputHandle, OutputKind, PolicySubject, Presence, RUN_SCRIPT_NAME,
-    ResultBody, ScriptResult, StaticToolRegistry, Tool, ToolArgs, ToolClass, ToolContext,
-    ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome, ToolPorts, ToolRegistry, ToolSignature,
-    ToolStatus, Truncation,
+    RawOutput, RecordDecl, Records, ResultBody, ScriptResult, StaticToolRegistry, Tool, ToolArgs,
+    ToolClass, ToolContext, ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome, ToolPorts,
+    ToolRegistry, ToolSignature, ToolStatus, Truncation,
 };
 
 // Declared first so its macros are in scope for the modules below.

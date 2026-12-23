@@ -13,7 +13,7 @@ use crate::{
 };
 use options::{DEFAULT_LIMIT, Kind, Options};
 
-pub(super) use output::{MAX_INLINE_BODY, body};
+pub(super) use output::body;
 
 mod listing;
 mod options;

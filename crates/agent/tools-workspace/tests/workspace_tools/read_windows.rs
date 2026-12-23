@@ -13,8 +13,8 @@ fn int(result: &ScriptResult, name: &str) -> Option<i64> {
     }
 }
 
-fn flag(result: &ScriptResult, name: &str) -> bool {
-    matches!(result.field(name), Some(FieldValue::Bool(true)))
+fn lossy(result: &ScriptResult) -> bool {
+    result.reason() == Some("invalid_utf8")
 }
 
 fn text(outcome: &ToolOutcome) -> String {
@@ -32,7 +32,7 @@ async fn walk(fixture: &Fixture, path: &str, limit: u64) -> (String, Vec<i64>) {
         let outcome = fixture.call("read_file", &args).await;
         assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
         let result = outcome.result().expect("typed result");
-        assert!(!flag(result, "lossy_utf8"));
+        assert!(!lossy(result));
         all.push_str(&text(&outcome));
         match int(result, "next_offset") {
             Some(next) => {
@@ -54,9 +54,9 @@ async fn byte_window_reports_offsets_and_truncation() {
         .await;
     let result = outcome.result().expect("typed result");
     assert_eq!(text(&outcome), "2345");
-    assert_eq!(int(result, "start_offset"), Some(2));
+    assert_eq!(int(result, "first_line"), None);
     assert_eq!(int(result, "next_offset"), Some(6));
-    assert_eq!(int(result, "file_size"), Some(10));
+    assert_eq!(int(result, "size"), Some(10));
     // The caller asked for 4 bytes and got them.
     assert_eq!(result.truncation(), Truncation::Complete);
     let tail = fixture
@@ -117,7 +117,7 @@ async fn invalid_utf8_is_replaced_flagged_and_never_stalls() {
         .call("read_file", r#"{"path":"bad.txt","limit":2}"#)
         .await;
     let result = outcome.result().expect("typed result");
-    assert!(flag(result, "lossy_utf8"));
+    assert!(lossy(result));
     let mut offset = 0;
     let mut steps = 0;
     loop {
@@ -200,9 +200,7 @@ async fn line_range_reports_lines_and_its_end_is_not_truncation() {
     let result = middle.result().expect("typed result");
     assert_eq!(text(&middle), "two\nthree\n");
     assert_eq!(result.truncation(), Truncation::Complete);
-    assert_eq!(int(result, "line_start"), Some(2));
-    assert_eq!(int(result, "line_end"), Some(3));
-    assert_eq!(int(result, "start_offset"), Some(4));
+    assert_eq!(int(result, "first_line"), Some(2));
     assert_eq!(int(result, "next_offset"), Some(14));
     assert_eq!(int(result, "total_lines"), None);
     let tail = fixture
@@ -255,7 +253,6 @@ async fn line_range_cut_by_the_budget_is_truncated_at_a_line_boundary() {
     assert_eq!(result.truncation(), Truncation::Truncated);
     assert_eq!(text(&outcome), "0123456789\n".to_owned());
     assert_eq!(int(result, "next_offset"), Some(22));
-    assert_eq!(int(result, "line_end"), Some(2));
 }
 
 #[tokio::test]

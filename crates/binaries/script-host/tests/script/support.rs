@@ -11,14 +11,16 @@ use std::{
 
 use agent::{
     BranchReads, ByteRange, CallPage, CallRow, CallState, CallableSet, CancelReason, DelegatedTool,
-    FieldValue, OperationLedger, OperationSupervisor, OutputCapture, OutputHandle, OutputWrite,
-    PageCursor, RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptResult,
-    ScriptSource, ScriptStore, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
-    SubCallStatus, SubCallTicket, SubCalls, ToolOutcome, Truncation,
+    OperationLedger, OperationSupervisor, OutputCapture, OutputHandle, OutputWrite, PageCursor,
+    RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptResult, ScriptSource,
+    ScriptStore, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest, SubCallStatus,
+    SubCallTicket, SubCalls, ToolOutcome,
     re_exports::{BoxFuture, CancellationToken, SessionId, ToolCallId, TurnId},
 };
 use agent_script::{ScriptTool, ScriptToolConfig, SessionOperations};
 use process_tree_base::{ReaperWorker, TreeReaper};
+
+use crate::shapes;
 
 pub const BOUND: Duration = Duration::from_secs(90);
 
@@ -27,8 +29,10 @@ pub const BOUND: Duration = Duration::from_secs(90);
 pub enum Plan {
     /// Succeeds with this body after a delay.
     Ok(String, Duration),
-    /// Succeeds with a truncated result whose named field says why.
-    Cut(&'static str, &'static str),
+    /// Succeeds with an empty result that was truncated for this reason.
+    Cut(&'static str),
+    /// Succeeds with this result.
+    Data(ScriptResult),
     /// Ends with this status and no result.
     End(SubCallStatus),
     /// Runs until it is cancelled.
@@ -98,23 +102,19 @@ impl SubCalls for Engine {
             let cancel = self.cancel.clone();
             let end =
                 move |status, result, text| SubCallOutcome::new(id, status, result, None, text);
+            let shaped = match &plan {
+                Plan::Ok(body, _) => shapes::whole(name, args, body),
+                Plan::Cut(reason) => shapes::cut(name, args, reason),
+                Plan::Data(result) => result.clone(),
+                _ => shapes::whole(name, args, ""),
+            };
             let outcome = async move {
                 match plan {
-                    Plan::Ok(body, delay) => {
+                    Plan::Ok(_, delay) => {
                         tokio::time::sleep(delay).await;
-                        let result = ScriptResult::new(Truncation::Complete)
-                            .with_field("exitCode", FieldValue::Int(0))
-                            .and_then(|result| result.with_text(body))
-                            .unwrap();
-                        end(SubCallStatus::Ok, Some(result), "")
+                        end(SubCallStatus::Ok, Some(shaped), "")
                     }
-                    Plan::Cut(field, why) => {
-                        let result = ScriptResult::new(Truncation::Truncated)
-                            .with_field("matches", FieldValue::Int(0))
-                            .and_then(|r| r.with_field(field, FieldValue::Text(why.to_owned())))
-                            .unwrap();
-                        end(SubCallStatus::Ok, Some(result), "")
-                    }
+                    Plan::Cut(_) | Plan::Data(_) => end(SubCallStatus::Ok, Some(shaped), ""),
                     Plan::End(status) => end(status, None, "because"),
                     Plan::Hang | Plan::Refuse(_) => {
                         cancel.cancelled().await;

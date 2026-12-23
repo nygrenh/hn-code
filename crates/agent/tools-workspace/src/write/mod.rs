@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, Effect, FieldType, FileChange, OutputKind, PolicySubject, StructuredDiff, Tool,
-    ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolPorts,
+    BodyKind, Effect, FileChange, OutputKind, PolicySubject, StructuredDiff, Tool, ToolArgs,
+    ToolContext, ToolDescriptor, ToolOutcome, ToolPorts,
 };
 use base::BoxFuture;
 use folder::{EntryKind, ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -14,10 +14,10 @@ use crate::{
     args::{from_folder, parse, relative_path, slash_path, workspace_path},
     bounded::blocking,
     diff::file_diff,
-    edit::{RESULT, diff_outcome},
+    edit::{WRITE_RESULT, diff_outcome},
     registry::{describe, path_subject},
-    report::{finish, refused, unfinished},
-    shape::{Decl, REQ, signature},
+    report::{Meta, finish, refused, unfinished},
+    shape::{Decl, REQ, Ty, signature},
 };
 
 const NAME: &str = "write";
@@ -28,16 +28,11 @@ const SCHEMA: &str = r#"{"type":"object","properties":{"path":{"type":"string","
 const INPUT: &[Decl] = &[
     (
         "path",
-        FieldType::Text,
+        Ty::Text,
         REQ,
         "File path relative to the workspace root.",
     ),
-    (
-        "content",
-        FieldType::Text,
-        REQ,
-        "The complete new file contents.",
-    ),
+    ("content", Ty::Text, REQ, "The complete new file contents."),
 ];
 
 #[derive(Deserialize)]
@@ -68,7 +63,7 @@ impl WriteTool {
             OutputKind::Diff,
         )?;
         Ok(Self {
-            descriptor: descriptor.with_signature(signature(INPUT, RESULT, BodyKind::Text)?),
+            descriptor: descriptor.with_signature(signature(INPUT, WRITE_RESULT, BodyKind::Kept)?),
         })
     }
 
@@ -81,8 +76,9 @@ impl WriteTool {
         .await;
         match unfinished(step, NAME) {
             Ok(written) => {
-                let (verb, diff) = written?;
-                diff_outcome(verb, diff)
+                let (created, diff) = written?;
+                let verb = if created { "created" } else { "wrote" };
+                diff_outcome(verb, diff, Meta::default().flag("created", created))
             }
             Err(stopped) => Ok(stopped.into()),
         }
@@ -125,14 +121,15 @@ impl fmt::Debug for WriteTool {
     }
 }
 
+/// Writes the file; returns whether it is new, and the change.
 fn overwrite(
     workspace: &dyn WorkspaceHandle,
     path: &WorkspacePath,
     content: &str,
-) -> Result<(&'static str, StructuredDiff), Error> {
+) -> Result<(bool, StructuredDiff), Error> {
     let existing = workspace.stat(path).map_err(from_folder)?;
-    let (verb, change, before) = match existing.map(|entry| entry.kind()) {
-        None => ("created", FileChange::Added, String::new()),
+    let (created, change, before) = match existing.map(|entry| entry.kind()) {
+        None => (true, FileChange::Added, String::new()),
         Some(EntryKind::File | EntryKind::Symlink) => {
             let read = workspace
                 .read(path, ReadWindow::head(workspace.limits().max_read_bytes()))
@@ -144,7 +141,7 @@ fn overwrite(
                 ));
             }
             let before = String::from_utf8_lossy(read.bytes()).into_owned();
-            ("wrote", FileChange::Modified, before)
+            (false, FileChange::Modified, before)
         }
         Some(EntryKind::Directory | EntryKind::Other) => {
             return Err(tools_workspace_err!(
@@ -156,5 +153,8 @@ fn overwrite(
     workspace
         .write(path, content.as_bytes())
         .map_err(from_folder)?;
-    Ok((verb, file_diff(slash_path(path), change, &before, content)))
+    Ok((
+        created,
+        file_diff(slash_path(path), change, &before, content),
+    ))
 }

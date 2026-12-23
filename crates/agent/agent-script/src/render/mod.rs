@@ -37,9 +37,9 @@ pub(crate) fn outcome(source: &str, tools: &[String], finished: &Finished) -> To
         // The caller explains a lost helper from its exit status; the engine says who cancelled.
         Stop::Lost | Stop::Cancelled => (ToolStatus::Cancelled, String::new()),
     };
-    if let Some(line) = finished.cuts.line() {
+    for line in finished.failures.iter().chain(&finished.cuts.line()) {
         summary.push('\n');
-        summary.push_str(&line);
+        summary.push_str(line);
     }
     if let Some(names) = unstarted(finished) {
         summary.push_str(&names);

@@ -20,6 +20,7 @@ use calls::Ready;
 use children::Children;
 use clock::ComputeClock;
 use cuts::Cuts;
+use failures::Failures;
 
 mod admission;
 mod calls;
@@ -29,6 +30,7 @@ mod clock;
 mod close;
 mod cuts;
 mod data;
+mod failures;
 
 /// Memory all held and queued calls may take.
 const MAX_PENDING_BYTES: usize = 32 * 1024 * 1024;
@@ -87,6 +89,8 @@ pub(crate) struct Finished {
     pub(crate) unconsumed_reads: u32,
     /// Truncated results the script got.
     pub(crate) cuts: Cuts,
+    /// One line on the failed calls the script went on after.
+    pub(crate) failures: Option<String>,
     /// Names of effects that never started, in call order.
     pub(crate) unstarted: Vec<String>,
 }
@@ -111,6 +115,7 @@ pub(crate) struct Run<'a, R, W> {
     blocked: bool,
     children: Children<'a>,
     cuts: Cuts,
+    failures: Failures,
     printed: bool,
     /// Whether the final value began.
     value: bool,
@@ -140,6 +145,7 @@ where
             blocked: false,
             children: Children::new(context.sub_calls()),
             cuts: Cuts::default(),
+            failures: Failures::default(),
             printed: false,
             value: false,
         }
@@ -260,6 +266,7 @@ where
 
     /// Gives the blocked script every ready result, up to the batch bound.
     async fn answer(&mut self) -> Result<(), Stop> {
+        self.failures.answered();
         let mut items = Vec::new();
         let mut bytes = 0;
         while let Some(entry) = self.ready.first_entry() {
@@ -273,6 +280,9 @@ where
             }
             if let Some(cut) = ready.cut {
                 self.cuts.add(cut);
+            }
+            if let Some(failure) = ready.failure {
+                self.failures.add(failure);
             }
             items.push(ready.result);
         }

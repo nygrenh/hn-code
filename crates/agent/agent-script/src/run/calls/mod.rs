@@ -4,14 +4,16 @@ use crate::prelude::*;
 use agent::{Effect, SubCallOutcome, SubCallStatus};
 use frame_protocol::{CallResult, RaisedKind};
 
-use super::{Stop, cuts::Cut, data::raise};
+use super::{Stop, cuts::Cut, data::raise, failures::Failure};
 use crate::{
     effects::CallKind,
     value::{self, Body},
 };
 
-/// Memory one result costs beyond its body.
+/// Memory one result costs beyond its text and structure.
 const RESULT_OVERHEAD: usize = 2048;
+/// Memory one value of a list costs the helper beyond its text.
+const ITEM_OVERHEAD: usize = 32;
 
 /// A result waiting for the script to block.
 pub(super) struct Ready {
@@ -21,6 +23,8 @@ pub(super) struct Ready {
     pub(super) child: bool,
     /// Set when the result is incomplete.
     pub(super) cut: Option<Cut>,
+    /// Set when the call raises.
+    pub(super) failure: Option<Failure>,
     pub(super) kind: CallKind,
 }
 
@@ -34,9 +38,12 @@ pub(super) fn kind(tool: &ToolDescriptor) -> CallKind {
 }
 
 /// Maps a committed end to a value, a catchable exception or the script's end.
+///
+/// `subject` names what the call was about, for a failure.
 pub(super) fn settle(
     call_id: u64,
     tool: &ToolDescriptor,
+    subject: &str,
     outcome: &SubCallOutcome,
     body: Result<Body, agent::Error>,
 ) -> Result<Ready, Stop> {
@@ -45,8 +52,14 @@ pub(super) fn settle(
         "" => "no details",
         text => text,
     };
-    let bytes = body.as_ref().map_or(0, |body| body.text.len()) + RESULT_OVERHEAD;
-    let body_cut = body.as_ref().is_ok_and(|body| body.cut);
+    let text_bytes = body.as_ref().map_or(0, |body| body.text.len());
+    let structure_bytes = outcome
+        .result()
+        .map_or(0, agent::ScriptResult::structure_bytes);
+    let cut = body
+        .as_ref()
+        .ok()
+        .and_then(|body| Cut::of(name, outcome, body));
     let result = match outcome.status() {
         SubCallStatus::Error if outcome.result().is_none() => {
             Err(raise(RaisedKind::Runtime, format!("{name} failed: {said}")))
@@ -60,7 +73,8 @@ pub(super) fn settle(
             };
             body.map_err(|error| unusable(error.message().to_owned()))
                 .and_then(|body| {
-                    value::result(tool, outcome, body).map_err(|error| unusable(error.to_string()))
+                    value::build(tool, outcome.call_id(), outcome.result(), body)
+                        .map_err(|error| unusable(error.to_string()))
                 })
         }
         SubCallStatus::WorkspaceBusy
@@ -99,16 +113,18 @@ pub(super) fn settle(
             return Err(Stop::Cancelled);
         }
     };
-    // A result that could not be loaded raised instead.
-    let cut = result
-        .is_ok()
-        .then(|| Cut::of(name, outcome, body_cut))
-        .flatten();
+    let items = result.as_ref().map_or(0, frame_protocol::Value::tokens);
+    let failure = result
+        .as_ref()
+        .err()
+        .map(|error| Failure::new(name, subject, &error.message));
     Ok(Ready {
+        // A result that could not be loaded raised instead.
+        cut: result.is_ok().then_some(cut).flatten(),
         result: CallResult { call_id, result },
-        bytes,
+        bytes: text_bytes + structure_bytes + items * ITEM_OVERHEAD + RESULT_OVERHEAD,
         child: true,
-        cut,
+        failure,
         kind: kind(tool),
     })
 }

@@ -12,7 +12,6 @@ const CHUNK_BYTES: u64 = 64 * 1024;
 #[derive(Debug)]
 pub(super) struct Selected {
     pub(super) bytes: Vec<u8>,
-    pub(super) start_offset: u64,
     pub(super) next_offset: Option<u64>,
     pub(super) first_line: usize,
     pub(super) last_line: usize,
@@ -125,7 +124,6 @@ pub(super) fn select(
         first_line: start,
         last_line: start + count.saturating_sub(1),
         bytes,
-        start_offset,
         next_offset,
         total_lines: total,
         file_size,

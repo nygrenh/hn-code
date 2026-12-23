@@ -431,7 +431,7 @@ The model works by running Python scripts (`run_script`) that call these tools; 
 Built-in workspace tools (`hn-code-tools-workspace`):
 
 - `read_file`: read a UTF-8 text file in the project folder (`read_workspace`).
-- `search`: search the project folder's text files line by line (`read_workspace`). It returns up to 200 matches; `max_matches` allows up to 5000, and `count_only` counts all matches without their text.
+- `search`: search the project folder's text files line by line (`read_workspace`). `path` limits it to one folder. It returns up to 200 matches; `max_matches` allows up to 5000, and `count_only` counts all matches, in total and per file, without their text.
 - `find_files`: list the project folder's files, optionally by glob or below one folder (`read_workspace`).
 - `edit`: replace text that occurs exactly once in a file (`write_workspace`).
 - `write`: create a file or replace its whole contents (`write_workspace`).
@@ -439,7 +439,7 @@ Built-in workspace tools (`hn-code-tools-workspace`):
 
 Paths are relative to the project folder. An absolute path inside it is turned into the relative one before rules, approvals and clients see it; one outside it is refused. The same holds for `cwd`, which must be an existing folder. It only sets where a command starts: the command can still go elsewhere.
 
-`search` and `find_files` leave out what git ignores unless the call sets `include_ignored`. They follow the `.gitignore` files inside the project folder and its `.git/info/exclude`, and nothing outside it: not your global git ignore file, not the `.gitignore` files above a project that is a subfolder of its repository, and not `info/exclude` in a linked worktree. A file that git tracks although a pattern ignores it is left out too. Naming an ignored folder as `find_files`' `path` lists it, and `read_file` reads ignored files as usual.
+`search` and `find_files` leave out what git ignores unless the call sets `include_ignored`. They follow the `.gitignore` files inside the project folder and its `.git/info/exclude`, and nothing outside it: not your global git ignore file, not the `.gitignore` files above a project that is a subfolder of its repository, and not `info/exclude` in a linked worktree. A file that git tracks although a pattern ignores it is left out too. Naming an ignored folder as the `path` of `search` or `find_files` includes it, and `read_file` reads ignored files as usual.
 
 Reads are always allowed. In `agent` mode editing and running commands need a matching session allow-rule or an approval, unless the [saved defaults](#defaults-for-new-sessions) already allow them for new sessions; `ask` and `plan` allow neither. A rule for `run_process` also covers the writes of the same command. **Commands are not sandboxed**: a command can do anything your account can, including outside the project folder. There is no network tool, so there is no network permission. A rule that could never apply (a read rule, or one for an effect no tool declares) is refused instead of stored.
 

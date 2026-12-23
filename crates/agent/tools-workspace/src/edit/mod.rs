@@ -2,9 +2,9 @@
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, DiffSummary, Effect, FieldType, FieldValue, FileChange, OutputKind, PolicySubject,
-    ScriptResult, StructuredDiff, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome,
-    ToolPorts, ToolStatus, Truncation,
+    BodyKind, DiffSummary, Effect, FileChange, LineOp, MAX_RESULT_LIST_ITEMS, OutputKind,
+    PolicySubject, Records, StructuredDiff, Tool, ToolArgs, ToolContext, ToolDescriptor,
+    ToolOutcome, ToolPorts, ToolStatus,
 };
 use base::BoxFuture;
 use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -16,8 +16,8 @@ use crate::{
     bounded::blocking,
     diff::file_diff,
     registry::{describe, path_subject},
-    report::{finish, refused, typed, unfinished},
-    shape::{Decl, REQ, signature},
+    report::{Meta, finish, int, push, refused, typed, unfinished},
+    shape::{Decl, REQ, Record, Ty, signature},
 };
 
 const NAME: &str = "edit";
@@ -25,26 +25,46 @@ const DESCRIPTION: &str = "Replace text in a workspace file. `old` must occur ex
     the file; include enough surrounding lines to make it unique. `new` replaces it.";
 const SCHEMA: &str = r#"{"type":"object","properties":{"path":{"type":"string","description":"File path relative to the workspace root"},"old":{"type":"string","description":"Exact text to replace; must occur once"},"new":{"type":"string","description":"Replacement text"}},"required":["path","old","new"],"additionalProperties":false}"#;
 
-pub(crate) const RESULT: &[Decl] = &[(
-    "changed",
-    FieldType::Bool,
-    REQ,
-    "The file's contents changed.",
-)];
+const CHANGE: Record = Record {
+    name: "change",
+    fields: &[
+        (
+            "line",
+            Ty::Int,
+            REQ,
+            "first line of the change in the file now",
+        ),
+        ("added", Ty::Int, REQ, "lines"),
+        ("removed", Ty::Int, REQ, "lines"),
+    ],
+};
+const PATH: Decl = ("path", Ty::Text, REQ, "");
+const ADDED: Decl = ("added", Ty::Int, REQ, "lines");
+const REMOVED: Decl = ("removed", Ty::Int, REQ, "lines");
+const CHANGES: Decl = ("changes", Ty::Records(&CHANGE), REQ, "");
+const RESULT: &[Decl] = &[PATH, ADDED, REMOVED, CHANGES];
+/// What `write` returns: the same, and whether the file is new.
+pub(crate) const WRITE_RESULT: &[Decl] = &[
+    PATH,
+    ("created", Ty::Bool, REQ, "the file did not exist before"),
+    ADDED,
+    REMOVED,
+    CHANGES,
+];
 const INPUT: &[Decl] = &[
     (
         "path",
-        FieldType::Text,
+        Ty::Text,
         REQ,
         "File path relative to the workspace root.",
     ),
     (
         "old",
-        FieldType::Text,
+        Ty::Text,
         REQ,
         "Exact text to replace; must occur once.",
     ),
-    ("new", FieldType::Text, REQ, "Replacement text."),
+    ("new", Ty::Text, REQ, "Replacement text."),
 ];
 
 #[derive(Deserialize)]
@@ -76,7 +96,7 @@ impl EditTool {
             OutputKind::Diff,
         )?;
         Ok(Self {
-            descriptor: descriptor.with_signature(signature(INPUT, RESULT, BodyKind::Text)?),
+            descriptor: descriptor.with_signature(signature(INPUT, RESULT, BodyKind::Kept)?),
         })
     }
 
@@ -100,7 +120,7 @@ impl EditTool {
         })
         .await;
         match unfinished(step, NAME) {
-            Ok(diff) => diff_outcome("edited", diff?),
+            Ok(diff) => diff_outcome("edited", diff?, Meta::default()),
             Err(stopped) => Ok(stopped.into()),
         }
     }
@@ -142,8 +162,12 @@ impl fmt::Debug for EditTool {
     }
 }
 
-/// An outcome carrying `diff`, summarized for the model.
-pub(crate) fn diff_outcome(verb: &str, diff: StructuredDiff) -> Result<ToolOutcome, Error> {
+/// An outcome carrying `diff`, summarized for the model; `meta` has the tool's own fields.
+pub(crate) fn diff_outcome(
+    verb: &str,
+    diff: StructuredDiff,
+    meta: Meta,
+) -> Result<ToolOutcome, Error> {
     let summary = DiffSummary::of(&diff);
     let path = diff
         .files
@@ -153,19 +177,41 @@ pub(crate) fn diff_outcome(verb: &str, diff: StructuredDiff) -> Result<ToolOutco
         "{verb} {path}: +{} -{} lines",
         summary.insertions, summary.deletions
     );
-    // An identical rewrite has no hunks; a new file counts even when empty.
-    let changed = diff
-        .files
-        .iter()
-        .any(|file| !file.hunks.is_empty() || matches!(file.change, FileChange::Added));
-    let result = typed(
-        ScriptResult::new(Truncation::Complete)
-            .with_field("changed", FieldValue::Bool(changed))
-            .and_then(|result| result.with_text(text.as_str())),
-    )?;
+    let (changes, cut) = changes(&diff)?;
+    let result = meta
+        .cut_fields(cut.then_some("change_limit"))
+        .text("path", &path)
+        .int("added", summary.insertions.into())
+        .int("removed", summary.deletions.into())
+        .records("changes", changes)
+        .build()?;
+    let result = typed(result.with_text(text.as_str()))?;
     Ok(ToolOutcome::new(ToolStatus::Ok, text)
         .with_diff(diff)
         .with_result(result))
+}
+
+/// Each run of changed lines, and whether the list was full before the last one.
+fn changes(diff: &StructuredDiff) -> Result<(Records, bool), Error> {
+    let mut changes = CHANGE.list();
+    for hunk in diff.files.iter().flat_map(|file| &file.hunks) {
+        let mut line = u64::from(hunk.new_start);
+        for run in hunk
+            .lines
+            .chunk_by(|a, b| (a.op == LineOp::Context) == (b.op == LineOp::Context))
+        {
+            let count = |op| run.iter().filter(|line| line.op == op).count() as u64;
+            let (added, removed) = (count(LineOp::Insert), count(LineOp::Delete));
+            if added + removed > 0 {
+                if changes.len() == MAX_RESULT_LIST_ITEMS {
+                    return Ok((changes, true));
+                }
+                push(&mut changes, vec![int(line), int(added), int(removed)])?;
+            }
+            line += count(LineOp::Context) + added;
+        }
+    }
+    Ok((changes, false))
 }
 
 /// Reads a whole text file, refusing one over the read bound.

@@ -9,9 +9,11 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use super::{
     Run, Stop, Submission, broken,
     calls::{self, Ready, settle},
-    data, lost,
+    data,
+    failures::{Failure, subject},
+    lost,
 };
-use crate::effects::{CallKind, Intent};
+use crate::effects::Intent;
 
 impl<'a, R, W> Run<'a, R, W>
 where
@@ -46,18 +48,15 @@ where
             range,
             kind,
         };
-        if !self.intents.offer(intent) {
-            self.reject(
-                call_id,
-                kind,
-                "too many calls pending, await in smaller batches",
-            );
+        if let Err(intent) = self.intents.offer(intent) {
+            self.reject(&intent, "too many calls pending, await in smaller batches");
         }
         Ok(())
     }
 
     /// Answers a call that never became a child with a catchable exception.
-    fn reject(&mut self, call_id: u64, kind: CallKind, message: &str) {
+    fn reject(&mut self, intent: &Intent, message: &str) {
+        let call_id = intent.call_id;
         let result = Err(data::raise(RaisedKind::Runtime, message));
         self.ready.insert(
             call_id,
@@ -66,7 +65,8 @@ where
                 bytes: message.len(),
                 child: false,
                 cut: None,
-                kind,
+                failure: Some(Failure::new(&intent.name, &subject(intent), message)),
+                kind: intent.kind,
             },
         );
     }
@@ -100,7 +100,7 @@ where
             Ok(ticket) => ticket,
             Err(error) if error.kind() == agent::ErrorKind::InvalidRequest => {
                 let message = format!("{}: {}", intent.name, error.message());
-                self.reject(intent.call_id, intent.kind, &message);
+                self.reject(intent, &message);
                 return Ok(());
             }
             Err(error) if error.kind() == agent::ErrorKind::Cancelled => {
@@ -122,11 +122,12 @@ where
             .ok_or_else(broken)?;
         let reads = self.context.reads();
         let call_id = intent.call_id;
+        let subject = subject(intent);
         self.open.push(
             async move {
                 let outcome = ticket.outcome().await;
-                let body = data::body(reads, &outcome).await;
-                settle(call_id, tool, &outcome, body)
+                let body = data::body(reads, tool, &outcome).await;
+                settle(call_id, tool, &subject, &outcome, body)
             }
             .boxed(),
         );

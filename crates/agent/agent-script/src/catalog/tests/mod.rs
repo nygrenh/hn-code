@@ -9,7 +9,10 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
-use agent::{Effect, OutputKind, ToolDeadlines, ToolName};
+use agent::{
+    BodyKind, Effect, FieldDecl, FieldType, ItemType, OutputKind, Presence, RecordDecl,
+    ToolDeadlines, ToolName, ToolSignature,
+};
 
 use super::{ScriptCatalog, full_description, nearest};
 
@@ -124,8 +127,8 @@ fn descriptions_stay_comments_and_within_budget() {
     let tools = (0..20).map(|n| tool(&format!("t{n}"), &long, PLAIN));
     let catalog = catalog(tools.collect());
     assert_eq!(catalog.names().len(), 20);
-    // The helper declarations do not grow with the tools.
-    let grown = catalog.stubs().len() - super::HELPERS.len();
+    // The header and the helper declarations do not grow with the tools.
+    let grown = catalog.stubs().len() - super::HEADER.len() - super::HELPERS.len();
     assert!(grown < 23 * 512, "{grown}");
     assert!(catalog.stubs().contains("describe_tool(\"t9\")"));
     let full = full_description(&tool("a", &long, PLAIN));
@@ -145,4 +148,50 @@ fn nearest_names_rank_by_distance() {
     assert_eq!(nearest("read_fil", names.into_iter(), 5), ["read_file"]);
     assert_eq!(nearest("wrte", names.into_iter(), 5)[0], "write");
     assert!(nearest("deploy_cluster", names.into_iter(), 5).is_empty());
+}
+
+/// A tool that returns a list of the record `name` with one field of type `ty`.
+fn listing(tool_name: &str, record: &str, field: &str, ty: FieldType) -> ToolDescriptor {
+    let field = FieldDecl::try_new(field, ty, Presence::Required, None, "where").unwrap();
+    let record = RecordDecl::try_new(record, vec![field]).unwrap();
+    let list = |name: &str, item| {
+        FieldDecl::try_new(name, FieldType::List(item), Presence::Required, None, "").unwrap()
+    };
+    let output = vec![
+        list("rows", ItemType::Record(record)),
+        list("names", ItemType::Text),
+        list("sizes", ItemType::Int),
+    ];
+    let signature = ToolSignature::try_new(Vec::new(), output, BodyKind::Kept).unwrap();
+    tool(tool_name, "text", PLAIN).with_signature(signature)
+}
+
+#[test]
+fn a_record_shared_by_tools_is_declared_once() {
+    let tools = ["a", "b"].map(|name| listing(name, "row", "path", FieldType::Text));
+    let catalog = catalog(tools.to_vec());
+    assert_eq!(catalog.names(), ["a", "b"]);
+    let stubs = catalog.stubs();
+    let record = "class _row(TypedDict):\n    path: str  # where\n";
+    assert_eq!(stubs.matches(record).count(), 1, "{stubs}");
+    let result = "class _b_result(_result):\n    rows: list[_row]\n    names: list[str]\n    sizes: list[int]\n\n";
+    assert!(stubs.contains(result), "{stubs}");
+}
+
+#[test]
+fn a_record_that_would_mean_two_things_leaves_its_tool_out() {
+    let good = listing("a", "row", "path", FieldType::Text);
+    for bad in [
+        listing("b", "row", "path", FieldType::Int),
+        listing("b", "row", "class", FieldType::Text),
+        listing("b", "result", "path", FieldType::Text),
+        listing("b", "call", "path", FieldType::Text),
+        listing("b", "a_result", "path", FieldType::Text),
+        listing("b", "b_result", "path", FieldType::Text),
+        listing("b", "row-1", "path", FieldType::Text),
+    ] {
+        let catalog = catalog(vec![good.clone(), bad]);
+        assert_eq!(catalog.names(), ["a"], "{}", catalog.stubs());
+        assert_eq!(catalog.omitted().len(), 1);
+    }
 }

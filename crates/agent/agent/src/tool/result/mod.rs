@@ -4,14 +4,21 @@ use crate::prelude::*;
 use id_base::ToolCallId;
 use std::{collections::BTreeMap, fmt};
 
-/// Largest number of metadata fields of one [`ScriptResult`].
+pub use value::{FieldValue, MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_LIST_ITEMS, Records};
+
+mod value;
+
+/// Largest number of fields of one [`ScriptResult`].
 pub const MAX_RESULT_FIELDS: usize = 32;
 
-/// Largest metadata field name, in bytes.
+/// Largest field name, in bytes.
 pub const MAX_RESULT_FIELD_NAME_BYTES: usize = 64;
 
-/// Largest text metadata value, in bytes.
-pub const MAX_RESULT_FIELD_TEXT_BYTES: usize = 1024;
+/// Most bytes of all fields together; see [`FieldValue::bytes`].
+pub const MAX_RESULT_STRUCTURE_BYTES: usize = 512 * 1024;
+
+/// Largest [`ScriptResult::reason`], in bytes.
+pub const MAX_RESULT_REASON_BYTES: usize = 40;
 
 /// Largest inline text body, in bytes; larger bodies are stored as blobs.
 pub const MAX_RESULT_INLINE_BYTES: usize = 256 * 1024;
@@ -27,30 +34,27 @@ pub enum Truncation {
     Truncated,
 }
 
-/// A bounded metadata value.
-#[derive(Clone, Eq, PartialEq)]
-pub enum FieldValue {
-    /// No value.
-    Null,
-    /// A flag.
-    Bool(bool),
-    /// An integer.
-    Int(i64),
-    /// Short text, at most [`MAX_RESULT_FIELD_TEXT_BYTES`].
-    Text(String),
+/// What a process wrote, apart from the text made of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RawOutput {
+    total_bytes: u64,
+    lossy: bool,
 }
 
-impl fmt::Debug for FieldValue {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Null => formatter.write_str("Null"),
-            Self::Bool(value) => formatter.debug_tuple("Bool").field(value).finish(),
-            Self::Int(value) => formatter.debug_tuple("Int").field(value).finish(),
-            Self::Text(text) => formatter
-                .debug_struct("Text")
-                .field("bytes", &text.len())
-                .finish(),
-        }
+impl RawOutput {
+    /// Describes output of `total_bytes`; `lossy` says its inline text replaced invalid UTF-8.
+    pub const fn new(total_bytes: u64, lossy: bool) -> Self {
+        Self { total_bytes, lossy }
+    }
+
+    /// Returns the bytes written, also those that were not kept.
+    pub const fn total_bytes(self) -> u64 {
+        self.total_bytes
+    }
+
+    /// Returns whether an inline body differs from the bytes written.
+    pub const fn is_lossy(self) -> bool {
+        self.lossy
     }
 }
 
@@ -83,36 +87,73 @@ pub struct ScriptResult {
     fields: BTreeMap<String, FieldValue>,
     body: Option<ResultBody>,
     truncation: Truncation,
+    fields_cut: bool,
+    reason: Option<String>,
+    raw: Option<RawOutput>,
 }
 
 impl ScriptResult {
-    /// Creates a result with no fields and no body.
+    /// Creates a result with no fields and no body; `truncation` is that of its body.
     pub const fn new(truncation: Truncation) -> Self {
         Self {
             fields: BTreeMap::new(),
             body: None,
             truncation,
+            fields_cut: false,
+            reason: None,
+            raw: None,
         }
     }
 
-    /// Adds or replaces a metadata field.
+    /// Marks the result as truncated although its body is whole.
+    #[must_use]
+    pub const fn with_cut_fields(mut self) -> Self {
+        self.fields_cut = true;
+        self
+    }
+
+    /// Says why the result is truncated, or what else is wrong with it.
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidRequest`] for an empty or long name, long
-    /// text, or more than [`MAX_RESULT_FIELDS`] fields. `self` is consumed.
+    /// Returns [`ErrorKind::InvalidRequest`] for an empty reason, one over
+    /// [`MAX_RESULT_REASON_BYTES`] or one with control characters. `self` is consumed.
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Result<Self, Error> {
+        let reason = reason.into();
+        if !crate::text::is_label(&reason, MAX_RESULT_REASON_BYTES) {
+            return Err(agent_err!(InvalidRequest, "result reason is invalid"));
+        }
+        self.reason = Some(reason);
+        Ok(self)
+    }
+
+    /// Adds what is known of the process output behind the body.
+    #[must_use]
+    pub const fn with_raw_output(mut self, raw: RawOutput) -> Self {
+        self.raw = Some(raw);
+        self
+    }
+
+    /// Adds or replaces a field.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] for an empty or long name, a value over its
+    /// bounds, more than [`MAX_RESULT_FIELDS`] fields, or more than
+    /// [`MAX_RESULT_STRUCTURE_BYTES`] in all of them. Nothing is cut. `self` is consumed.
     pub fn with_field(mut self, name: impl Into<String>, value: FieldValue) -> Result<Self, Error> {
         let name = name.into();
         if name.is_empty() || name.len() > MAX_RESULT_FIELD_NAME_BYTES {
             return Err(agent_err!(InvalidRequest, "result field name is invalid"));
         }
-        if matches!(&value, FieldValue::Text(text) if text.len() > MAX_RESULT_FIELD_TEXT_BYTES) {
-            return Err(agent_err!(InvalidRequest, "result field text is too large"));
-        }
+        value.validate()?;
         if !self.fields.contains_key(&name) && self.fields.len() >= MAX_RESULT_FIELDS {
             return Err(agent_err!(InvalidRequest, "result has too many fields"));
         }
         self.fields.insert(name, value);
+        if self.structure_bytes() > MAX_RESULT_STRUCTURE_BYTES {
+            return Err(agent_err!(InvalidRequest, "result fields are too large"));
+        }
         Ok(self)
     }
 
@@ -141,12 +182,12 @@ impl ScriptResult {
         self
     }
 
-    /// Returns the metadata fields, ordered by name.
+    /// Returns the fields, ordered by name.
     pub const fn fields(&self) -> &BTreeMap<String, FieldValue> {
         &self.fields
     }
 
-    /// Returns one metadata field.
+    /// Returns one field.
     pub fn field(&self, name: &str) -> Option<&FieldValue> {
         self.fields.get(name)
     }
@@ -156,9 +197,42 @@ impl ScriptResult {
         self.body.as_ref()
     }
 
-    /// Returns whether the tool omitted requested data.
+    /// Returns whether the tool omitted requested data, in the body or the fields.
     pub const fn truncation(&self) -> Truncation {
+        if self.fields_cut {
+            Truncation::Truncated
+        } else {
+            self.truncation
+        }
+    }
+
+    /// Returns whether the body lacks requested data.
+    pub const fn body_truncation(&self) -> Truncation {
         self.truncation
+    }
+
+    /// Returns why the result is truncated, or what else is wrong with it.
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
+
+    /// Returns what is known of the process output behind the body.
+    pub const fn raw_output(&self) -> Option<RawOutput> {
+        self.raw
+    }
+
+    /// Returns what all fields count together.
+    pub fn structure_bytes(&self) -> usize {
+        self.fields.values().map(FieldValue::bytes).sum()
+    }
+
+    /// Returns the bytes of the fields and an inline body.
+    pub fn held_bytes(&self) -> usize {
+        let body = match &self.body {
+            Some(ResultBody::Text(text)) => text.len(),
+            Some(ResultBody::Blob(_)) | None => 0,
+        };
+        self.structure_bytes() + body
     }
 }
 
@@ -168,7 +242,9 @@ impl fmt::Debug for ScriptResult {
             .debug_struct("ScriptResult")
             .field("fields", &self.fields)
             .field("body", &self.body)
-            .field("truncation", &self.truncation)
+            .field("truncation", &self.truncation())
+            .field("reason", &self.reason)
+            .field("raw", &self.raw)
             .finish()
     }
 }

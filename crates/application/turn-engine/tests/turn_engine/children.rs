@@ -399,8 +399,7 @@ async fn many_open_calls_pass_the_intent_budget_with_a_catchable_error() {
 
 #[tokio::test(start_paused = true)]
 async fn children_wait_for_result_memory_and_free_what_they_do_not_use() {
-    let largest = agent::MAX_RESULT_INLINE_BYTES
-        + agent::MAX_RESULT_FIELDS * agent::MAX_RESULT_FIELD_TEXT_BYTES;
+    let largest = agent::MAX_RESULT_INLINE_BYTES + agent::MAX_RESULT_STRUCTURE_BYTES;
     let port = FakePort::new("hi");
     let provider = log_provider(&[("read", "{}"); 3]);
     let slow = tool("read", read_effects(), Behavior::SleepReply(SECOND));

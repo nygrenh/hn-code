@@ -64,7 +64,7 @@ async fn output_pages_cover_every_byte_once() {
 #[tokio::test]
 async fn results_have_every_declared_key() {
     let engine = Engine::new(|_, _| ok("out"));
-    let code = "r = await tools.run_command(command='make')\nprint(r['output'], r['exitCode'], r['truncated'], r['output_ref'], len(r['call_id']))\nf = await tools.read_file(path='a')\nprint(f['text'])\ndescribe_tool('read_file') != ''";
+    let code = "r = await tools.run_command(command='make')\nprint(r['output'], r['exit_code'], r['truncated'], r['reason'], len(r['call_id']))\nf = await tools.read_file(path='a')\nprint(f['text'])\ndescribe_tool('read_file') != ''";
     let outcome = run(&engine, code).await;
     assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
     assert_eq!(engine.printed(), "out 0 False None 36\nout\nResult:\ntrue");
@@ -90,7 +90,7 @@ cursor = None
 for _ in range(2):
     page = read_output('{id}', kind='calls', limit=900, cursor=cursor)
     row = page['rows'][0]
-    print(page['total'], row['ordinal'], row['status'], row['exitCode'], row['captured_bytes'], row['summary'])
+    print(page['total'], row['ordinal'], row['status'], row['exit_code'], row['captured_bytes'], row['summary'])
     cursor = page['next_cursor']
 print(cursor)
 first = read_output('{id}', kind='scripts')

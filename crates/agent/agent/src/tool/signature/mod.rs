@@ -3,22 +3,17 @@ use crate::prelude::*;
 
 use std::fmt;
 
+use super::{MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_INLINE_BYTES, MAX_RESULT_STRUCTURE_BYTES};
+
+pub use record::{FieldType, ItemType, RecordDecl};
+
+mod record;
+
 /// Largest number of fields of one declaration list.
 pub const MAX_SIGNATURE_FIELDS: usize = 32;
 
 const MAX_FIELD_NAME_BYTES: usize = 64;
 const MAX_FIELD_DOC_BYTES: usize = 512;
-
-/// The type of one declared field.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum FieldType {
-    /// A flag.
-    Bool,
-    /// An integer.
-    Int,
-    /// Text.
-    Text,
-}
 
 /// How a declared field may be absent.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -75,8 +70,8 @@ impl FieldDecl {
     }
 
     /// Returns the field type.
-    pub const fn ty(&self) -> FieldType {
-        self.ty
+    pub const fn ty(&self) -> &FieldType {
+        &self.ty
     }
 
     /// Returns whether the field may be absent.
@@ -93,6 +88,31 @@ impl FieldDecl {
     pub fn doc(&self) -> &str {
         &self.doc
     }
+
+    /// Whether `value` has the declared type, presence and bound.
+    fn fits(&self, value: Option<&FieldValue>) -> bool {
+        match (value, &self.ty) {
+            (None | Some(FieldValue::Null), _) => self.presence == Presence::Optional,
+            (Some(FieldValue::Bool(_)), FieldType::Bool) => true,
+            (Some(FieldValue::Int(value)), FieldType::Int) => u64::try_from(*value)
+                .map_or(self.max.is_none(), |v| self.max.is_none_or(|max| v <= max)),
+            (Some(FieldValue::Text(text)), FieldType::Text) => {
+                self.max.is_none_or(|max| text.len() as u64 <= max)
+            }
+            (Some(value), FieldType::List(item)) => item.fits(value),
+            _ => false,
+        }
+    }
+}
+
+/// Whether two of `fields` share a name.
+fn repeats(fields: &[FieldDecl]) -> bool {
+    fields.iter().enumerate().any(|(index, field)| {
+        fields
+            .iter()
+            .take(index)
+            .any(|other| other.name == field.name)
+    })
 }
 
 /// Whether a result carries a text body.
@@ -102,6 +122,8 @@ pub enum BodyKind {
     None,
     /// A text body, inline or stored.
     Text,
+    /// Text for people and `read_output`; a script gets only the declared fields.
+    Kept,
 }
 
 /// Declared input fields and result shape of a native tool.
@@ -125,12 +147,7 @@ impl ToolSignature {
         body: BodyKind,
     ) -> Result<Self, Error> {
         for list in [&input, &output] {
-            let distinct = list.iter().enumerate().all(|(index, field)| {
-                list.iter()
-                    .take(index)
-                    .all(|other| other.name != field.name)
-            });
-            if list.len() > MAX_SIGNATURE_FIELDS || !distinct {
+            if list.len() > MAX_SIGNATURE_FIELDS || repeats(list) {
                 return Err(agent_err!(InvalidRequest, "tool signature is invalid"));
             }
         }
@@ -161,7 +178,7 @@ impl ToolSignature {
     /// # Errors
     ///
     /// Returns [`ErrorKind::InvalidResponse`] for an undeclared or mistyped
-    /// field, a missing required field, a value over its bound, or a body
+    /// field or item, a missing required field, a value over its bound, or a body
     /// where none is declared. No side effects.
     pub fn check(&self, result: &ScriptResult) -> Result<(), Error> {
         let bad = || agent_err!(InvalidResponse, "tool result does not match its signature");
@@ -173,22 +190,31 @@ impl ToolSignature {
                 return Err(bad());
             }
         }
-        for decl in &self.output {
-            let fits = match (result.field(&decl.name), decl.ty) {
-                (None | Some(FieldValue::Null), _) => decl.presence == Presence::Optional,
-                (Some(FieldValue::Bool(_)), FieldType::Bool) => true,
-                (Some(FieldValue::Int(value)), FieldType::Int) => u64::try_from(*value)
-                    .map_or(decl.max.is_none(), |v| decl.max.is_none_or(|max| v <= max)),
-                (Some(FieldValue::Text(text)), FieldType::Text) => {
-                    decl.max.is_none_or(|max| text.len() as u64 <= max)
-                }
-                _ => false,
-            };
-            if !fits {
-                return Err(bad());
-            }
+        if !self
+            .output
+            .iter()
+            .all(|decl| decl.fits(result.field(&decl.name)))
+        {
+            return Err(bad());
         }
         Ok(())
+    }
+
+    /// Returns the most [`ScriptResult::held_bytes`] a result of this shape can have.
+    pub fn max_result_bytes(&self) -> usize {
+        let lists = self
+            .output
+            .iter()
+            .any(|field| matches!(field.ty, FieldType::List(_)));
+        let structure = if lists {
+            MAX_RESULT_STRUCTURE_BYTES
+        } else {
+            (self.output.len() * MAX_RESULT_FIELD_TEXT_BYTES).min(MAX_RESULT_STRUCTURE_BYTES)
+        };
+        match self.body {
+            BodyKind::None => structure,
+            BodyKind::Text | BodyKind::Kept => structure + MAX_RESULT_INLINE_BYTES,
+        }
     }
 }
 

@@ -55,7 +55,12 @@ where
             .chain(refused)
             .collect::<Vec<_>>();
         unstarted.sort_unstable();
+        let raised = match &stop {
+            Stop::Raised(diagnostic) => Some(diagnostic.as_str()),
+            _ => None,
+        };
         Finished {
+            failures: self.failures.line(raised),
             stop,
             output: self.printed || self.value,
             undelivered: self.children.undelivered(),

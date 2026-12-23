@@ -1,10 +1,10 @@
-//! `search{pattern, path_glob?, literal?, include_ignored?, max_matches?, count_only?}`: a bounded
-//! in-process walk and line match.
+//! `search{pattern, path?, path_glob?, literal?, include_ignored?, max_matches?, count_only?}`:
+//! a bounded in-process walk and line match.
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, Effect, FieldType, OutputKind, Tool, ToolArgs, ToolContext, ToolDescriptor,
-    ToolOutcome, Truncation,
+    BodyKind, Effect, MAX_RESULT_LIST_ITEMS, OutputKind, Tool, ToolArgs, ToolContext,
+    ToolDescriptor, ToolOutcome, ToolPorts,
 };
 use base::BoxFuture;
 use folder::WorkspacePath;
@@ -12,13 +12,13 @@ use serde::Deserialize;
 use std::{fmt, time::Duration};
 
 use crate::{
-    args::parse,
+    args::{parse, relative_path, workspace_path},
     bounded::{Stop, blocking},
     glob,
     registry::describe,
-    report::{Meta, finish, text, unfinished},
-    shape::{Decl, OPT, REQ, signature},
-    walk::{MAX_WALK_ENTRIES, walk},
+    report::{Meta, finish, refused, text, unfinished},
+    shape::{Decl, OPT, REQ, Record, Ty, signature},
+    walk::walk,
 };
 use scan::{Keep, compile, scan};
 
@@ -28,95 +28,100 @@ const NAME: &str = "search";
 const DESCRIPTION: &str = "Search the workspace's text files line by line. `pattern` is a \
     regular expression, or plain text when `literal` is true. `path_glob` limits the files: \
     `*` and `?` match within a path segment, `**` spans segments, and a glob without `/` \
-    matches file names. Files that git ignores are left out unless `include_ignored` is true. \
-    Results are bounded by a match limit and a file-walk limit; when the \
-    result is truncated, matches were left out, so narrow `path_glob` or `pattern`. Scripts must \
-    check `truncated`. Files over 1 MiB and binary files are skipped and counted in `skipped`.";
-const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false},"include_ignored":{"type":"boolean","default":false,"description":"Also search files that git ignores, such as build output"},"max_matches":{"type":"integer","minimum":1,"maximum":5000,"default":200,"description":"Normally left out; raise it only after `reason` was match_limit"},"count_only":{"type":"boolean","default":false,"description":"Normally left out; true counts all matches and returns no text; not with max_matches"}},"required":["pattern"],"additionalProperties":false}"#;
+    matches file names. `path` searches only that folder; `path_glob` still matches paths from \
+    the workspace root. Files that git ignores are left out unless `include_ignored` is true or \
+    `path` names an ignored folder. Scripts must check `truncated`: at `match_limit` raise \
+    `max_matches` or narrow the search; at `walk_limit` the project was not walked to its end, \
+    and only `path` helps; at `size_limit` or `file_limit` narrow the search. Files over 1 MiB \
+    and binary files are skipped and counted in `skipped`.";
+const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path":{"type":"string","description":"Only to search one folder: its path relative to the workspace root. Leave out otherwise"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false},"include_ignored":{"type":"boolean","default":false,"description":"Also search files that git ignores, such as build output"},"max_matches":{"type":"integer","minimum":1,"maximum":5000,"default":200,"description":"Normally left out; raise it only after `reason` was match_limit"},"count_only":{"type":"boolean","default":false,"description":"Normally left out; true counts all matches and returns no lines; not with max_matches"}},"required":["pattern"],"additionalProperties":false}"#;
 
 /// Matches returned unless the call sets `max_matches`.
 const DEFAULT_MATCHES: usize = 200;
-/// Largest `max_matches`; the text of that many usual lines stays below the 8 MiB a script gets.
-const MAX_MATCHES: usize = 5000;
-/// Advice sent with every truncated result.
-const NARROWING: &str =
-    "narrow path_glob to fewer directories or file types, or make pattern more specific";
+/// Largest `max_matches`: what one list of a result holds.
+const MAX_MATCHES: usize = MAX_RESULT_LIST_ITEMS;
 
 const INPUT: &[Decl] = &[
     (
         "pattern",
-        FieldType::Text,
+        Ty::Text,
         REQ,
         "Regular expression, or text when literal is true.",
     ),
     (
+        "path",
+        Ty::Text,
+        OPT,
+        "Folder to search, relative to the workspace root.",
+    ),
+    (
         "path_glob",
-        FieldType::Text,
+        Ty::Text,
         OPT,
         "Glob over paths relative to the workspace root.",
     ),
-    (
-        "literal",
-        FieldType::Bool,
-        OPT,
-        "Treat pattern as plain text.",
-    ),
+    ("literal", Ty::Bool, OPT, "Treat pattern as plain text."),
     (
         "include_ignored",
-        FieldType::Bool,
+        Ty::Bool,
         OPT,
         "Also search files that git ignores.",
     ),
     (
         "max_matches",
-        FieldType::Int,
+        Ty::Int,
         OPT,
         "Most matches to return; default 200.",
     ),
     (
         "count_only",
-        FieldType::Bool,
+        Ty::Bool,
         OPT,
-        "Count all matches without returning text.",
+        "Count all matches without returning lines.",
     ),
 ];
+const MATCH: Record = Record {
+    name: "match",
+    fields: &[
+        ("path", Ty::Text, REQ, ""),
+        ("line", Ty::Int, REQ, "from 1"),
+        ("text", Ty::Text, REQ, "the line, at most 1000 bytes of it"),
+    ],
+};
+const COUNT: Record = Record {
+    name: "count",
+    fields: &[("path", Ty::Text, REQ, ""), ("count", Ty::Int, REQ, "")],
+};
 const OUTPUT: &[Decl] = &[
     (
         "matches",
-        FieldType::Int,
+        Ty::Records(&MATCH),
         REQ,
-        "Matching lines returned or counted.",
+        "matching lines; empty with count_only",
     ),
-    ("files", FieldType::Int, REQ, "Files with a match."),
+    (
+        "total",
+        Ty::Int,
+        OPT,
+        "all matching lines; None when not all were counted",
+    ),
+    (
+        "counts",
+        Ty::Records(&COUNT),
+        REQ,
+        "per file: lines in matches, or with count_only all matching lines",
+    ),
     (
         "skipped",
-        FieldType::Int,
+        Ty::Int,
         REQ,
-        "Large, binary or unreadable files not searched.",
+        "large, binary or unreadable files not searched",
     ),
     (
-        "match_limit",
-        FieldType::Int,
-        OPT,
-        "Most matches to return; None with count_only.",
-    ),
-    (
-        "walk_limit",
-        FieldType::Int,
+        "cut_lines",
+        Ty::Int,
         REQ,
-        "Most entries one search walks.",
-    ),
-    (
-        "reason",
-        FieldType::Text,
-        OPT,
-        "Why truncated: match_limit, walk_limit or stopped.",
-    ),
-    (
-        "suggestion",
-        FieldType::Text,
-        OPT,
-        "How to narrow the next search.",
+        "matches whose text was cut; read_file has the whole line",
     ),
 ];
 
@@ -124,6 +129,8 @@ const OUTPUT: &[Decl] = &[
 #[serde(deny_unknown_fields)]
 struct Args {
     pattern: String,
+    #[serde(default)]
+    path: Option<String>,
     #[serde(default)]
     path_glob: Option<String>,
     #[serde(default)]
@@ -157,13 +164,14 @@ impl SearchTool {
             OutputKind::Text,
         )?;
         Ok(Self {
-            descriptor: descriptor.with_signature(signature(INPUT, OUTPUT, BodyKind::Text)?),
+            descriptor: descriptor.with_signature(signature(INPUT, OUTPUT, BodyKind::Kept)?),
         })
     }
 
     async fn run(&self, context: ToolContext<'_>, args: ToolArgs) -> Result<ToolOutcome, Error> {
         let Args {
             pattern,
+            path,
             path_glob,
             literal,
             include_ignored,
@@ -181,46 +189,37 @@ impl SearchTool {
                 "path_glob is too long"
             ));
         }
+        let start = path
+            .as_deref()
+            .map_or_else(|| Ok(WorkspacePath::root()), workspace_path)?;
         let stop = Stop::of(&context);
         let step = blocking(&context, NAME, move |workspace| {
-            let listing = walk(workspace, &WorkspacePath::root(), include_ignored)?;
-            Ok(scan(
+            let listing = walk(workspace, &start, include_ignored)?;
+            scan(
                 workspace,
                 &listing,
                 &matcher,
                 path_glob.as_deref(),
                 keep,
                 &stop,
-            ))
+            )
         })
         .await;
         let found = match unfinished(step, NAME) {
             Ok(found) => found?,
             Err(stopped) => return Ok(stopped.into()),
         };
-        let reason = found.reason();
-        let truncation = if reason.is_some() {
-            Truncation::Truncated
-        } else {
-            Truncation::Complete
-        };
+        let header = found.header();
         let meta = Meta::default()
-            .int("matches", found.matches)
-            .int("files", found.files as u64)
+            .truncated(found.reason())
+            .cut_fields(found.uncounted_files.then_some("file_limit"))
+            .noted((found.cut_lines > 0).then_some("line_limit"))
+            .maybe_int("total", found.total())
             .int("skipped", found.skipped as u64)
-            .maybe_int("match_limit", keep.limit().map(|limit| limit as u64))
-            .int("walk_limit", MAX_WALK_ENTRIES as u64)
-            .maybe_label("reason", reason)
-            .maybe_label("suggestion", reason.map(|_| NARROWING));
-        text(
-            &context,
-            NAME,
-            &found.header(),
-            found.lines.join("\n"),
-            truncation,
-            meta,
-        )
-        .await
+            .int("cut_lines", found.cut_lines)
+            .records("matches", found.matches)
+            .records("counts", found.counts);
+        text(&context, NAME, &header, found.lines.join("\n"), meta).await
     }
 }
 
@@ -235,6 +234,14 @@ impl Tool for SearchTool {
         args: ToolArgs,
     ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
         Box::pin(async move { finish(self.run(context, args).await) })
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        ports: ToolPorts<'a>,
+        args: ToolArgs,
+    ) -> BoxFuture<'a, Result<ToolArgs, agent::Error>> {
+        Box::pin(async move { relative_path(ports, args).await.map_err(refused) })
     }
 }
 

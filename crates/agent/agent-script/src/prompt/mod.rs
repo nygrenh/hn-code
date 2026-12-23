@@ -17,13 +17,15 @@ pub(crate) const INPUT_SCHEMA: &str = r##"{"type":"object","properties":{"code":
 const RULES: &str = r#"## Scripts
 
 run_script runs Python with these rules:
-- Every tool call is `await tools.name(key=value)`. It takes keyword arguments and returns a dict: `result["key"]`.
+- Every tool call is `await tools.name(key=value)`. It takes keyword arguments and returns a dict of data, declared below: use its fields and lists directly, never parse printed text.
 - Await a call that changes anything right where you write it, or pass it directly to an awaited `asyncio.gather(...)`. Stored in a variable or a task it never starts.
 - Independent calls run at the same time in `await asyncio.gather(tools.a(...), tools.b(...))` or `await asyncio.gather(*[tools.a(path=p) for p in paths])`. Generator expressions do not work there. Never gather calls that touch the same path.
 - Only printed text and the value of the last expression come back, and you see only about 4 KB per script, its start and end. `store` a larger result in the same script and print parts or a summary.
-- A failed call raises an exception that try/except can catch. A command that exits with an error does not raise: check `result["exitCode"]`. A denied call ends the script. Calls that ran are never undone.
+- `truncated` means that something you asked for is missing, and `reason` says why. Check it before you rely on a list or text being complete.
+- A failed call raises and stops the script, also inside gather. That is usually right. Only for independent reads where a missing item is acceptable, catch `RuntimeError` in an async function per call, and print what was skipped. A command that exits with an error does not raise: check `result["exit_code"]`. A denied call ends the script. Calls that ran are never undone.
 - Every script starts with no variables or imports. `store(key, value)` keeps a JSON-like value for later scripts if this script succeeds; `load(key)` returns it or None.
 - Outputs too long to show stay readable: `print(read_output("<call id>", offset=0)["text"])`. `kind="calls"` lists the calls of a script, `kind="scripts"` the scripts of a turn; their `next_cursor` continues the list.
+- Never calculate in your head: do every calculation, such as counts, sums, percentages, dates and unit conversions, in a script and print the result. Check any number you worked out yourself this way before you state it or write it to a file. Use a script you run anyway, or else one that calls no tools.
 - A Python subset with json, re, asyncio, math and similar modules. No files, network, processes, sleep, classes with inheritance from exceptions, or `return` at top level. Use tools instead.
 - The source is type checked before it runs; a finding means nothing ran.
 "#;
@@ -37,25 +39,36 @@ pub(crate) const EXAMPLES: [Example; 3] = [
 found = await tools.search(pattern="TODO")
 if found["truncated"]:
     print("incomplete:", found["reason"])
-print(found["text"])
-paths = ["a.txt", "b.txt"]
+for hit in found["matches"]:
+    print(hit["path"], hit["line"], hit["text"].strip())
+paths = [entry["path"] for entry in found["counts"]]
 files = await asyncio.gather(*[tools.read_file(path=p) for p in paths])
-for path, file in zip(paths, files):
-    print(path, len(file["text"]))
+for file in files:
+    print(file["path"], file["total_lines"], "lines")
 "#,
     },
     Example {
-        tools: &["read_file", "edit"],
-        code: r#"before = await tools.read_file(path="a.txt")
-if "old" in before["text"]:
-    await tools.edit(path="a.txt", old="old", new="new")
-"#,
-    },
-    Example {
-        tools: &["run_command"],
-        code: r#"check = await tools.run_command(command="make test")
-if check["exitCode"] != 0:
+        tools: &["search", "edit", "run_command"],
+        code: r#"found = await tools.search(pattern="old_name = 1", literal=True)
+if found["truncated"] or found["cut_lines"]:
+    raise RuntimeError(f"not every match is known: {found['reason']}")
+for hit in found["matches"]:
+    done = await tools.edit(path=hit["path"], old=hit["text"], new=hit["text"].replace("old_name", "new_name"))
+    print(done["path"], done["added"], done["removed"])
+check = await tools.run_command(command="make test")
+print("exit", check["exit_code"])
+if check["exit_code"] != 0:
     print(check["output"][-2000:])
+"#,
+    },
+    Example {
+        tools: &["find_files"],
+        code: r#"found = await tools.find_files(pattern="*.rs")
+largest = sorted(found["files"], key=lambda file: file["size"], reverse=True)
+for file in largest[:10]:
+    print(file["size"], file["path"])
+if found["truncated"]:
+    print("some files are missing:", found["reason"])
 "#,
     },
 ];

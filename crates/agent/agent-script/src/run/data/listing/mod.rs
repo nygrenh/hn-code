@@ -33,7 +33,7 @@ fn row(row: CallRow) -> Value {
         ("status", Value::String(status(row.state).to_owned())),
         ("started", Value::Bool(row.started)),
         (
-            "exitCode",
+            "exit_code",
             row.exit_code
                 .map_or(Value::None, |code| Value::Integer(code.into())),
         ),

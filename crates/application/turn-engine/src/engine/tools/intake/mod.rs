@@ -11,9 +11,9 @@ use std::sync::{
 };
 
 use agent::{
-    BodyKind, CancelReason, MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_FIELDS,
-    MAX_RESULT_INLINE_BYTES, ResultBody, ScriptResult, SubCallOutcome, SubCallRequest,
-    SubCallStatus, SubCallTicket, SubCalls, ToolDescriptor, re_exports::BoxFuture,
+    CancelReason, MAX_RESULT_INLINE_BYTES, MAX_RESULT_STRUCTURE_BYTES, ScriptResult,
+    SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket, SubCalls, ToolDescriptor,
+    re_exports::BoxFuture,
 };
 use runtime_base::CancellationToken;
 use session::re_exports::ToolCallId;
@@ -26,8 +26,7 @@ use crate::ApprovalCancel;
 const ENTRY_OVERHEAD: usize = 1024;
 
 /// Largest typed result held in memory for one child.
-pub(crate) const MAX_RESULT_BYTES: usize =
-    MAX_RESULT_INLINE_BYTES + MAX_RESULT_FIELDS * MAX_RESULT_FIELD_TEXT_BYTES;
+pub(crate) const MAX_RESULT_BYTES: usize = MAX_RESULT_INLINE_BYTES + MAX_RESULT_STRUCTURE_BYTES;
 
 /// Largest charge of one pending call.
 pub(crate) const MAX_INTENT_BYTES: usize = agent::MAX_TOOL_ARGS_BYTES + ENTRY_OVERHEAD;
@@ -177,10 +176,9 @@ impl Intake {
         &self,
         tool: &ToolDescriptor,
     ) -> Option<OwnedSemaphorePermit> {
-        let bytes = match tool.signature().map(agent::ToolSignature::body) {
-            Some(BodyKind::None) => MAX_RESULT_FIELDS * MAX_RESULT_FIELD_TEXT_BYTES,
-            Some(BodyKind::Text) | None => MAX_RESULT_BYTES,
-        };
+        let bytes = tool
+            .signature()
+            .map_or(MAX_RESULT_BYTES, agent::ToolSignature::max_result_bytes);
         let bytes = u32::try_from(bytes).ok()?;
         tokio::select! {
             biased;
@@ -194,12 +192,7 @@ impl Intake {
         mut held: OwnedSemaphorePermit,
         result: Option<&ScriptResult>,
     ) -> Option<OwnedSemaphorePermit> {
-        let result = result?;
-        let body = match result.body() {
-            Some(ResultBody::Text(text)) => text.len(),
-            Some(ResultBody::Blob(_)) | None => 0,
-        };
-        let bytes = body + result.fields().len() * MAX_RESULT_FIELD_TEXT_BYTES;
+        let bytes = result?.held_bytes();
         held.split(bytes.min(held.num_permits()))
     }
 

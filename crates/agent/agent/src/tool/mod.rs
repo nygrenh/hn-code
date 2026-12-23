@@ -18,10 +18,13 @@ pub use outcome::{
 };
 pub use result::{
     FieldValue, MAX_RESULT_FIELD_NAME_BYTES, MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_FIELDS,
-    MAX_RESULT_INLINE_BYTES, OutputHandle, ResultBody, ScriptResult, Truncation,
+    MAX_RESULT_INLINE_BYTES, MAX_RESULT_LIST_ITEMS, MAX_RESULT_REASON_BYTES,
+    MAX_RESULT_STRUCTURE_BYTES, OutputHandle, RawOutput, Records, ResultBody, ScriptResult,
+    Truncation,
 };
 pub use signature::{
-    BodyKind, FieldDecl, FieldType, MAX_SIGNATURE_FIELDS, Presence, ToolSignature,
+    BodyKind, FieldDecl, FieldType, ItemType, MAX_SIGNATURE_FIELDS, Presence, RecordDecl,
+    ToolSignature,
 };
 pub use subject::PolicySubject;
 

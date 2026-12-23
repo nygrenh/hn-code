@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use agent::{
     BodyKind, Effect, OutputKind, PolicySubject, Tool, ToolArgs, ToolContext, ToolDescriptor,
-    ToolOutcome, ToolPorts, Truncation,
+    ToolOutcome, ToolPorts,
 };
 use base::BoxFuture;
 use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -14,8 +14,8 @@ use crate::{
     args::{from_folder, parse, relative_path, slash_path, workspace_path},
     bounded::{Stop, blocking},
     registry::{describe, path_subject},
-    report::{Meta, finish, refused, text, unfinished},
-    shape::{Decl, OPT, REQ, signature},
+    report::{INVALID_UTF8, Meta, finish, refused, text, unfinished},
+    shape::{Decl, OPT, REQ, Ty, signature},
 };
 
 mod lines;
@@ -27,72 +27,50 @@ const DESCRIPTION: &str = "Read a UTF-8 text file in the workspace. `path` is re
     from 1 and inclusive. Alternatively `offset` and `limit` select a byte window; do not \
     combine them with `range`. Output is bounded: when the result says it is truncated, the \
     rest was not returned, so continue with `offset` set to the reported next offset. Scripts \
-    must check `truncated` before treating text as the whole file. Invalid UTF-8 is replaced and \
-    flagged `lossy_utf8`; a file with NUL bytes is refused.";
+    must check `truncated` before treating text as the whole file. Invalid UTF-8 is replaced, \
+    with `reason` invalid_utf8; a file with NUL bytes is refused.";
 const SCHEMA: &str = r#"{"type":"object","properties":{"path":{"type":"string","description":"File path relative to the workspace root"},"range":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1}},"required":["start"],"additionalProperties":false},"offset":{"type":"integer","minimum":0,"description":"Byte offset to start at; excludes range"},"limit":{"type":"integer","minimum":1,"description":"Most bytes to return; excludes range"}},"required":["path"],"additionalProperties":false}"#;
 
 const INPUT: &[Decl] = &[
     (
         "path",
-        agent::FieldType::Text,
+        Ty::Text,
         REQ,
         "File path relative to the workspace root.",
     ),
     (
         "offset",
-        agent::FieldType::Int,
+        Ty::Int,
         OPT,
         "Byte offset to start at; excludes range.",
     ),
     (
         "limit",
-        agent::FieldType::Int,
+        Ty::Int,
         OPT,
         "Most bytes to return; excludes range.",
     ),
 ];
 const OUTPUT: &[Decl] = &[
+    ("path", Ty::Text, REQ, ""),
     (
-        "start_offset",
-        agent::FieldType::Int,
-        REQ,
-        "Byte offset where the text starts.",
-    ),
-    (
-        "next_offset",
-        agent::FieldType::Int,
+        "first_line",
+        Ty::Int,
         OPT,
-        "Byte offset to resume at; None at the end of the file.",
-    ),
-    (
-        "file_size",
-        agent::FieldType::Int,
-        REQ,
-        "File size in bytes at read time.",
-    ),
-    (
-        "lossy_utf8",
-        agent::FieldType::Bool,
-        REQ,
-        "Invalid UTF-8 was replaced.",
-    ),
-    (
-        "line_start",
-        agent::FieldType::Int,
-        OPT,
-        "First returned line, for a line range.",
-    ),
-    (
-        "line_end",
-        agent::FieldType::Int,
-        OPT,
-        "Last returned line, for a line range.",
+        "number of the first returned line; None after a byte offset",
     ),
     (
         "total_lines",
-        agent::FieldType::Int,
+        Ty::Int,
         OPT,
-        "Lines in the file, when the scan reached its end.",
+        "lines in the file; None when its end was not reached",
+    ),
+    ("size", Ty::Int, REQ, "bytes in the file"),
+    (
+        "next_offset",
+        Ty::Int,
+        OPT,
+        "pass as offset to read on; None at the end of the file",
     ),
 ];
 
@@ -121,6 +99,7 @@ struct Read {
     header: String,
     text: String,
     truncated: bool,
+    lossy: bool,
     meta: Meta,
 }
 
@@ -191,18 +170,17 @@ impl ReadFileTool {
         let Some(read) = read else {
             return Ok(stopped(&context).into());
         };
-        let truncation = if read.truncated {
-            Truncation::Truncated
-        } else {
-            Truncation::Complete
-        };
+        let meta = read
+            .meta
+            .text("path", &shown)
+            .truncated(read.truncated.then_some("read_limit"))
+            .noted(read.lossy.then_some(INVALID_UTF8));
         text(
             &context,
             NAME,
             &format!("{shown}: {}", read.header),
             read.text,
-            truncation,
-            read.meta,
+            meta,
         )
         .await
     }
@@ -278,20 +256,18 @@ fn read_lines(
         ));
     }
     let meta = Meta::default()
-        .int("start_offset", selected.start_offset)
-        .maybe_int("next_offset", selected.next_offset)
-        .int("file_size", selected.file_size)
-        .flag("lossy_utf8", lossy)
-        .int("line_start", selected.first_line as u64)
-        .int("line_end", selected.last_line as u64)
+        .int("first_line", selected.first_line as u64)
         .maybe_int(
             "total_lines",
             selected.total_lines.map(|total| total as u64),
-        );
+        )
+        .int("size", selected.file_size)
+        .maybe_int("next_offset", selected.next_offset);
     Ok(Some(Read {
         header,
         text: decoded.into_owned(),
         truncated: selected.cut,
+        lossy,
         meta,
     }))
 }
@@ -338,17 +314,18 @@ fn read_bytes(
         header.push_str(&format!("; truncated, continue with offset {next}"));
     }
     let meta = Meta::default()
-        .int("start_offset", offset)
-        .maybe_int("next_offset", next_offset)
-        .int("file_size", size)
-        .flag("lossy_utf8", decoded.lossy)
-        .null("line_start")
-        .null("line_end")
-        .null("total_lines");
+        .maybe_int("first_line", (offset == 0).then_some(1))
+        .maybe_int(
+            "total_lines",
+            (offset == 0 && next_offset.is_none()).then(|| decoded.text.lines().count() as u64),
+        )
+        .int("size", size)
+        .maybe_int("next_offset", next_offset);
     Ok(Some(Read {
         header,
         text: decoded.text,
         truncated,
+        lossy: decoded.lossy,
         meta,
     }))
 }

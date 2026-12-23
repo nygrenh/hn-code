@@ -212,6 +212,22 @@ def wrong_solutions() -> list[tuple[str, str, list[Step]]]:
     ]  # fmt: skip
 
 
+def invoice(total: str, first: str, last: str, days: str) -> str:
+    return f"total: {total}\nfirst: {first}\nlast: {last}\ndays: {days}\n"
+
+
+# What went wrong, and an answer that must not pass.
+WRONG_INVOICES = [
+    ("no discount", invoice("11566.90", "1652.41", "1652.44", "233")),
+    ("the discount on everything", invoice("10699.38", "1528.48", "1528.50", "233")),
+    ("tax before the discount", invoice("11187.57", "1598.22", "1598.25", "233")),
+    ("no tax", invoice("8837.32", "1262.47", "1262.50", "233")),
+    ("equal instalments", invoice("11090.84", "1584.41", "1584.41", "233")),
+    ("both days count", invoice("11090.84", "1584.40", "1584.44", "234")),
+    ("a cent off", invoice("11090.83", "1584.40", "1584.43", "233")),
+    ("a digit off in one product", invoice("11103.39", "1586.19", "1586.25", "233")),
+    ("no days", "total: 11090.84\nfirst: 1584.40\nlast: 1584.44\n"),
+]
 COMPARED = ("combinable", "look_first", "costly_output")
 
 
@@ -246,6 +262,25 @@ class Tasks(unittest.TestCase):
                 for step in attempt:
                     apply(step, task, workspace)
                 self.assertNotEqual(problems(task, workspace, task.answer), [])
+
+    def test_wrong_figures_are_refused_and_their_layout_is_free(self) -> None:
+        task = next(task for task in TASKS if task.name == "invoice_figures")
+        shown = (
+            "The figures:\n\n- **Total:** €11,090.84\n- **First**: 1584.40 euros\n- Last: 1,584.44\n- Days: 233 days\n"
+        )
+        self.assertNotRegex(task.prompt.lower(), r"\b(scripts?|code|python|run|exact|check)\b")
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            write_fixture(task, workspace)
+            self.assertEqual(problems(task, workspace, shown), [])
+            for mistake, answer in WRONG_INVOICES:
+                with self.subTest(mistake=mistake):
+                    self.assertNotEqual(problems(task, workspace, answer), [])
+
+    def test_the_invoice_solution_computes_the_answer(self) -> None:
+        task = next(task for task in TASKS if task.name == "invoice_figures")
+        printed = subprocess.run(["/bin/sh", "-c", steps.INVOICE_COMMAND], capture_output=True, text=True, check=True)
+        self.assertEqual(printed.stdout, task.answer)
 
     def test_prompts_do_not_mention_how_to_work(self) -> None:
         for task in TASKS:

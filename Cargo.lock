@@ -2741,6 +2741,7 @@ dependencies = [
  "proptest",
  "regex",
  "serde",
+ "serde_json",
  "similar",
  "tokio",
 ]

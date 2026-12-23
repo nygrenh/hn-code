@@ -1,8 +1,9 @@
 //! find_files: globs, start folder, ignore rules, bounds, confinement and cancellation.
 use std::time::Duration;
 
-use agent::{FieldValue, ResultBody, ToolOutcome, ToolRegistry, ToolStatus, Truncation};
+use agent::{ResultBody, ToolOutcome, ToolStatus};
 use runtime_base::CancellationToken;
+use serde_json::json;
 
 use crate::fixtures::{Fixture, error_message, symlink};
 
@@ -25,10 +26,8 @@ fn project() -> Fixture {
 
 /// Checks the typed result against the signature and returns its body.
 fn body(fixture: &Fixture, outcome: &ToolOutcome) -> String {
+    fixture.shape("find_files", outcome);
     let result = outcome.result().expect("typed result");
-    let tool = fixture.registry.get("find_files").expect("tool");
-    let signature = tool.descriptor().signature().expect("signature");
-    signature.check(result).expect("declared shape");
     match result.body() {
         Some(ResultBody::Text(text)) => text.clone(),
         other => panic!("expected inline text, got {other:?}"),
@@ -45,12 +44,22 @@ async fn without_arguments_every_unignored_file_is_listed_in_path_order() {
     );
     let text = body(&fixture, &outcome);
     assert_eq!(text.lines().count(), 5);
-    let result = outcome.result().expect("typed result");
-    assert_eq!(result.truncation(), Truncation::Complete);
-    assert_eq!(result.field("files"), Some(&FieldValue::Int(5)));
-    assert_eq!(result.field("file_limit"), Some(&FieldValue::Int(1000)));
-    assert_eq!(result.field("walk_limit"), Some(&FieldValue::Int(20_000)));
-    assert_eq!(result.field("reason"), Some(&FieldValue::Null));
+    let shape = fixture.shape("find_files", &outcome);
+    let file = |path: &str, size: u64| json!({"path": path, "size": size});
+    assert_eq!(
+        shape,
+        json!({
+            "truncated": false,
+            "reason": null,
+            "files": [
+                file(".github/ci.yml", 2),
+                file(".gitignore", 8),
+                file("README.md", 2),
+                file("src/deep/a.rs", 2),
+                file("src/z.rs", 2),
+            ],
+        })
+    );
 }
 
 #[tokio::test]
@@ -72,6 +81,10 @@ async fn pattern_path_and_include_ignored_choose_the_files() {
         let outcome = fixture.call("find_files", args).await;
         assert_eq!(outcome.status(), &ToolStatus::Ok, "{args}");
         assert_eq!(body(&fixture, &outcome), expected, "{args}");
+        let shape = fixture.shape("find_files", &outcome);
+        let files = shape["files"].as_array().expect("files");
+        let paths: Vec<_> = files.iter().map(|file| file["path"].as_str()).collect();
+        assert_eq!(paths, expected.lines().map(Some).collect::<Vec<_>>());
     }
 }
 
@@ -110,14 +123,12 @@ async fn a_long_list_is_cut_to_the_first_paths_and_says_so() {
         "{}",
         outcome.summary()
     );
-    let result = outcome.result().expect("typed result");
-    assert_eq!(result.truncation(), Truncation::Truncated);
-    let field = |name| match result.field(name) {
-        Some(FieldValue::Text(text)) => text.clone(),
-        other => panic!("{name} is not text: {other:?}"),
-    };
-    assert_eq!(field("reason"), "file_limit");
-    assert!(field("suggestion").contains("set path"));
+    assert!(outcome.summary().contains("set path to a subfolder"));
+    let shape = fixture.shape("find_files", &outcome);
+    assert_eq!(shape["truncated"], true);
+    assert_eq!(shape["reason"], "file_limit");
+    assert_eq!(shape["files"].as_array().expect("files").len(), 1000);
+    assert_eq!(shape["files"][999]["path"], "1/f0993");
     let stored = String::from_utf8(fixture.blobs.stored.lock().unwrap()[0].clone()).unwrap();
     assert_eq!(stored.lines().count(), 1000);
     assert!(stored.starts_with("0/f0000\n0/f0002\n"));

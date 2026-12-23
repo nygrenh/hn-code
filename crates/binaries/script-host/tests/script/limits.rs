@@ -99,7 +99,7 @@ async fn cancelling_the_task_of_a_started_call_does_not_stop_the_call() {
         assert_eq!(outcome.script_report().unwrap().undelivered(), 1, "{tool}");
 
         let caught = "try:\n    task.cancel()\nexcept NotImplementedError:\n    pass\n\
-                      result = await task\nprint('kept', result['text'])";
+                      result = await task\nprint('kept', result['call_id'])";
         let engine = slow();
         let outcome = run(&engine, &format!("{started}{caught}")).await;
         assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());

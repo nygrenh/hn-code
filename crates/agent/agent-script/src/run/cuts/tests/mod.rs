@@ -1,20 +1,26 @@
 #![allow(clippy::unwrap_used, reason = "test assertions and fixtures")]
 use crate::prelude::*;
 
-use agent::{
-    FieldValue, ScriptResult, SubCallOutcome, SubCallStatus, Truncation, re_exports::ToolCallId,
-};
+use agent::{ScriptResult, SubCallOutcome, SubCallStatus, Truncation, re_exports::ToolCallId};
 
 use super::{Cut, Cuts};
+use crate::value::Body;
 
-fn outcome(truncation: Truncation, field: Option<(&str, FieldValue)>) -> SubCallOutcome {
+fn outcome(truncation: Truncation, reason: Option<&str>) -> SubCallOutcome {
     let result = ScriptResult::new(truncation);
-    let result = match field {
-        Some((name, value)) => result.with_field(name, value).unwrap(),
+    let result = match reason {
+        Some(reason) => result.with_reason(reason).unwrap(),
         None => result,
     };
     let id = ToolCallId::from_bytes([1; 16]);
     SubCallOutcome::new(id, SubCallStatus::Ok, Some(result), None, "")
+}
+
+fn body(cut: bool) -> Body {
+    Body {
+        cut,
+        ..Body::default()
+    }
 }
 
 fn line(cuts: impl IntoIterator<Item = Option<Cut>>) -> Option<String> {
@@ -26,42 +32,21 @@ fn line(cuts: impl IntoIterator<Item = Option<Cut>>) -> Option<String> {
 #[test]
 fn every_cut_names_its_reason_and_a_whole_result_says_nothing() {
     use Truncation::{Complete, Truncated};
-    let text = |text: &str| FieldValue::Text(text.to_owned());
-    for (truncation, field, body_cut, expected) in [
+    for (truncation, reason, body_cut, expected) in [
         (Complete, None, false, None),
-        (
-            Complete,
-            Some(("next_offset", FieldValue::Int(9))),
-            false,
-            None,
-        ),
+        // Something else than missing data.
+        (Complete, Some("invalid_utf8"), false, None),
+        (Truncated, Some("walk_limit"), false, Some("walk_limit")),
         (
             Truncated,
-            Some(("reason", text("walk_limit"))),
-            false,
-            Some("walk_limit"),
-        ),
-        (
-            Truncated,
-            Some(("capture_loss", text("capture_limit"))),
+            Some("capture_limit"),
             true,
             Some("capture_limit"),
         ),
-        (Complete, None, true, Some("over 8 MiB")),
-        (
-            Truncated,
-            Some(("next_offset", FieldValue::Int(9))),
-            false,
-            Some("read_limit"),
-        ),
-        (
-            Truncated,
-            Some(("reason", FieldValue::Null)),
-            false,
-            Some("unknown limit"),
-        ),
+        (Complete, Some("invalid_utf8"), true, Some("text_limit")),
+        (Truncated, None, false, Some("unknown_limit")),
     ] {
-        let cut = Cut::of("look", &outcome(truncation, field), body_cut);
+        let cut = Cut::of("look", &outcome(truncation, reason), &body(body_cut));
         let expected =
             expected.map(|why| format!("truncated results, data is missing: look ({why})"));
         assert_eq!(line([cut]), expected);
@@ -72,17 +57,16 @@ fn every_cut_names_its_reason_and_a_whole_result_says_nothing() {
 fn a_call_without_a_result_is_not_a_cut() {
     let id = ToolCallId::from_bytes([1; 16]);
     let failed = SubCallOutcome::new(id, SubCallStatus::Error, None, None, "no");
-    assert_eq!(Cut::of("look", &failed, false), None);
+    assert_eq!(Cut::of("look", &failed, &body(false)), None);
 }
 
 #[test]
 fn the_line_groups_calls_and_stays_one_bounded_line() {
-    let long = "é\n".repeat(200);
+    let long = "é".repeat(agent::MAX_RESULT_REASON_BYTES / 2);
     let cuts = (0..9).flat_map(|n| {
-        let field = ("reason", FieldValue::Text(long.clone()));
-        let outcome = outcome(Truncation::Truncated, Some(field));
+        let outcome = outcome(Truncation::Truncated, Some(&long));
         let tool = format!("{n}{}", "t".repeat(63));
-        [(); 2].map(|()| Cut::of(&tool, &outcome, false))
+        [(); 2].map(|()| Cut::of(&tool, &outcome, &body(false)))
     });
     let line = line(cuts).unwrap();
     assert!(line.contains(": 2x 0ttt"), "{line}");

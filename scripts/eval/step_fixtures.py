@@ -429,3 +429,16 @@ for line in pathlib.Path("work.txt").read_text().splitlines():
 pathlib.Path("minutes.json").write_text(json.dumps(minutes))
 """
 )
+
+INVOICE_COMMAND = python_command(
+    """from datetime import date
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+cent = Decimal("0.01")
+monitors = (23 * Decimal("219.90") * Decimal("0.925")).quantize(cent, ROUND_HALF_UP)
+net = 37 * Decimal("48.95") + 118 * Decimal("7.35") + monitors + 9 * Decimal("164.50")
+total = net + (net * Decimal("0.255")).quantize(cent, ROUND_HALF_UP)
+first = (total / 7).quantize(cent, ROUND_DOWN)
+days = (date(2026, 11, 5) - date(2026, 3, 17)).days
+print(f"total: {total}\\nfirst: {first}\\nlast: {total - 6 * first}\\ndays: {days}")
+"""
+)

@@ -26,7 +26,7 @@ pub use dto::{
     TerminalStatus, TransferKind,
 };
 pub use transfer::TransferReceiver;
-pub use value::Value;
+pub use value::{MAX_VALUE_TOKENS, Value};
 
 mod catalog;
 mod codec;

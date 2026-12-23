@@ -28,6 +28,7 @@ folder = { workspace = true }
 exec-local = { workspace = true }
 id-base = { workspace = true }
 proptest = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true, features = [
   "macros",
   "rt",

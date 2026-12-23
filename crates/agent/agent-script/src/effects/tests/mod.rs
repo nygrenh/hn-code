@@ -43,10 +43,18 @@ fn only_the_exact_gather_releases_its_arguments() {
 #[test]
 fn reads_start_at_once_and_effects_wait() {
     let mut intents = Intents::new(1 << 20);
-    assert!(intents.offer(intent(0, gathered(true), CallKind::Effect)));
-    assert!(intents.offer(intent(1, CallSite::Unproven, CallKind::Read)));
-    assert!(intents.offer(intent(2, gathered(true), CallKind::Effect)));
-    assert!(intents.offer(intent(3, CallSite::Unproven, CallKind::Effect)));
+    intents
+        .offer(intent(0, gathered(true), CallKind::Effect))
+        .unwrap();
+    intents
+        .offer(intent(1, CallSite::Unproven, CallKind::Read))
+        .unwrap();
+    intents
+        .offer(intent(2, gathered(true), CallKind::Effect))
+        .unwrap();
+    intents
+        .offer(intent(3, CallSite::Unproven, CallKind::Effect))
+        .unwrap();
     assert_eq!(queued(&mut intents), [1]);
     intents.blocked(GATHER);
     assert_eq!(queued(&mut intents), [0, 2]);
@@ -64,8 +72,12 @@ fn reads_start_at_once_and_effects_wait() {
 #[test]
 fn leftovers_of_an_abandoned_gather_start_nothing() {
     let mut intents = Intents::new(1 << 20);
-    assert!(intents.offer(intent(0, gathered(false), CallKind::Effect)));
-    assert!(intents.offer(intent(1, gathered(false), CallKind::Effect)));
+    intents
+        .offer(intent(0, gathered(false), CallKind::Effect))
+        .unwrap();
+    intents
+        .offer(intent(1, gathered(false), CallKind::Effect))
+        .unwrap();
     intents.blocked(GATHER);
     assert_eq!(queued(&mut intents), [0_u64; 0]);
     assert_eq!(intents.unstarted_effects().count(), 2);
@@ -74,8 +86,14 @@ fn leftovers_of_an_abandoned_gather_start_nothing() {
 #[test]
 fn a_full_table_refuses_and_refills() {
     let mut intents = Intents::new(super::INTENT_OVERHEAD + 16);
-    assert!(intents.offer(intent(0, CallSite::Awaited, CallKind::Effect)));
-    assert!(!intents.offer(intent(1, CallSite::Awaited, CallKind::Effect)));
+    intents
+        .offer(intent(0, CallSite::Awaited, CallKind::Effect))
+        .unwrap();
+    intents
+        .offer(intent(1, CallSite::Awaited, CallKind::Effect))
+        .unwrap_err();
     assert_eq!(queued(&mut intents), [0]);
-    assert!(intents.offer(intent(2, CallSite::Awaited, CallKind::Effect)));
+    intents
+        .offer(intent(2, CallSite::Awaited, CallKind::Effect))
+        .unwrap();
 }

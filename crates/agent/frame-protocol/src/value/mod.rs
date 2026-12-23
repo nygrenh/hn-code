@@ -3,7 +3,8 @@ use crate::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 const MAX_DEPTH: usize = 64;
-const MAX_TOKENS: usize = MAX_FRAME_BYTES;
+/// Most tokens one value has; see [`Value::tokens`].
+pub const MAX_VALUE_TOKENS: usize = MAX_FRAME_BYTES;
 const MAX_INTEGER: i64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15,6 +16,22 @@ pub enum Value {
     String(String),
     List(Vec<Value>),
     Map(Vec<(String, Value)>),
+}
+
+impl Value {
+    /// Returns how many tokens carry the value: one per value and one per map key.
+    pub fn tokens(&self) -> usize {
+        match self {
+            Self::List(items) => 1 + items.iter().map(Self::tokens).sum::<usize>(),
+            Self::Map(items) => {
+                1 + items
+                    .iter()
+                    .map(|(_, item)| 1 + item.tokens())
+                    .sum::<usize>()
+            }
+            _ => 1,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,7 +58,7 @@ impl Serialize for Value {
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let tokens = crate::codec::bounded_vec::<D, Token>(deserializer)?;
-        if tokens.len() > MAX_TOKENS {
+        if tokens.len() > MAX_VALUE_TOKENS {
             return Err(serde::de::Error::custom("too many value tokens"));
         }
         let mut iter = tokens.into_iter();
@@ -66,7 +83,7 @@ fn flatten(
     tokens: &mut Vec<Token>,
     budget: &mut usize,
 ) -> Result<(), &'static str> {
-    if depth >= MAX_DEPTH || tokens.len() >= MAX_TOKENS {
+    if depth >= MAX_DEPTH || tokens.len() >= MAX_VALUE_TOKENS {
         return Err("value exceeds depth limit");
     }
     charge(budget, 1)?;

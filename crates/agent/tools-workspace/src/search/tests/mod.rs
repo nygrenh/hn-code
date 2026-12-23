@@ -26,7 +26,7 @@ fn a_count_stopped_by_the_deadline_is_truncated() {
     let listing = walk(&workspace, &WorkspacePath::root(), false).unwrap();
     let matcher = compile("search", true).unwrap();
     let stop = Stop::expired();
-    let found = scan(&workspace, &listing, &matcher, None, Keep::Count, &stop);
-    assert_eq!((found.matches, found.reason()), (0, Some("stopped")));
+    let found = scan(&workspace, &listing, &matcher, None, Keep::Count, &stop).unwrap();
+    assert_eq!((found.total(), found.reason()), (None, Some("stopped")));
     assert!(found.header().contains("stopped early"));
 }

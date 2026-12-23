@@ -93,7 +93,7 @@ async fn tool(world: &World, session: &str, answers: &[&[&str]]) -> String {
     let code = r#"
 try:
     ran = await tools.run_command(command="pinned-tool")
-    print(ran["exitCode"], ran["output"])
+    print(ran["exit_code"], ran["output"])
 except Exception as error:
     print("refused:", error)
 "#;

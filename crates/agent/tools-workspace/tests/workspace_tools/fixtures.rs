@@ -11,8 +11,8 @@ use std::{
 };
 
 use agent::{
-    BlobRef, BlobSink, OperationLedger, ToolArgs, ToolContext, ToolOutcome, ToolPorts,
-    ToolRegistry,
+    BlobRef, BlobSink, FieldValue, OperationLedger, ToolArgs, ToolContext, ToolOutcome, ToolPorts,
+    ToolRegistry, Truncation,
     re_exports::{BoxFuture, OutputProgress, OutputSpool, OutputStream},
 };
 use exec::{BlobDigest, SpooledOutput};
@@ -21,6 +21,7 @@ use folder::{FileLimits, LocalWorkspaceHandle, WorkspaceHandle};
 use hn_code_tools_workspace::WorkspaceTools;
 use id_base::{SessionId, ToolCallId};
 use runtime_base::{BlockingPool, BlockingPoolLimits, CancellationToken};
+use serde_json::{Value, json};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -136,6 +137,33 @@ impl Fixture {
         prepared.map_err(|error| error.message().to_owned())
     }
 
+    /// The result of a call as a script sees it, without its text and call id.
+    ///
+    /// Panics unless the result has the declared shape.
+    pub fn shape(&self, name: &str, outcome: &ToolOutcome) -> Value {
+        let result = outcome.result().expect("typed result");
+        let tool = self.registry.get(name).expect("tool is registered");
+        let signature = tool.descriptor().signature().expect("signature");
+        let checked = signature.check(result);
+        checked.unwrap_or_else(|error| panic!("{name}: {error}: {result:?}"));
+        let common = [
+            (
+                "truncated".to_owned(),
+                json!(result.truncation() == Truncation::Truncated),
+            ),
+            ("reason".to_owned(), json!(result.reason())),
+        ];
+        let fields = result.fields().iter();
+        let fields = fields.map(|(name, value)| (name.clone(), field(value)));
+        Value::Object(common.into_iter().chain(fields).collect())
+    }
+
+    /// Calls `name` and returns its [`Self::shape`].
+    pub async fn data(&self, name: &str, args: &str) -> Value {
+        let outcome = self.call(name, args).await;
+        self.shape(name, &outcome)
+    }
+
     /// Dispatches `name` through the registry with a 10 s deadline.
     pub async fn call(&self, name: &str, args: &str) -> ToolOutcome {
         self.call_with(
@@ -161,6 +189,23 @@ impl Fixture {
             .await
             .expect("tool call is bounded")
             .expect("tool call returns an outcome")
+    }
+}
+
+fn field(value: &FieldValue) -> Value {
+    match value {
+        FieldValue::Null => Value::Null,
+        FieldValue::Bool(value) => json!(value),
+        FieldValue::Int(value) => json!(value),
+        FieldValue::Text(value) => json!(value),
+        FieldValue::List(items) => items.iter().map(field).collect(),
+        FieldValue::Records(records) => {
+            let row = |row: &Vec<FieldValue>| {
+                let cells = records.names().iter().cloned().zip(row.iter().map(field));
+                Value::Object(cells.collect())
+            };
+            records.rows().iter().map(row).collect()
+        }
     }
 }
 

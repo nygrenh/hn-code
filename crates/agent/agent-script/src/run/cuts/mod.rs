@@ -7,14 +7,12 @@ use crate::prelude::*;
 
 use std::collections::BTreeMap;
 
-use agent::{FieldValue, ScriptResult, SubCallOutcome, Truncation};
+use agent::SubCallOutcome;
 
-use super::data::MAX_INLINE_BODY;
+use crate::value::{self, Body};
 
 /// Most groups the line names.
 const MAX_GROUPS: usize = 4;
-/// Most bytes of a reason the line shows.
-const MAX_REASON_BYTES: usize = 40;
 
 /// A tool and why its result was cut.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -24,36 +22,15 @@ pub(crate) struct Cut {
 }
 
 impl Cut {
-    /// Returns why the result of `tool` is incomplete, if it is; `body_cut` says its text was.
-    pub(super) fn of(tool: &str, outcome: &SubCallOutcome, body_cut: bool) -> Option<Self> {
-        let result = outcome.result()?;
-        (body_cut || result.truncation() == Truncation::Truncated).then(|| Self {
+    /// Returns why the result of `tool` is incomplete, if it is.
+    pub(super) fn of(tool: &str, outcome: &SubCallOutcome, body: &Body) -> Option<Self> {
+        let result = Some(outcome.result()?);
+        let reason = value::reason(result, body)?;
+        value::is_truncated(result, body).then(|| Self {
             tool: tool.to_owned(),
-            reason: reason(result, body_cut),
+            reason: reason.to_owned(),
         })
     }
-}
-
-fn reason(result: &ScriptResult, body_cut: bool) -> String {
-    let told = ["reason", "capture_loss"]
-        .into_iter()
-        .find_map(|name| match result.field(name) {
-            Some(FieldValue::Text(text)) => Some(text),
-            _ => None,
-        });
-    if let Some(text) = told {
-        let end = text.floor_char_boundary(MAX_REASON_BYTES);
-        let text = text.get(..end).unwrap_or_default();
-        return text.replace(char::is_control, " ");
-    }
-    if body_cut {
-        return format!("over {} MiB", MAX_INLINE_BODY >> 20);
-    }
-    // A read that stopped early says where to go on.
-    if matches!(result.field("next_offset"), Some(FieldValue::Int(_))) {
-        return "read_limit".to_owned();
-    }
-    "unknown limit".to_owned()
 }
 
 /// How many results were cut, by tool and reason.

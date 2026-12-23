@@ -114,6 +114,22 @@ fn value_roundtrip_and_depth_limit() {
     postcard::to_allocvec(&Value::FloatBits(f64::NAN.to_bits())).expect_err("nan");
 }
 
+/// Whoever builds a value can tell beforehand whether it is too large to send.
+#[test]
+fn a_value_is_sent_up_to_the_token_limit() {
+    let row = Value::Map(vec![("a".into(), Value::None)]);
+    assert_eq!(row.tokens(), 3);
+    let whole = Value::List(vec![Value::None; MAX_VALUE_TOKENS - 1]);
+    assert_eq!(whole.tokens(), MAX_VALUE_TOKENS);
+    let bytes = postcard::to_allocvec(&whole).expect("at the limit");
+    assert_eq!(
+        postcard::from_bytes::<Value>(&bytes).expect("decode"),
+        whole
+    );
+    let over = Value::List(vec![Value::None; MAX_VALUE_TOKENS]);
+    postcard::to_allocvec(&over).expect_err("over the limit");
+}
+
 #[test]
 fn hostile_flat_value_depth_and_count() {
     // Postcard sequence of list tokens, each containing exactly one child.

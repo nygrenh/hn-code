@@ -1,13 +1,14 @@
 //! The typed declarations of the script API, shared by the checker and the prompt.
 use crate::prelude::*;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use agent::{BodyKind, FieldType, OutputKind, Presence, ToolSignature};
+use agent::OutputKind;
 
 pub(crate) use names::nearest;
 
 mod names;
+mod results;
 mod schema;
 
 /// Most description bytes one tool keeps in the declarations.
@@ -17,7 +18,23 @@ const MAX_TOTAL_DOCS: usize = 8 * 1024;
 /// Most bytes `describe_tool` returns.
 const MAX_FULL_DOC: usize = 4 * 1024;
 
-const HEADER: &str = "from typing import Any, Literal, NotRequired, TypedDict, overload\n\n";
+const HEADER: &str = "from typing import Any, Literal, NotRequired, TypedDict, overload
+
+class _result(TypedDict):
+    call_id: str
+    truncated: bool  # something asked for is missing
+    reason: str | None  # the limit that cut it; without truncated, line_limit or invalid_utf8 say that text was altered
+
+";
+
+/// Type names the declarations use themselves.
+const RESERVED: [&str; 5] = [
+    "_result",
+    "_Tools",
+    "_read_output_result",
+    "_call",
+    "_calls_page",
+];
 
 const HELPERS: &str = r#"
 class _read_output_result(TypedDict):
@@ -38,7 +55,7 @@ class _call(TypedDict):
     subject: str
     status: str  # "ok", "error" (also a nonzero exit), "denied", "running", ...
     started: bool  # False means it had no effect
-    exitCode: int | None
+    exit_code: int | None
     summary: str
     duration_ms: int | None
     partial_effects: bool
@@ -104,12 +121,19 @@ impl ScriptCatalog {
             omitted: Vec::new(),
         };
         let mut methods = String::new();
-        let mut types = BTreeSet::new();
+        let mut types = BTreeSet::from(RESERVED.map(str::to_owned));
+        let mut records = BTreeMap::<String, String>::new();
         let mut docs = MAX_TOTAL_DOCS;
         for tool in tools {
             match declare(tool, &mut docs) {
-                Ok(declared) if types.is_disjoint(&declared.type_names) => {
+                Ok(declared) if declared.fits(&types, &records) => {
                     types.extend(declared.type_names);
+                    for (name, text) in declared.records {
+                        if let Entry::Vacant(entry) = records.entry(name) {
+                            catalog.stubs.push_str(&text);
+                            entry.insert(text);
+                        }
+                    }
                     catalog.stubs.push_str(&declared.types);
                     methods.push_str(&declared.method);
                     catalog.names.push(tool.name().as_str().to_owned());
@@ -176,7 +200,22 @@ pub(crate) fn body_key(tool: &ToolDescriptor) -> &'static str {
 struct Declared {
     types: String,
     type_names: BTreeSet<String>,
+    /// Record types by name; tools that declare one alike share it.
+    records: BTreeMap<String, String>,
     method: String,
+}
+
+impl Declared {
+    /// Whether no type name already means something else.
+    fn fits(&self, types: &BTreeSet<String>, records: &BTreeMap<String, String>) -> bool {
+        let taken = |name: &String| types.contains(name) || records.contains_key(name);
+        !self.type_names.iter().any(taken)
+            && self.records.iter().all(|(name, text)| {
+                !types.contains(name)
+                    && !self.type_names.contains(name)
+                    && records.get(name).is_none_or(|known| known == text)
+            })
+    }
 }
 
 fn declare(tool: &ToolDescriptor, docs: &mut usize) -> Result<Declared, Error> {
@@ -189,10 +228,11 @@ fn declare(tool: &ToolDescriptor, docs: &mut usize) -> Result<Declared, Error> {
     }
     let input = schema::input(tool.input_schema(), &format!("_{name}"))?;
     let mut types = input.types;
+    let mut records = BTreeMap::new();
     let result = match tool.signature() {
         Some(signature) => {
             let result = format!("_{name}_result");
-            types.push_str(&result_type(&result, tool, signature)?);
+            types.push_str(&results::declare(&result, tool, signature, &mut records)?);
             result
         }
         None => "Any".to_owned(),
@@ -224,48 +264,9 @@ fn declare(tool: &ToolDescriptor, docs: &mut usize) -> Result<Declared, Error> {
     Ok(Declared {
         types,
         type_names,
+        records,
         method,
     })
-}
-
-fn result_type(
-    name: &str,
-    tool: &ToolDescriptor,
-    signature: &ToolSignature,
-) -> Result<String, Error> {
-    let body = body_key(tool);
-    let mut text = format!("class {name}(TypedDict):\n    call_id: str\n");
-    for field in signature.output() {
-        let reserved = ["call_id", "truncated", "output_ref"].contains(&field.name())
-            || (signature.body() == BodyKind::Text && field.name() == body);
-        if reserved || !names::is_identifier(field.name()) {
-            return Err(script_err!(InvalidTool, "a result field name is unusable"));
-        }
-        let ty = match field.ty() {
-            FieldType::Bool => "bool",
-            FieldType::Int => "int",
-            FieldType::Text => "str",
-        };
-        let optional = match field.presence() {
-            Presence::Required => "",
-            Presence::Optional => " | None",
-        };
-        text.push_str(&format!("    {}: {ty}{optional}", field.name()));
-        if !field.doc().is_empty() {
-            text.push_str(&format!("  # {}", field.doc()));
-        }
-        text.push('\n');
-    }
-    if signature.body() == BodyKind::Text {
-        text.push_str(&format!(
-            "    {body}: str  # the start only, with truncated set, when over 8 MiB\n"
-        ));
-    }
-    text.push_str("    output_ref: str | None  # call id for read_output, when output was kept\n");
-    text.push_str(
-        "    truncated: bool  # requested data is missing; narrow the call or use read_output\n\n",
-    );
-    Ok(text)
 }
 
 /// Returns the description within the per-tool and remaining shared budgets.

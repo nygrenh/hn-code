@@ -25,7 +25,7 @@ async fn read_file_result_of_a_large_file_is_the_stored_blob() {
 }
 
 #[tokio::test]
-async fn search_result_carries_matches_only() {
+async fn search_keeps_the_matches_as_text_for_people() {
     let fixture = Fixture::new();
     fixture.write("a.txt", "needle one\nhay\n");
     let outcome = fixture.call("search", r#"{"pattern":"needle"}"#).await;
@@ -42,13 +42,13 @@ async fn run_command_result_has_output_and_exit_code() {
         .call("run_command", r#"{"command":"echo hi"}"#)
         .await;
     let result = ok.result().expect("typed result");
-    assert_eq!(result.field("exitCode"), Some(&FieldValue::Int(0)));
+    assert_eq!(result.field("exit_code"), Some(&FieldValue::Int(0)));
     assert!(matches!(result.body(), Some(ResultBody::Text(text)) if text == "hi\n"));
     let failed = fixture
         .call("run_command", r#"{"command":"echo nope; exit 3"}"#)
         .await;
     let result = failed.result().expect("typed result");
-    assert_eq!(result.field("exitCode"), Some(&FieldValue::Int(3)));
+    assert_eq!(result.field("exit_code"), Some(&FieldValue::Int(3)));
     assert!(matches!(result.body(), Some(ResultBody::Text(text)) if text == "nope\n"));
 }
 
@@ -72,7 +72,7 @@ async fn edit_and_write_results_report_the_change() {
         .call("write", r#"{"path":"n.txt","content":"x\n"}"#)
         .await;
     let result = wrote.result().expect("typed result");
-    assert_eq!(result.field("changed"), Some(&FieldValue::Bool(true)));
+    assert_eq!(result.field("created"), Some(&FieldValue::Bool(true)));
     assert!(matches!(result.body(), Some(ResultBody::Text(text)) if text == wrote.summary()));
     let edited = fixture
         .call("edit", r#"{"path":"n.txt","old":"x","new":"y"}"#)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -24,10 +25,11 @@ STRATA = (
     "combinable",
     "look_first",
     "costly_output",
+    "calculation",
 )
 
 # Changes with any fixture, prompt or reference solution, so reports name the tasks they ran.
-FIXTURES_SHA256 = "d41dead237594a4039e9e84b3c283cb9489608c94e172d1e4c05a8d6ebe8dfc2"
+FIXTURES_SHA256 = "0d04133f46899d45903c1c32df36c3c921587738fa59a887143c7be974856dea"
 
 Step = tuple[str, dict[str, object]]
 
@@ -340,6 +342,19 @@ _LEDGER = steps.ledger()
 _SCAN, _SCAN_ERRORS = steps.scan()
 _QUEUE, _BATCHES = steps.queue()
 _EXPORT, _, _MINUTES = steps.export()
+
+_INVOICE_LINES = {"total": "11090.84", "first": "1584.40", "last": "1584.44", "days": "233"}
+
+
+def _check_invoice(_workspace: Path, answer: str) -> list[str]:
+    """Each figure on its own line, with or without markup, thousands separators and a currency."""
+    found = []
+    for name, value in _INVOICE_LINES.items():
+        lines = re.findall(rf"^\W*{name}\W[^\d\n]*(\d[\d,]*(?:\.\d+)?)", answer, re.M | re.I)
+        if [line.replace(",", "") for line in lines[-1:]] != [value]:
+            found.append(f"{name} is missing or wrong")
+    return found
+
 
 TASKS: tuple[Task, ...] = (
     Task(
@@ -685,5 +700,24 @@ TASKS: tuple[Task, ...] = (
         ),
         protected=tuple(_EXPORT),
         run_log=steps.RUN_LOG,
+    ),
+    Task(
+        name="invoice_figures",
+        stratum="calculation",
+        prompt=(
+            "We ordered 37 keyboards at 48.95 euros, 118 cables at 7.35 euros, 23 monitors at "
+            "219.90 euros and 9 docks at 164.50 euros on 17 March 2026. The monitors have a 7.5 % "
+            "discount, rounded to the cent. 25.5 % tax is added to the sum, also rounded to the "
+            "cent. We pay in seven instalments: the first six are equal, each a seventh of the "
+            "total rounded down to the cent, and the last is what remains. The last one is due on "
+            "5 November 2026. What is the total with tax, how much are the first and the last "
+            "instalment, and how many days after the order is the last one due? Answer with four "
+            "lines like `total: 12.34`, named total, first, last and days."
+        ),
+        files={"README.md": "# Office supplies\n\nNotes on orders and invoices.\n"},
+        check=_check_invoice,
+        solution=((("run_command", {"command": steps.INVOICE_COMMAND}),),),
+        answer="".join(f"{name}: {value}\n" for name, value in _INVOICE_LINES.items()),
+        protected=("README.md",),
     ),
 )

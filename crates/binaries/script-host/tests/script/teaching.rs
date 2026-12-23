@@ -54,6 +54,31 @@ async fn findings_are_located_and_hinted() {
             &["try/except"],
         ),
         ("open('/etc/passwd')", &["script.py:1:"]),
+        // Names results do not have.
+        (
+            "r = await tools.search(pattern='a')\nprint(r['text'])",
+            &["script.py:2:", "text"],
+        ),
+        (
+            "r = await tools.find_files()\nfor f in r['files'].splitlines():\n    print(f)",
+            &["script.py:2:", "splitlines"],
+        ),
+        (
+            "r = await tools.run_command(command='x')\nprint(r['exitCode'])",
+            &["script.py:2:", "exitCode"],
+        ),
+        (
+            "r = await tools.read_file(path='a')\nprint(r['output_ref'], r['file_size'])",
+            &["script.py:2:", "output_ref", "file_size"],
+        ),
+        (
+            "r = await tools.edit(path='a', old='b', new='c')\nprint(r['changed'])",
+            &["script.py:2:", "changed"],
+        ),
+        (
+            "r = await tools.search(pattern='a')\nfor m in r['matches']:\n    print(m['file'])",
+            &["script.py:3:", "file"],
+        ),
     ] {
         let text = summary(code).await;
         assert!(text.len() <= 2100, "{text}");
@@ -184,6 +209,39 @@ fn the_prompt_names_the_preferred_command_line_tools() {
     }
 }
 
+/// The prompt sends every calculation to a script, so what models use for it must be exact.
+#[tokio::test]
+async fn a_script_without_calls_calculates_exactly() {
+    use agent::DelegatedTool as _;
+    let prompt = crate::support::fixture()
+        .tool
+        .prompt_fragment(&crate::support::callables())
+        .unwrap();
+    for text in [
+        "Never calculate in your head",
+        "or else one that calls no tools",
+    ] {
+        assert!(prompt.contains(text), "{text}\n{prompt}");
+    }
+    let code = r#"
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+import math
+import statistics
+print(2**100, -7 // 2, math.comb(50, 25), statistics.mean([1, 2, 6]))
+print(Decimal("0.1") + Decimal("0.2"), Decimal("2.675").quantize(Decimal("0.01"), ROUND_HALF_UP))
+print((date(2026, 11, 5) - date(2026, 3, 17)).days)
+"#;
+    let engine = Engine::new(|_, _| ok(""));
+    let outcome = run(&engine, code).await;
+    assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
+    assert_eq!(
+        engine.printed(),
+        "1267650600228229401496703205376 -4 126410606437752 3\n0.3 2.68\n233\n"
+    );
+    assert!(engine.started().is_empty());
+}
+
 #[test]
 fn the_prompt_states_how_much_output_is_shown() {
     use agent::DelegatedTool as _;
@@ -201,15 +259,15 @@ fn the_prompt_states_how_much_output_is_shown() {
 #[tokio::test]
 async fn truncated_calls_are_named_even_when_the_script_ignores_them() {
     let engine = Engine::new(|name, args| match name {
-        "search" if args.contains("cut") => Plan::Cut("reason", "walk_limit"),
-        "run_command" => Plan::Cut("capture_loss", "capture_limit"),
+        "search" if args.contains("cut") => Plan::Cut("walk_limit"),
+        "run_command" => Plan::Cut("capture_limit"),
         _ => ok("body"),
     });
     let marker = "truncated results";
     let one = "r = await tools.search(pattern='cut')\nprint('matches:', r['matches'])";
     let several = "import asyncio\nawait asyncio.gather(*[tools.search(pattern='cut') for _ in range(3)])\nawait tools.run_command(command='make')\nawait tools.read_file(path='a')\nNone";
     let failing = "await tools.search(pattern='cut')\nraise ValueError('late')";
-    let whole = "print((await tools.search(pattern='all'))['text'])";
+    let whole = "print((await tools.search(pattern='all'))['matches'])";
     for (code, expected) in [
         (one, Some("search (walk_limit)")),
         (

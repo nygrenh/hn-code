@@ -162,6 +162,12 @@ async fn an_absolute_path_inside_the_project_becomes_the_relative_one() {
             assert!(text.contains("outside the project"), "{name}: {text}");
         }
     }
+    let folder = fixture.root().join("src").display().to_string();
+    let args = format!(r#"{{"pattern":"x","path":"{folder}"}}"#);
+    let prepared = fixture.prepare("search", &args).await.expect("search");
+    assert_eq!(json(&prepared)["path"], "src");
+    let found = fixture.data("search", prepared.as_str()).await;
+    assert_eq!(found["matches"][0]["path"], "src/a.txt");
     let root = format!(r#"{{"path":"{}"}}"#, fixture.root().display());
     let prepared = fixture.prepare("find_files", &root).await.expect("root");
     let found = fixture.call("find_files", prepared.as_str()).await;

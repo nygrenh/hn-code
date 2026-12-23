@@ -14,7 +14,7 @@ async fn a_script_reads_edits_and_runs_and_the_model_sees_only_what_it_printed()
 before = await tools.read_file(path="README")
 await tools.edit(path="README", old="hello", new="goodbye")
 ran = await tools.run_command(command="cat README")
-print("was", before["text"].count("hello"), "now", ran["output"], ran["exitCode"])
+print("was", before["text"].count("hello"), "now", ran["output"], ran["exit_code"])
 "#;
     world.model.script(code);
     let turn = world.turn(&session).await;
@@ -40,16 +40,55 @@ async fn a_script_finds_project_files_without_ignored_ones() {
 await tools.write(path=".gitignore", content="out/\n")
 await tools.write(path="out/made.txt", content="hello\n")
 found = await tools.find_files()
-print(found["text"].splitlines(), found["files"], found["truncated"])
+print([file["path"] for file in found["files"]], found["files"][1]["size"], found["truncated"])
 every = await tools.find_files(pattern="*.txt", include_ignored=True)
-print(every["text"].splitlines())
+print([file["path"] for file in every["files"]])
 hits = await tools.search(pattern="hello")
-print(hits["matches"], hits["text"])
+print(hits["total"], hits["matches"])
 "#;
     let told = world.script(&session, code).await;
-    assert!(told.contains("['.gitignore', 'README'] 2 False"), "{told}");
+    assert!(told.contains("['.gitignore', 'README'] 6 False"), "{told}");
     assert!(told.contains("['out/made.txt']"), "{told}");
-    assert!(told.contains("1 README:1: hello"), "{told}");
+    assert!(
+        told.contains("1 [{'path': 'README', 'line': 1, 'text': 'hello'}]"),
+        "{told}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_chains_a_search_a_gather_of_reads_and_edits() {
+    let world = World::new(Defaults::Allow).await;
+    let session = world.session("agent").await;
+    for name in ["a:1.txt", "b.txt"] {
+        std::fs::write(world.repo.join(name), "one\nold name\n").unwrap();
+    }
+    let code = r#"
+import asyncio
+found = await tools.search(pattern="old name")
+files = await asyncio.gather(*[tools.read_file(path=c["path"]) for c in found["counts"]])
+print("lines", [file["total_lines"] for file in files])
+done = [await tools.edit(path=hit["path"], old=hit["text"], new="new name") for hit in found["matches"]]
+print([(d["path"], d["changes"]) for d in done])
+async def read(path):
+    try:
+        return await tools.read_file(path=path)
+    except RuntimeError:
+        print("skipped", path)
+kept = await asyncio.gather(read("b.txt"), read("gone.txt"))
+print(kept[0]["text"], kept[1])
+"#;
+    let told = world.script(&session, code).await;
+    assert!(told.contains("lines [2, 2]"), "{told}");
+    let changes = "[{'line': 2, 'added': 1, 'removed': 1}]";
+    let edits = format!("[('a:1.txt', {changes}), ('b.txt', {changes})]");
+    assert!(told.contains(&edits), "{told}");
+    assert!(told.contains("new name\n None"), "{told}");
+    let line = "1 call failed and the script went on: read_file gone.txt (";
+    assert!(
+        told.contains(line) && told.contains("does not exist)"),
+        "{told}"
+    );
+    assert_eq!(world.read("a:1.txt"), "one\nnew name\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -58,7 +97,7 @@ async fn a_failing_command_is_a_result_and_its_output_stays_readable() {
     let session = world.session("agent").await;
     let code = r#"
 ran = await tools.run_command(command="seq 1 300000; exit 3")
-print("exit", ran["exitCode"], "size", len(ran["output"]))
+print("exit", ran["exit_code"], "size", len(ran["output"]))
 print("ref", ran["call_id"])
 page = read_output(ran["call_id"], offset=0, limit=8)
 print(page["text"].split(), page["captured_bytes"])
@@ -183,7 +222,7 @@ rows = page["rows"]
 while page["next_cursor"]:
     page = read_output(script["call_id"], kind="calls", limit=5000, cursor=page["next_cursor"])
     rows += page["rows"]
-print([(row["tool"], row["status"], row["exitCode"]) for row in rows], page["total"])
+print([(row["tool"], row["status"], row["exit_code"]) for row in rows], page["total"])
 print("kept", read_output(rows[1]["call_id"])["text"])
 "#
     );
@@ -236,10 +275,13 @@ async fn a_truncated_search_is_told_the_same_live_and_after_a_restart() {
 some = await tools.search(pattern="needle")
 every = await tools.search(pattern="needle", max_matches=300)
 count = await tools.search(pattern="needle", count_only=True)
-print(some["matches"], len(every["text"].splitlines()), count["matches"], repr(count["text"]))
+print(len(some["matches"]), some["total"], len(every["matches"]), every["total"], count["counts"], len(count["matches"]))
 "#;
     let told = world.script(&session, code).await;
-    assert!(told.contains("200 300 300 ''"), "{told}");
+    assert!(
+        told.contains("200 None 300 300 [{'path': 'many.txt', 'count': 300}] 0"),
+        "{told}"
+    );
     let line = "\ntruncated results, data is missing: search (match_limit)";
     assert!(told.ends_with(line), "{told}");
     world.stop().await;
