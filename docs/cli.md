@@ -432,7 +432,7 @@ Built-in workspace tools (`hn-code-tools-workspace`):
 
 - `read_file`: read a UTF-8 text file in the project folder (`read_workspace`).
 - `search`: search the project folder's text files line by line (`read_workspace`). `path` limits it to one folder. It returns up to 200 matches; `max_matches` allows up to 5000, and `count_only` counts all matches, in total and per file, without their text.
-- `find_files`: list the project folder's files, optionally by glob or below one folder (`read_workspace`).
+- `find_files`: list the project folder's files, optionally by glob or below one folder (`read_workspace`). It returns up to 5000 files by path; `sort` set to `size` returns the largest first, so the limit leaves out only the smallest.
 - `edit`: replace text that occurs exactly once in a file (`write_workspace`).
 - `write`: create a file or replace its whole contents (`write_workspace`).
 - `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds; an optional `cwd` starts it in a subfolder instead (`run_process`, `write_workspace`).

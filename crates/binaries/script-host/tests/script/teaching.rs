@@ -198,6 +198,34 @@ async fn every_prompt_example_runs() {
     }
 }
 
+/// A list cut after sorting by size still has the largest files, so only other cuts warn.
+#[tokio::test]
+async fn the_largest_files_example_warns_only_when_large_files_may_be_missing() {
+    use agent::DelegatedTool as _;
+    let prompt = crate::support::fixture()
+        .tool
+        .prompt_fragment(&crate::support::callables())
+        .unwrap();
+    let code = prompt
+        .split("```python\n")
+        .filter_map(|rest| rest.split_once("```"))
+        .map(|(code, _)| code)
+        .find(|code| code.contains("sort=\"size\""))
+        .unwrap();
+    for (reason, warns) in [
+        ("file_limit", false),
+        ("size_limit", false),
+        ("walk_limit", true),
+        ("stopped", true),
+    ] {
+        let engine = Engine::new(move |_, _| Plan::Cut(reason));
+        let outcome = run(&engine, code).await;
+        assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
+        let printed = engine.printed();
+        assert_eq!(printed.contains("may be missing"), warns, "{printed}");
+    }
+}
+
 #[test]
 fn the_prompt_names_the_preferred_command_line_tools() {
     use agent::DelegatedTool as _;

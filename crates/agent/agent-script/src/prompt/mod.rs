@@ -64,12 +64,11 @@ if check["exit_code"] != 0:
     },
     Example {
         tools: &["find_files"],
-        code: r#"found = await tools.find_files(pattern="*.rs")
-largest = sorted(found["files"], key=lambda file: file["size"], reverse=True)
-for file in largest[:10]:
+        code: r#"found = await tools.find_files(pattern="*.rs", sort="size")
+for file in found["files"][:10]:
     print(file["size"], file["path"])
-if found["truncated"]:
-    print("some files are missing:", found["reason"])
+if found["reason"] in ("walk_limit", "stopped"):
+    print("larger files may be missing:", found["reason"])
 "#,
     },
 ];

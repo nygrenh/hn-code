@@ -1,9 +1,9 @@
-//! `find_files{pattern?, path?, include_ignored?}`: the project's files, by glob.
+//! `find_files{pattern?, path?, include_ignored?, sort?}`: the project's files, by glob.
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, Effect, FieldValue, OutputKind, Records, Tool, ToolArgs, ToolContext, ToolDescriptor,
-    ToolOutcome, ToolPorts,
+    BodyKind, Effect, FieldValue, MAX_RESULT_LIST_ITEMS, OutputKind, Records, Tool, ToolArgs,
+    ToolContext, ToolDescriptor, ToolOutcome, ToolPorts,
 };
 use base::BoxFuture;
 use folder::{Listing, WorkspacePath};
@@ -21,18 +21,17 @@ use crate::{
 };
 
 const NAME: &str = "find_files";
-const DESCRIPTION: &str = "List the workspace's files, sorted by path. `pattern` is a \
-    glob over paths from the workspace root: `*` and `?` match within a path segment, `**` spans \
-    segments, and a glob without `/` matches file names. Without `pattern` every file is listed. \
-    `path` lists only that folder; `pattern` still matches paths from the workspace root. Files \
-    that git ignores are left out unless `include_ignored` is true or `path` names an ignored \
-    folder. Symlinks are left out. Scripts must check `truncated`: at `walk_limit` the project \
-    was not walked to its end, and only `path` helps; at `file_limit` or `size_limit` set `path` \
-    or narrow `pattern`.";
-const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Glob over paths relative to the workspace root; all files when missing"},"path":{"type":"string","description":"Only to list one folder: its path relative to the workspace root. Leave out otherwise"},"include_ignored":{"type":"boolean","default":false,"description":"Also list files that git ignores, such as build output"}},"required":[],"additionalProperties":false}"#;
+const DESCRIPTION: &str = "List the workspace's files. `pattern` is a glob over paths from the \
+    workspace root: `*` and `?` match within a path segment, `**` spans segments, and a glob \
+    without `/` matches file names. With `path`, `pattern` still matches paths from the workspace \
+    root. Files that git ignores are left out unless `include_ignored` is true or `path` names an \
+    ignored folder. Symlinks are left out. Scripts must check `truncated`: at `walk_limit` or \
+    `stopped` any file can be missing, and only `path` helps; at `file_limit` or `size_limit` the \
+    end of the list is missing: set `path` or narrow `pattern`.";
+const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Glob; all files when missing"},"path":{"type":"string","description":"Only to list one folder: its path relative to the workspace root. Leave out otherwise"},"include_ignored":{"type":"boolean","default":false,"description":"Also list files that git ignores, such as build output"},"sort":{"type":"string","enum":["path","size"],"default":"path","description":"\"size\" lists the largest first"}},"required":[],"additionalProperties":false}"#;
 
 /// Paths reported at most.
-const MAX_FILES: usize = 1000;
+const MAX_FILES: usize = MAX_RESULT_LIST_ITEMS;
 
 const INPUT: &[Decl] = &[
     (
@@ -53,6 +52,12 @@ const INPUT: &[Decl] = &[
         OPT,
         "Also list files that git ignores.",
     ),
+    (
+        "sort",
+        Ty::Text,
+        OPT,
+        "Order: \"path\" (default), or \"size\" with the largest first.",
+    ),
 ];
 const FILE: Record = Record {
     name: "file",
@@ -69,6 +74,18 @@ struct Args {
     path: Option<String>,
     #[serde(default)]
     include_ignored: bool,
+    #[serde(default)]
+    sort: Sort,
+}
+
+/// The order of the list; the limits cut its end.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Sort {
+    #[default]
+    Path,
+    /// Largest first, ties by path.
+    Size,
 }
 
 /// Lists workspace files; see the crate docs.
@@ -101,6 +118,7 @@ impl FindFilesTool {
             pattern,
             path,
             include_ignored,
+            sort,
         } = parse(&args)?;
         if pattern
             .as_ref()
@@ -117,7 +135,7 @@ impl FindFilesTool {
         let stop = Stop::of(&context);
         let step = blocking(&context, NAME, move |workspace| {
             let listing = walk(workspace, &start, include_ignored)?;
-            collect(&listing, pattern.as_deref(), &stop)
+            collect(&listing, pattern.as_deref(), sort, &stop)
         })
         .await;
         let found = match unfinished(step, NAME) {
@@ -195,6 +213,7 @@ impl Cut {
 struct Found {
     paths: Vec<String>,
     files: Records,
+    sort: Sort,
     cut: Option<Cut>,
 }
 
@@ -205,16 +224,30 @@ impl Found {
             return format!("{count} files");
         };
         let said = match cut {
-            Cut::Files => format!("truncated at the {MAX_FILES}-file limit, more files exist"),
-            Cut::Size => "truncated at the size limit of a result, more files exist".to_owned(),
-            Cut::Walk => format!("{WALK_CUT}, later files are missing"),
+            Cut::Files => format!("truncated at the {MAX_FILES}-file limit"),
+            Cut::Size => "truncated at the size limit of a result".to_owned(),
+            Cut::Walk => WALK_CUT.to_owned(),
             Cut::Stopped => "truncated: stopped early by the deadline or a stop".to_owned(),
         };
-        format!("{count} files; {said}; to continue, {}", cut.advice())
+        let missing = match (cut, self.sort) {
+            (Cut::Files | Cut::Size, Sort::Path) => "more files exist",
+            (Cut::Files | Cut::Size, Sort::Size) => "more files exist, none of them larger",
+            (Cut::Walk | Cut::Stopped, Sort::Path) => "later files are missing",
+            (Cut::Walk | Cut::Stopped, Sort::Size) => "larger files may be missing",
+        };
+        format!(
+            "{count} files; {said}, {missing}; to continue, {}",
+            cut.advice()
+        )
     }
 }
 
-fn collect(listing: &Listing, pattern: Option<&str>, stop: &Stop) -> Result<Found, Error> {
+fn collect(
+    listing: &Listing,
+    pattern: Option<&str>,
+    sort: Sort,
+    stop: &Stop,
+) -> Result<Found, Error> {
     let mut cut = listing.is_truncated().then_some(Cut::Walk);
     let mut found = Vec::new();
     for (entry, path) in files(listing, pattern) {
@@ -225,7 +258,12 @@ fn collect(listing: &Listing, pattern: Option<&str>, stop: &Stop) -> Result<Foun
         found.push((path, entry.size()));
     }
     // Sort before cutting, so the limits always keep the same files.
-    found.sort_unstable();
+    match sort {
+        Sort::Path => found.sort_unstable(),
+        Sort::Size => found.sort_unstable_by(|(left, small), (right, large)| {
+            large.cmp(small).then_with(|| left.cmp(right))
+        }),
+    }
     let (mut paths, mut files, mut bytes) = (Vec::new(), FILE.list(), 0);
     for (path, size) in found {
         let row = vec![FieldValue::Text(path.clone()), int(size)];
@@ -242,5 +280,10 @@ fn collect(listing: &Listing, pattern: Option<&str>, stop: &Stop) -> Result<Foun
         push(&mut files, row)?;
         paths.push(path);
     }
-    Ok(Found { paths, files, cut })
+    Ok(Found {
+        paths,
+        files,
+        sort,
+        cut,
+    })
 }

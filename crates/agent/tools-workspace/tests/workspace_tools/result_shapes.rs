@@ -274,6 +274,7 @@ async fn at_the_walk_limit_only_a_start_folder_helps() {
         ("search", r#"{"pattern":"x"}"#),
         ("find_files", r#"{"pattern":"late.txt"}"#),
         ("find_files", "{}"),
+        ("find_files", r#"{"sort":"size"}"#),
     ] {
         let outcome = fixture.call(name, args).await;
         let shape = fixture.shape(name, &outcome);
@@ -286,6 +287,11 @@ async fn at_the_walk_limit_only_a_start_folder_helps() {
         assert!(summary.contains("the project walk stopped"), "{summary}");
         assert!(
             summary.contains("; to continue, set path to a subfolder"),
+            "{summary}"
+        );
+        assert_eq!(
+            summary.contains("larger files may be missing"),
+            args.contains("sort"),
             "{summary}"
         );
         assert_eq!(
