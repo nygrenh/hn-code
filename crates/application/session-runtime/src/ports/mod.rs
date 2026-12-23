@@ -81,7 +81,7 @@ pub struct ResolvedModel {
     pub provider: Arc<dyn ModelProvider>,
     /// The context budget of the profile.
     pub budget: ContextBudget,
-    /// The system prompt for the turn's mode.
+    /// The system prompt, the same in every mode.
     pub system: Option<String>,
 }
 

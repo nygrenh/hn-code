@@ -23,6 +23,7 @@ mod locks;
 mod queue;
 mod recovery;
 mod replay;
+mod requests;
 mod requeue;
 mod retry;
 mod spill;

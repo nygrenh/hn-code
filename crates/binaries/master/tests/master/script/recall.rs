@@ -202,7 +202,7 @@ async fn half_done_is_recalled(world: &World, session: &str) {
     world.turn(session).await;
     let told = context(world);
     let note = told
-        .split("[Note from the system:")
+        .split("[Note from the system: the previous turn")
         .nth(1)
         .unwrap_or_else(|| panic!("no note in {told}"));
     assert!(

@@ -349,18 +349,39 @@ pub fn callables() -> CallableSet {
     CallableSet::try_new(tools.iter().map(|tool| tool.descriptor().clone()).collect()).unwrap()
 }
 
+/// What a mode that refuses changes and commands leaves callable.
+pub fn read_only() -> CallableSet {
+    let all = callables().descriptors().to_vec();
+    let reads = all
+        .iter()
+        .filter(|tool| tool.effects() == agent::Effect::ReadWorkspace.into())
+        .cloned()
+        .collect();
+    CallableSet::try_new(reads).unwrap().with_known(all)
+}
+
 pub fn context<'a>(
     engine: &'a Engine,
     code: &str,
     options: ScriptOptions,
     cancellation: CancellationToken,
 ) -> ScriptContext<'a> {
+    context_with(engine, code, options, cancellation, callables())
+}
+
+fn context_with<'a>(
+    engine: &'a Engine,
+    code: &str,
+    options: ScriptOptions,
+    cancellation: CancellationToken,
+    callables: CallableSet,
+) -> ScriptContext<'a> {
     ScriptContext::new(
         SessionId::from_bytes([1; 16]),
         ToolCallId::from_bytes([2; 16]),
         ScriptSource::try_new(code).unwrap(),
         options,
-        callables(),
+        callables,
         ScriptPorts {
             sub_calls: engine,
             reads: engine,
@@ -373,10 +394,20 @@ pub fn context<'a>(
 
 /// Runs `code` to its outcome and checks that nothing physical is left.
 pub async fn run_with(engine: &Engine, code: &str, options: ScriptOptions) -> ToolOutcome {
+    run_allowed(engine, code, options, callables()).await
+}
+
+/// As [`run_with`], for a script that may call only `callables`.
+pub async fn run_allowed(
+    engine: &Engine,
+    code: &str,
+    options: ScriptOptions,
+    callables: CallableSet,
+) -> ToolOutcome {
     let fixture = fixture();
     let cancellation = CancellationToken::new();
     *engine.script.lock().unwrap() = cancellation.clone();
-    let context = context(engine, code, options, cancellation);
+    let context = context_with(engine, code, options, cancellation, callables);
     let outcome = tokio::time::timeout(BOUND, fixture.tool.invoke(context))
         .await
         .expect("script ends")

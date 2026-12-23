@@ -46,7 +46,7 @@ impl SessionActor {
                     .to_string_lossy()
                     .as_ref(),
                 model.choice.model.as_ref(),
-                &script_fragment(&self.ports.tools, running.mode()),
+                &script_fragment(&self.ports.tools),
             )),
             budget: model.budget,
             config: parts.turn,

@@ -145,10 +145,9 @@ async fn an_enqueued_150_kb_upload_is_adopted_the_model_reads_it_whole_and_it_ou
             other => panic!("not enqueued: {other:?}"),
         };
         finished(&mut client, session, item).await;
-        assert_eq!(
-            master.factory.provider.user_texts(),
-            std::slice::from_ref(&body)
-        );
+        // The note of the turn comes first.
+        let texts = master.factory.provider.user_texts();
+        assert!(texts.len() == 1 && texts[0].ends_with(&format!("]\n\n{body}")));
         drop(client);
 
         let master = master.restart().await;

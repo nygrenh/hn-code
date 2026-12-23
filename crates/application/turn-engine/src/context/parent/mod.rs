@@ -1,4 +1,4 @@
-//! The note that tells a new turn how its failed or interrupted parent ended.
+//! The note that tells a turn how its failed, stopped or interrupted parent ended.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -11,7 +11,7 @@ use session::{
     re_exports::{Effects, FailureClass},
 };
 
-/// How the parent of the current turn ended.
+/// How the parent of a turn ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParentEnd {
     /// Its state.

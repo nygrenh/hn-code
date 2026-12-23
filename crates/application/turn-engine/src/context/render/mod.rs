@@ -15,18 +15,40 @@ use session::{
 use super::BlobTexts;
 use crate::convert::block_kind_from_record;
 
+mod plain;
 mod result;
 
-/// A rendered turn, or why it has no usable rendering.
+/// Most bytes of one user message the context carries; the rest is cut with a note.
+pub(crate) const MAX_USER_TEXT_BYTES: usize = 1024 * 1024;
+
+/// A rendered turn, or that it is too large.
 pub(super) enum Rendered {
     Messages(Vec<ChatMessage>),
     /// Larger than the room given; rendering stopped there.
     TooLarge,
-    /// The provider needs replay state that no longer matches the sent tool calls.
-    Unreplayable,
+}
+
+/// Whether the tool calls of `round` can go back exactly as the model made them.
+pub(crate) fn is_exact(turn: &BranchTurn, round: u32) -> bool {
+    let refused = |call: &&ToolCallRecord| {
+        call.round == round
+            && call.origin.parent().is_none()
+            && call.decision != session::ToolDecision::Delegated
+    };
+    !omits_calls(turn, round) && !turn.tool_calls.iter().any(|call| refused(&call))
+}
+
+/// Whether calls the model made in `round` were never admitted.
+fn omits_calls(turn: &BranchTurn, round: u32) -> bool {
+    turn.rounds
+        .iter()
+        .find(|record| record.round == round)
+        .and_then(|record| record.admission)
+        .is_some_and(|admission| admission.cutoff.is_some())
 }
 
 /// Per round: its user or steer messages, the assistant message, then the results.
+/// A round that owes the provider a replay it cannot give exactly becomes plain text.
 /// Stops at the round that passes `room` bytes.
 pub(super) fn render_turn(
     turn: &BranchTurn,
@@ -70,20 +92,23 @@ pub(super) fn render_turn(
             .filter(|call| call.round == round && call.origin.parent().is_none())
             .collect();
         calls.sort_by_key(|call| call.origin.ordinal());
-        let omitted = turn
-            .rounds
-            .iter()
-            .find(|record| record.round == round)
-            .and_then(|record| record.admission)
-            .is_some_and(|admission| admission.cutoff.is_some());
-        let sanitized = calls
-            .iter()
-            .any(|call| call.decision != session::ToolDecision::Delegated);
+        let omitted = omits_calls(turn, round);
         if blocks.is_empty() && calls.is_empty() {
             if omitted {
-                messages.push(ChatMessage::User {
-                    text: "[Unadmitted tool calls were omitted and never ran.]".to_owned(),
-                });
+                messages.push(omitted_calls(false));
+            }
+            continue;
+        }
+        let exact = is_exact(turn, round);
+        let replay = if exact {
+            round_replay(turn, round, caps.replay_format, texts)?
+        } else {
+            None
+        };
+        if replay.is_none() && owes_replay(turn, round, caps) {
+            messages.extend(plain::step(blocks, &calls, texts));
+            if omitted {
+                messages.push(omitted_calls(!calls.is_empty()));
             }
             continue;
         }
@@ -102,23 +127,11 @@ pub(super) fn render_turn(
         messages.push(ChatMessage::Assistant {
             blocks,
             tool_calls: requests,
-            replay: if omitted || sanitized {
-                if caps.reasoning_replay == ReasoningReplay::Required
-                    && caps.replay_format.is_some()
-                {
-                    return Ok(Rendered::Unreplayable);
-                }
-                None
-            } else {
-                round_replay(turn, round, caps.replay_format, texts)?
-            },
+            replay,
         });
         messages.extend(results);
         if omitted {
-            messages.push(ChatMessage::User {
-                text: "[Unadmitted suffix of the preceding tool calls was omitted and never ran.]"
-                    .to_owned(),
-            });
+            messages.push(omitted_calls(true));
         }
     }
     let last = messages.get(counted..).map_or(0, super::rendered_bytes);
@@ -126,6 +139,18 @@ pub(super) fn render_turn(
         return Ok(Rendered::TooLarge);
     }
     Ok(Rendered::Messages(messages))
+}
+
+/// Says that calls were left out: the later ones of the step, or all of them.
+fn omitted_calls(later: bool) -> ChatMessage {
+    let text = if later {
+        "[Unadmitted suffix of the preceding tool calls was omitted and never ran.]"
+    } else {
+        "[Unadmitted tool calls were omitted and never ran.]"
+    };
+    ChatMessage::User {
+        text: text.to_owned(),
+    }
 }
 
 /// The same measure `ChatRequest::input_bytes` uses.
@@ -165,12 +190,18 @@ fn truncated(prefix: &str, size: u64) -> String {
     format!("{prefix}\n[truncated: the full content is {size} bytes]")
 }
 
-/// A user message carries its loaded blob text, whole or as a noted prefix.
+/// A user message carries its loaded blob text up to [`MAX_USER_TEXT_BYTES`].
 fn user_text(content: &Content, texts: &BlobTexts) -> String {
     match content {
         Content::Blob { blob, .. } => match texts.get(blob.digest) {
-            Some((text, true)) => text.to_owned(),
-            Some((text, false)) => truncated(text, blob.size),
+            Some((text, complete)) => {
+                let end = text.floor_char_boundary(text.len().min(MAX_USER_TEXT_BYTES));
+                if complete && end == text.len() {
+                    text.to_owned()
+                } else {
+                    truncated(text.get(..end).unwrap_or_default(), blob.size)
+                }
+            }
             None => content_text(content),
         },
         Content::Inline(_) => content_text(content),
@@ -204,8 +235,27 @@ fn chat_block(block: &BlockRecord, caps: ProviderCaps) -> Option<ChatBlock> {
     (!text.is_empty()).then_some(ChatBlock { kind, text })
 }
 
-/// The round's replay state when its format is the provider's; a blob needs its
-/// whole text loaded, else the state is left out.
+/// The round's stored replay state, when its format is the provider's.
+fn stored_replay(
+    turn: &BranchTurn,
+    round: u32,
+    format: Option<ReplayFormat>,
+) -> Option<&ReplayContent> {
+    turn.rounds
+        .iter()
+        .find(|record| record.round == round)
+        .and_then(|record| record.replay.as_ref())
+        .filter(|replay| format.is_some_and(|format| replay.format.as_str() == format.as_str()))
+}
+
+/// Whether the provider expects replay state with this round: it sent some, or always does.
+fn owes_replay(turn: &BranchTurn, round: u32, caps: ProviderCaps) -> bool {
+    let always = caps.reasoning_replay == ReasoningReplay::Required && caps.replay_format.is_some();
+    always || stored_replay(turn, round, caps.replay_format).is_some()
+}
+
+/// The round's replay state when its format is the provider's; `None` without it or
+/// without the whole text of its blob.
 fn round_replay(
     turn: &BranchTurn,
     round: u32,
@@ -215,13 +265,7 @@ fn round_replay(
     let Some(format) = format else {
         return Ok(None);
     };
-    let Some(ReplayContent { body, .. }) = turn
-        .rounds
-        .iter()
-        .find(|record| record.round == round)
-        .and_then(|record| record.replay.as_ref())
-        .filter(|replay| replay.format.as_str() == format.as_str())
-    else {
+    let Some(ReplayContent { body, .. }) = stored_replay(turn, round, Some(format)) else {
         return Ok(None);
     };
     let json = match body {

@@ -6,7 +6,7 @@ use std::fmt;
 use agent::re_exports::{BoxFuture, CommandEnvironment, OutputSpool};
 use session::{
     BranchLimits, BranchView, Policy,
-    re_exports::{ApprovalId, BlobRef, ItemId, ToolCallId},
+    re_exports::{ApprovalId, BlobRef, ItemId, ToolCallId, TurnId},
 };
 
 pub use delta::{MAX_DELTA_BYTES, TurnDelta, TurnPhase};
@@ -205,7 +205,8 @@ pub trait TurnPort: Send + Sync {
         tool_call: ToolCallId,
     ) -> BoxFuture<'_, Result<Box<dyn OutputSpool>, Error>>;
 
-    /// Reads how the current turn's parent ended, whatever a branch read leaves out.
+    /// Reads how the parent of `turn` ended, whatever a branch read leaves out. `turn` is
+    /// on the current branch, and the answer depends only on stored rows of its parent.
     ///
     /// `Ok(None)` means there is no parent or this port cannot tell; the engine then
     /// looks in the branch view. The default returns that.
@@ -213,7 +214,7 @@ pub trait TurnPort: Send + Sync {
     /// # Errors
     ///
     /// [`ErrorKind::Port`] when the read failed; the turn fails as for any port error.
-    fn parent_end(&self) -> BoxFuture<'_, Result<Option<crate::ParentEnd>, Error>> {
+    fn parent_end(&self, _turn: TurnId) -> BoxFuture<'_, Result<Option<crate::ParentEnd>, Error>> {
         Box::pin(async { Ok(None) })
     }
 

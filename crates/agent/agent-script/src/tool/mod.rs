@@ -221,7 +221,7 @@ impl ScriptTool {
             stop => stop,
         };
         let finished = run.close(stop).await;
-        let outcome = render::outcome(context.source().as_str(), catalog.names(), &finished);
+        let outcome = render::outcome(context.source().as_str(), &catalog, &finished);
         Ok(outcome.with_script_report(report(&finished)?))
     }
 }

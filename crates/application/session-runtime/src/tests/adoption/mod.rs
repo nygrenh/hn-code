@@ -127,7 +127,10 @@ async fn an_enqueue_adopts_a_finished_upload_and_the_model_reads_its_full_text()
     harness
         .wait_item(enqueued.item.id(), ItemState::is_terminal)
         .await;
-    assert_eq!(user_texts(&harness), [body]);
+    let texts = user_texts(&harness);
+    assert_eq!(texts.len(), 1);
+    assert!(texts[0].starts_with("[Note from the system: the mode"));
+    assert!(texts[0].ends_with(&format!("]\n\n{body}")));
     let row = harness
         .reader()
         .await

@@ -7,21 +7,19 @@ use crate::prelude::*;
 
 use agent::ToolComposition;
 use observe_base::tracing::warn;
-use session::re_exports::Mode;
 use turn_engine::script_prompt;
 
-/// What the script tool teaches about the tools `mode` offers. A set it cannot render
-/// is logged and leaves the turn without the text.
-pub(super) fn script_fragment(tools: &ToolComposition, mode: Mode) -> String {
-    script_prompt(tools, mode).unwrap_or_else(|error| {
+/// What the script tool teaches about its tools. A set it cannot render is logged and
+/// leaves the turn without the text.
+pub(super) fn script_fragment(tools: &ToolComposition) -> String {
+    script_prompt(tools).unwrap_or_else(|error| {
         warn!(error = %error, "script prompt text unavailable");
         String::new()
     })
 }
 
-/// The system prompt of every regular turn: the mode text below, the project
-/// folder, the model's name and the script tool's text appended. The title job keeps
-/// its own prompt.
+/// The system prompt of every regular turn, the same in every mode: the conversation
+/// tells the model its mode. The title job keeps its own prompt.
 pub(super) fn system_prompt(folder: &str, model: &str, script: &str) -> String {
     let separator = if script.is_empty() { "" } else { "\n" };
     format!(

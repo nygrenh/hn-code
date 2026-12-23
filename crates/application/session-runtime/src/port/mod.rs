@@ -386,9 +386,12 @@ impl TurnPort for ActorTurnPort {
         })
     }
 
-    fn parent_end(&self) -> BoxFuture<'_, Result<Option<ParentEnd>, turn_engine::Error>> {
+    fn parent_end(
+        &self,
+        turn: TurnId,
+    ) -> BoxFuture<'_, Result<Option<ParentEnd>, turn_engine::Error>> {
         Box::pin(async move {
-            timeout(self.store_deadline, parent::end(&*self.db, self.turn))
+            timeout(self.store_deadline, parent::end(&*self.db, turn))
                 .await
                 .map_err(|_elapsed| port_error("parent turn read timed out"))?
                 .map_err(|source| turn_engine::Error::port("parent turn read failed", source))

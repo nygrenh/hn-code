@@ -1,8 +1,10 @@
 //! Dropped calls, continuation notes, the context cutoff and result rendering.
 
+use std::collections::BTreeMap;
+
 use agent::{
     CallIdPrefix, ChatMessage, FinishReason, KeptCall, ModelCallRef, ModelEvent, ProviderCaps,
-    ReasoningReplay, ReplayFormat,
+    ReasoningReplay,
 };
 use event_records::{ChildDigest, ChildGroup, NotableChild, RoundAdmission, RoundCutoff};
 use hn_code_turn_engine::{
@@ -33,7 +35,7 @@ fn try_assemble(
     turns: Vec<BranchTurn>,
     caps: ProviderCaps,
     texts: &BlobTexts,
-    parent: Option<ParentEnd>,
+    parents: &BTreeMap<TurnId, ParentEnd>,
 ) -> Result<AssembledContext, Error> {
     assemble(ContextInput {
         call: ModelCallRef::new(TURN, 1),
@@ -46,7 +48,7 @@ fn try_assemble(
         caps,
         budget: ContextBudget::default(),
         blob_texts: texts,
-        parent,
+        parents,
     })
 }
 
@@ -149,21 +151,23 @@ fn an_unfinished_parent_adds_one_note_before_the_message() {
         replay: None,
     });
     let turns = vec![parent, current(PARENT)];
-    let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
+    let context =
+        try_assemble(turns, CAPS, &BlobTexts::new(), &BTreeMap::new()).expect("assembles");
     let texts = users(&context);
-    let note = &texts[texts.len() - 2];
+    let note = texts.last().expect("the current message");
     assert!(
         note.contains("the previous turn failed: the model provider timed out"),
         "{note}"
     );
     assert!(note.contains("2 generated tool calls were omitted and never ran"));
     assert!(note.contains("may have changed files"));
-    assert_eq!(texts.last().map(String::as_str), Some("now"));
+    assert!(note.ends_with("repeating work.]\n\nnow"), "{note}");
 
     for state in [TurnState::Completed, TurnState::Stopped] {
         let turns = vec![ended(PARENT, "old", state, None), current(PARENT)];
-        let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
-        assert_eq!(users(&context), ["old", "now"]);
+        let context =
+            try_assemble(turns, CAPS, &BlobTexts::new(), &BTreeMap::new()).expect("assembles");
+        assert_eq!(users(&context), [opened("old"), "now".to_owned()]);
     }
 }
 
@@ -188,17 +192,18 @@ fn a_cut_off_script_is_told_by_its_finished_and_unfinished_calls() {
         },
     };
     let turns = vec![user_turn(TURN, "now")];
-    let context = try_assemble(turns, CAPS, &BlobTexts::new(), Some(parent)).expect("assembles");
+    let parents = BTreeMap::from([(TURN, parent)]);
+    let context = try_assemble(turns, CAPS, &BlobTexts::new(), &parents).expect("assembles");
     let long = "x".repeat(100);
     assert_eq!(
         users(&context)[0],
         format!(
-            "[Note from the system: the previous turn was stopped by the user. It may have \
+            "{WORK_NOTE}\n\n[Note from the system: the previous turn was stopped by the user. It may have \
              changed files or run commands; those effects are not undone. Finished before its \
              script ended, with the result kept: run_command \"make 'all'\", 2 KB, exit 2: \
              recall(\"01010101\"); 4 more, which recent_calls() lists. Started but not finished, \
              so it may have done part of its work: run_command \"{long}...\", 2 KB: \
-             recall(\"02020202\"). Check the current state before repeating work.]"
+             recall(\"02020202\"). Check the current state before repeating work.]\n\nnow"
         )
     );
 }
@@ -210,29 +215,42 @@ fn a_turn_over_the_context_cuts_history_for_every_descendant() {
         ended(PARENT, "huge", TurnState::Failed, class)
     };
     let turns = vec![user_turn(OLD, "oldest"), too_large(), current(PARENT)];
-    let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
+    let context =
+        try_assemble(turns, CAPS, &BlobTexts::new(), &BTreeMap::new()).expect("assembles");
     let texts = users(&context);
-    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].contains("its context was too large"));
     assert!(context.trimmed);
 
     let child = TurnId::from_bytes([3; 16]);
-    let turns = vec![too_large(), user_turn(child, "after"), current(child)];
-    let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
-    assert_eq!(users(&context), ["after", "now"]);
+    let mut after = user_turn(child, "after");
+    after.turn.parent_turn_id = Some(PARENT);
+    let turns = vec![too_large(), after, current(child)];
+    let context =
+        try_assemble(turns, CAPS, &BlobTexts::new(), &BTreeMap::new()).expect("assembles");
+    let texts = users(&context);
+    let after = &texts[0];
+    assert!(
+        after.starts_with(WORK_NOTE) && after.ends_with("after"),
+        "{after}"
+    );
+    assert!(after.contains("its context was too large"));
+    assert_eq!(texts[1..], ["now"]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_port_supplies_the_note_when_the_view_lost_the_parent() {
     let port = FakePort::new("now");
     port.edit(|state| {
-        state.parent_end = Some(ParentEnd {
+        state.current.as_mut().expect("current").turn.parent_turn_id = Some(PARENT);
+        let end = ParentEnd {
             state: TurnState::Interrupted,
             failure_class: None,
             effects: Some(Effects::None),
             omitted_calls: 0,
             cut_off: CutOff::default(),
-        });
+        };
+        state.parent_ends.insert(TURN, end);
     });
     let provider = FakeProvider::new(vec![text_round("ok")]);
     run_default(&provider, Vec::new(), &port).await;
@@ -245,10 +263,11 @@ async fn the_port_supplies_the_note_when_the_view_lost_the_parent() {
 
 #[test]
 fn a_current_turn_over_the_request_bound_is_too_large_and_an_older_one_is_dropped() {
-    let text = "x".repeat(agent::MAX_CHAT_REQUEST_BYTES + 1);
+    let text = "x".repeat(1024 * 1024);
     let digest = BlobDigest::of(text.as_bytes());
     let mut texts = BlobTexts::new();
     texts.insert(digest, text.clone(), true);
+    // Each message is within its own limit; together they pass the bound.
     let big = |mut turn: BranchTurn| {
         turn.messages[0].content = Content::Blob {
             blob: BlobRef {
@@ -258,10 +277,17 @@ fn a_current_turn_over_the_request_bound_is_too_large_and_an_older_one_is_droppe
             },
             preview: BoundedText::truncated("x"),
         };
+        let count = agent::MAX_CHAT_REQUEST_BYTES / text.len() + 1;
+        turn.messages = vec![turn.messages.remove(0); count];
         turn
     };
-    let error = try_assemble(vec![big(user_turn(TURN, ""))], CAPS, &texts, None)
-        .expect_err("over the bound");
+    let error = try_assemble(
+        vec![big(user_turn(TURN, ""))],
+        CAPS,
+        &texts,
+        &BTreeMap::new(),
+    )
+    .expect_err("over the bound");
     assert_eq!(
         error.kind(),
         ErrorKind::Agent {
@@ -269,40 +295,8 @@ fn a_current_turn_over_the_request_bound_is_too_large_and_an_older_one_is_droppe
         }
     );
     let turns = vec![big(user_turn(OLD, "")), user_turn(TURN, "now")];
-    let context = try_assemble(turns, CAPS, &texts, None).expect("assembles");
-    assert_eq!(users(&context), ["now"]);
-}
-
-#[test]
-fn a_required_replay_never_goes_out_with_changed_calls() {
-    let caps = ProviderCaps {
-        reasoning_replay: ReasoningReplay::Required,
-        replay_format: Some(ReplayFormat::OpenRouterReasoningDetailsV1),
-        ..CAPS
-    };
-    let refused = |mut turn: BranchTurn| {
-        let mut call = tool_record(
-            turn.turn.turn_id,
-            1,
-            0,
-            "c1",
-            Some(ToolStatus::NotPermitted),
-        );
-        call.decision = session::ToolDecision::NotPermitted;
-        turn.tool_calls.push(call);
-        turn
-    };
-    let turns = vec![refused(user_turn(OLD, "old")), user_turn(TURN, "now")];
-    let context = try_assemble(turns, caps, &BlobTexts::new(), None).expect("older is dropped");
-    assert_eq!(users(&context), ["now"]);
-    let error = try_assemble(
-        vec![refused(user_turn(TURN, "now"))],
-        caps,
-        &BlobTexts::new(),
-        None,
-    )
-    .expect_err("current cannot be sent");
-    assert!(error.message().contains("continue in a new turn"));
+    let context = try_assemble(turns, CAPS, &texts, &BTreeMap::new()).expect("assembles");
+    assert_eq!(users(&context), [opened("now")]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -386,7 +380,8 @@ fn a_failed_script_shows_output_then_the_error_then_its_calls() {
     let id = CallIdPrefix::short(call.tool_call_id);
     let mut turn = user_turn(TURN, "now");
     turn.tool_calls.push(call);
-    let context = try_assemble(vec![turn], CAPS, &BlobTexts::new(), None).expect("assembles");
+    let context =
+        try_assemble(vec![turn], CAPS, &BlobTexts::new(), &BTreeMap::new()).expect("assembles");
     let result = context
         .request
         .messages()

@@ -1,4 +1,4 @@
-//! How the parent turn ended, with the calls of a script that could not report them itself.
+//! How the parent of a turn ended, with the calls of a script that could not report them itself.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"

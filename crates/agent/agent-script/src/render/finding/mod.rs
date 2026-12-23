@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use crate::catalog::nearest;
+use crate::catalog::{ScriptCatalog, nearest};
 
 /// Largest rendered text of all findings.
 pub(super) const MAX_TEXT: usize = 2048;
@@ -30,7 +30,7 @@ const MODULES: [&str; 12] = [
 ];
 
 /// Adds source excerpts and hints to `diagnostic`, within [`MAX_TEXT`] bytes.
-pub(super) fn render(diagnostic: &str, source: &str, tools: &[String]) -> String {
+pub(super) fn render(diagnostic: &str, source: &str, catalog: &ScriptCatalog) -> String {
     let mut findings: Vec<String> = Vec::new();
     for line in diagnostic.lines() {
         match findings.last_mut() {
@@ -45,12 +45,15 @@ pub(super) fn render(diagnostic: &str, source: &str, tools: &[String]) -> String
     let mut hints = Vec::new();
     let mut shown = 0;
     for finding in findings.iter().take(MAX_FINDINGS) {
-        let mut block = clip(finding, MAX_MESSAGE);
+        let mut block = match refusal(finding, catalog.refused()) {
+            Some(text) => text,
+            None => clip(finding, MAX_MESSAGE),
+        };
         if let Some(excerpt) = locate(finding).and_then(|at| excerpt(source, at)) {
             block.push('\n');
             block.push_str(&excerpt);
         }
-        if let Some(hint) = hint(finding, tools)
+        if let Some(hint) = hint(finding, catalog)
             && !hints.contains(&hint)
         {
             block.push_str(&format!("\nhint: {hint}"));
@@ -111,12 +114,33 @@ fn window(line: &str, start: usize) -> String {
         .collect()
 }
 
-fn hint(finding: &str, tools: &[String]) -> Option<String> {
+/// The tool a finding says does not exist.
+fn missing_tool(finding: &str) -> Option<&str> {
+    let (object, rest) = finding.split_once("has no attribute")?;
+    (object.contains("_Tools") || object.contains("'tools'"))
+        .then(|| quoted(rest).next())
+        .flatten()
+}
+
+/// Replaces a finding about a tool that exists but that the mode does not permit.
+fn refusal(finding: &str, refused: &[String]) -> Option<String> {
+    let name = missing_tool(finding)?;
+    refused.iter().any(|tool| tool == name).then(|| {
+        let at = locate(finding).map_or_else(String::new, |(line, column)| {
+            format!("{FILE}{line}:{column}: ")
+        });
+        format!("{at}tools.{name} is not permitted in this mode")
+    })
+}
+
+fn hint(finding: &str, catalog: &ScriptCatalog) -> Option<String> {
+    let tools = catalog.names();
+    let refused = |name: &str| catalog.refused().iter().any(|tool| tool == name);
     let names = || quoted(finding).filter(|name| !name.starts_with("_Tools"));
-    if finding.contains("has no attribute")
-        && (finding.contains("_Tools") || finding.contains("'tools'"))
-    {
-        let asked = names().filter(|name| *name != "tools").last()?;
+    if let Some(asked) = missing_tool(finding) {
+        if refused(asked) {
+            return None;
+        }
         let near = nearest(asked, tools.iter().map(String::as_str), 5);
         return Some(if near.is_empty() {
             format!("there is no tool `{asked}`; describe_tool and the tool list show real names")
@@ -131,6 +155,9 @@ fn hint(finding: &str, tools: &[String]) -> Option<String> {
         }
         if tools.iter().any(|tool| tool == name) {
             return Some(format!("call it as `await tools.{name}(...)`"));
+        }
+        if refused(name) {
+            return Some(format!("tools.{name} is not permitted in this mode"));
         }
         return Some(
             "each script starts fresh; only load(key) returns values of earlier scripts".to_owned(),

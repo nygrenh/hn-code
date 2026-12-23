@@ -74,7 +74,7 @@ async fn conflicting_children_run_in_admission_order_and_reads_between_writes_sh
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_system_prompt_ends_with_the_script_tools_text_for_the_mode() {
+async fn the_system_prompt_ends_with_the_script_tools_text() {
     let mut harness = Harness::new(vec![text_round("done")], config(|_| {})).await;
     harness.with_tools(vec![tool("read", Effect::ReadWorkspace, Act::Reply)]);
     let (handle, _exit) = harness.start().await;
@@ -88,58 +88,6 @@ async fn the_system_prompt_ends_with_the_script_tools_text_for_the_mode() {
     let (before, _) = system.split_once(folder).expect("folder advice");
     let named = before.lines().last().expect("folder line");
     assert!(named.starts_with("Current working directory: /"), "{named}");
-}
-
-async fn set_mode(harness: &Harness, handle: &SessionHandle, mode: Mode) {
-    let policy = SetPolicy::new(
-        Some(mode),
-        ProfileChoice::Keep,
-        TimeoutChoice::Keep,
-        Vec::new(),
-    )
-    .expect("policy");
-    let item = try_submit(handle, turn_lane(TurnPayload::SetPolicy(policy)))
-        .await
-        .expect("mode enqueued");
-    harness.wait_item(item, ItemState::is_terminal).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_system_prompt_changes_only_with_the_mode() {
-    let turn = || {
-        [
-            script_round("read", json!(["read", "{}"])),
-            text_round("ok"),
-        ]
-    };
-    let scripts = [turn(), turn(), turn(), turn()].concat();
-    let mut harness = Harness::new(scripts, config(|_| {})).await;
-    harness.with_tools(vec![
-        tool("read", Effect::ReadWorkspace, Act::Reply),
-        tool("write", Effect::WriteWorkspace, Act::Reply),
-    ]);
-    let (handle, _exit) = harness.start().await;
-    for index in 0..4 {
-        if index == 2 {
-            set_mode(&harness, &handle, Mode::Ask).await;
-        }
-        let item = enqueue(&handle, "go").await;
-        harness.wait_item(item, ItemState::is_terminal).await;
-    }
-    let requests = harness.provider.requests.lock().expect("lock").clone();
-    let systems: Vec<_> = requests
-        .iter()
-        .map(|r| r.system().expect("system"))
-        .collect();
-    assert_eq!(systems.len(), 8);
-    assert!(systems[..4].iter().all(|system| *system == systems[0]));
-    assert!(systems[4..].iter().all(|system| *system == systems[4]));
-    assert!(
-        systems[0].ends_with("callable: read,write"),
-        "{}",
-        systems[0]
-    );
-    assert!(systems[4].ends_with("callable: read"), "{}", systems[4]);
 }
 
 /// The failed parent is too large for the next request, so only its direct read has it.

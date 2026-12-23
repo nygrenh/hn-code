@@ -7,7 +7,10 @@ use crate::prelude::*;
 
 use agent::{MAX_TOOL_SUMMARY_BYTES, ToolOutcome, ToolStatus};
 
-use crate::run::{Finished, Stop};
+use crate::{
+    catalog::ScriptCatalog,
+    run::{Finished, Stop},
+};
 
 mod finding;
 
@@ -17,7 +20,7 @@ const STALLED: &str = "script cannot settle: an effect is not awaited where it i
 /// Builds the model-facing outcome of one script.
 ///
 /// The engine adds the printed output, so the outcome carries no preview.
-pub(crate) fn outcome(source: &str, tools: &[String], finished: &Finished) -> ToolOutcome {
+pub(crate) fn outcome(source: &str, tools: &ScriptCatalog, finished: &Finished) -> ToolOutcome {
     let status = |summary: &str| ToolStatus::Error {
         message: summary.lines().next().unwrap_or_default().to_owned(),
     };

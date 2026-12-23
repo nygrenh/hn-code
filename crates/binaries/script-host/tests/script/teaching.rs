@@ -1,7 +1,7 @@
 //! What the model reads when a script is wrong.
 use agent::{ScriptOptions, ToolStatus};
 
-use crate::support::{Engine, Plan, ok, run, run_with};
+use crate::support::{Engine, Plan, ok, read_only, run, run_allowed, run_with};
 
 async fn summary(code: &str) -> String {
     let engine = Engine::new(|_, _| ok("body"));
@@ -98,6 +98,41 @@ async fn findings_are_located_and_hinted() {
             assert!(text.contains(part), "{code}\nwanted {part}\n{text}");
         }
     }
+}
+
+/// The prompt lists every tool in every mode, so the checker must say why one is missing.
+#[tokio::test]
+async fn a_tool_the_mode_refuses_is_named_before_anything_runs() {
+    let read = "r = await tools.read_file(path='a')\n";
+    for (code, expected) in [
+        (
+            "await tools.edit(path='a', old='b', new='c')",
+            "script.py:2:7: tools.edit is not permitted in this mode\n   1 | r =",
+        ),
+        (
+            "print((await tools.run_command(command='ls'))['output'])",
+            "script.py:2:14: tools.run_command is not permitted in this mode\n",
+        ),
+        (
+            "await write(path='a', content='b')",
+            "hint: tools.write is not permitted in this mode",
+        ),
+    ] {
+        let engine = Engine::new(|_, _| ok("body"));
+        let code = format!("{read}{code}");
+        let outcome = run_allowed(&engine, &code, ScriptOptions::default(), read_only()).await;
+        let text = outcome.summary();
+        assert!(matches!(outcome.status(), ToolStatus::Error { .. }));
+        assert!(text.contains(expected), "wanted {expected}\n{text}");
+        for wrong in ["has no attribute", "no tool", "similar"] {
+            assert!(!text.contains(wrong), "{text}");
+        }
+        assert!(engine.started().is_empty());
+    }
+    let engine = Engine::new(|_, _| ok("body"));
+    let code = "try:\n    describe_tool('edit')\nexcept ValueError as error:\n    print(error)";
+    run_allowed(&engine, code, ScriptOptions::default(), read_only()).await;
+    assert_eq!(engine.printed(), "`edit` is not permitted in this mode\n");
 }
 
 #[tokio::test]

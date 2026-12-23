@@ -58,6 +58,14 @@ impl CallableSet {
             .iter()
             .find(|descriptor| descriptor.name().as_str() == name)
     }
+
+    /// Returns the known tools a script may not call: the mode refuses them.
+    pub fn refused(&self) -> impl Iterator<Item = &ToolDescriptor> {
+        self.known
+            .iter()
+            .filter(|tool| self.get(tool.name().as_str()).is_none())
+    }
+
     /// Finds a declaration that explains an earlier result; the tool may not be callable.
     pub fn known(&self, name: &str) -> Option<&ToolDescriptor> {
         self.get(name).or_else(|| {

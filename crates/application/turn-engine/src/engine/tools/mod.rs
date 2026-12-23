@@ -35,15 +35,17 @@ pub(crate) fn callables(tools: &ToolComposition, mode: Mode) -> Result<CallableS
         .map_err(Error::from_agent)
 }
 
-/// The system prompt text that teaches scripts to call the native tools of `mode`.
+/// The system prompt text that teaches scripts to call the native tools.
 ///
-/// Deterministic for one tool set and mode; the actor adds it to the turn's prompt.
+/// It lists what any mode offers, so a mode change keeps the prompt, and with it the
+/// provider's cache. Deterministic for one tool set; the actor adds it to every turn's prompt.
 ///
 /// # Errors
 ///
 /// [`ErrorKind::Agent`] when the set cannot be composed or rendered. No side effects.
-pub fn script_prompt(tools: &ToolComposition, mode: Mode) -> Result<String, Error> {
-    let callables = callables(tools, mode)?;
+pub fn script_prompt(tools: &ToolComposition) -> Result<String, Error> {
+    // `Policy::offered` allows in this mode whatever another one allows.
+    let callables = callables(tools, Mode::Agent)?;
     tools.prompt_fragment(&callables).map_err(Error::from_agent)
 }
 

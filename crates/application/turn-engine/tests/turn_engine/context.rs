@@ -1,5 +1,7 @@
 //! Pure context assembly: selection, budget, synthesized results, replay rules.
 
+use std::collections::BTreeMap;
+
 use agent::{ChatMessage, ModelCallRef, ProviderCaps, ReasoningReplay};
 use hn_code_turn_engine::{
     AssembledContext, BlobTexts, ContextBudget, ContextInput, ErrorKind, UsageSample, assemble,
@@ -32,7 +34,7 @@ fn assemble_view(view: &BranchView, budget: ContextBudget, caps: ProviderCaps) -
         caps,
         budget,
         blob_texts: &BlobTexts::new(),
-        parent: None,
+        parents: &BTreeMap::new(),
     })
     .expect("assembles")
 }
@@ -72,8 +74,15 @@ fn byte_budget_trims_oldest_turns_first_and_keeps_the_current_message() {
         ],
         truncated: false,
     };
-    let context = assemble_view(&view, ContextBudget::new(3 + 106 + 50), CAPS);
-    assert_eq!(user_texts(&context), ["c".repeat(100), "now".to_owned()]);
+    let context = assemble_view(
+        &view,
+        ContextBudget::new(opened("now").len() as u64 + 106 + 50),
+        CAPS,
+    );
+    assert_eq!(
+        user_texts(&context),
+        [opened(&"c".repeat(100)), "now".to_owned()]
+    );
     assert_eq!(context.turns, 2);
     assert!(context.trimmed);
 }
@@ -85,7 +94,7 @@ fn current_turn_is_kept_whole_even_over_budget() {
         truncated: false,
     };
     let context = assemble_view(&view, ContextBudget::new(1), CAPS);
-    assert_eq!(user_texts(&context), ["the current message"]);
+    assert_eq!(user_texts(&context), [opened("the current message")]);
     assert_eq!(context.turns, 1);
 }
 
@@ -172,7 +181,7 @@ fn view_not_ending_with_the_current_turn_is_corrupt() {
         caps: CAPS,
         budget: ContextBudget::default(),
         blob_texts: &BlobTexts::new(),
-        parent: None,
+        parents: &BTreeMap::new(),
     })
     .expect_err("corrupt view");
     assert_eq!(error.kind(), ErrorKind::CorruptView { field: "turns" });
@@ -213,6 +222,8 @@ proptest! {
             .iter()
             .map(|size| "x".repeat(*size))
             .chain(std::iter::once("now".to_owned()))
+            .enumerate()
+            .map(|(index, text)| if index == 0 { opened(&text) } else { text })
             .collect();
         prop_assert_eq!(user_texts(&context), expected);
         let used = context.request.input_bytes() as u64;

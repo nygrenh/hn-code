@@ -121,13 +121,22 @@ Before policy decides, `Tool::prepare` rewrites a call's arguments to one form: 
 
 **Session defaults** are stored once on the master (`SessionDefaults` in `hn-code-catalog`, read and replaced with `GetSessionDefaults` and `SetSessionDefaults`): the mode, the default model profile, and whether editing and running commands ask or are allowed. `CreateSession` fills a mode or profile it omits from the defaults, and the master writes the allow-rules the defaults grant into the session's genesis commit, so the session starts complete in one operation. A session never changes when the defaults do. A new master starts with `agent` mode and both permissions allowed.
 
+### What a model request holds
+
+`turn_engine::assemble` builds each request from stored rows: the system prompt, the tool, then the turns of the active path. While a conversation grows, every request starts with the exact messages of the one before it, so a provider can reuse its cache. This holds until the oldest turns no longer fit and are left out, or another model answers. It rests on these rules:
+
+- **The system prompt does not depend on the mode.** A note tells the model its mode, in the first turn of the request and in each turn whose mode differs from the turn before. It grants nothing; `Policy` decides.
+- **Every turn keeps its notes.** A turn after a failed, stopped or interrupted one says how that one ended, in every later request too. The notes of a turn and the user's message form one user message, because some chat templates refuse two in a row.
+- **Each kind of text has a fixed limit.** How much of a long user message or a script's output is included never depends on the space left. A turn is included whole or not at all.
+- **A step that cannot go back exactly becomes text.** When a step came with a `ReplayState` and one of its calls was refused or omitted, or the state cannot be read, its calls and results are sent as a plain note instead of as tool calls. A step without such state keeps its tool calls; refused arguments are replaced by a placeholder.
+
 ### Scripts
 
-The model is offered one tool, `run_script`, which runs Python in the sandboxed `hn-code-script-host` helper. The workspace tools exist only as calls inside a script (`await tools.read_file(path=…)`), so many calls cost one round and the model sees only what the script prints. `ToolComposition` joins the native tool registry with this one delegated tool; `MasterInfo` lists both. The system prompt declares the tools the mode allows, as typed Python.
+The model is offered one tool, `run_script`, which runs Python in the sandboxed `hn-code-script-host` helper. The workspace tools exist only as calls inside a script (`await tools.read_file(path=…)`), so many calls cost one round and the model sees only what the script prints. `ToolComposition` joins the native tool registry with this one delegated tool; `MasterInfo` lists both. The system prompt declares every tool as typed Python, whatever the mode.
 
 - **Every inner call is governed.** It is a durable child call of the script with its own mode check, allow-rules, approval, `folder` lock and record. `run_script` itself grants nothing. A denied approval, or one that times out, ends the script; no exception handler can catch it.
 - **Effects start only when they are awaited.** A call that writes or runs something starts when the source proves the script awaits it: directly, or as an argument of an awaited `asyncio.gather`. Anywhere else it never starts, and a script that waits for such a call fails with an explanation. Reads start at once and run at the same time.
-- **The source is checked first.** The helper type checks a script against the declared tools; a finding means nothing ran.
+- **The source is checked first.** The helper type checks a script against the tools the mode allows; a finding means nothing ran. A call of a tool the mode refuses is such a finding and says so. The policy check of each inner call stays the real guard.
 - **Results are data.** A tool declares the fields of its result in a `ToolSignature`: scalars, and lists of flat records such as the matches of a search. The script gets them as a dict and never has to parse text; the text that clients show is stored beside it. Every result has `call_id`, `truncated` and `reason`. The number and size of list items are bounded: a tool cuts its own list and says so, and a result over the bound is an error.
 - **Failures are explicit.** A failed call raises and stops the script, also inside `gather`. A script may catch the error and go on; its result then names the failed calls and why they failed, and any results that were cut.
 - **Nothing is undone.** Calls that ran keep their effects when the script fails later. `store` values are kept only if the script succeeds.
@@ -163,7 +172,7 @@ A profile has a closed provider kind (`ProviderKind` in `hn-code-catalog`): `ope
 Per round, a provider streams, besides blocks and tool calls:
 
 - `Served`: the model and upstream provider that actually served the round, which differ from the request when OpenRouter falls back. The session records it on `ModelCallCompleted`.
-- `ReplayState`: opaque provider state (OpenRouter's merged `reasoning_details`) that must go back with the round's assistant message. It is recorded with the round, inline or as a blob, under a `ReplayFormat` tag; context assembly attaches it only when the tag matches the provider's `ProviderCaps::replay_format`, so switching profiles drops it safely.
+- `ReplayState`: opaque provider state (OpenRouter's merged `reasoning_details`) that must go back with the round's assistant message. It is recorded with the round, inline or as a blob, under a `ReplayFormat` tag; context assembly attaches it only when the tag matches the provider's `ProviderCaps::replay_format`, so switching to a provider kind without it drops it. It never goes out with changed calls.
 - `Usage`: input, output, reasoning and cache tokens, plus `cost` and, for a router, `upstream_cost`, both in `PicoUsd` (`hn-code-money-base`, the one owner of money values: whole pico-USD in a `u64`, parsed exactly from provider decimal text). An unreadable cost is recorded as unknown, never guessed.
 
 A provider account that cannot pay is the `Billing` error kind and failure class.

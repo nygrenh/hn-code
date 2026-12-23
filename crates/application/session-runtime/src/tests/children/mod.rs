@@ -33,7 +33,7 @@ mod order;
 mod physical;
 mod reads;
 
-fn tool(name: &str, effect: Effect, act: Act) -> Arc<dyn Tool> {
+pub(super) fn tool(name: &str, effect: Effect, act: Act) -> Arc<dyn Tool> {
     Arc::new(FakeTool::new(name, EffectSet::from(effect), act))
 }
 

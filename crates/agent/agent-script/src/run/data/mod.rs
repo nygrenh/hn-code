@@ -94,6 +94,10 @@ fn describe(context: &ScriptContext<'_>, catalog: &ScriptCatalog, name: &str) ->
     {
         return Ok(Value::String(full_description(tool)));
     }
+    if catalog.refused().iter().any(|tool| tool == name) {
+        let message = format!("`{name}` is not permitted in this mode");
+        return Err(raise(RaisedKind::Value, message));
+    }
     let omitted = catalog.omitted().iter().find(|tool| tool.name() == name);
     let message = match omitted {
         Some(tool) => format!("`{name}` cannot be called from scripts: {}", tool.reason()),

@@ -1,6 +1,6 @@
 //! Served route, replay state and cost of a round, and replay into later requests.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use agent::{
     ChatMessage, FinishReason, ModelCallRef, ModelEvent, ProviderCaps, ReasoningReplay,
@@ -298,7 +298,7 @@ fn assembled_replays(
         caps,
         budget: ContextBudget::default(),
         blob_texts: texts,
-        parent: None,
+        parents: &BTreeMap::new(),
     })
     .expect("assembles");
     assistant_replays(&context.request)
@@ -330,7 +330,7 @@ fn replay_bytes_count_toward_the_request_size() {
             caps,
             budget: ContextBudget::default(),
             blob_texts: &BlobTexts::new(),
-            parent: None,
+            parents: &BTreeMap::new(),
         })
         .expect("assembles")
         .request
@@ -345,13 +345,11 @@ fn replay_bytes_count_toward_the_request_size() {
 fn a_blob_replay_needs_its_whole_text() {
     let (blob, content) = blob_replay(DETAILS);
     let view = view_with(content);
-    assert_eq!(
-        assembled_replays(&view, REPLAY_CAPS, &BlobTexts::new()),
-        [None]
-    );
+    // Without it the step is plain text, so no assistant message is left.
+    assert!(assembled_replays(&view, REPLAY_CAPS, &BlobTexts::new()).is_empty());
     let mut partial = BlobTexts::new();
     partial.insert(blob.digest, "[{".to_owned(), false);
-    assert_eq!(assembled_replays(&view, REPLAY_CAPS, &partial), [None]);
+    assert!(assembled_replays(&view, REPLAY_CAPS, &partial).is_empty());
     let mut whole = BlobTexts::new();
     whole.insert(blob.digest, DETAILS.to_owned(), true);
     assert_eq!(
@@ -374,7 +372,7 @@ fn an_unusable_stored_replay_is_a_corrupt_view() {
         caps: REPLAY_CAPS,
         budget: ContextBudget::default(),
         blob_texts: &empty,
-        parent: None,
+        parents: &BTreeMap::new(),
     })
     .expect_err("an empty replay is unusable");
     assert_eq!(error.kind(), ErrorKind::CorruptView { field: "replay" });
@@ -423,7 +421,7 @@ async fn a_blob_replay_is_loaded_whole_for_the_request() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_blob_replay_over_the_budget_or_unreadable_is_left_out() {
+async fn a_blob_replay_ignores_the_budget_and_an_unreadable_one_becomes_text() {
     let json = format!(
         r#"[{{"type":"reasoning.text","text":"{}"}}]"#,
         "x".repeat(20_000)
@@ -440,11 +438,16 @@ async fn a_blob_replay_over_the_budget_or_unreadable_is_left_out() {
         agent::re_exports::CancellationToken::new(),
     )
     .await;
-    assert_eq!(assistant_replays(&provider.requests()[0]), [None]);
-    assert!(port.state.lock().expect("lock").blob_reads.is_empty());
+    assert_eq!(
+        assistant_replays(&provider.requests()[0]),
+        [Some(state(&json))]
+    );
 
     let port = blob_replay_port(&json, false);
     let provider = replay_provider(vec![text_round("done")]);
     run_default(&provider, Vec::new(), &port).await;
-    assert_eq!(assistant_replays(&provider.requests()[0]), [None]);
+    let request = &provider.requests()[0];
+    assert!(assistant_replays(request).is_empty());
+    let last = request.messages().last();
+    assert!(matches!(last, Some(ChatMessage::User { text }) if text.contains("\nResult 1: ok")));
 }

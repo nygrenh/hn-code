@@ -9,7 +9,7 @@ use agent::{
 };
 use runtime_base::CancellationToken;
 use session::{
-    BranchLimits, DEFAULT_MAX_BRANCH_TURNS,
+    BranchLimits, BranchView, DEFAULT_MAX_BRANCH_TURNS, TurnState,
     re_exports::{
         BlobDigest, BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, SessionId,
         TurnId,
@@ -41,7 +41,7 @@ pub struct TurnSpec {
     pub turn_id: TurnId,
     /// The turn's resolved mode.
     pub mode: Mode,
-    /// The system prompt for that mode.
+    /// The system prompt, the same in every mode.
     pub system: Option<String>,
     /// The context budget, with the latest usage sample if any.
     pub budget: ContextBudget,
@@ -154,8 +154,8 @@ struct Run<'a> {
     drain_timed_out: bool,
     sample: Option<UsageSample>,
     offered: Vec<ToolName>,
-    /// The parent's end, read once; the inner `None` leaves it to the branch view.
-    parent: Option<Option<ParentEnd>>,
+    /// How the parent of each turn ended, read once; `None` leaves it to the branch view.
+    parents: BTreeMap<TurnId, Option<ParentEnd>>,
     /// Blob user message texts read this turn.
     blob_cache: BTreeMap<BlobDigest, texts::Cached>,
 }
@@ -179,7 +179,7 @@ impl<'a> Run<'a> {
             drain_timed_out: false,
             sample: None,
             offered: Vec::new(),
-            parent: None,
+            parents: BTreeMap::new(),
             blob_cache: BTreeMap::new(),
         }
     }
@@ -211,15 +211,11 @@ impl<'a> Run<'a> {
             include_thinking: caps.reasoning_replay == ReasoningReplay::Required,
             current: Some(self.spec.turn_id),
         };
-        let view = self.guard(self.ports.port.read_branch(limits)).await?;
-        let parent = match self.parent.take() {
-            Some(parent) => parent,
-            None => self.guard(self.ports.port.parent_end()).await?,
-        };
-        self.parent = Some(parent.clone());
+        let mut view = self.guard(self.ports.port.read_branch(limits)).await?;
         let blob_texts = self
-            .blob_texts(&view, budget.effective_bytes(), caps.replay_format)
+            .blob_texts(&mut view, budget.effective_bytes(), caps.replay_format)
             .await?;
+        let parents = self.parent_ends(&view).await?;
         let tools = self.offered_tools(caps);
         self.offered = tools.iter().map(|tool| tool.name().clone()).collect();
         let assembled = assemble(ContextInput {
@@ -230,7 +226,7 @@ impl<'a> Run<'a> {
             caps,
             budget,
             blob_texts: &blob_texts,
-            parent,
+            parents: &parents,
         })
         .map_err(|error| Halt::from_error(error, &self.cancel))?;
         let fact = TurnFact::RoundStarted {
@@ -240,6 +236,31 @@ impl<'a> Run<'a> {
         };
         self.commit(fact).await?;
         Ok(assembled.request)
+    }
+
+    /// How the parents of the view's turns ended, where that can matter to a turn.
+    async fn parent_ends(
+        &mut self,
+        view: &BranchView,
+    ) -> Result<BTreeMap<TurnId, ParentEnd>, Halt> {
+        let mut ends = BTreeMap::new();
+        let mut before: Option<TurnState> = None;
+        for turn in view.turns.iter().map(|turn| &turn.turn) {
+            let completed = before.replace(turn.state) == Some(TurnState::Completed);
+            if completed || turn.parent_turn_id.is_none() {
+                continue;
+            }
+            let end = match self.parents.get(&turn.turn_id) {
+                Some(end) => end.clone(),
+                None => {
+                    let end = self.guard(self.ports.port.parent_end(turn.turn_id)).await?;
+                    self.parents.insert(turn.turn_id, end.clone());
+                    end
+                }
+            };
+            ends.extend(end.map(|end| (turn.turn_id, end)));
+        }
+        Ok(ends)
     }
 
     fn offered_tools(&self, caps: agent::ProviderCaps) -> Vec<ToolDescriptor> {

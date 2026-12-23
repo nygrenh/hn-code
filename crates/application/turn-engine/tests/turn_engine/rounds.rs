@@ -55,7 +55,7 @@ async fn text_round_completes_with_one_block_and_deltas() {
     let request = &provider.requests()[0];
     assert_eq!(request.call().round(), 1);
     assert_eq!(request.system(), Some("be brief"));
-    assert!(matches!(&request.messages()[0], ChatMessage::User { text } if text == "hi"));
+    assert!(matches!(&request.messages()[0], ChatMessage::User { text } if *text == opened("hi")));
 }
 
 #[tokio::test(start_paused = true)]
@@ -213,27 +213,40 @@ async fn unknown_tool_is_refused_in_every_mode_and_the_model_sees_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn write_tool_is_not_offered_in_ask_mode_and_a_call_is_not_permitted() {
-    let tool = Arc::new(FakeTool::new(
-        "write",
-        write_effects(),
-        Duration::from_secs(5),
-        Behavior::Reply("ok"),
-    ));
-    let provider = FakeProvider::new(vec![tool_round("c1", "write"), text_round("ok")]);
-    let port = FakePort::with_mode("hi", Mode::Ask);
-    let report = run(
-        &provider,
-        vec![tool.clone()],
-        &port,
-        spec(Mode::Ask, Default::default()),
-        CancellationToken::new(),
-    )
-    .await;
-    assert!(matches!(report.outcome, Outcome::Completed { .. }));
-    assert!(provider.requests()[0].tools().len() == 1);
-    assert_eq!(completed_statuses(&port), [ToolStatus::NotPermitted]);
-    assert!(tool.invoked.lock().expect("lock").is_empty());
+async fn a_write_is_not_permitted_in_each_read_only_mode() {
+    for mode in [Mode::Ask, Mode::Plan] {
+        let tool = Arc::new(FakeTool::new(
+            "write",
+            write_effects(),
+            Duration::from_secs(5),
+            Behavior::Reply("ok"),
+        ));
+        let mut direct = tool_steps("c2", "write", "{}");
+        direct.push(finish(FinishReason::ToolUse));
+        let provider = FakeProvider::new(vec![tool_round("c1", "write"), direct, text_round("ok")]);
+        let port = FakePort::with_mode("hi", mode);
+        let report = run(
+            &provider,
+            vec![tool.clone()],
+            &port,
+            spec(mode, Default::default()),
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(matches!(report.outcome, Outcome::Completed { .. }));
+        let requests = provider.requests();
+        assert_eq!(requests[0].tools().len(), 1);
+        let refused = |status: &&ToolStatus| **status == ToolStatus::NotPermitted;
+        // The script's own call and the direct one; the script around the first is an error.
+        assert_eq!(completed_statuses(&port).iter().filter(refused).count(), 2);
+        for request in &requests[1..] {
+            let Some(ChatMessage::ToolResult { content, .. }) = request.messages().last() else {
+                panic!("{mode:?}: expected a tool result");
+            };
+            assert!(content.contains("not permitted"), "{mode:?}: {content}");
+        }
+        assert!(tool.invoked.lock().expect("lock").is_empty());
+    }
 }
 
 #[tokio::test(start_paused = true)]

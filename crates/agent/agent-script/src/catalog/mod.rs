@@ -81,6 +81,7 @@ pub struct ScriptCatalog {
     names: Vec<String>,
     stubs: String,
     omitted: Vec<OmittedTool>,
+    refused: Vec<String>,
 }
 
 impl ScriptCatalog {
@@ -96,6 +97,10 @@ impl ScriptCatalog {
             names: Vec::new(),
             stubs: HEADER.to_owned(),
             omitted: Vec::new(),
+            refused: callables
+                .refused()
+                .map(|tool| tool.name().as_str().to_owned())
+                .collect(),
         };
         let mut methods = String::new();
         let mut types = BTreeSet::from(RESERVED.map(str::to_owned));
@@ -143,6 +148,11 @@ impl ScriptCatalog {
     /// Returns the tools that could not be declared.
     pub fn omitted(&self) -> &[OmittedTool] {
         &self.omitted
+    }
+
+    /// Returns the tools that exist but that the mode does not permit.
+    pub fn refused(&self) -> &[String] {
+        &self.refused
     }
 
     pub(crate) fn contains(&self, name: &str) -> bool {

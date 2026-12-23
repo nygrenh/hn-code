@@ -87,6 +87,15 @@ pub fn message(
     }
 }
 
+/// What the first turn of a request says in agent mode.
+pub const WORK_NOTE: &str = "[Note from the system: the mode is now \"Do the work\". You may \
+                             change files and run commands. The user may be asked first.]";
+
+/// `body` as the first message of a conversation in agent mode.
+pub fn opened(body: &str) -> String {
+    format!("{WORK_NOTE}\n\n{body}")
+}
+
 /// A turn with only its user message.
 pub fn user_turn(turn_id: TurnId, body: &str) -> BranchTurn {
     BranchTurn {
@@ -523,8 +532,10 @@ pub struct PortState {
     pub cancelled_approvals: HashMap<ApprovalId, ApprovalCancel>,
     /// Durable child requests in flight now, and the most ever.
     pub requests_in_flight: (usize, usize),
-    /// What `parent_end` answers.
-    pub parent_end: Option<hn_code_turn_engine::ParentEnd>,
+    /// What `parent_end` answers for a turn; the engine reads the view for others.
+    pub parent_ends: HashMap<TurnId, hn_code_turn_engine::ParentEnd>,
+    /// The turns `parent_end` was asked about.
+    pub parents_read: Vec<TurnId>,
     /// How long `ApprovalRequested` takes to commit.
     pub approval_commit_delay: Duration,
     /// Approvals awaited, in order.
@@ -732,8 +743,15 @@ impl TurnPort for FakePort {
             Ok(())
         })
     }
-    fn parent_end(&self) -> BoxFuture<'_, Result<Option<hn_code_turn_engine::ParentEnd>, Error>> {
-        Box::pin(async { Ok(self.state.lock().expect("lock").parent_end.clone()) })
+    fn parent_end(
+        &self,
+        turn: TurnId,
+    ) -> BoxFuture<'_, Result<Option<hn_code_turn_engine::ParentEnd>, Error>> {
+        Box::pin(async move {
+            let mut state = self.state.lock().expect("lock");
+            state.parents_read.push(turn);
+            Ok(state.parent_ends.get(&turn).cloned())
+        })
     }
     fn child_digest(
         &self,

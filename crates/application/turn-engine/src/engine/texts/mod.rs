@@ -1,5 +1,5 @@
-//! Loads the text of blob user messages and replay states for the context, bounded by
-//! the budget.
+//! Loads the text of blob user messages, script outputs and replay states for the context.
+//! A fixed limit per kind bounds each text, so its rendering never depends on the space left.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -14,7 +14,10 @@ use session::{
 use agent::{MAX_CHAT_REQUEST_BYTES, MAX_REPLAY_STATE_BYTES, MAX_TOOL_PREVIEW_BYTES, ReplayFormat};
 
 use super::{Halt, Run};
-use crate::{BlobTexts, context::decode_prefix};
+use crate::{
+    BlobTexts,
+    context::{MAX_USER_TEXT_BYTES, decode_prefix, is_exact, too_large},
+};
 
 /// A blob text read earlier in this turn: the longest prefix read, and whether it is all.
 pub(super) struct Cached {
@@ -22,47 +25,90 @@ pub(super) struct Cached {
     complete: bool,
 }
 
+/// One blob a turn shows, and how much of it.
+struct Wanted {
+    blob: BlobRef,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Kind {
+    /// Loads whole or not at all.
+    Replay,
+    Message,
+    Output,
+}
+
+impl Kind {
+    const fn limit(self) -> usize {
+        match self {
+            Self::Replay => MAX_REPLAY_STATE_BYTES,
+            Self::Message => MAX_USER_TEXT_BYTES,
+            Self::Output => MAX_TOOL_PREVIEW_BYTES,
+        }
+    }
+}
+
 impl Run<'_> {
-    /// Texts of the view's blobs, newest turn first, within `allowance` bytes in all and
-    /// half the request bound. Per turn, replay states of `replay` format come first and
-    /// load whole or not at all; a message past the bound keeps its preview.
+    /// Texts of the view's blobs, newest turn first.
+    ///
+    /// Once the loaded texts pass `limit`, the next older turn cannot fit in the request, so
+    /// it leaves `view` with everything before it and nothing of it is read.
     pub(super) async fn blob_texts(
         &mut self,
-        view: &BranchView,
-        allowance: u64,
+        view: &mut BranchView,
+        limit: u64,
         replay: Option<ReplayFormat>,
     ) -> Result<BlobTexts, Halt> {
         let mut texts = BlobTexts::new();
-        let mut left = usize::try_from(allowance)
+        let limit = usize::try_from(limit)
             .unwrap_or(usize::MAX)
-            .min(MAX_CHAT_REQUEST_BYTES / 2);
-        let blobs = view
-            .turns
-            .iter()
-            .rev()
-            .flat_map(|turn| turn_blobs(turn, replay));
-        for (blob, whole, cap) in blobs {
-            if left == 0 {
-                break;
+            .min(MAX_CHAT_REQUEST_BYTES);
+        let mut shown = 0_usize;
+        let mut cut = 0;
+        'turns: for (index, turn) in view.turns.iter().enumerate().rev() {
+            let current = index + 1 == view.turns.len();
+            for wanted in turn_blobs(turn, replay) {
+                if !current && shown > limit {
+                    cut = index + 1;
+                    break 'turns;
+                }
+                shown = shown.saturating_add(self.add(&mut texts, &wanted).await?);
+                if current && shown > MAX_CHAT_REQUEST_BYTES {
+                    return Err(Halt::from_error(too_large(), &self.cancel));
+                }
             }
-            if texts.get(blob.digest).is_some() {
-                continue;
-            }
-            let size = usize::try_from(blob.size).unwrap_or(usize::MAX);
-            if whole && (size > left || size > MAX_REPLAY_STATE_BYTES) {
-                continue;
-            }
-            let want = size.min(left).min(cap);
-            let Some((text, complete)) = self.load(&blob, want).await? else {
-                continue;
-            };
-            if text.is_empty() || (whole && !complete) {
-                continue;
-            }
-            left = left.saturating_sub(text.len());
+        }
+        view.truncated |= cut > 0;
+        view.turns.drain(..cut);
+        Ok(texts)
+    }
+
+    /// Loads one blob and returns how many of its bytes the request surely shows.
+    async fn add(&mut self, texts: &mut BlobTexts, wanted: &Wanted) -> Result<usize, Halt> {
+        let Wanted { blob, kind } = wanted;
+        let size = usize::try_from(blob.size).unwrap_or(usize::MAX);
+        let whole = *kind == Kind::Replay;
+        if whole && size > kind.limit() {
+            return Ok(0);
+        }
+        let want = size.min(kind.limit());
+        let Some((text, complete)) = self.load(blob, want).await? else {
+            return Ok(0);
+        };
+        if text.is_empty() || (whole && !complete) {
+            return Ok(0);
+        }
+        // Trailing line breaks of an output are not shown, so it counts as nothing.
+        let shown = if *kind == Kind::Output { 0 } else { text.len() };
+        // The same blob may serve another kind that shows more of it.
+        if texts
+            .get(blob.digest)
+            .is_none_or(|(held, _)| held.len() < text.len())
+        {
             texts.insert(blob.digest, text, complete);
         }
-        Ok(texts)
+        Ok(shown)
     }
 
     /// Up to `want` bytes of `blob`, from the cache when it holds enough.
@@ -96,16 +142,20 @@ impl Run<'_> {
     }
 }
 
-/// A turn's blobs to load, newest first, each with whether it must load whole.
+/// A turn's blobs to load, newest first. A replay state goes only with an exact round.
 fn turn_blobs(
     turn: &BranchTurn,
     replay: Option<ReplayFormat>,
-) -> impl Iterator<Item = (BlobRef, bool, usize)> + '_ {
+) -> impl Iterator<Item = Wanted> + '_ {
     let replays = turn.rounds.iter().rev().filter_map(move |round| {
         let state = round.replay.as_ref()?;
-        let wanted = replay.is_some_and(|format| format.as_str() == state.format.as_str());
+        let wanted = replay.is_some_and(|format| format.as_str() == state.format.as_str())
+            && is_exact(turn, round.round);
         match &state.body {
-            ReplayBody::Blob(blob) if wanted => Some((blob.clone(), true, MAX_REPLAY_STATE_BYTES)),
+            ReplayBody::Blob(blob) if wanted => Some(Wanted {
+                blob: blob.clone(),
+                kind: Kind::Replay,
+            }),
             ReplayBody::Blob(_) | ReplayBody::Inline(_) => None,
         }
     });
@@ -114,7 +164,10 @@ fn turn_blobs(
         .iter()
         .rev()
         .filter_map(|message| match &message.content {
-            Content::Blob { blob, .. } => Some((blob.clone(), false, usize::MAX)),
+            Content::Blob { blob, .. } => Some(Wanted {
+                blob: blob.clone(),
+                kind: Kind::Message,
+            }),
             Content::Inline(_) => None,
         });
     let script_outputs = turn
@@ -123,8 +176,10 @@ fn turn_blobs(
         .rev()
         .filter(|call| call.origin.parent().is_none() && call.output_preview.is_none())
         .filter_map(|call| {
-            let output = call.output.as_ref()?;
-            Some((output.clone(), false, MAX_TOOL_PREVIEW_BYTES))
+            Some(Wanted {
+                blob: call.output.clone()?,
+                kind: Kind::Output,
+            })
         });
     replays.chain(messages).chain(script_outputs)
 }

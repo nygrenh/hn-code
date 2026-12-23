@@ -27,6 +27,9 @@ async fn read_only_modes_refuse_every_way_to_change_something() {
                 told.contains("write") || told.contains("run_command"),
                 "{told}"
             );
+            if code.starts_with("await tools.") {
+                assert!(told.contains("is not permitted in this mode"), "{told}");
+            }
         }
         for (tool, args) in [
             ("write", json!({ "path": "made", "content": "x" })),
@@ -52,21 +55,26 @@ async fn read_only_modes_refuse_every_way_to_change_something() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_prompt_declares_the_calls_of_the_mode_and_no_others() {
+async fn the_prompt_declares_every_tool_in_every_mode() {
     let world = World::new(Defaults::Allow).await;
     let session = world.session("agent").await;
-    for (mode, changes) in [("ask", false), ("plan", false), ("agent", true)] {
+    let mut prompts = Vec::new();
+    for mode in ["ask", "plan", "agent"] {
         world.turn_with(&session, &["--mode", mode]).await;
-        let system = world.model.last_request()["messages"][0].to_string();
-        for name in ["read_file", "search", "find_files"] {
-            let declared = system.contains(&format!("async def {name}("));
-            assert!(declared, "{mode} {name}: {system}");
-        }
-        for name in ["edit", "write", "run_command"] {
-            let declared = system.contains(&format!("async def {name}("));
-            assert_eq!(declared, changes, "{mode} {name}: {system}");
-        }
+        prompts.push(world.model.last_request()["messages"][0].to_string());
     }
+    for name in [
+        "read_file",
+        "search",
+        "find_files",
+        "edit",
+        "write",
+        "run_command",
+    ] {
+        let declared = prompts[0].contains(&format!("async def {name}("));
+        assert!(declared, "{name}: {}", prompts[0]);
+    }
+    assert!(prompts.iter().all(|prompt| *prompt == prompts[0]));
 }
 
 #[tokio::test(flavor = "multi_thread")]

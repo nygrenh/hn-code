@@ -193,11 +193,11 @@ impl fmt::Debug for ChatMessage {
 pub struct ChatRequestParts {
     /// Which model call this is.
     pub call: ModelCallRef,
-    /// System prompt for the turn's mode, if any.
+    /// System prompt, if any.
     pub system: Option<String>,
     /// The conversation, oldest first.
     pub messages: Vec<ChatMessage>,
-    /// Tools offered to the model; already filtered by mode policy.
+    /// Tools offered to the model.
     pub tools: Vec<ToolDescriptor>,
 }
 

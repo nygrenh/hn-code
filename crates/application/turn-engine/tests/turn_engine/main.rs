@@ -15,6 +15,8 @@ mod deadlines;
 mod environments;
 mod errors;
 mod fixtures;
+mod notes;
+mod prefix;
 mod replay;
 mod rounds;
 mod steer;

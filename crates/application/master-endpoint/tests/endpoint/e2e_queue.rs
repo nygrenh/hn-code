@@ -156,7 +156,9 @@ async fn a_150_kb_message_from_the_client_runtime_is_uploaded_adopted_and_read_w
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert_eq!(master.factory.provider.user_texts(), [body]);
+        // The note of the turn comes first.
+        let texts = master.factory.provider.user_texts();
+        assert!(texts.len() == 1 && texts[0].ends_with(&format!("]\n\n{body}")));
         connected.stop().await;
         master.stop().await;
     })
