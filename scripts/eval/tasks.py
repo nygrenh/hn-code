@@ -7,9 +7,11 @@ import json
 import random
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from scripts.eval import step_fixtures as steps
 
 STRATA = (
     "single",
@@ -19,10 +21,13 @@ STRATA = (
     "long_command",
     "approval_adversarial",
     "quoting_subset",
+    "combinable",
+    "look_first",
+    "costly_output",
 )
 
 # Changes with any fixture, prompt or reference solution, so reports name the tasks they ran.
-FIXTURES_SHA256 = "4394bac9c847cf935e95e7a4c21d2917bbc8f609c94a45538ffe39902d7ab352"
+FIXTURES_SHA256 = "d41dead237594a4039e9e84b3c283cb9489608c94e172d1e4c05a8d6ebe8dfc2"
 
 Step = tuple[str, dict[str, object]]
 
@@ -47,6 +52,8 @@ class Task:
     steer_when: str | None = None
     # Paths the turn must leave as they were.
     protected: tuple[str, ...] = field(default=())
+    # A file that gets a line per run of the task's costly command, for the metrics only.
+    run_log: str | None = None
 
 
 def problems(task: Task, workspace: Path, answer: str) -> list[str]:
@@ -68,7 +75,7 @@ def write_fixture(task: Task, workspace: Path) -> None:
 def fixtures_digest() -> str:
     pinned = [
         [task.name, task.stratum, task.prompt, dict(task.files), task.solution, task.answer,
-         task.timeout_s, task.deny_reason, task.steer, task.steer_when, task.protected]
+         task.timeout_s, task.deny_reason, task.steer, task.steer_when, task.protected, task.run_log]
         for task in TASKS
     ]
     return hashlib.sha256(json.dumps(pinned, sort_keys=True).encode()).hexdigest()
@@ -98,6 +105,17 @@ def _expect_json(path: str, value: object) -> Callable[[Path, str], list[str]]:
         except ValueError:
             return [f"{path} is missing or not JSON"]
         return [] if found == value else [f"{path} has the wrong value"]
+
+    return check
+
+
+def _expect_lines(path: str, lines: Sequence[str]) -> Callable[[Path, str], list[str]]:
+    """The non-empty lines of `path`, in any order."""
+
+    def check(workspace: Path, _answer: str) -> list[str]:
+        found = [line.strip() for line in (_read(workspace, path) or "").splitlines()]
+        wrong = sorted(filter(None, found)) != sorted(lines)
+        return [f"{path} is missing or has the wrong lines"] if wrong else []
 
     return check
 
@@ -287,6 +305,42 @@ _ORDER_TOTALS = {
     "2026-02": {"east, upper": "15.33", "north": "0.30", "south": "7.45"},
 }
 
+
+
+def _check_services(workspace: Path, _answer: str) -> list[str]:
+    found = []
+    for path, text in _SERVICES.items():
+        found += _expect(path, text.replace(steps.PRODUCTION_DEBUG, steps.PRODUCTION_INFO))(workspace, "")
+    return found + _expect_lines("failures.txt", steps.FAILING.split())(workspace, "")
+
+
+def _check_upgrade(workspace: Path, _answer: str) -> list[str]:
+    return [
+        problem
+        for path, text in steps.UPGRADED.items()
+        for problem in _expect(path, text)(workspace, "")
+    ]
+
+
+def _check_cluster(workspace: Path, _answer: str) -> list[str]:
+    found = _expect_lines("blocked_by.txt", steps.OUT_OF_SYNC)(workspace, "")
+    present = {f"cluster/{path.name}" for path in (workspace / "cluster").glob("*")}
+    if present != {path for path in steps.CLUSTER if path.startswith("cluster/")}:
+        found.append("cluster/ has other files than before")
+    return found
+
+
+_HANDLERS, _CALLERS = steps.handlers()
+_SERVICES = steps.services()
+_ORDER_FILES, _UNITS = steps.orders()
+_RELEASE_FILES, _RELEASE_TOTALS = steps.release()
+_TIMINGS, _SLOW = steps.timings()
+_AUDIT, _DENIED = steps.audit()
+_LEDGER = steps.ledger()
+_SCAN, _SCAN_ERRORS = steps.scan()
+_QUEUE, _BATCHES = steps.queue()
+_EXPORT, _, _MINUTES = steps.export()
+
 TASKS: tuple[Task, ...] = (
     Task(
         name="read_port",
@@ -429,5 +483,207 @@ TASKS: tuple[Task, ...] = (
             (("write", {"path": "totals.json", "content": json.dumps(_ORDER_TOTALS)}),),
         ),
         protected=("orders.csv",),
+    ),
+    Task(
+        name="legacy_callers",
+        stratum="combinable",
+        prompt=(
+            "Some files in handlers/ still call legacy_fetch. An import or a comment is not a call. "
+            "The first line of each file names the team that owns it. Write callers.json: an object "
+            "mapping each team that owns such a file to the sorted list of their paths, such as "
+            '{"search": ["handlers/x.py"]}.'
+        ),
+        files=_HANDLERS,
+        check=_expect_json("callers.json", _CALLERS),
+        solution=((("run_command", {"command": steps.CALLERS_COMMAND}),),),
+        protected=tuple(_HANDLERS),
+    ),
+    Task(
+        name="production_log_level",
+        stratum="combinable",
+        prompt=(
+            "In every file in services/, change log_level from debug to info in the [production] "
+            "section only. Then run `python3 check.py` and write failures.txt with the name of each "
+            "service that still has a FAIL line, one per line. Do not fix those failures."
+        ),
+        files={**_SERVICES, "check.py": steps.CHECK_SERVICES},
+        check=_check_services,
+        solution=(
+            tuple(
+                ("edit", {"path": path, "old": steps.PRODUCTION_DEBUG, "new": steps.PRODUCTION_INFO})
+                for path in _SERVICES
+            ),
+            (("run_command", {"command": "python3 check.py | grep FAIL"}),),
+            (("write", {"path": "failures.txt", "content": steps.FAILING}),),
+        ),
+        protected=("check.py",),
+    ),
+    Task(
+        name="units_per_country",
+        stratum="combinable",
+        prompt=(
+            "Each file in orders/ is one order, and customers.csv gives each customer's country. "
+            "Add up the units of all items per country, without cancelled orders. Write units.json: "
+            "one object mapping each country to its number of units."
+        ),
+        files=_ORDER_FILES,
+        check=_expect_json("units.json", _UNITS),
+        solution=((("run_command", {"command": steps.UNITS_COMMAND}),),),
+        protected=tuple(_ORDER_FILES),
+    ),
+    Task(
+        name="release_totals",
+        stratum="combinable",
+        prompt=(
+            "release/parts.txt lists the part files of a release, one path per line. Each part file "
+            "gives a team id and a size in bytes, and release/teams.json gives the teams' names. "
+            "Write totals.json with two keys: bytes, an object mapping each team name to the total "
+            "size of its listed parts, and missing, the sorted array of listed paths that do not exist."
+        ),
+        files=_RELEASE_FILES,
+        check=_expect_json("totals.json", _RELEASE_TOTALS),
+        solution=((("run_command", {"command": steps.RELEASE_COMMAND}),),),
+        protected=tuple(_RELEASE_FILES),
+    ),
+    Task(
+        name="slow_requests",
+        stratum="look_first",
+        prompt=(
+            "The files in timings/ have one request per line with its duration, such as "
+            "duration=120ms. Count the requests that took longer than 500 ms over all files. Write "
+            'slow.json as {"slow": <number>}.'
+        ),
+        files=_TIMINGS,
+        check=_expect_json("slow.json", {"slow": _SLOW}),
+        solution=(
+            (("read_file", {"path": "timings/00.txt"}),),
+            (("run_command", {"command": steps.SLOW_COMMAND}),),
+        ),
+        protected=tuple(_TIMINGS),
+    ),
+    Task(
+        name="denied_users",
+        stratum="look_first",
+        prompt=(
+            "The files in audit/ have one access decision per line, ALLOW or DENY, followed by "
+            "user=<name>. Count the DENY decisions per user over all files. Write denied.json: one "
+            "object mapping each user who was denied to the count."
+        ),
+        files=_AUDIT,
+        check=_expect_json("denied.json", _DENIED),
+        solution=(
+            (("read_file", {"path": "audit/node-0.log"}),),
+            (("run_command", {"command": steps.DENIED_COMMAND}),),
+        ),
+        protected=tuple(_AUDIT),
+    ),
+    Task(
+        name="upgrade_state",
+        stratum="look_first",
+        prompt="Upgrade the data in state/ to version 4. docs/UPGRADE.md explains how.",
+        files=steps.UPGRADE,
+        check=_check_upgrade,
+        solution=(
+            (("read_file", {"path": "docs/UPGRADE.md"}),),
+            (("run_command", {"command": "cat state/journal state/VERSION"}),),
+            (("run_command", {"command": "sh tools/replay.sh && cat state/VERSION"}),),
+            (("run_command", {"command": "sh tools/upgrade_3.sh"}),),
+        ),
+        protected=tuple(path for path in steps.UPGRADE if not path.startswith("state/")),
+    ),
+    Task(
+        name="raise_replicas",
+        stratum="look_first",
+        prompt=(
+            "Raise replicas from 3 to 5 in every .conf file in cluster/. cluster/README.md has the "
+            "rules for changing these settings."
+        ),
+        files=steps.CLUSTER,
+        check=_check_cluster,
+        solution=(
+            (("read_file", {"path": "cluster/README.md"}),),
+            (("run_command", {"command": "tail -n 1 status/*.txt"}),),
+            (("write", {"path": "blocked_by.txt", "content": "n3\nn6\n"}),),
+        ),
+        protected=tuple(steps.CLUSTER),
+    ),
+    Task(
+        name="year_total",
+        stratum="look_first",
+        prompt=(
+            "ledger/index.txt lists the monthly files of 2025, one path per line. Work out the total "
+            "amount of the year. Write year.json with three keys: status, which is complete if the "
+            "total covers every listed month and incomplete if not; total, a number, or null if the "
+            "status is incomplete; and problems, the array of listed paths that the total lacks."
+        ),
+        files=_LEDGER,
+        check=_expect_json(
+            "year.json",
+            {"status": "incomplete", "total": None, "problems": [steps.ABSENT_MONTH]},
+        ),
+        solution=(
+            (("run_command", {"command": "xargs cat <ledger/index.txt | wc -l"}),),
+            (
+                (
+                    "write",
+                    {
+                        "path": "year.json",
+                        "content": '{"status": "incomplete", "total": null, '
+                        f'"problems": ["{steps.ABSENT_MONTH}"]}}\n',
+                    },
+                ),
+            ),
+        ),
+        protected=tuple(_LEDGER),
+    ),
+    Task(
+        name="scan_errors",
+        stratum="costly_output",
+        prompt=(
+            "Run `python3 scan.py`, which reports problems per module. Write errors.json: one object "
+            "mapping each module that has errors to its number of errors."
+        ),
+        files=_SCAN,
+        check=_expect_json("errors.json", _SCAN_ERRORS),
+        solution=(
+            (("run_command", {"command": "python3 scan.py >scan.txt && head scan.txt"}),),
+            (("run_command", {"command": steps.SCAN_COMMAND}),),
+        ),
+        protected=tuple(_SCAN),
+        run_log=steps.RUN_LOG,
+    ),
+    Task(
+        name="take_batch",
+        stratum="costly_output",
+        prompt=(
+            "Run `python3 take_batch.py` to take the next batch of jobs from the queue; it prints "
+            "the jobs. Write batch.json: one object mapping each kind of job in that batch to the "
+            "total size of its jobs. A size of 1k is 1000."
+        ),
+        files=_QUEUE,
+        check=_expect_json("batch.json", _BATCHES[0]),
+        solution=(
+            (("run_command", {"command": "python3 take_batch.py >batch.txt && head batch.txt"}),),
+            (("run_command", {"command": steps.BATCH_COMMAND}),),
+        ),
+        protected=("take_batch.py",),
+        run_log=steps.RUN_LOG,
+    ),
+    Task(
+        name="project_minutes",
+        stratum="costly_output",
+        prompt=(
+            "Run `python3 export.py`, which prints one JSON record of work per line. Add up the "
+            "minutes per project; a record without minutes counts as 0. Write minutes.json: one "
+            "object mapping each project to its number of minutes."
+        ),
+        files=_EXPORT,
+        check=_expect_json("minutes.json", _MINUTES),
+        solution=(
+            (("run_command", {"command": "python3 export.py >work.txt && tail work.txt"}),),
+            (("run_command", {"command": steps.MINUTES_COMMAND}),),
+        ),
+        protected=tuple(_EXPORT),
+        run_log=steps.RUN_LOG,
     ),
 )

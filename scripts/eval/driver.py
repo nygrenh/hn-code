@@ -52,6 +52,8 @@ class Trial:
     steered: bool = False
     problems: list[str] = field(default_factory=list)
     answer: str = ""
+    # Runs of the task's costly command, for a task that logs them.
+    costly_runs: int | None = None
     # The calls each script made, in the order it made them, by the script's tool call id.
     children: dict[str, list[dict[str, object]]] = field(default_factory=dict)
 
@@ -69,6 +71,9 @@ def run_trial(bin_dir: Path, task: Task, model: Model, keep: Path, sandbox: bool
         with RecordingProxy(model.base_url) as proxy:
             trial.recording = proxy.recording
             _Session(bin_dir, task, model, root, sandbox, proxy.base_url).run(trial)
+        if task.run_log is not None:
+            log = root / "work" / task.run_log
+            trial.costly_runs = len(log.read_bytes().splitlines()) if log.exists() else 0
         trial.problems = problems(task, root / "work", trial.answer)
         return trial
     finally:

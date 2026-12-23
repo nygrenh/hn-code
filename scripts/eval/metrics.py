@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 
 from scripts.eval.driver import SCRIPT_TOOL, Trial, unfinished
 
+# Compared between arms task by task.
+PAIRED = ("rounds", "input_tokens", "output_tokens", "run_script_calls", "calls_per_script",
+          "costly_runs")  # fmt: skip
 MUTATING = frozenset({"edit", "write", "run_command"})
+# Statuses of calls that never started.
+REFUSED = frozenset({"denied", "not_permitted", "approval_timed_out"})
 # Fixed lines of a script result, as the model sees it.
 NOTHING_RAN = "No tool calls ran."
 EFFECTS_REMAIN = "Calls made before failure (effects are not undone)"
@@ -29,6 +35,7 @@ def measure(trial: Trial) -> dict[str, object]:
     return {
         "correct": completed and not trial.timed_out and not trial.problems,
         "problems": trial.problems,
+        "costly_runs": trial.costly_runs,
         "outcome": "timeout" if trial.timed_out else (outcomes[-1] if outcomes else None),
         "failure_class": next((r.get("failure_class") for r in turns if r.get("failure_class")), None),
         "context_failure": any(r.get("failure_class") == "context_too_large" for r in turns),
@@ -57,6 +64,7 @@ def _calls(trial: Trial) -> dict[str, object]:
     records = [(at, r) for at, r in trial.records if r.get("type") == "tool_call"]
     scripts = [record for _, record in records if record.get("tool") == SCRIPT_TOOL]
     calls: list[dict[str, object]] = []
+    inner = sum(len(trial.children[str(script["tool_call"])]) for script in scripts)
     for _, record in records:
         if record.get("tool") == SCRIPT_TOOL:
             calls += trial.children[str(record["tool_call"])]
@@ -72,8 +80,16 @@ def _calls(trial: Trial) -> dict[str, object]:
         "max_consecutive_errors": _longest_run(failed),
         "nonzero_exits": sum(call.get("exit_code") not in (0, None) for call in calls),
         "denied": sum(call.get("status") == "denied" for call in calls),
-        "repeated_effects": _repeated(calls),
+        "repeated_effects": _repeated(
+            call for call in calls if call.get("tool") in MUTATING and call.get("status") == "ok"
+        ),
+        "command_reruns": _repeated(
+            call
+            for call in calls
+            if call.get("tool") == "run_command" and call.get("status") not in REFUSED
+        ),
         "run_script_calls": len(scripts),
+        "calls_per_script": round(inner / len(scripts), 2) if scripts else None,
         "run_script_errors": sum(_failed(script) for script in scripts),
     }
     # Calls of a turn that never reported its end may be missing.
@@ -85,13 +101,11 @@ def _failed(call: Mapping[str, object]) -> bool:
 
 
 def _repeated(calls: Iterable[Mapping[str, object]]) -> int | None:
-    """Repeats of a successful change; None when arguments cut short leave it open."""
+    """Calls identical to an earlier one; None when arguments cut short leave it open."""
     whole: Counter[tuple[str, str]] = Counter()
     cut: Counter[tuple[str, str, str]] = Counter()
     for call in calls:
         tool = str(call.get("tool"))
-        if tool not in MUTATING or call.get("status") != "ok":
-            continue
         text = str(call.get("args", call.get("args_preview")))
         try:
             whole[tool, json.dumps(json.loads(text), sort_keys=True)] += 1
@@ -124,19 +138,35 @@ def _scripts(conversation: Mapping[str, object]) -> dict[str, object]:
         "scripts_without_calls": sum(rejected),
         "scripts_fixed_by_next": fixed,
         "scripts_failed_after_calls": sum(EFFECTS_REMAIN in result for _, result in seen),
+        "scripts_reading_output": _using("read_output", seen),
+        "scripts_loading_values": _using("load", seen),
         "script_bytes": sum(size for size, _ in sizes),
         "script_escape_bytes": sum(escape for _, escape in sizes),
         "script_malformed_args": sum(size == 0 for size, _ in sizes),
     }
 
 
-def _source(arguments: str) -> tuple[int, int]:
-    """Source bytes and the bytes JSON escaping adds to them; zeros for unusable arguments."""
+def _using(function: str, seen: Iterable[tuple[str, str]]) -> int:
+    """Scripts whose source calls `function`, without those that made no call and failed."""
+    pattern = re.compile(rf"(?<![\w.]){function}\(")
+    return sum(
+        NOTHING_RAN not in result and pattern.search(_code(arguments) or "") is not None
+        for arguments, result in seen
+    )
+
+
+def _code(arguments: str) -> str | None:
     try:
         code = json.loads(arguments)["code"]
     except (ValueError, KeyError, TypeError):
-        return 0, 0
-    if not isinstance(code, str):
+        return None
+    return code if isinstance(code, str) else None
+
+
+def _source(arguments: str) -> tuple[int, int]:
+    """Source bytes and the bytes JSON escaping adds to them; zeros for unusable arguments."""
+    code = _code(arguments)
+    if code is None:
         return 0, 0
     size = len(code.encode())
     return size, len(json.dumps(code, ensure_ascii=False).encode()) - size - len('""')
@@ -174,7 +204,8 @@ def summarize(rows: Iterable[Mapping[str, object]]) -> dict[str, dict[str, dict[
 def table(summary: Mapping[str, Mapping[str, Mapping[str, object]]]) -> str:
     """Markdown; each cell is `median (min-max)`. The JSON summary has every figure."""
     shown = ("wall_s", "first_request_s", "rounds", "input_tokens", "output_tokens", "cost_usd",
-             "tool_errors", "scripts_without_calls")  # fmt: skip
+             "tool_errors", "run_script_calls", "calls_per_script", "scripts_without_calls",
+             "scripts_failed_after_calls")  # fmt: skip
     lines = [
         "| arm | stratum | correct | " + " | ".join(shown) + " |",
         "| --- | --- | --- |" + " --- |" * len(shown),
@@ -184,6 +215,45 @@ def table(summary: Mapping[str, Mapping[str, Mapping[str, object]]]) -> str:
             cells = [_cell(figures.get(name)) for name in shown]
             correct = f"{figures['correct']}/{figures['trials']}"
             lines.append(f"| {arm} | {stratum} | {correct} | " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def by_task(rows: Iterable[Mapping[str, object]]) -> dict[str, dict[str, dict[str, object]]]:
+    """task -> arm -> trials, correct, harness errors and medians; tasks and arms as first run."""
+    groups: dict[str, dict[str, list[Mapping[str, object]]]] = {}
+    for row in rows:
+        groups.setdefault(str(row["task"]), {}).setdefault(str(row["arm"]), []).append(row)
+    return {
+        task: {
+            arm: {
+                "trials": len(members),
+                "correct": sum(row.get("correct") is True for row in members),
+                "harness_errors": sum("error" in row for row in members),
+                **{name: _median(members, name) for name in PAIRED},
+            }
+            for arm, members in arms.items()
+        }
+        for task, arms in groups.items()
+    }
+
+
+def _median(rows: Iterable[Mapping[str, object]], name: str) -> float | None:
+    values = [value for row in rows if isinstance(value := row.get(name), (int, float))]
+    return statistics.median(values) if values else None
+
+
+def task_table(tasks: Mapping[str, Mapping[str, Mapping[str, object]]]) -> str:
+    """Markdown with the arms of a task on adjacent lines; figures are medians."""
+    lines = [
+        "| task | arm | correct | " + " | ".join(PAIRED) + " |",
+        "| --- | --- | --- |" + " --- |" * len(PAIRED),
+    ]
+    for task, arms in tasks.items():
+        for arm, figures in arms.items():
+            values = [figures[name] for name in PAIRED]
+            cells = ["-" if value is None else f"{value:.10g}" for value in values]
+            correct = f"{figures['correct']}/{figures['trials']}"
+            lines.append(f"| {task} | {arm} | {correct} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 

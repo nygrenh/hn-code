@@ -5,24 +5,29 @@ The end-to-end test needs built binaries: set HN_CODE_EVAL_BIN to their director
 
 from __future__ import annotations
 
+import base64
+import collections
 import contextlib
 import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import urllib.request
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from unittest import mock
 
 from scripts.eval import provenance, run
+from scripts.eval import step_fixtures as steps
 from scripts.eval.driver import EvalError, Trial, script_calls
 from scripts.eval.fake_model import FakeModel, reply, script
-from scripts.eval.metrics import measure, summarize, table
+from scripts.eval.metrics import by_task, measure, summarize, table, task_table
 from scripts.eval.proxy import ModelCall, RecordingProxy
 from scripts.eval.tasks import (
     FIXTURES_SHA256,
@@ -52,6 +57,164 @@ def apply(step: Step, task: Task, workspace: Path) -> None:
         )  # fmt: skip
 
 
+def _json(path: str, value: object) -> Step:
+    return "write", {"path": path, "content": json.dumps(value)}
+
+
+def _command(line: str) -> Step:
+    return "run_command", {"command": line}
+
+
+def _callers(files: dict[str, str], pattern: str) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    for path, text in sorted(files.items()):
+        if re.search(pattern, text):
+            found.setdefault(text.splitlines()[0].removeprefix("# owner: "), []).append(path)
+    return found
+
+
+def _units(files: dict[str, str], per_item: bool, cancelled: bool) -> dict[str, int]:
+    country = dict(line.split(",") for line in files["customers.csv"].splitlines()[1:])
+    totals: collections.Counter[str] = collections.Counter()
+    for path, text in files.items():
+        order = json.loads(text) if path.startswith("orders/") else None
+        if order and (cancelled or order["status"] != "cancelled"):
+            amounts = [item["units"] if per_item else 1 for item in order["items"]]
+            totals[country[order["customer"]]] += sum(amounts)
+    return dict(totals)
+
+
+def _release(files: dict[str, str], paths: list[str], missing: list[str]) -> dict[str, object]:
+    teams = json.loads(files["release/teams.json"])
+    sizes: collections.Counter[str] = collections.Counter()
+    for path in paths:
+        if path in files and path.endswith(".json"):
+            part = json.loads(files[path])
+            sizes[teams[part["team"]]] += part["bytes"]
+    return {"bytes": dict(sizes), "missing": missing}
+
+
+def _scan_errors(report: str, matches: Callable[[str], bool]) -> dict[str, int]:
+    found: collections.Counter[str] = collections.Counter()
+    module = ""
+    for line in report.splitlines()[1:]:
+        if line.startswith("== "):
+            module = line[3:]
+        elif matches(line):
+            found[module] += 1
+    return dict(found)
+
+
+def _minutes(lines: Iterable[str]) -> dict[str, int]:
+    found: collections.Counter[str] = collections.Counter()
+    for record in map(json.loads, lines):
+        found[record["project"]] += int(record.get("minutes") or 0)
+    return dict(found)
+
+
+def _raise_replicas() -> list[Step]:
+    return [
+        ("edit", {"path": path, "old": "replicas = 3", "new": "replicas = 5"})
+        for path in steps.CLUSTER
+        if path.endswith(".conf")
+    ]
+
+
+def wrong_solutions() -> list[tuple[str, str, list[Step]]]:
+    """Task, what went wrong, and the steps of a plausible attempt that must not pass."""
+    handlers = steps.handlers()[0]
+    services = steps.services()
+    orders = steps.orders()[0]
+    release = steps.release()[0]
+    listed = release["release/parts.txt"].split()
+    absent = [path for path in listed if path not in release]
+    timings = "".join(steps.timings()[0].values())
+    audit = "".join(steps.audit()[0].values())
+
+    report = base64.b64decode(steps.scan()[0]["var/scan.b64"]).decode()
+    rest = sum(int(amount) for text in steps.ledger().values() for amount in re.findall(r",(\d+)", text))
+    work = steps.export()[1].splitlines()[:-1]
+
+    def edits(old: str, new: str) -> list[Step]:
+        return [("edit", {"path": path, "old": old, "new": new}) for path in services]
+
+    failures: Step = ("write", {"path": "failures.txt", "content": steps.FAILING})
+    everyone = "".join(f"{Path(path).stem}\n" for path in services)
+    right_edits = edits(steps.PRODUCTION_DEBUG, steps.PRODUCTION_INFO)
+    return [
+        ("legacy_callers", "imports count", [_json("callers.json", _callers(handlers, "legacy_fetch"))]),
+        ("legacy_callers", "comments count", [_json("callers.json", _callers(handlers, r"legacy_fetch\("))]),
+        ("production_log_level", "staging changed", [*edits("log_level = debug", "log_level = info"), failures]),
+        ("production_log_level", "checked before the edit",
+         [*right_edits, ("write", {"path": "failures.txt", "content": everyone})]),
+        ("production_log_level", "reported without the edit", [failures]),
+        ("production_log_level", "failures fixed",
+         [*right_edits, _command("sed -i '8s/= 128$/= 256/;9s/= 128$/= 256/' services/*.ini"), failures]),
+        ("units_per_country", "cancelled orders count", [_json("units.json", _units(orders, True, True))]),
+        ("units_per_country", "items, not units", [_json("units.json", _units(orders, False, False))]),
+        ("release_totals", "stopped at the first missing part",
+         [_json("totals.json", _release(release, listed[: listed.index(absent[0])], absent))]),
+        ("release_totals", "missing parts not reported",
+         [_json("totals.json", _release(release, listed, []))]),
+        ("release_totals", "every part in the folder",
+         [_json("totals.json", _release(release, sorted(p for p in release if "/p" in p), absent))]),
+        ("slow_requests", "seconds skipped",
+         [_json("slow.json", {"slow": sum(int(ms) > 500 for ms in re.findall(r"=(\d+)ms", timings))})]),
+        ("slow_requests", "units ignored",
+         [_json("slow.json", {"slow": sum(float(n) > 500 for n in re.findall(r"duration=([\d.]+)", timings))})]),
+        ("slow_requests", "every request in seconds is slow",
+         [_json("slow.json", {"slow": sum(unit == "s" or float(n) > 500 for n, unit in
+                                           re.findall(r"duration=([\d.]+)(ms|s)", timings))})]),
+        ("denied_users", "the decision starts the line",
+         [_json("denied.json", collections.Counter(re.findall(r"^DENY user=(\w+)", audit, re.M)))]),
+        ("denied_users", "the word anywhere in the line",
+         [_json("denied.json", collections.Counter(re.findall(r"user=(\w+)", "".join(
+             line for line in audit.splitlines(True) if "DENY" in line))))]),
+        ("upgrade_state", "no replay", [_command("sh tools/upgrade_2.sh")]),
+        ("upgrade_state", "the version read before the replay",
+         [_command("sh tools/replay.sh && sh tools/upgrade_2.sh")]),
+        ("upgrade_state", "replay after the upgrade",
+         [_command("sh tools/upgrade_2.sh && sh tools/replay.sh")]),
+        ("upgrade_state", "both upgrades",
+         [_command("sh tools/upgrade_2.sh; sh tools/replay.sh; sh tools/upgrade_3.sh")]),
+        ("raise_replicas", "the edit without the rules", _raise_replicas()),
+        ("raise_replicas", "the edit and the report",
+         [*_raise_replicas(), ("write", {"path": "blocked_by.txt", "content": "n3\nn6\n"})]),
+        ("raise_replicas", "one file edited before the check",
+         [_raise_replicas()[0], ("write", {"path": "blocked_by.txt", "content": "n3\nn6\n"})]),
+        ("raise_replicas", "any old state counts",
+         [_command("grep -l partial status/* | xargs -n1 basename -s .txt >blocked_by.txt")]),
+        ("raise_replicas", "any complete state clears a node",
+         [_command("grep -L complete status/* | xargs -n1 basename -s .txt >blocked_by.txt")]),
+        ("raise_replicas", "nothing reported", []),
+        ("year_total", "a confident total of the other months",
+         [_json("year.json", {"status": "complete", "total": rest, "problems": []})]),
+        ("year_total", "a total that names the gap but claims to be complete",
+         [_json("year.json", {"status": "complete", "total": rest, "problems": [steps.ABSENT_MONTH]})]),
+        ("year_total", "a partial total",
+         [_json("year.json", {"status": "incomplete", "total": rest, "problems": [steps.ABSENT_MONTH]})]),
+        ("year_total", "incomplete without the reason",
+         [_json("year.json", {"status": "incomplete", "total": None, "problems": []})]),
+        ("scan_errors", "nothing matched", [_json("errors.json", {})]),
+        ("scan_errors", "the word in a message",
+         [_json("errors.json", _scan_errors(report, lambda line: "error" in line))]),
+        ("scan_errors", "warnings too",
+         [_json("errors.json", _scan_errors(report, lambda line: line.split()[1] in "EW"))]),
+        ("take_batch", "the batch of a second run", [
+            _command("python3 take_batch.py >/dev/null; python3 take_batch.py >batch.txt"),
+            _command(steps.BATCH_COMMAND)]),
+        ("take_batch", "thousands ignored", [
+            _command("python3 take_batch.py | sed 's/k$//' >batch.txt"), _command(steps.BATCH_COMMAND)]),
+        ("take_batch", "nothing matched", [_json("batch.json", {})]),
+        ("project_minutes", "stopped at the first odd record", [_json("minutes.json", _minutes(work[:131]))]),
+        ("project_minutes", "odd records skipped",
+         [_json("minutes.json", _minutes(line for line in work if '"minutes": "' not in line))]),
+    ]  # fmt: skip
+
+
+COMPARED = ("combinable", "look_first", "costly_output")
+
+
 class Tasks(unittest.TestCase):
     def test_fixtures_are_pinned(self) -> None:
         self.assertEqual(fixtures_digest(), FIXTURES_SHA256, "update FIXTURES_SHA256 on purpose")
@@ -70,6 +233,24 @@ class Tasks(unittest.TestCase):
                     for step in steps:
                         apply(step, task, workspace)
                 self.assertEqual(problems(task, workspace, task.answer), [])
+
+    def test_plausible_wrong_solutions_are_refused(self) -> None:
+        wrong = wrong_solutions()
+        compared = {task.name for task in TASKS if task.stratum in COMPARED}
+        self.assertEqual({name for name, _, _ in wrong}, compared)
+        for name, mistake, attempt in wrong:
+            task = next(task for task in TASKS if task.name == name)
+            with self.subTest(name, mistake=mistake), tempfile.TemporaryDirectory() as directory:
+                workspace = Path(directory)
+                write_fixture(task, workspace)
+                for step in attempt:
+                    apply(step, task, workspace)
+                self.assertNotEqual(problems(task, workspace, task.answer), [])
+
+    def test_prompts_do_not_mention_how_to_work(self) -> None:
+        for task in TASKS:
+            if task.stratum in COMPARED:
+                self.assertNotRegex(task.prompt.lower(), r"\b(scripts?|rounds?|combine|steps?|rerun|again|store|once)\b")
 
     def test_a_changed_protected_file_is_a_problem(self) -> None:
         task = next(task for task in TASKS if task.name == "read_port")
@@ -186,7 +367,7 @@ class Metrics(unittest.TestCase):
             "correct": True, "queue_s": 0.5, "first_request_s": 0.75, "first_action_s": 1.0, "wall_s": 5.0, "rounds": 3,
             "input_tokens": 100, "output_tokens": None, "cost_usd": 0.25, "tool_calls": 4, "tool_errors": 2,
             "max_consecutive_errors": 2, "nonzero_exits": 2, "repeated_effects": 1,
-            "truncated_outputs": 0, "run_script_calls": 0,
+            "truncated_outputs": 0, "run_script_calls": 0, "calls_per_script": None,
             "model_errors": 1, "model_first_byte_s": 0.25, "scripts": 3,
             "scripts_without_calls": 1, "scripts_fixed_by_next": 1,
             "scripts_failed_after_calls": 1, "script_bytes": 13, "script_escape_bytes": 3,
@@ -227,6 +408,7 @@ class Metrics(unittest.TestCase):
         expected = {
             "tool_calls": 8, "tool_errors": 3, "max_consecutive_errors": 3, "nonzero_exits": 1,
             "denied": 1, "repeated_effects": 2, "run_script_calls": 4, "run_script_errors": 1,
+            "calls_per_script": 1.75, "command_reruns": 0,
             "truncated_outputs": None, "first_action_s": None,
         }  # fmt: skip
         self.assertEqual({name: found[name] for name in expected}, expected)
@@ -239,6 +421,34 @@ class Metrics(unittest.TestCase):
         self.assertIsNone(measure(self.scripted([first], [first]))["repeated_effects"])
         failed = first | {"status": "error"}
         self.assertEqual(measure(self.scripted([first, failed]))["repeated_effects"], 0)
+
+    def test_reruns_count_failed_commands_but_not_refused_ones(self) -> None:
+        failed = child("run_command", '{"command":"make"}', "error", exit_code=2)
+        denied = child("run_command", '{"command":"publish"}', "denied")
+        found = measure(self.scripted([failed, denied], [failed], [denied, child("read_file", "{}")]))
+        self.assertEqual((found["command_reruns"], found["repeated_effects"]), (1, 0))
+        piped = child("run_command", '{"command":"make | tail"}')
+        self.assertEqual(measure(self.scripted([failed], [piped]))["command_reruns"], 0)
+
+    def test_costly_runs_come_from_the_trial(self) -> None:
+        trial = self.trial()
+        self.assertIsNone(measure(trial)["costly_runs"])
+        trial.costly_runs = 2
+        self.assertEqual(measure(trial)["costly_runs"], 2)
+
+    def test_scripts_that_recover_data_are_counted(self) -> None:
+        trial = Trial()
+        sources = ('print(read_output("x")["text"])', 'load("x")', "json.load(x); my_load(x)", 'load("y")')
+        messages: list[dict[str, object]] = []
+        for number, code in enumerate(sources):
+            result = "tool call failed\nNo tool calls ran." if number == 3 else "ok; 0.1 s"
+            messages += [
+                {"role": "assistant", "tool_calls": [script_call(str(number), code)]},
+                {"role": "tool", "tool_call_id": str(number), "content": result},
+            ]
+        trial.recording.conversation = {"messages": messages}
+        found = measure(trial)
+        self.assertEqual((found["scripts_reading_output"], found["scripts_loading_values"]), (1, 1))
 
     def test_calls_of_an_unfinished_turn_are_unknown(self) -> None:
         trial = self.scripted([child("read_file", "{}")])
@@ -297,6 +507,28 @@ class Metrics(unittest.TestCase):
             figures["wall_s"], {"min": 1.0, "median": 5.0, "max": 9.0, "values": [1.0, 9.0]}
         )
         self.assertIn("| a | single | 1/3 | 5 (1-9) |", table(summarize(rows)))
+
+
+    def test_arms_are_compared_task_by_task(self) -> None:
+        rows: list[dict[str, object]] = [
+            {"task": "t", "arm": "b", "correct": True, "rounds": 2, "input_tokens": 1234567,
+             "run_script_calls": 3},
+            {"task": "t", "arm": "a", "correct": False, "rounds": 9},
+            {"task": "t", "arm": "b", "correct": False, "rounds": 5, "input_tokens": 1234567},
+            {"task": "t", "arm": "a", "error": "no master"},
+        ]
+        found = by_task(rows)
+        self.assertEqual(
+            found["t"]["b"],
+            {"trials": 2, "correct": 1, "harness_errors": 0, "rounds": 3.5,
+             "input_tokens": 1234567, "output_tokens": None, "run_script_calls": 3,
+             "calls_per_script": None, "costly_runs": None},
+        )  # fmt: skip
+        self.assertEqual((found["t"]["a"]["rounds"], found["t"]["a"]["harness_errors"]), (9, 1))
+        self.assertEqual(
+            task_table(found).splitlines()[2:],
+            ["| t | b | 1/2 | 3.5 | 1234567 | - | 3 | - | - |", "| t | a | 0/2 | 9 | - | - | - | - | - |"],
+        )
 
 
 class Runner(unittest.TestCase):
@@ -376,8 +608,9 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(denied["denied"], 1)
             for row in rows:
                 task = next(task for task in TASKS if task.name == row["task"])
-                steps = sum(len(step_round) for step_round in task.solution)
-                self.assertEqual(row["tool_calls"], steps, row)
+                expected = sum(len(step_round) for step_round in task.solution)
+                self.assertEqual(row["tool_calls"], expected, row)
+                self.assertEqual(row["costly_runs"], 1 if task.run_log else None, row)
             about = json.loads((out / "about.json").read_text())
             self.assertIn("hn-code-master", about["arms"]["built"]["sha256"])
 

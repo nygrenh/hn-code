@@ -18,7 +18,7 @@ from pathlib import Path
 
 from scripts.eval import provenance
 from scripts.eval.driver import EvalError, Model, run_trial
-from scripts.eval.metrics import measure, summarize, table
+from scripts.eval.metrics import by_task, measure, summarize, table, task_table
 from scripts.eval.tasks import STRATA, TASKS
 
 LOAD_TIMEOUT_S = 900.0
@@ -159,8 +159,11 @@ def evaluate(args: argparse.Namespace, base_url: str, command: list[str] | None)
                     print(f"{arm} {task.name} {trial}: {state}", file=sys.stderr)
     summary = summarize(rows)
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    (out / "summary.md").write_text(table(summary))
-    print(table(summary), end="")
+    tasks_by_arm = by_task(rows)
+    (out / "tasks.json").write_text(json.dumps(tasks_by_arm, indent=2) + "\n")
+    report = f"{table(summary)}\n{task_table(tasks_by_arm)}"
+    (out / "summary.md").write_text(report)
+    print(report, end="")
     return sum("error" in row for row in rows)
 
 
