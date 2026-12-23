@@ -171,7 +171,10 @@ fn the_prompt_names_the_preferred_command_line_tools() {
     // The last sentence fails here if the description is clipped.
     for text in [
         "When installed, prefer `rg` to `",
-        "use `ast-grep` for",
+        "`rg -c \"\"` counts lines per file",
+        "`fd -S +100k` finds large files",
+        "If installed, use `ast-grep` for",
+        "misses code inside Rust macros",
         "`uv run` for",
         "The project's own tooling comes first.",
     ] {

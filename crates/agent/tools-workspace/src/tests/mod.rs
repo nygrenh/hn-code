@@ -123,6 +123,18 @@ fn run_command_description_names_the_shell() {
         cmd.contains("When installed, prefer `rg` to `findstr` and `fd` to `dir /s`:"),
         "{cmd}"
     );
+    for text in [posix, cmd] {
+        assert!(
+            text.contains(r#"`rg -c ""` counts lines per file"#),
+            "{text}"
+        );
+        assert!(text.contains("`fd -S +100k` finds large files"), "{text}");
+        assert!(text.contains("misses code inside Rust macros"), "{text}");
+        assert!(
+            text.ends_with("The project's own tooling comes first."),
+            "{text}"
+        );
+    }
     assert_eq!(Shell::HOST, if cfg!(windows) { Cmd } else { Posix });
 }
 

@@ -13,9 +13,10 @@ macro_rules! describe_shell {
             "` and `fd` to `",
             $find,
             "`: they are faster and skip ignored and hidden files (`rg -uu` and `fd -u` \
-             include those); use `ast-grep` for structural code search and rewrites, and \
-             `uv run` for one-off Python scripts with dependencies. The project's own \
-             tooling comes first."
+             include those). `rg -c \"\"` counts lines per file; `fd -S +100k` finds large \
+             files. If installed, use `ast-grep` for structural code search and rewrites (it \
+             misses code inside Rust macros), and `uv run` for one-off Python scripts \
+             with dependencies. The project's own tooling comes first."
         )
     };
 }
