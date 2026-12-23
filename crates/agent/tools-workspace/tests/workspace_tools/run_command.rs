@@ -17,10 +17,16 @@ async fn run_command_runs_in_the_folder_and_streams_output() {
     assert_eq!(outcome.exit_code(), Some(0));
     // The output is reported once, in the preview.
     assert_eq!(outcome.summary(), "exit code 0");
-    assert_eq!(outcome.output_preview(), "marker\ndone\n");
+    // The two streams have separate pipes, so their relative order is not fixed.
+    let mut lines: Vec<_> = outcome.output_preview().split_inclusive('\n').collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["done\n", "marker\n"]);
     assert!(outcome.output().is_none());
     assert!(!outcome.truncated());
-    assert_eq!(*fixture.progress.chunks.lock().unwrap(), b"marker\ndone\n");
+    assert_eq!(
+        *fixture.progress.chunks.lock().unwrap(),
+        outcome.output_preview().as_bytes()
+    );
 }
 
 #[tokio::test]
