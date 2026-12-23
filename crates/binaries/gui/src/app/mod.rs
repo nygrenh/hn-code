@@ -64,8 +64,10 @@ mod workspace;
 
 /// Main window title.
 pub(crate) const TITLE: &str = "hn-code";
-/// How often a waiting connect-a-device wizard asks the master.
 const CLOCK_TICK: std::time::Duration = std::time::Duration::from_secs(30);
+/// How often a running script's card is brought up to date.
+const SCRIPT_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+/// How often a waiting connect-a-device wizard asks the master.
 const DEVICE_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 /// Most recently run palette commands remembered.
 const MAX_RECENT_CMDS: usize = 8;
@@ -104,6 +106,10 @@ pub(crate) struct App {
     pub(crate) search: String,
     /// Expanded transcript rows, by stable key.
     pub(crate) toggled: HashSet<RowKey>,
+    /// Exact arguments and the place among the waiting approvals.
+    pub(crate) approvals: crate::approvals::ApprovalsUi,
+    /// The pages of open scripts.
+    pub(crate) scripts: crate::conversation::script::ScriptsUi,
     pub(crate) sidebar: bool,
     pub(crate) workbench: Workbench,
     pub(crate) layers: layers::LayerStack,
@@ -190,6 +196,8 @@ impl App {
             collapsed: HashSet::new(),
             search: String::new(),
             toggled: HashSet::new(),
+            approvals: crate::approvals::ApprovalsUi::default(),
+            scripts: crate::conversation::script::ScriptsUi::default(),
             sidebar: state.sidebar,
             workbench,
             layers: layers::LayerStack::default(),
@@ -266,6 +274,13 @@ impl App {
         if self.perf.reduced() {
             subs.push(
                 iced::time::every(perf::RECHECK).map(|_| Message::Perf(perf::PerfMsg::Recheck)),
+            );
+        }
+        if self.scripts.running {
+            // Elapsed time and the open page move on.
+            subs.push(
+                iced::time::every(SCRIPT_TICK)
+                    .map(|_| Message::Script(crate::conversation::script::ScriptMsg::Tick)),
             );
         }
         if self.workbench.dragging() {

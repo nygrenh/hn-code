@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use catalog::{Actor, InviteLabel, InviteTtl};
 use master_endpoint::{admin_socket_path, invite_link, request_invite};
-use master_runtime::CreateInvite;
+use master_runtime::{CommandOutcome, CreateInvite, InviteCreated};
 
 use crate::{
-    compose::{self, Pool},
+    compose::{self, Pool, Reaper},
     config::Settings,
 };
 
@@ -80,7 +80,24 @@ async fn offline(
     command: CreateInvite,
 ) -> Result<String, Error> {
     let endpoints = settings.advertised(settings.listen())?;
-    let runtime = compose::start(pool, dir, settings).await?;
+    let reaper = Reaper::start()?;
+    let created = create_offline(pool, dir, settings, &reaper, command).await;
+    let stopped = reaper.stop().await;
+    let created = created?;
+    stopped?;
+    invite_link(&created.value, &endpoints)
+        .map(|link| link.as_uri().to_owned())
+        .ok_or_else(|| master_err!(Invite, "invite has no code"))
+}
+
+async fn create_offline(
+    pool: &Pool,
+    dir: master_runtime::DataDir,
+    settings: &Settings,
+    reaper: &Reaper,
+    command: CreateInvite,
+) -> Result<CommandOutcome<InviteCreated>, Error> {
+    let runtime = compose::start(pool, dir, settings, reaper.handle()).await?;
     let created = tokio::time::timeout(
         CREATE_DEADLINE,
         runtime.create_invite(command, Actor::Master, None),
@@ -91,7 +108,5 @@ async fn offline(
         .map_err(|_elapsed| master_err!(Timeout, "invite was not created in time"))?
         .map_err(|error| Error::runtime(error, "invite not created"))?;
     stopped?;
-    invite_link(&created.value, &endpoints)
-        .map(|link| link.as_uri().to_owned())
-        .ok_or_else(|| master_err!(Invite, "invite has no code"))
+    Ok(created)
 }

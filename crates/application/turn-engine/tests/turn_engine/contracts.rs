@@ -33,7 +33,7 @@ fn port_is_object_safe_send_and_sync() {
 fn run_turn_future_is_send_so_an_actor_can_spawn_it() {
     let provider = FakeProvider::new(vec![text_round("x")]);
     let port = FakePort::new("hi");
-    let registry = agent::StaticToolRegistry::empty();
+    let registry = composition(Vec::new());
     let tool_ports = crate::stubs::Ports::new();
     let ports = TurnPorts {
         provider: &provider,

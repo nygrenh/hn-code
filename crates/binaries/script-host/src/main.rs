@@ -6,7 +6,9 @@ error_base::define_error!(
     ErrorKind,
     host_err {
         Check,
+        Checker,
         Value,
+        Nesting,
         Protocol,
         Runtime,
         Io,
@@ -14,12 +16,16 @@ error_base::define_error!(
     }
 );
 
-mod admission;
 mod parent;
+mod preflight;
 mod prelude;
 mod runner;
+mod sites;
 mod values;
 mod wire;
+
+/// The name scripts and diagnostics know the source by.
+const SCRIPT: &str = "script.py";
 
 #[global_allocator]
 static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;

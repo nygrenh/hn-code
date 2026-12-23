@@ -34,6 +34,10 @@ pub(crate) struct Options {
     /// Script a running tool call and workspace action and, for a delta
     /// subscription, push live output and argument deltas after `Live`.
     pub(crate) live_tools: bool,
+    /// List the approval with a preview only; its arguments are read by range.
+    pub(crate) long_args: bool,
+    /// Script a turn that ran scripts, with their calls and stored sources.
+    pub(crate) scripts: bool,
 }
 
 impl Default for Options {
@@ -42,6 +46,8 @@ impl Default for Options {
             invite: (InviteId::from_bytes([0xaa; 16]), [0xc0; 16]),
             outcome: TurnOutcome::Completed,
             live_tools: false,
+            long_args: false,
+            scripts: false,
         }
     }
 }

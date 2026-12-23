@@ -696,6 +696,7 @@ fn call(round: u32, cost: Option<u64>, served: Option<&str>) -> event_records::E
         served_model: served.map(|model| BoundedText::new(model).unwrap()),
         served_provider: served.map(|_| BoundedText::new("Azure").unwrap()),
         replay: None,
+        intent_count: 0,
         ext: ExtList::empty(),
     }
     .into()

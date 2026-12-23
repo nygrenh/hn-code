@@ -410,3 +410,162 @@ fn reconnect_replay_resumes_after_the_cursor_without_duplicating_tool_rows() {
     assert_eq!(rows.len(), 1);
     assert!(matches!(rows[0].state, ToolCallState::Completed(_)));
 }
+
+fn script_parent() -> event_records::EventBody {
+    let event_records::EventBody::ToolCallRequested(mut body) =
+        requested(CALL, RecordDecision::Delegated)
+    else {
+        panic!("request");
+    };
+    body.tool_name = "run_script".try_into().unwrap();
+    body.effects = event_records::EffectSet::from_bits(1 << 5);
+    body.subject = event_records::ToolSubject::Delegated;
+    (*body).into()
+}
+
+fn script_started() -> event_records::EventBody {
+    let event_records::EventBody::ToolCallStarted(mut body) = started(CALL) else {
+        panic!("start");
+    };
+    body.deadline_class = event_records::ToolDeadline::TurnBudget;
+    (*body).into()
+}
+
+fn script_child(id: id_base::ToolCallId, ordinal: u32) -> event_records::EventBody {
+    let event_records::EventBody::ToolCallRequested(mut body) =
+        requested(id, RecordDecision::NeedsApproval)
+    else {
+        panic!("request");
+    };
+    body.origin = event_records::ToolOrigin::Script {
+        parent: CALL,
+        ordinal,
+        line_hint: Some(1),
+    };
+    (*body).into()
+}
+
+#[test]
+fn completed_script_children_are_evicted_and_ids_stay_reserved() {
+    let (mut harness, sub, mut chain) = running_turn();
+    let events = vec![chain.event(script_parent()), chain.event(script_started())];
+    feed(&mut harness, sub, events);
+    for ordinal in 0..128 {
+        let mut bytes = [0; 16];
+        bytes[..4].copy_from_slice(&u32::to_le_bytes(ordinal + 500));
+        let id = id_base::ToolCallId::from_bytes(bytes);
+        let approval = id_base::ApprovalId::from_bytes(bytes);
+        let events = vec![
+            chain.event(script_child(id, ordinal)),
+            chain.event(crate::tool_events::approval_requested(approval, id)),
+        ];
+        feed(&mut harness, sub, events);
+        let session = harness.session_view();
+        let turn = session.turn(TURN).unwrap();
+        assert_eq!(turn.live_children.len(), 1);
+        assert_eq!(turn.children(CALL).count(), 1);
+        assert_eq!(session.pending_approvals().count(), 1);
+        let events = vec![
+            chain.event(crate::tool_events::approval_resolved(
+                approval,
+                id,
+                event_records::ApprovalOutcome::Denied,
+            )),
+            chain.event(small_completed(id, RecordStatus::Denied)),
+        ];
+        feed(&mut harness, sub, events);
+        let session = harness.session_view();
+        assert!(session.tool_call(id).is_none());
+        assert_eq!(session.pending_approvals().count(), 0);
+        let turn = session.turn(TURN).unwrap();
+        assert!(turn.live_children.is_empty());
+        let parent = turn.tool_call(CALL).unwrap();
+        assert_eq!(parent.child_summary.admitted, ordinal + 1);
+        assert_eq!(parent.child_summary.completed, ordinal + 1);
+        assert_eq!(parent.child_summary.pending, 0);
+        assert_eq!(parent.child_summary.latest_status, Some(ToolStatus::Denied));
+        assert_eq!(parent.child_summary.statuses[6], ordinal + 1);
+        let effects = harness.push(sub, output(id, WireStream::STDOUT, 0, b"late"));
+        assert!(violations(&effects).is_empty());
+    }
+    let mut bytes = [0; 16];
+    bytes[..4].copy_from_slice(&500_u32.to_le_bytes());
+    let duplicate = id_base::ToolCallId::from_bytes(bytes);
+    feed(
+        &mut harness,
+        sub,
+        vec![chain.event(script_child(duplicate, 128))],
+    );
+    assert!(matches!(
+        harness.session_view().projection,
+        ProjectionState::IntegrityFailed(_)
+    ));
+}
+
+#[test]
+fn sibling_approvals_keep_independent_pending_cards() {
+    let (mut harness, sub, mut chain) = running_turn();
+    let first = OTHER_CALL;
+    let second = id_base::ToolCallId::from_bytes([61; 16]);
+    let first_approval = crate::tool_events::APPROVAL;
+    let second_approval = id_base::ApprovalId::from_bytes([62; 16]);
+    let events = vec![
+        chain.event(script_parent()),
+        chain.event(script_started()),
+        chain.event(script_child(first, 0)),
+        chain.event(script_child(second, 1)),
+        chain.event(crate::tool_events::approval_requested(
+            second_approval,
+            second,
+        )),
+        chain.event(crate::tool_events::approval_requested(
+            first_approval,
+            first,
+        )),
+    ];
+    feed(&mut harness, sub, events);
+    let view = harness.session_view();
+    assert_eq!(
+        view.pending_approvals()
+            .map(|(_, _, approval)| approval.id)
+            .collect::<Vec<_>>(),
+        [second_approval, first_approval]
+    );
+    assert_eq!(call(&harness).child_summary.pending, 2);
+    let events = vec![
+        chain.event(crate::tool_events::approval_resolved(
+            first_approval,
+            first,
+            event_records::ApprovalOutcome::Denied,
+        )),
+        chain.event(small_completed(first, RecordStatus::Denied)),
+    ];
+    feed(&mut harness, sub, events);
+    let view = harness.session_view();
+    assert_eq!(
+        view.pending_approvals()
+            .map(|(_, _, approval)| approval.id)
+            .collect::<Vec<_>>(),
+        [second_approval]
+    );
+    assert_eq!(call(&harness).child_summary.pending, 1);
+}
+
+#[test]
+fn a_subject_stored_in_part_says_what_is_missing() {
+    use event_records::{BoundedVec, ToolSubject};
+    use hn_code_client_state::view::subject_text;
+    let argv = |omitted| ToolSubject::Argv {
+        words: BoundedVec::new(vec!["cargo".try_into().unwrap(), "a b".try_into().unwrap()])
+            .unwrap(),
+        omitted,
+    };
+    let shown = |subject| subject_text(&subject).unwrap();
+    assert_eq!(shown(argv(0)), "cargo \"a b\"");
+    assert_eq!(shown(argv(1)), "cargo \"a b\" \u{2026} (+1 more word)");
+    let paths = ToolSubject::Paths {
+        paths: BoundedVec::empty(),
+        omitted: 2,
+    };
+    assert_eq!(shown(paths), "\u{2026} (+2 more paths)");
+}

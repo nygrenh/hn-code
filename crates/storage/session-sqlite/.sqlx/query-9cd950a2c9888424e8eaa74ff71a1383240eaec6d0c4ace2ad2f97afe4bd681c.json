@@ -1,0 +1,90 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT next_model_ordinal, world_changing_started, permission_cutoff, parent_id, digest, open_children, aborted FROM running_tool_progress WHERE turn_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "next_model_ordinal",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_tool_progress",
+            "name": "next_model_ordinal"
+          }
+        }
+      },
+      {
+        "name": "world_changing_started",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_tool_progress",
+            "name": "world_changing_started"
+          }
+        }
+      },
+      {
+        "name": "permission_cutoff",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_tool_progress",
+            "name": "permission_cutoff"
+          }
+        }
+      },
+      {
+        "name": "parent_id",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "running_tool_progress",
+            "name": "parent_id"
+          }
+        }
+      },
+      {
+        "name": "digest",
+        "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "running_tool_progress",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "name": "open_children",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_tool_progress",
+            "name": "open_children"
+          }
+        }
+      },
+      {
+        "name": "aborted",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_tool_progress",
+            "name": "aborted"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, true, true, true, true]
+  },
+  "hash": "9cd950a2c9888424e8eaa74ff71a1383240eaec6d0c4ace2ad2f97afe4bd681c"
+}

@@ -304,7 +304,7 @@ fn effect_bits_match_the_stored_registry() {
         .into_iter()
         .map(|effect| EffectSet::from(effect).bits())
         .collect();
-    assert_eq!(bits, [1, 2, 4, 8, 16]);
+    assert_eq!(bits, [1, 2, 4, 8, 16, 32]);
 }
 
 #[test]
@@ -729,4 +729,19 @@ proptest! {
         prop_assert!(outcome.summary().len() <= MAX_TOOL_SUMMARY_BYTES);
         prop_assert_eq!(outcome.truncated(), text.len() > MAX_TOOL_SUMMARY_BYTES);
     }
+}
+
+#[test]
+fn an_outcome_keeps_its_evidence_when_its_status_and_summary_change() {
+    let outcome = ToolOutcome::new(ToolStatus::Ok, "done").with_preview("printed");
+    let changed = outcome
+        .with_status(ToolStatus::Error {
+            message: "x".repeat(MAX_TOOL_SUMMARY_BYTES * 2),
+        })
+        .with_summary("why");
+    assert_eq!(changed.output_preview(), "printed");
+    assert_eq!(changed.summary(), "why");
+    assert!(changed.truncated(), "the message was cut");
+    assert!(matches!(changed.status(), ToolStatus::Error { message }
+        if message.len() <= MAX_TOOL_SUMMARY_BYTES));
 }

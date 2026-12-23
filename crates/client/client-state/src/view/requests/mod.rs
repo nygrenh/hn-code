@@ -21,6 +21,7 @@ mod target;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RequestViews {
     reads: remote::Reads,
+    script_pages: remote::Reads,
     pending: pending::Pending,
     drafts: drafts::Drafts,
 }
@@ -31,7 +32,14 @@ impl RequestViews {
     ///
     /// Blob chunks are streamed in reply events. Their readers own assembly.
     pub fn remote(&self, query: &ReadRequest) -> Remote<Arc<super::IntentReply>> {
-        self.reads.get(query)
+        if matches!(
+            query,
+            ReadRequest::ReadChildren { .. } | ReadRequest::ReadScripts { .. }
+        ) {
+            self.script_pages.get(query)
+        } else {
+            self.reads.get(query)
+        }
     }
 
     /// The newest still-pending action on this target, if tracked.
@@ -62,15 +70,24 @@ impl RequestViews {
 
     pub(crate) fn begin(&mut self, id: IntentId, intent: &Intent) {
         match intent {
-            Intent::Read(read) => self.reads.begin(id, read),
+            Intent::Read(read)
+                if matches!(
+                    read,
+                    ReadRequest::ReadChildren { .. } | ReadRequest::ReadScripts { .. }
+                ) =>
+            {
+                self.script_pages.begin(id, read, remote::MAX_SCRIPT_PAGES);
+            }
+            Intent::Read(read) => self.reads.begin(id, read, remote::MAX_READS),
+            Intent::OpenSession { session, .. } | Intent::CloseSession(session) => {
+                self.script_pages.forget_session(*session);
+            }
             Intent::Mutate(mutation) | Intent::MutateKeyed { mutation, .. } => {
                 self.begin_mutation(id, mutation);
             }
             Intent::Connect(_)
             | Intent::Disconnect(_)
             | Intent::Pair { .. }
-            | Intent::OpenSession { .. }
-            | Intent::CloseSession(_)
             | Intent::SubscribeAttention(_)
             | Intent::UnsubscribeAttention(_)
             | Intent::OpenQueue { .. }
@@ -102,16 +119,19 @@ impl RequestViews {
 
     pub(crate) fn apply(&mut self, id: IntentId, status: &IntentStatus) {
         self.reads.apply(id, status);
+        self.script_pages.apply(id, status);
         self.pending.apply(id, status);
         self.drafts.apply(id, status);
     }
 
     pub(crate) fn disconnected(&mut self, master: MasterId) {
         self.reads.disconnected(master);
+        self.script_pages.disconnected(master);
     }
 
     pub(crate) fn forget_reads(&mut self, master: MasterId) {
         self.reads.forget(master);
+        self.script_pages.forget(master);
     }
 }
 

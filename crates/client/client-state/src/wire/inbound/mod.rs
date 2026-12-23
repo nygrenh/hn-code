@@ -65,6 +65,7 @@ pub(crate) fn session_row(master: MasterId, session: SessionSummary) -> Result<S
         head_seq: session.head_seq,
         queued: session.queued,
         pending_approvals: session.pending_approvals,
+        oldest_approval: session.oldest_approval,
         created_by: actor(session.created_by),
         created_at: timestamp("session.created_at_ms", session.created_at_ms)?,
     })
@@ -243,6 +244,13 @@ fn session_rule(rule: &AllowRuleW) -> SessionRuleView {
     }
 }
 
+const fn args_of(of: protocol::ToolArgsOf) -> crate::view::ToolArgsOf {
+    match of {
+        protocol::ToolArgsOf::Approval(id) => crate::view::ToolArgsOf::Approval(id),
+        protocol::ToolArgsOf::Call(id) => crate::view::ToolArgsOf::Call(id),
+    }
+}
+
 fn blob_chunk(chunk: BlobChunk) -> BlobChunkView {
     BlobChunkView {
         digest: BlobDigest::from_bytes(chunk.digest.into_bytes()),
@@ -338,6 +346,15 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
                     .collect(),
             }))
         }
+        ServerBody::ChildrenPage(body) => IntentReply::Children(super::script::children(body)?),
+        ServerBody::ScriptsPage(body) => IntentReply::Scripts(super::script::scripts(body)?),
+        ServerBody::ToolArgs(body) => IntentReply::ToolArgs(crate::view::ToolArgsView {
+            of: args_of(body.of),
+            digest: BlobDigest::from_bytes(body.digest.into_bytes()),
+            offset: body.offset,
+            total_size: body.total_size,
+            data: body.data.into_vec(),
+        }),
         ServerBody::BlobChunk(body) => IntentReply::BlobChunk(blob_chunk(body)),
         ServerBody::ApprovalResponded(body) => IntentReply::ApprovalResponded(
             ApprovalRespondedView {
@@ -372,12 +389,14 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
         ServerBody::WorkItemDetail(body) => {
             IntentReply::WorkItem(Box::new(work_item_detail(master, body)?))
         }
-        ServerBody::ApprovalList(body) => IntentReply::Approvals(
-            body.approvals
+        ServerBody::ApprovalList(body) => IntentReply::Approvals {
+            next: body.next,
+            approvals: body
+                .approvals
                 .into_iter()
                 .map(|approval| approval_summary(master, approval))
                 .collect::<Result<_, _>>()?,
-        ),
+        },
         _ => IntentReply::Done,
     })
 }
@@ -443,6 +462,15 @@ fn approval_summary(
             .collect(),
         args_preview: approval.args_preview,
         args: approval.args.map(blob_ref),
+        args_digest: BlobDigest::from_bytes(approval.args_digest.into_bytes()),
+        args_size: approval.args_size,
+        environment: approval.environment,
+        remember_scopes: approval
+            .remember_scopes
+            .into_iter()
+            .filter_map(super::intent_in::rule)
+            .collect(),
+        requested_seq: approval.requested_seq,
         requested_at: timestamp("approval.requested_at_ms", approval.requested_at_ms)?,
         state: ApprovalState::from_code(approval.state.get()),
         by: approval.by.map(actor),

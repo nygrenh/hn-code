@@ -38,7 +38,7 @@ use tokio::sync::{Semaphore, watch};
 use crate::{
     models::FakeCatalog,
     stall::GatedSessions,
-    workspace::{FakeExecutor, FakeTracker, FsSpoolsFactory, ProcessTool},
+    workspace::{FakeExecutor, FakeTracker, FsSpoolsFactory, ProcessTool, TestScript},
 };
 
 /// Every wait in these tests is bounded by this.
@@ -469,9 +469,13 @@ impl Master {
             keys: Arc::new(keys),
             providers: Arc::clone(&factory) as Arc<dyn ModelProviderFactory>,
             catalogs,
-            tools: Arc::new(tools),
+            tools: Arc::new(
+                agent::ToolComposition::try_new(Arc::new(tools), Arc::new(TestScript::new()))
+                    .expect("composition"),
+            ),
             tracker: Arc::new(FakeTracker),
             executor: Arc::clone(&executor) as Arc<dyn exec::CommandExecutor>,
+            operations: master_runtime::OperationIndex::default(),
             spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool: pool.clone(),
         };

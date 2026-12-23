@@ -63,6 +63,10 @@ async fn reset_tables(conn: &mut SqliteConnection) -> StoreResult<()> {
         .execute(&mut *conn)
         .await
         .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM running_tool_progress")
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
     sqlx::query!("DELETE FROM tool_calls")
         .execute(&mut *conn)
         .await
@@ -180,5 +184,8 @@ async fn rebuilt_summary(
         policy_revision: policy.revision(),
         queued_count: u32::try_from(queued).unwrap_or(u32::MAX),
         pending_approval: pending,
+        pending_approval_count: state.running().map_or(0, |running| {
+            u32::try_from(running.pending_approvals().count()).unwrap_or(u32::MAX)
+        }),
     })
 }

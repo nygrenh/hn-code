@@ -148,7 +148,7 @@ async fn retry_of_an_interrupted_turn_never_reruns_its_effects() {
     let events = events(&handle).await;
     let starts = events
         .iter()
-        .filter(|event| matches!(event, SessionEvent::ToolCallStarted(_)))
+        .filter(|event| matches!(event, SessionEvent::ToolCallStarted(started) if started.deadline_class == event_records::ToolDeadline::Native))
         .count();
     assert_eq!(starts, 1);
     assert!(matches!(

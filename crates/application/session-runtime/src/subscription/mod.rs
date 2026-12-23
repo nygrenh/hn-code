@@ -269,6 +269,8 @@ pub struct Subscription {
     /// Calls and workspace items whose start was delivered and end was not.
     outputs: BTreeSet<ToolCallId>,
     lookahead: Option<LiveMsg>,
+    /// A live message waiting for the replay to reach its durable start.
+    held: Option<LiveMsg>,
     pending: VecDeque<SubscriptionItem>,
 }
 
@@ -307,6 +309,7 @@ impl Subscription {
             open: BTreeMap::new(),
             outputs: BTreeSet::new(),
             lookahead: None,
+            held: None,
             pending: VecDeque::new(),
         }
     }
@@ -319,6 +322,11 @@ impl Subscription {
     /// Returns the hash of the head at registration.
     pub const fn head_hash(&self) -> Option<EventHash> {
         self.head_hash
+    }
+
+    /// Whether committed events are known that were not delivered yet.
+    pub const fn is_behind(&self) -> bool {
+        self.delivered < self.target
     }
 
     /// Returns the status at registration.

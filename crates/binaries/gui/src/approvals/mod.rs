@@ -10,15 +10,19 @@ use client_state::view::{
 use crate::model::Model;
 
 pub(crate) use card::{CardCx, card};
+pub(crate) use exact::{Exact, ExactArgs};
 pub(crate) use list::badge_text;
 pub(crate) use list::{list, status_color};
+pub(crate) use queue::{ApprovalsUi, CallKey, MAX_SHOWN, allow_id};
 #[cfg(test)]
 pub(crate) use resolved::resolved_text;
 pub(crate) use resolved::{caption_color, resolution};
-pub(crate) use rule::{MatcherKind, RuleDraft};
+pub(crate) use rule::RuleChoice;
 
 mod card;
+mod exact;
 mod list;
+mod queue;
 mod resolved;
 mod rule;
 mod update;
@@ -45,11 +49,9 @@ pub(crate) enum ApprovalMsg {
     Activity(Key, ActivityAnswer),
     /// Opens the remember editor with the suggested rule.
     Remember(Key),
-    /// Picks the remember rule's matcher.
-    Matcher(Key, MatcherKind),
-    /// Edits the selected matcher's text.
-    MatcherText(Key, String),
-    /// Approves and adds the edited rule.
+    /// Picks the offer at an index of the open remember editor.
+    PickRule(Key, usize),
+    /// Approves and adds the picked rule.
     ApproveRemembered(Key),
     /// Opens the deny reason editor.
     DenyOpen(Key),
@@ -59,13 +61,23 @@ pub(crate) enum ApprovalMsg {
     Deny(Key),
     /// Closes an open editor.
     Cancel(Key),
+    /// Moves to the next waiting approval.
+    Next,
+    /// Shows a script's cards from a requested sequence on.
+    ShowFrom(CallKey, u64),
+    /// Refuses every waiting call of a script.
+    DenyScript(CallKey),
+    /// Exact arguments read and parsed; `None` when parsing failed.
+    ExactParsed(Key, Option<std::sync::Arc<ExactArgs>>),
+    /// Reads the exact arguments again.
+    ReadExact(Key),
 }
 
 /// What an open card is editing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Draft {
     /// Approve and remember this rule.
-    Remember(RuleDraft),
+    Remember(RuleChoice),
     /// Deny with this reason.
     Deny(String),
 }
@@ -99,8 +111,8 @@ pub(crate) fn answer(model: &Model, key: Key) -> Option<Answer> {
     }
 }
 
-/// The latest Activity transition takes precedence over an older transcript card
-/// when it identifies the same resolved approval.
+/// Whether `key` still waits. Activity knows only a session's oldest approval, so the
+/// transcript decides about the others.
 fn waiting(model: &Model, (session, approval): Key) -> bool {
     if let Some(entry) = model
         .attention
@@ -114,16 +126,19 @@ fn waiting(model: &Model, (session, approval): Key) -> bool {
         {
             return false;
         }
-        if let AttentionState::AwaitingApproval {
-            approval: current, ..
-        } = &entry.state
+        if matches!(&entry.state, AttentionState::AwaitingApproval { approval: current, .. }
+            if *current == approval)
         {
-            return *current == approval;
+            return true;
         }
     }
     model.transcript(session).is_some_and(|view| {
         view.pending_approvals()
             .any(|(_, _, pending)| pending.id == approval)
+            || view
+                .ahead
+                .as_ref()
+                .is_some_and(|ahead| ahead.approvals.iter().any(|ask| ask.id == approval))
     })
 }
 
@@ -176,5 +191,13 @@ pub(crate) fn clamp_reason(mut reason: String) -> String {
 
 /// Waiting approvals across every master.
 pub(crate) fn count(model: &Model) -> usize {
-    client_state::view::AttentionSummary::of(&model.attention).awaiting_approval
+    let counts = model
+        .attention
+        .entries
+        .iter()
+        .filter_map(|entry| match entry.state {
+            AttentionState::AwaitingApproval { count, .. } => usize::try_from(count).ok(),
+            _ => None,
+        });
+    counts.map(|count| count.max(1)).sum()
 }

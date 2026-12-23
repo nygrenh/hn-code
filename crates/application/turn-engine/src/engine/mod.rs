@@ -4,12 +4,12 @@ use crate::prelude::*;
 use std::{collections::BTreeMap, fmt, future::Future, time::Duration};
 
 use agent::{
-    ChatRequest, ModelCallRef, ModelProvider, ReasoningReplay, ToolDescriptor, ToolName, ToolPorts,
-    ToolRegistry,
+    ChatRequest, ModelCallRef, ModelProvider, ReasoningReplay, ToolComposition, ToolDescriptor,
+    ToolName, ToolPorts,
 };
 use runtime_base::CancellationToken;
 use session::{
-    BranchLimits, DEFAULT_MAX_BRANCH_TURNS, Policy,
+    BranchLimits, DEFAULT_MAX_BRANCH_TURNS,
     re_exports::{
         BlobDigest, BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, SessionId,
         TurnId,
@@ -18,11 +18,14 @@ use session::{
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::{
-    ContextBudget, ContextInput, OpenToolCall, Outcome, PartialBlock, TurnConfig, TurnFact,
-    TurnFailure, TurnPort, TurnReport, UsageSample, assemble, effect_set_to_record,
+    ContextBudget, ContextInput, Outcome, ParentEnd, PartialBlock, TurnConfig, TurnFact,
+    TurnFailure, TurnPort, TurnReport, UsageSample, assemble,
 };
 
 use halt::Halt;
+
+pub use tools::script_prompt;
+pub(crate) use tools::{MAX_INTENT_BYTES, MAX_RESULT_BYTES};
 
 mod halt;
 mod round;
@@ -66,7 +69,7 @@ pub struct TurnPorts<'a> {
     /// The model.
     pub provider: &'a dyn ModelProvider,
     /// The only way a model call reaches an effect; authoritative for names and effects.
-    pub tools: &'a dyn ToolRegistry,
+    pub tools: &'a ToolComposition,
     /// The session-wide ports every tool call gets.
     pub tool_ports: ToolPorts<'a>,
     /// The session actor.
@@ -77,7 +80,7 @@ impl fmt::Debug for TurnPorts<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("TurnPorts")
-            .field("tools", &self.tools.descriptors().len())
+            .field("tools", &self.tools.native_descriptors().len())
             .finish_non_exhaustive()
     }
 }
@@ -86,7 +89,8 @@ impl fmt::Debug for TurnPorts<'_> {
 ///
 /// Every failure is an outcome, so this cannot fail. Order per round: the steer
 /// boundary, the branch read, `RoundStarted` acked, the provider stream, then each
-/// tool call in order. Per call: registry and offer check, policy decision,
+/// model parent in order. Each script admits concurrent governed native children.
+/// Per child: registry and callable check, policy decision,
 /// `ToolCallRequested`, an approval wait if needed, `ToolCallStarted` acked before the
 /// tool executes, then `ToolCallCompleted`. Results reach the next round through the
 /// branch read. Rounds are bounded only by the turn budget and Stop.
@@ -101,8 +105,8 @@ impl fmt::Debug for TurnPorts<'_> {
 ///
 /// # Cancellation
 ///
-/// Firing `cancel` drops the provider stream and any in-flight port call at once and
-/// starts no further round. A running tool sees the token and gets until
+/// Firing `cancel` drops the provider stream and stops admission. A running child sees
+/// the token and gets until
 /// `stop_drain_deadline`; then its future is dropped and the outcome says so. The
 /// function returns within `stop_drain_deadline` of the Stop, with open block text in
 /// the outcome. Dropping this future is the actor's hard abort: every commit is
@@ -150,7 +154,8 @@ struct Run<'a> {
     drain_timed_out: bool,
     sample: Option<UsageSample>,
     offered: Vec<ToolName>,
-    open_tool: Option<OpenToolCall>,
+    /// The parent's end, read once; the inner `None` leaves it to the branch view.
+    parent: Option<Option<ParentEnd>>,
     /// Blob user message texts read this turn.
     blob_cache: BTreeMap<BlobDigest, texts::Cached>,
 }
@@ -174,7 +179,7 @@ impl<'a> Run<'a> {
             drain_timed_out: false,
             sample: None,
             offered: Vec::new(),
-            open_tool: None,
+            parent: None,
             blob_cache: BTreeMap::new(),
         }
     }
@@ -207,6 +212,11 @@ impl<'a> Run<'a> {
             current: Some(self.spec.turn_id),
         };
         let view = self.guard(self.ports.port.read_branch(limits)).await?;
+        let parent = match self.parent {
+            Some(parent) => parent,
+            None => self.guard(self.ports.port.parent_end()).await?,
+        };
+        self.parent = Some(parent);
         let blob_texts = self
             .blob_texts(&view, budget.effective_bytes(), caps.replay_format)
             .await?;
@@ -220,6 +230,7 @@ impl<'a> Run<'a> {
             caps,
             budget,
             blob_texts: &blob_texts,
+            parent,
         })
         .map_err(|error| Halt::from_error(error, &self.cancel))?;
         let fact = TurnFact::RoundStarted {
@@ -235,13 +246,7 @@ impl<'a> Run<'a> {
         if !caps.tool_calls {
             return Vec::new();
         }
-        self.ports
-            .tools
-            .descriptors()
-            .iter()
-            .filter(|tool| Policy::offered(self.spec.mode, effect_set_to_record(tool.effects())))
-            .cloned()
-            .collect()
+        self.ports.tools.advertised().to_vec()
     }
 
     /// Races a port call against the token and the budget; the token wins ties.
@@ -271,6 +276,19 @@ impl<'a> Run<'a> {
             timeout_at(self.closing_deadline(), self.ports.port.commit(fact)).await,
             Ok(Ok(()))
         )
+    }
+
+    /// Waits for durable closing work of a turn that goes on. The port bounds each store
+    /// operation, so only a Stop starts a deadline here. `None` when that expired.
+    async fn close_running<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            done = &mut work => return Some(done),
+            () = self.cancel.cancelled() => {}
+        }
+        let grace = self.spec.config.parts().stop_drain_deadline;
+        timeout_at(Instant::now() + grace, work).await.ok()
     }
 
     fn closing_deadline(&self) -> Instant {
@@ -317,7 +335,7 @@ impl<'a> Run<'a> {
             wall,
             delivered_steer: self.delivered,
             undelivered_steer,
-            open_tool: self.open_tool,
+            drain_timed_out: self.drain_timed_out,
         }
     }
 }

@@ -55,7 +55,7 @@ enum Command {
     Activate(SessionId, Reply<Activated>),
     Reopen(SessionId, Reply<Activated>),
     OpenActors(oneshot::Sender<usize>),
-    Close(SessionId, CloseMode, oneshot::Sender<()>),
+    Close(SessionId, CloseMode, Reply<()>),
     Forget(SessionId),
     Peek(SessionId, oneshot::Sender<Option<SessionHandle>>),
 }
@@ -87,7 +87,7 @@ impl Supervisor {
     pub(crate) async fn close(&self, session_id: SessionId, mode: CloseMode) -> Result<(), Error> {
         let (reply, answer) = oneshot::channel();
         self.send(Command::Close(session_id, mode, reply))?;
-        answer.await.map_err(|_gone| Error::shutting_down())
+        answer.await.map_err(|_gone| Error::shutting_down())?
     }
 
     /// Drops a retired session's slot after its delete finished.

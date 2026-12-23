@@ -10,6 +10,7 @@ use crate::prelude::*;
 
 use id_base::MasterId;
 
+pub use ahead::{AheadApproval, AheadView};
 pub use attention::{
     AttentionEntry, AttentionState, AttentionView, Notification, NotifyKind, ResolvedApprovalView,
 };
@@ -60,20 +61,26 @@ pub use requests::{
     ActionOutcome, DraftFailure, FailedDraft, Fetch, IntentAction, MAX_PENDING, PendingState,
     PendingView, Remote, RemoteSource, RequestViews, Target,
 };
-pub use rule::simple_argv;
 pub use session::{
     Actor, AttachmentView, BlobRefView, BlockState, BlockView, BranchPosition, ContentView,
     KeptRecordView, MessageOrigin, OpenBlock, ProjectionState, RoundView, SessionView, StreamState,
     SyncState, TranscriptEntry, TurnFinish, TurnState, TurnView, UsageView, UserMessageView,
 };
 pub use tool::{
-    ApprovalCardState, ApprovalResolution, ApprovalView, DiffFileView, DiffSummaryView, LiveOutput,
-    OutputTail, ToolCallState, ToolCallView, ToolResultView, WorkspaceActionResult,
-    WorkspaceActionState, WorkspaceActionView, json_str_field,
+    ApprovalCardState, ApprovalResolution, ApprovalView, ChildSummaryView, DiffFileView,
+    DiffSummaryView, LiveOutput, OutputTail, ToolCallState, ToolCallView, ToolResultView,
+    WorkspaceActionResult, WorkspaceActionState, WorkspaceActionView, json_str_field,
 };
 
 pub use work::{AttentionSummary, WorkStatus};
 
+pub use protocol::MAX_SCRIPT_PAGE_BYTES;
+pub use script::{
+    ChildCursor, ScriptCursor, ScriptPageView, ScriptRowView, ToolArgsOf, ToolArgsText,
+    ToolArgsView, subject_text,
+};
+
+mod ahead;
 mod attention;
 mod blob;
 mod catalog;
@@ -90,6 +97,7 @@ mod money;
 mod queue;
 mod requests;
 mod rule;
+mod script;
 mod session;
 mod tool;
 mod work;

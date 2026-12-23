@@ -240,6 +240,10 @@ fn status(row: &SessionRow) -> StoreResult<SessionStatus> {
         ("running", None, None) => Ok(SessionStatus::Running),
         ("awaiting_approval", None, Some(approval)) => Ok(SessionStatus::AwaitingApproval(
             ApprovalId::from_bytes(bytes_from(approval, ENTITY, "pending_approval_id")?),
+            u32::try_from(row.pending_approvals)
+                .ok()
+                .and_then(std::num::NonZeroU32::new)
+                .ok_or_else(|| corrupt(ENTITY, "pending_approvals"))?,
         )),
         ("error", Some(reason), None) => Ok(SessionStatus::Error(error_reason_from(reason)?)),
         _ => Err(corrupt(ENTITY, "status")),

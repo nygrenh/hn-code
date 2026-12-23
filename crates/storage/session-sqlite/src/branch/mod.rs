@@ -62,6 +62,8 @@ fn completed_rounds(calls: Vec<ModelCallRecord>) -> Vec<RoundRecord> {
         .map(|call| RoundRecord {
             round: call.round,
             replay: call.replay,
+            intent_count: call.intent_count.unwrap_or_default(),
+            admission: call.admission,
         })
         .collect()
 }

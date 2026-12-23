@@ -58,10 +58,10 @@ pub use content::{
 pub use event::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolution, ApprovalResolved,
     BlockAborted, BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted, PolicySet,
-    Recovered, SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested, TitleSet,
-    TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnEnd, TurnFinished,
-    TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished,
-    WorkspaceActionStarted,
+    Recovered, RoundAdmissionClosed, SessionCreated, SessionEvent, SteerDelivered, StopApplied,
+    StopRequested, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
+    TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd,
+    WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use failure::{ConflictCurrent, SessionEntity, SessionLimit, ValidationRule};
 pub use idempotency::{
@@ -83,9 +83,10 @@ pub use record::{
 pub use state::{RunningTurn, SessionState, ToolPhase, ToolRun};
 pub use status::{ErrorReason, SessionStatus, StatusInputs, derive_status, error_mark_from_rows};
 pub use store::{
-    ActorInstance, EventPage, Fence, Lease, OpenMode, QueueChange, QueueDelta, QueueMeta,
-    QueueRead, QueueSnapshot, RunningRows, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
-    SessionSummary, TitleOrigin,
+    ActiveParentProgress, ActorInstance, ApprovalListFilter, ChildCursor, ChildPage, EventPage,
+    Fence, Lease, OpenChildren, OpenMode, ParentTurn, QueueChange, QueueDelta, QueueMeta,
+    QueueRead, QueueSnapshot, RunningRows, RunningToolProgress, ScriptCursor, ScriptPage,
+    SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary, TitleOrigin,
 };
 pub use tree::{TurnOrigin, TurnTree};
 

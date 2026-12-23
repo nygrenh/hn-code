@@ -36,6 +36,7 @@ pub(crate) enum CommandId {
     Defaults,
     SessionSettings(Q<SessionId>),
     ConnectDevice,
+    NextApproval,
     Send,
     Stop,
 }
@@ -84,6 +85,7 @@ impl Shortcut {
             Self::Command("t") => "Ctrl T",
             Self::Command(",") => "Ctrl ,",
             Self::Command(".") => "Ctrl .",
+            Self::Command("j") => "Ctrl J",
             Self::Command(_) => "",
             Self::Move(Dir::Left) => "Alt Shift ←",
             Self::Move(Dir::Right) => "Alt Shift →",
@@ -110,12 +112,13 @@ pub(crate) struct Command {
 }
 
 impl CommandId {
-    const GLOBAL_SHORTCUTS: [Self; 9] = [
+    const GLOBAL_SHORTCUTS: [Self; 10] = [
         Self::Palette,
         Self::ToggleSidebar,
         Self::ToggleTheme,
         Self::Settings,
         Self::Stop,
+        Self::NextApproval,
         Self::MovePane(Dir::Left),
         Self::MovePane(Dir::Right),
         Self::MovePane(Dir::Up),
@@ -129,6 +132,7 @@ impl CommandId {
             Self::ToggleTheme => Some(Shortcut::Command("t")),
             Self::Settings => Some(Shortcut::Command(",")),
             Self::Stop => Some(Shortcut::Command(".")),
+            Self::NextApproval => Some(Shortcut::Command("j")),
             Self::MovePane(direction) => Some(Shortcut::Move(direction)),
             Self::Send => Some(Shortcut::ComposerEnter),
             Self::Session(_)
@@ -407,6 +411,13 @@ impl App {
                     "Open the session first",
                 ),
             ),
+            NextApproval => (
+                Glyph(Icon::Check),
+                Sessions,
+                client_present::next_approval().into(),
+                "Move to the next call that waits for you".into(),
+                available(self.has_approvals(), "Nothing waits for approval"),
+            ),
             Send => (
                 Glyph(Icon::ArrowUp),
                 Sessions,
@@ -489,6 +500,7 @@ impl CommandId {
             Self::PaneMenu => Message::PaneMenu,
             Self::Send => Message::Send,
             Self::Stop => Message::Stop,
+            Self::NextApproval => Message::Approval(crate::approvals::ApprovalMsg::Next),
             Self::MaximizePane(pane) => Message::PaneMaximize(pane),
             Self::Session(id) => Message::SelectSession(id),
             Self::TogglePane(k) => Message::TogglePane(k),
@@ -578,7 +590,7 @@ mod tests {
                 Palette | Session(_) | TogglePane(_) | FocusPane(_) | MovePane(_)
                 | MaximizePane(_) | PaneMenu | ApplyLayout(_) | SaveLayout | ToggleTheme
                 | ToggleSidebar | Settings | Profiles | AddMaster | NewSession | Defaults
-                | SessionSettings(_) | ConnectDevice | Send | Stop => false,
+                | SessionSettings(_) | ConnectDevice | NextApproval | Send | Stop => false,
             }
         }
 
@@ -708,6 +720,7 @@ mod tests {
             Defaults,
             SessionSettings(session),
             ConnectDevice,
+            NextApproval,
             Send,
             Stop,
         ];

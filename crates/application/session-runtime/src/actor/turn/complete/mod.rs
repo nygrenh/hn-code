@@ -6,7 +6,7 @@ use std::time::Duration;
 use folder::Changes;
 use observe_base::tracing::warn;
 use session::{
-    Completion, CompletionPath, OpenBlockEnd, RecoveryInput, ToolPhase,
+    Completion, CompletionPath, OpenBlockEnd, RecoveryInput,
     re_exports::{
         AttemptId, BoundedText, ExecutionAttempt, InterruptReason, ItemId, RecoveryReason, TurnId,
     },
@@ -32,10 +32,10 @@ impl SessionActor {
         };
         let deadline = Instant::now() + self.config.parts().stop_drain_deadline;
         // The report is sent last, so the task is ending; a panic surfaces as no report.
-        let _joined = child.owner.shutdown(deadline.into_std()).await;
+        let joined = child.owner.shutdown(deadline.into_std()).await;
         let path = match report {
-            Some(report) => self.ended_of(&child, report),
-            None => Ended::failed(
+            Some(report) if joined.is_clean() => self.ended_of(&child, report),
+            _ => Ended::failed(
                 FailureClass::Internal,
                 "turn task ended without a report",
                 &child,
@@ -72,7 +72,6 @@ impl SessionActor {
                 running
                     .tools()
                     .iter()
-                    .filter(|(_, tool)| tool.phase != ToolPhase::Completed)
                     .filter_map(|(call, tool)| tool.attempt.map(|id| started(id, item, *call))),
             );
         }
@@ -192,14 +191,18 @@ impl SessionActor {
             Some(changes) => self.diff_summary(changes).await,
             None => None,
         };
+        let calls = self.open_tool_calls();
+        let spools = self.spooled_outputs(&calls).await;
         let completion = Completion {
             item: child.item,
             path: ended.path,
             stop: child.stop,
             open_blocks,
+            spools,
             active_ms: millis(ended.active),
             wall_ms: millis(ended.wall),
             changes,
+            cleanup_incomplete: self.has_turn_operations(),
             at: now()?,
         };
         let planned = self

@@ -8,10 +8,12 @@ use std::fmt;
 ///
 /// Built by [`Tool::policy_subject`](crate::Tool::policy_subject). The default,
 /// [`Self::opaque`], has neither, so only rules that match any arguments apply.
+/// A shell command without a safe argv keeps its text for display; no rule reads it.
 #[derive(Clone, Default, Eq, Hash, PartialEq)]
 pub struct PolicySubject {
     argv: Option<Vec<String>>,
     paths: Vec<String>,
+    command: Option<String>,
 }
 
 impl PolicySubject {
@@ -24,18 +26,34 @@ impl PolicySubject {
     pub fn from_argv(argv: Vec<String>) -> Self {
         Self {
             argv: Some(argv),
-            paths: Vec::new(),
+            ..Self::default()
+        }
+    }
+
+    /// A call that runs the whole shell line `command`, whose argv cannot be known.
+    pub fn from_opaque_command(command: impl Into<String>) -> Self {
+        Self {
+            command: Some(command.into()),
+            ..Self::default()
         }
     }
 
     /// A call that touches `paths`: `/`-separated and relative to the folder root.
     pub fn from_paths(paths: Vec<String>) -> Self {
-        Self { argv: None, paths }
+        Self {
+            paths,
+            ..Self::default()
+        }
     }
 
     /// Returns the exact argv, if the call has one that is safe to match.
     pub fn argv(&self) -> Option<&[String]> {
         self.argv.as_deref()
+    }
+
+    /// Returns the shell line of a command without a safe argv.
+    pub fn opaque_command(&self) -> Option<&str> {
+        self.command.as_deref()
     }
 
     /// Returns the touched paths; empty when unknown.
@@ -51,6 +69,7 @@ impl fmt::Debug for PolicySubject {
             .debug_struct("PolicySubject")
             .field("argv_words", &self.argv.as_ref().map(Vec::len))
             .field("paths", &self.paths.len())
+            .field("command_bytes", &self.command.as_ref().map(String::len))
             .finish()
     }
 }

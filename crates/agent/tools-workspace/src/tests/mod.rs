@@ -94,8 +94,9 @@ fn run_command_subject_follows_the_shell() {
         subject(Posix, "git status").argv(),
         Some(["git", "status"].map(String::from).as_slice())
     );
-    assert_eq!(subject(Cmd, "git status"), PolicySubject::opaque());
-    assert_eq!(subject(Cmd, "echo %PATH%"), PolicySubject::opaque());
+    for line in ["git status", "echo %PATH%"] {
+        assert_eq!(subject(Cmd, line), PolicySubject::from_opaque_command(line));
+    }
 }
 
 #[test]

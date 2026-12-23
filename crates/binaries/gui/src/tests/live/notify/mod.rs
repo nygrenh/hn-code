@@ -60,6 +60,7 @@ fn the_session_in_view_toasts_nothing_while_its_approval_card_is_on_screen() {
         NotifyKind::AwaitingApproval {
             approval,
             tool: "run".into(),
+            count: 1,
         },
     );
     assert!(app.feedback.cards().is_empty());
@@ -78,6 +79,7 @@ fn every_notify_kind_but_a_finished_turn_shows_a_toast() {
         NotifyKind::AwaitingApproval {
             approval,
             tool: "run".into(),
+            count: 1,
         },
     );
     notify(&mut app, finished(1));
@@ -145,6 +147,7 @@ fn repeats_in_one_session_make_one_counted_card_and_the_newest_wins() {
     let ask = NotifyKind::AwaitingApproval {
         approval,
         tool: "run".into(),
+        count: 1,
     };
     notify(&mut app, ask.clone());
     notify(&mut app, ask);
@@ -189,6 +192,7 @@ fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
         kind: NotifyKind::AwaitingApproval {
             approval,
             tool: "write_file".into(),
+            count: 1,
         },
     };
     drop(app.update(Message::Client(ClientEvent::Notify(note))));
@@ -212,6 +216,37 @@ fn an_approval_toast_goes_once_the_snapshot_shows_it_resolved() {
         }
     }
     drop(app.update(Message::Snapshot(Arc::new(model))));
+    assert!(app.feedback.cards().is_empty());
+}
+
+#[test]
+fn an_approval_toast_outlives_an_older_model_and_goes_with_the_last_answer() {
+    let mut app = away();
+    let session = app.active.unwrap();
+    // As a script's calls: known while they wait, gone once answered.
+    let publish = |app: &mut App, waiting: bool| {
+        let mut model = crate::demo::model().unwrap();
+        if !waiting {
+            let view = Arc::make_mut(model.transcripts.get_mut(&session).unwrap());
+            for turn in &mut view.turns {
+                let entries = &mut Arc::make_mut(turn).entries;
+                entries.retain(|entry| !matches!(entry, TranscriptEntry::Tool(_)));
+            }
+            view.index_approvals();
+        }
+        drop(app.update(Message::Snapshot(Arc::new(model))));
+    };
+    publish(&mut app, false);
+    let ask = NotifyKind::AwaitingApproval {
+        approval: client_state::re_exports::ApprovalId::from_bytes([77; 16]),
+        tool: "run".into(),
+        count: 3,
+    };
+    notify(&mut app, ask);
+    assert_eq!(app.feedback.cards().len(), 1, "the model is older");
+    publish(&mut app, true);
+    assert_eq!(app.feedback.cards().len(), 1, "another call still waits");
+    publish(&mut app, false);
     assert!(app.feedback.cards().is_empty());
 }
 
@@ -411,12 +446,19 @@ fn desktop_text_leads_with_the_session() {
     let approval = NotifyKind::AwaitingApproval {
         approval: client_state::re_exports::ApprovalId::from_bytes([1; 16]),
         tool: "run".into(),
+        count: 1,
+    };
+    let several = NotifyKind::AwaitingApproval {
+        approval: client_state::re_exports::ApprovalId::from_bytes([1; 16]),
+        tool: "run".into(),
+        count: 5,
     };
     let starts = |text: Option<String>, tail: &str| {
         let text = text.unwrap();
         text.starts_with(&title) && text.ends_with(tail)
     };
     assert!(starts(text(approval), ": needs approval for run"));
+    assert!(starts(text(several), ": 5 waiting for approval"));
     assert!(starts(text(finished(1)), " finished"));
     assert!(text(failed(1)).unwrap().contains(" failed: "));
 }

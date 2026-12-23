@@ -123,6 +123,12 @@ impl QueueView {
             })
     }
 
+    /// Whether a queued message is to be taken by the running turn.
+    pub fn steer_waits(&self) -> bool {
+        self.items()
+            .any(|item| item.delivery == Some(Delivery::Steer) && item.state == ItemState::Queued)
+    }
+
     /// Every known item, lane by lane.
     pub fn items(&self) -> impl Iterator<Item = &WorkItemView> {
         self.lanes

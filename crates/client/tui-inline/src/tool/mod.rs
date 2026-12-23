@@ -2,8 +2,9 @@
 use crate::prelude::*;
 
 use client_present::{
-    Case, approval_outcome, duration, effects, failure_class, plural, tool_status,
-    workspace_outcome,
+    Case, ToolKind, approval_outcome, duration, effects, failure_class, in_flight, latest_child,
+    plural, script_counts, script_source, script_title, tool_kind, tool_status, tool_verb,
+    waiting_for_approval, workspace_outcome,
 };
 use client_state::view::{
     ApprovalCardState, ContentView, DiffSummaryView, FileChange, LiveOutput, OutputTail,
@@ -30,9 +31,15 @@ const OUTPUT: (&str, &str) = ("  │ ", "  │ ");
 
 /// Rows of one tool call in its current state.
 pub(crate) fn tool_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
+    if tool_kind(&call.tool) == ToolKind::Script {
+        return script_rows(call, width);
+    }
     let mut rows = header(&call.tool, &args_summary(&call.args), width);
     if let Some(approval) = &call.approval {
         let line = match &approval.state {
+            ApprovalCardState::Pending if approval.answered_ahead => {
+                String::from("answered, catching up")
+            }
             ApprovalCardState::Pending => String::from("awaiting approval"),
             ApprovalCardState::Resolved(resolution) => match &resolution.reason {
                 Some(reason) if !reason.is_empty() => {
@@ -58,6 +65,41 @@ pub(crate) fn tool_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
             rows.extend(live_output(output, width));
         }
         ToolCallState::Completed(result) => rows.extend(result_rows(result, width)),
+    }
+    rows
+}
+
+/// Rows of a script: what it does, how far its calls are, and its result.
+fn script_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
+    let title = script_source(call).map_or_else(String::new, |source| script_title(&source));
+    let result = match &call.state {
+        ToolCallState::Completed(result) => Some(result),
+        ToolCallState::Requested | ToolCallState::Running { .. } => None,
+    };
+    let done = result.is_some();
+    let mut rows = header(tool_verb(ToolKind::Script, done), &one_line(&title), width);
+    let summary = &call.child_summary;
+    let mut parts = script_counts(summary, done);
+    if !done {
+        let running = summary.open().saturating_sub(summary.pending);
+        if running > 0 {
+            parts.push(in_flight(running));
+        }
+        if summary.pending > 0 {
+            parts.push(waiting_for_approval(summary.pending));
+        }
+        if parts.is_empty() {
+            parts.push(String::from("running"));
+        }
+    }
+    rows.extend(detail(&parts.join(" · "), width));
+    match result {
+        Some(result) => rows.extend(result_rows(result, width)),
+        None => {
+            if let Some(latest) = latest_child(summary) {
+                rows.extend(detail(&one_line(&latest), width));
+            }
+        }
     }
     rows
 }

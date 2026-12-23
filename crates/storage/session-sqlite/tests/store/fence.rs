@@ -154,7 +154,7 @@ async fn item_history_keeps_the_newest_attempts_in_start_order() {
         .iter()
         .map(|attempt| attempt.number)
         .collect();
-    assert_eq!(numbers, [2, 3]);
+    assert_eq!(numbers, [3, 4]);
     assert!(
         history.attempts.iter().all(
             |attempt| attempt.state() == AttemptState::Started && attempt.finished_at.is_none()

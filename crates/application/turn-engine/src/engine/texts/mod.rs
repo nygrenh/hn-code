@@ -11,7 +11,7 @@ use session::{
     re_exports::{BlobDigest, BlobRef, Content, ReplayBody},
 };
 
-use agent::{MAX_CHAT_REQUEST_BYTES, MAX_REPLAY_STATE_BYTES, ReplayFormat};
+use agent::{MAX_CHAT_REQUEST_BYTES, MAX_REPLAY_STATE_BYTES, MAX_TOOL_PREVIEW_BYTES, ReplayFormat};
 
 use super::{Halt, Run};
 use crate::{BlobTexts, context::decode_prefix};
@@ -41,7 +41,7 @@ impl Run<'_> {
             .iter()
             .rev()
             .flat_map(|turn| turn_blobs(turn, replay));
-        for (blob, whole) in blobs {
+        for (blob, whole, cap) in blobs {
             if left == 0 {
                 break;
             }
@@ -52,7 +52,7 @@ impl Run<'_> {
             if whole && (size > left || size > MAX_REPLAY_STATE_BYTES) {
                 continue;
             }
-            let want = size.min(left);
+            let want = size.min(left).min(cap);
             let Some((text, complete)) = self.load(&blob, want).await? else {
                 continue;
             };
@@ -100,12 +100,12 @@ impl Run<'_> {
 fn turn_blobs(
     turn: &BranchTurn,
     replay: Option<ReplayFormat>,
-) -> impl Iterator<Item = (BlobRef, bool)> + '_ {
+) -> impl Iterator<Item = (BlobRef, bool, usize)> + '_ {
     let replays = turn.rounds.iter().rev().filter_map(move |round| {
         let state = round.replay.as_ref()?;
         let wanted = replay.is_some_and(|format| format.as_str() == state.format.as_str());
         match &state.body {
-            ReplayBody::Blob(blob) if wanted => Some((blob.clone(), true)),
+            ReplayBody::Blob(blob) if wanted => Some((blob.clone(), true, MAX_REPLAY_STATE_BYTES)),
             ReplayBody::Blob(_) | ReplayBody::Inline(_) => None,
         }
     });
@@ -114,10 +114,19 @@ fn turn_blobs(
         .iter()
         .rev()
         .filter_map(|message| match &message.content {
-            Content::Blob { blob, .. } => Some((blob.clone(), false)),
+            Content::Blob { blob, .. } => Some((blob.clone(), false, usize::MAX)),
             Content::Inline(_) => None,
         });
-    replays.chain(messages)
+    let script_outputs = turn
+        .tool_calls
+        .iter()
+        .rev()
+        .filter(|call| call.origin.parent().is_none() && call.output_preview.is_none())
+        .filter_map(|call| {
+            let output = call.output.as_ref()?;
+            Some((output.clone(), false, MAX_TOOL_PREVIEW_BYTES))
+        });
+    replays.chain(messages).chain(script_outputs)
 }
 
 /// The longest prefix of `text` within `max` bytes, cut at a character boundary.

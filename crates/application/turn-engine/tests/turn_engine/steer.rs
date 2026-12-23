@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use agent::ChatMessage;
-use hn_code_turn_engine::Outcome;
+use hn_code_turn_engine::{Outcome, TurnFact};
 use session::re_exports::ItemId;
 
 use crate::fixtures::*;
@@ -52,7 +52,9 @@ async fn steer_arriving_during_a_tool_round_is_delivered_at_the_next_boundary() 
     let messages = provider.requests()[1].messages().to_vec();
     // user, assistant(tool call), tool result, then the steer before round 2.
     assert!(matches!(messages.last(), Some(ChatMessage::User { text }) if text == "also tests"));
-    assert!(matches!(&messages[2], ChatMessage::ToolResult { .. }));
+    assert!(messages.iter().any(
+        |message| matches!(message, ChatMessage::User { text } if text.contains("never ran"))
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -70,4 +72,36 @@ async fn steer_pending_with_no_boundary_left_is_reported_undelivered() {
     assert!(matches!(report.outcome, Outcome::Completed { .. }));
     assert!(report.delivered_steer.is_empty());
     assert_eq!(report.undelivered_steer, [STEER]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn steer_at_child_boundary_drains_running_children_and_rejects_later_admissions() {
+    let reader = Arc::new(FakeTool::new(
+        "read",
+        read_effects(),
+        Duration::from_secs(60),
+        Behavior::SleepReply(Duration::from_secs(20)),
+    ));
+    let mut steps = script_steps("parent", &[("read", "{}"), ("read", "{}")]);
+    steps.extend(script_steps("omitted", &[("read", "{}")]));
+    steps.push(finish(agent::FinishReason::ToolUse));
+    let provider = FakeProvider::new(vec![steps, text_round("done")]);
+    let port = FakePort::new("hi");
+    port.edit(|state| {
+        state.steer_after_native_start = Some(Steer {
+            item: STEER,
+            from_round: 2,
+            text: "steer",
+        })
+    });
+    let report = run_default(&provider, vec![reader.clone()], &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(report.delivered_steer, [STEER]);
+    assert_eq!(reader.invocations(), 1);
+    assert_eq!(
+        completed_statuses(&port),
+        [session::re_exports::ToolStatus::Ok]
+    );
+    assert!(port.facts().iter().any(|fact| matches!(fact, TurnFact::RoundAdmissionClosed { round: 1, admission } if admission.admitted == 1 && admission.cutoff == Some(event_records::RoundCutoff::Steer))));
+    assert!(report.wall >= Duration::from_secs(20));
 }

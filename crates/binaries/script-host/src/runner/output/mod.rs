@@ -5,24 +5,30 @@ use monty_types::{MontyException, PrintWriterCallback};
 use std::{
     borrow::Cow,
     io::{Read, Write},
+    time::{Duration, Instant},
 };
 
 use crate::{values, wire::Wire};
+
+const FLUSH_BYTES: usize = 4096;
+const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(super) struct Output {
     text: String,
     remaining: usize,
     latched: bool,
     failure: Option<Error>,
+    flushed: Instant,
 }
 
 impl Output {
-    pub(super) const fn new(limit: usize) -> Self {
+    pub(super) fn new(limit: usize) -> Self {
         Self {
             text: String::new(),
             remaining: limit,
             latched: false,
             failure: None,
+            flushed: Instant::now(),
         }
     }
 
@@ -32,11 +38,11 @@ impl Output {
 
     fn append(&mut self, text: &str) -> Result<(), MontyException> {
         if self.latched {
-            return Err(super::exception("script output limit exceeded"));
+            return Err(super::execute::exception("script output limit exceeded"));
         }
         let Some(remaining) = self.remaining.checked_sub(text.len().max(1)) else {
             self.latched = true;
-            return Err(super::exception("script output limit exceeded"));
+            return Err(super::execute::exception("script output limit exceeded"));
         };
         self.remaining = remaining;
         self.text.push_str(text);
@@ -47,6 +53,7 @@ impl Output {
         if let Some(error) = self.failure.take() {
             return Err(error);
         }
+        self.flushed = Instant::now();
         let text = std::mem::take(&mut self.text);
         send(wire, &text, false)
     }
@@ -86,12 +93,13 @@ pub(super) struct Callback<'a, R, W> {
 impl<R: Read, W: Write> Callback<'_, R, W> {
     fn append(&mut self, text: &str) -> Result<(), MontyException> {
         self.output.append(text)?;
-        if self.output.text.len() >= 4096
+        if (self.output.text.len() >= FLUSH_BYTES
+            || self.output.flushed.elapsed() >= FLUSH_INTERVAL)
             && let Err(error) = self.output.flush(self.wire)
         {
             self.output.failure = Some(error);
             self.output.latched = true;
-            return Err(super::exception("helper output transfer failed"));
+            return Err(super::execute::exception("helper output transfer failed"));
         }
         Ok(())
     }
@@ -112,7 +120,7 @@ fn send(
     final_value: bool,
 ) -> Result<(), Error> {
     while !text.is_empty() {
-        let end = text.floor_char_boundary(4096);
+        let end = text.floor_char_boundary(FLUSH_BYTES);
         let (chunk, remaining) = text.split_at(end);
         wire.send(Message::Print {
             bytes: chunk.as_bytes().to_vec(),

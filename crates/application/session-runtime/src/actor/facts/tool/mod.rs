@@ -3,15 +3,16 @@ use crate::prelude::*;
 
 use std::{fmt::Write as _, time::Duration};
 
-use agent::{FileChange, LineOp, StructuredDiff, ToolArgs, ToolName, ToolOutcome};
+use agent::{FileChange, LineOp, ResultBody, StructuredDiff, ToolOutcome, Truncation};
 use session::{
-    ApprovalRequested, ContentPlacement, ToolCallCompleted, place_args,
+    ApprovalRequested, ContentPlacement, SpoolOwner, ToolCallCompleted, place_args,
     re_exports::{
-        ApprovalId, ArgsContent, BlobRef, BoundedText, BoundedVec, DiffFile, DiffSummary,
-        EffectSet, Effects, MediaType, ToolCallId, ToolStatus, TurnId,
+        ArgsContent, BlobRef, BoundedText, BoundedVec, DiffFile, DiffSummary, Effects, MediaType,
+        ToolCallId, ToolCapture, ToolStatus, TurnId,
     },
 };
 use tokio::time::Instant;
+use turn_engine::TurnFact;
 
 use crate::{SessionBlobs, ports::TEXT_MEDIA_TYPE};
 
@@ -45,13 +46,39 @@ impl SessionActor {
     pub(super) async fn approval_event(
         &self,
         turn: TurnId,
-        approval: ApprovalId,
-        tool_call: ToolCallId,
-        tool_name: &ToolName,
-        effects: EffectSet,
-        args: &ToolArgs,
+        fact: TurnFact,
     ) -> Result<(ApprovalRequested, Option<Instant>), Error> {
-        let (_, args_blob) = self.place_args(args.as_str()).await?;
+        let TurnFact::ApprovalRequested {
+            approval,
+            tool_call,
+            tool_name,
+            effects,
+            args,
+            remember_scopes,
+        } = fact
+        else {
+            return Err(session_runtime_err!(Internal, "not an approval request"));
+        };
+        let row = self
+            .read(self.db.tool_call(tool_call), "approval request read failed")
+            .await?
+            .ok_or_else(|| session_runtime_err!(Internal, "approval tool request unavailable"))?;
+        let args_digest = session::re_exports::BlobDigest::of(args.as_str().as_bytes());
+        let args_size = args.as_str().len() as u64;
+        if row.args_digest != args_digest
+            || row.args_size != args_size
+            || row.tool_name.as_str() != tool_name.as_str()
+            || row.effects != effects
+        {
+            return Err(session_runtime_err!(
+                Internal,
+                "approval arguments differ from request"
+            ));
+        }
+        let args_blob = match row.args {
+            ArgsContent::Blob { blob, .. } => Some(blob),
+            ArgsContent::Inline(_) => None,
+        };
         let timeout = self
             .session
             .state()
@@ -74,6 +101,10 @@ impl SessionActor {
             effects,
             args_preview: BoundedText::truncated(args.as_str()),
             args: args_blob,
+            args_digest,
+            args_size,
+            environment: row.environment,
+            remember_scopes,
             timeout_at,
         };
         Ok((event, timeout.map(|timeout| Instant::now() + timeout)))
@@ -106,7 +137,114 @@ impl SessionActor {
             diff,
             duration_ms: duration.map(millis),
             partial_effects,
+            child_digest: None,
+            capture: None,
+            store_manifest: None,
         })
+    }
+    /// Places the native result itself, including raw capture when the command preview was lossy.
+    pub(super) async fn capture_result(
+        &self,
+        event: &mut ToolCallCompleted,
+        outcome: &ToolOutcome,
+        launched: bool,
+        reported: Option<ToolCapture>,
+    ) -> Result<(), Error> {
+        use event_records::{CaptureLoss, CaptureState};
+        if let Some(result) = outcome.result()
+            && let Some(body) = result.body()
+        {
+            let lossy = matches!(
+                result.field("lossy_utf8"),
+                Some(agent::FieldValue::Bool(true))
+            );
+            let native_loss = result.truncation() == Truncation::Truncated;
+            let original = match result.field("original_bytes") {
+                Some(agent::FieldValue::Int(bytes)) => u64::try_from(*bytes).ok(),
+                _ => None,
+            };
+            let mut inline = None;
+            let size = match body {
+                ResultBody::Blob(blob) => {
+                    event.output = Some(blob_from_agent(blob)?);
+                    blob.size()
+                }
+                ResultBody::Text(_) if lossy && result.field("captured_bytes").is_some() => {
+                    let owner = SpoolOwner::ToolCall(event.tool_call_id);
+                    let Some(spool) = self.spooled_outputs(&[owner]).await.pop() else {
+                        event.output = None;
+                        event.capture = Some(missing_capture());
+                        return Ok(());
+                    };
+                    let size = spool.output.size;
+                    event.output = Some(spool.output);
+                    size
+                }
+                ResultBody::Text(text) => {
+                    match BoundedText::new(text) {
+                        Ok(text) => {
+                            event.output = None;
+                            inline = Some(text);
+                        }
+                        Err(_) => {
+                            event.output = Some(self.ports.blobs.put_text(text.clone()).await?)
+                        }
+                    }
+                    text.len() as u64
+                }
+            };
+            event.capture = Some(ToolCapture {
+                state: if native_loss {
+                    CaptureState::Capped
+                } else {
+                    CaptureState::Complete
+                },
+                retained_start: 0,
+                retained_bytes: size,
+                total_bytes: if native_loss { original } else { Some(size) },
+                loss: native_loss.then_some(CaptureLoss::Limit),
+                inline,
+            });
+            return Ok(());
+        }
+        if reported.is_some() {
+            event.capture = reported;
+            return Ok(());
+        }
+        if !launched || event.status == ToolStatus::Ok {
+            return Ok(());
+        }
+        if let Some(spool) = self
+            .spooled_outputs(&[SpoolOwner::ToolCall(event.tool_call_id)])
+            .await
+            .pop()
+        {
+            event.capture = Some(ToolCapture {
+                state: CaptureState::Incomplete,
+                retained_start: 0,
+                retained_bytes: spool.output.size,
+                total_bytes: None,
+                loss: Some(CaptureLoss::Interrupted),
+                inline: None,
+            });
+            event.output = Some(spool.output);
+            event.output_preview = spool.preview;
+            event.output_truncated = true;
+        } else {
+            event.capture = Some(missing_capture());
+        }
+        Ok(())
+    }
+}
+
+fn missing_capture() -> ToolCapture {
+    ToolCapture {
+        state: event_records::CaptureState::Missing,
+        retained_start: 0,
+        retained_bytes: 0,
+        total_bytes: None,
+        loss: Some(event_records::CaptureLoss::Unavailable),
+        inline: None,
     }
 }
 

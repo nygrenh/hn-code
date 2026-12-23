@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use client_present::ToolKind;
 use client_state::view::{
-    ContentView, LiveOutput, ToolCallState, ToolCallView, ToolResultView, ToolStatus,
+    ApprovalView, ContentView, LiveOutput, ToolCallState, ToolCallView, ToolResultView, ToolStatus,
+    TurnView,
 };
 use iced::widget::{Space, column, row};
 use iced::{Element, Fill};
@@ -26,7 +27,7 @@ pub(crate) const LIVE_LINES: usize = 12;
 /// Diff rows shown before the rest is offered.
 const DIFF_ROWS: usize = 40;
 /// Diff rows an approval card previews before the rest is offered.
-const PREVIEW_ROWS: usize = 12;
+pub(crate) const PREVIEW_ROWS: usize = 12;
 
 /// The last `max` lines of `data`, decoded lossily.
 pub(crate) fn tail_lines(data: &[u8], max: usize) -> String {
@@ -44,6 +45,7 @@ pub(crate) const fn icon_of(kind: ToolKind) -> Icon {
         ToolKind::Search => Icon::Search,
         ToolKind::Edit | ToolKind::Write => Icon::Pencil,
         ToolKind::Run => Icon::Terminal,
+        ToolKind::Script => Icon::FileCode,
         ToolKind::Other => Icon::Sliders,
     }
 }
@@ -117,11 +119,18 @@ fn details<'a>(
     })
 }
 
-/// One tool call: its disclosure row, or the approval card while it is asked.
-pub(super) fn view<'a>(
+fn change(t: &ToolCallView) -> Vec<DiffLine> {
+    client_present::tool_change(t)
+        .map(|(before, after)| diff::between(&before, &after))
+        .unwrap_or_default()
+}
+
+/// The card of a pending approval, with the change it would make.
+pub(super) fn approval_card<'a>(
     cx: TranscriptCtx<'a>,
-    prepared: Option<&PreparedTurn>,
     t: &'a ToolCallView,
+    a: &'a ApprovalView,
+    line: Option<String>,
 ) -> Element<'a, Message> {
     let l = cx.look;
     let card = CardCx {
@@ -129,30 +138,49 @@ pub(super) fn view<'a>(
         session: cx.session,
         layers: cx.layers,
         model: cx.model,
+        approvals: cx.approvals,
+        toggled: cx.toggled,
         connected: cx.connected,
     };
+    let more = RowKey {
+        session: cx.session,
+        row: RowId::ToolMore(t.id),
+    };
+    let lines = change(t);
+    let preview = (!lines.is_empty()).then(|| {
+        let view = DiffView::new(&lines);
+        let view = if cx.toggled.contains(&more) {
+            view
+        } else {
+            view.limit(PREVIEW_ROWS, Message::ToggleRow(more))
+        };
+        view.view(l)
+    });
+    approvals::card(card, t, a, preview, line)
+}
+
+/// One tool call: its disclosure row, or the approval card while it is asked.
+pub(super) fn view<'a>(
+    cx: TranscriptCtx<'a>,
+    prepared: Option<&PreparedTurn>,
+    turn: &'a TurnView,
+    t: &'a ToolCallView,
+) -> Element<'a, Message> {
+    let l = cx.look;
+    let kind = client_present::tool_kind(&t.tool);
+    if kind == ToolKind::Script {
+        return super::script::view(cx, prepared, turn, t);
+    }
+    if let Some(a) = t.approval.as_ref().filter(|a| a.is_pending()) {
+        return approval_card(cx, t, a, None);
+    }
     let key = |row| RowKey {
         session: cx.session,
         row,
     };
     let (toggle, more) = (key(RowId::Tool(t.id)), key(RowId::ToolMore(t.id)));
-    let kind = client_present::tool_kind(&t.tool);
     let subject = client_present::tool_subject(t);
-    let lines: Vec<DiffLine> = client_present::tool_change(t)
-        .map(|(before, after)| diff::between(&before, &after))
-        .unwrap_or_default();
-    if let Some(a) = t.approval.as_ref().filter(|a| a.is_pending()) {
-        let preview = (!lines.is_empty()).then(|| {
-            let view = DiffView::new(&lines);
-            let view = if cx.toggled.contains(&more) {
-                view
-            } else {
-                view.limit(PREVIEW_ROWS, Message::ToggleRow(more))
-            };
-            view.view(l)
-        });
-        return approvals::card(card, t, a, preview);
-    }
+    let lines = change(t);
     let done = matches!(t.state, ToolCallState::Completed(_));
     let head = ToolRow::new(
         icon_of(kind),

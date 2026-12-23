@@ -1,7 +1,7 @@
 //! Durable, state and control pushes (0x07xx, S3-2 §3.8): `corr = 0`, `sub != 0`.
 use crate::prelude::*;
 
-use id_base::{ItemId, ProjectId, SessionId};
+use id_base::{ApprovalId, ItemId, ProjectId, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::event::WireEvent;
@@ -189,6 +189,10 @@ impl Validate for QueueChanges {
 pub struct SessionStatusPush {
     /// Status.
     pub status: SessionStatus,
+    /// Number of pending approvals.
+    pub pending_approvals: u32,
+    /// The oldest pending approval.
+    pub oldest_approval: Option<ApprovalId>,
     /// Flags.
     pub flags: SessionFlags,
     /// Head sequence.
@@ -213,12 +217,7 @@ pub struct SubscriptionEnded {
     pub reason: EndReason,
 }
 
-no_bounds!(
-    Live,
-    SessionStatusPush,
-    SubscriptionReset,
-    SubscriptionEnded
-);
+no_bounds!(Live, SubscriptionReset, SubscriptionEnded);
 
 wire_body! {
     SessionEvents => SESSION_EVENTS,
@@ -230,4 +229,14 @@ wire_body! {
     SessionStatusPush => SESSION_STATUS_PUSH,
     SubscriptionReset => SUBSCRIPTION_RESET,
     SubscriptionEnded => SUBSCRIPTION_ENDED,
+}
+
+impl Validate for SessionStatusPush {
+    fn validate(&self) -> Result<(), Error> {
+        crate::msg::catalog::approval_count(
+            self.status,
+            self.pending_approvals,
+            self.oldest_approval,
+        )
+    }
 }

@@ -1,6 +1,7 @@
 //! Supervision of physical native work, which outlives a dropped invocation future.
 use crate::prelude::*;
 
+use exec::ClosedNotice;
 use id_base::ToolCallId;
 use runtime_base::CancellationToken;
 use std::{
@@ -26,7 +27,7 @@ pub enum OperationKind {
 pub enum OperationEnd {
     /// The work returned and its resources are released.
     Completed,
-    /// The work returned a failure or its cleanup failed.
+    /// The work returned a failure; its cleanup may have failed too.
     Failed,
     /// The guard was dropped without a report, for example by a panic.
     Dropped,
@@ -138,6 +139,12 @@ pub trait OperationSupervisor: Send + Sync {
     /// Returns [`ErrorKind::Cancelled`] when admission is fenced or shut down;
     /// the work must not start. Nothing is registered on error.
     fn begin(&self, request: OperationRequest) -> Result<OperationGuard, Error>;
+
+    /// Returns what an executor calls once no process of `call` is left, or `None`
+    /// when this supervisor needs no confirmation.
+    fn closed_notice(&self, _call: ToolCallId) -> Option<ClosedNotice> {
+        None
+    }
 }
 
 /// An in-memory [`OperationSupervisor`] that counts operations; for tests and

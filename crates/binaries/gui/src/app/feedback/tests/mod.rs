@@ -58,6 +58,7 @@ fn every_event(model: &Model) -> Vec<Event> {
             NotifyKind::AwaitingApproval {
                 approval: client_state::re_exports::ApprovalId::from_bytes([1; 16]),
                 tool: "run".into(),
+                count: 1,
             },
         ),
         attention(model, failed(1)),
@@ -305,6 +306,7 @@ fn routing_table_for_session_news() {
         NotifyKind::AwaitingApproval {
             approval: client_state::re_exports::ApprovalId::from_bytes([1; 16]),
             tool: "run".into(),
+            count: 1,
         },
     );
     let finished = attention(
@@ -407,6 +409,7 @@ fn lifetimes_follow_urgency_and_tone() {
         NotifyKind::AwaitingApproval {
             approval: client_state::re_exports::ApprovalId::from_bytes([1; 16]),
             tool: "run".into(),
+            count: 1,
         },
     );
     assert_eq!(life(&ask), Lifetime::UntilResolved);

@@ -11,6 +11,7 @@ use crate::prelude::*;
 
 mod approval;
 mod args;
+mod calls;
 mod exit;
 mod history;
 mod invite;
@@ -19,6 +20,7 @@ mod local;
 mod plain;
 mod profiles;
 mod queue;
+mod script;
 mod secrets;
 mod store;
 mod terminal;

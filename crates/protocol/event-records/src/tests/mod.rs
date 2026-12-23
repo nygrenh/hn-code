@@ -6,10 +6,10 @@ use time_base::Timestamp;
 use crate::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, ArgsContent, BlobRef,
     BlockAborted, BlockCompleted, BlockStarted, BoundedText, Content, Criticality, MAX_EVENT_BYTES,
-    Mode, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, ReplayBody, SessionCreated,
-    SteerDelivered, StopApplied, StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested,
-    ToolCallStarted, TurnFinished, TurnStarted, UserMessage, WorkspaceActionFinished,
-    WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
+    Mode, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, ReplayBody,
+    RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet,
+    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UserMessage,
+    WorkspaceActionFinished, WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
 };
 
 pub(crate) use max::MaxInstance;
@@ -85,6 +85,7 @@ fn max_bodies() -> Vec<EventBody> {
         TurnFinished::max_instance().into(),
         ModelCallStarted::max_instance().into(),
         ModelCallCompleted::max_instance().into(),
+        RoundAdmissionClosed::max_instance().into(),
         BlockStarted::max_instance().into(),
         BlockCompleted::max_instance().into(),
         BlockAborted::max_instance().into(),

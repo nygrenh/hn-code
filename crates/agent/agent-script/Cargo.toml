@@ -1,0 +1,37 @@
+[package]
+name = "hn-code-agent-script"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# Exposes the effect table to the standalone fuzz workspace.
+fuzzing = []
+
+[dependencies]
+agent = { workspace = true }
+base = { workspace = true }
+error-base = { workspace = true }
+frame-protocol = { workspace = true }
+futures-util = { workspace = true }
+id-base = { workspace = true }
+process-tree-base = { workspace = true }
+runtime-base = { workspace = true }
+# float_roundtrip: a stored float must load as the same value.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio = { workspace = true, features = [
+  "fs",
+  "io-util",
+  "macros",
+  "process",
+  "rt",
+  "sync",
+  "time",
+] }
+tracing = { workspace = true }

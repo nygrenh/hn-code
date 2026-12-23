@@ -61,6 +61,10 @@ impl MasterState {
                             change: AttentionChange::Replaced,
                         });
                         notifications = fired;
+                        let sessions: Vec<_> = self.sessions.keys().copied().collect();
+                        for session in sessions {
+                            self.ahead_attention(ctx, session);
+                        }
                         Ok(())
                     }
                     Ok(None) => Ok(()),
@@ -85,9 +89,14 @@ impl MasterState {
             }
         };
         for entry in applied {
+            let session = *entry.session.id();
+            if let Some(resolved) = entry.resolved {
+                self.approval_answered(ctx, session, resolved.approval);
+            }
+            self.ahead_attention(ctx, session);
             ctx.emit(ClientEvent::Attention {
                 master: self.id,
-                change: AttentionChange::Entry(entry),
+                change: AttentionChange::Entry(Box::new(entry)),
             });
         }
         for notification in notifications {
@@ -303,13 +312,13 @@ impl MasterState {
             }
             ServerBody::ToolOutputDelta(delta) => match model.apply_tool_output(&delta) {
                 Ok(change) => changes.extend(change),
-                Err(UnknownCall(call)) => unknown_call = Some(call),
+                Err(UnknownCall(call)) => unknown_call = (!model.is_ahead(call)).then_some(call),
             },
             ServerBody::DeltaGap(DeltaGap {
                 target: GapTarget::ToolOutput(call),
             }) => match model.apply_output_gap(call) {
                 Ok(change) => changes.extend(change),
-                Err(UnknownCall(call)) => unknown_call = Some(call),
+                Err(UnknownCall(call)) => unknown_call = (!model.is_ahead(call)).then_some(call),
             },
             ServerBody::ToolArgsDelta(delta) => changes.extend(model.apply_tool_args(delta)),
             ServerBody::DeltaGap(DeltaGap {

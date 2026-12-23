@@ -29,6 +29,8 @@ pub enum ApprovalVerdict {
     TimedOut,
     /// A Stop resolved the approval; the engine ends the turn as stopped.
     CancelledByStop,
+    /// Parent interruption.
+    Interrupted,
 }
 
 impl fmt::Debug for ApprovalVerdict {
@@ -38,8 +40,18 @@ impl fmt::Debug for ApprovalVerdict {
             Self::Denied { .. } => "Denied",
             Self::TimedOut => "TimedOut",
             Self::CancelledByStop => "CancelledByStop",
+            Self::Interrupted => "Interrupted",
         })
     }
+}
+
+/// Why the engine gives up on a pending approval.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApprovalCancel {
+    /// Its script ended and the turn goes on; resolves `interrupted`.
+    ParentAbort,
+    /// A Stop or a spent budget ends the turn; resolves `cancelled_by_stop`.
+    TurnHalt,
 }
 
 /// What the engine needs from its session actor. Open and object-safe; the session
@@ -47,8 +59,8 @@ impl fmt::Debug for ApprovalVerdict {
 ///
 /// Per tool call the engine uses, in order: `commit(ToolCallRequested)`, for an
 /// approval `commit(ApprovalRequested)` then [`Self::await_approval`],
-/// `commit(ToolCallStarted)`, [`Self::open_spool`], live output through
-/// [`Self::delta`], and `commit(ToolCallCompleted)`. Calls of one turn are sequential.
+/// [`Self::start_child`], [`Self::open_spool`], live output through
+/// [`Self::delta`], and `commit(ToolCallCompleted)`. Children run concurrently; model parents run in order.
 ///
 /// # Deadlines
 ///
@@ -59,10 +71,48 @@ impl fmt::Debug for ApprovalVerdict {
 ///
 /// # Cancellation
 ///
-/// The engine may drop any returned future on Stop or an expired budget. A dropped
-/// commit either committed or did not; the actor's turn completion closes what is
-/// left open from its own state, guided by [`TurnReport::open_tool`](crate::TurnReport).
+/// The engine drains in-flight child work until the shared stop drain deadline.
+/// Dropping an enqueued commit leaves its outcome with the actor. Turn completion
+/// resolves open calls using authoritative durable state.
 pub trait TurnPort: Send + Sync {
+    /// Opens invocation-scoped resources. Actor owns their lifetime.
+    /// A failed or cancelled open leaves cleanup with the actor.
+    /// # Errors
+    /// [`ErrorKind::Port`] when staging cannot be opened.
+    fn open_script(
+        &self,
+        parent: ToolCallId,
+    ) -> BoxFuture<'_, Result<Box<dyn ScriptResources>, Error>>;
+
+    /// Resolves an outstanding approval as `reason` says; an earlier answer stands.
+    /// The actor owns the resolution once enqueued.
+    /// # Errors
+    /// [`ErrorKind::Port`] if the actor cannot resolve the approval.
+    fn cancel_approval(
+        &self,
+        approval: ApprovalId,
+        reason: ApprovalCancel,
+    ) -> BoxFuture<'_, Result<(), Error>>;
+
+    /// Reads the authoritative digest after all children close. Read-only.
+    /// # Errors
+    /// [`ErrorKind::Port`] if the actor cannot read it.
+    fn child_digest(
+        &self,
+        parent: ToolCallId,
+    ) -> BoxFuture<'_, Result<session::re_exports::ChildDigest, Error>>;
+
+    /// Acquires the child folder ticket and commits Started, respecting cancellation.
+    /// The actor retains an accepted ticket until terminal commit.
+    /// # Errors
+    /// [`ErrorKind::WorkspaceBusy`] or [`ErrorKind::ResourceBusy`] if the wait expired,
+    /// or [`ErrorKind::Port`] on commit failure.
+    fn start_child(
+        &self,
+        fact: TurnFact,
+        cancel: runtime_base::CancellationToken,
+    ) -> BoxFuture<'_, Result<(), Error>>;
+
     /// Commits one fact and acks after the transaction; effects wait for this ack.
     ///
     /// # Errors
@@ -136,6 +186,18 @@ pub trait TurnPort: Send + Sync {
         tool_call: ToolCallId,
     ) -> BoxFuture<'_, Result<Box<dyn OutputSpool>, Error>>;
 
+    /// Reads how the current turn's parent ended, whatever a branch read leaves out.
+    ///
+    /// `Ok(None)` means there is no parent or this port cannot tell; the engine then
+    /// looks in the branch view. The default returns that.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Port`] when the read failed; the turn fails as for any port error.
+    fn parent_end(&self) -> BoxFuture<'_, Result<Option<crate::ParentEnd>, Error>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Reads at most `max_bytes` from the start of `blob`, so the context can carry a
     /// long user message or a round's replay state whole. `Ok(None)` means the blob is
     /// not readable through this port; a message's preview then stands in and replay
@@ -151,6 +213,23 @@ pub trait TurnPort: Send + Sync {
     ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
         Box::pin(async { Ok(None) })
     }
+}
+
+/// Scoped data, storage and output owned by a delegated invocation. Open and object-safe.
+pub trait ScriptResources: agent::BranchReads + agent::ScriptStore + agent::ScriptOutput {
+    /// Seals capture and stages the manifest for a successful parent.
+    /// The actor owns staged data through terminal acceptance, even if a waiter drops.
+    /// # Errors
+    /// [`ErrorKind::Port`] if sealing or staging failed.
+    fn seal(&self, success: bool) -> BoxFuture<'_, Result<ScriptSeal, Error>>;
+}
+
+/// Sealed invocation evidence.
+#[derive(Clone, Debug)]
+pub struct ScriptSeal {
+    pub capture: Option<session::re_exports::ToolCapture>,
+    pub output: Option<agent::BlobRef>,
+    pub manifest: Option<BlobRef>,
 }
 
 const _: () = {

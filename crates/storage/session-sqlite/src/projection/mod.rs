@@ -5,13 +5,16 @@ use session::ProjectionChange as Change;
 
 use crate::error::corrupt;
 
-pub(crate) use approval::{read_all_approvals, select_approval};
+pub(crate) use approval::{
+    list_approvals, read_active_approvals, seen_approval_ids, select_approval,
+};
 pub(crate) use block::read_blocks;
 pub(crate) use message::{read_messages, select_user_message};
 pub(crate) use model_call::read_model_calls;
 pub(crate) use rule::{matcher_columns, read_rules};
-pub(crate) use tool::read_tool_calls;
-pub(crate) use turn::{read_all_turns, select_turn};
+pub(crate) use tool::progress;
+pub(crate) use tool::{read_running_tool_calls, read_tool_calls, select_tool_call};
+pub(crate) use turn::{read_all_turns, select_parent_turn, select_turn};
 pub(crate) use workspace::read_open_actions;
 
 mod approval;
@@ -67,6 +70,12 @@ pub(crate) async fn apply_change(conn: &mut SqliteConnection, change: &Change) -
             event,
             completed_seq,
         } => model_call::end(conn, event, *completed_seq).await,
+        Change::ModelAdmissionClosed { event, closed_seq } => {
+            model_call::close_admission(conn, event, *closed_seq).await
+        }
+        Change::ToolProgressChanged { turn_id, progress } => {
+            tool::progress::write(conn, *turn_id, progress).await
+        }
         Change::ToolCallInserted(call) => tool::insert(conn, call).await,
         Change::ToolCallAwaitingApproval { tool_call_id } => {
             tool::set_awaiting(conn, *tool_call_id).await
@@ -75,8 +84,19 @@ pub(crate) async fn apply_change(conn: &mut SqliteConnection, change: &Change) -
         Change::ToolCallRunning {
             tool_call_id,
             started_seq,
+            deadline_class,
+            deadline_ms,
             ..
-        } => tool::set_running(conn, *tool_call_id, *started_seq).await,
+        } => {
+            tool::set_running(
+                conn,
+                *tool_call_id,
+                *started_seq,
+                *deadline_class,
+                *deadline_ms,
+            )
+            .await
+        }
         Change::ToolCallEnded {
             event,
             completed_seq,

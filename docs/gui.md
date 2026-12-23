@@ -170,6 +170,7 @@ Messages and answers are shown as Markdown: headings, lists, quotes, tables, str
 What the assistant does appears between its messages as short rows:
 
 - A tool call is one row: a verb and its subject (`Read src/main.rs`, `Searched`, `Edited`, `Wrote`, `Ran cargo test`, or `Used` for other tools). While it runs the verb is in the present tense and the last lines of output show. A finished edit shows how many lines it added and removed; a command shows **Done** or **Failed**.
+- A script is one **Ran script** row named after its first comment or statement. While it runs it shows how many calls have finished, the calls in flight and the elapsed time; afterwards how many calls it made, and how many failed or were denied. A failed script says so and never **Done**. Opened, it shows the source, what the script printed and its calls, a page at a time.
 - The chevron opens what the call did: the change as a diff, else the command's output (the first lines until you **Expand** it), else why it failed.
 - A **Thought** row is the model's reasoning, one line until opened.
 - A line under the transcript says what is going on: **Working…**, **Waiting for you** or **Stopping…**. **Jump to latest** brings the view back to the end after you scroll away; while you are at the end the transcript follows new output.
@@ -181,6 +182,10 @@ A tool call that needs approval shows a card inline in the transcript, with a qu
 - **Allow once**.
 - **Allow for this session** adds a session allow-rule. It appears when a rule can be suggested; its tooltip names the rule. A second step, **Don't ask again this session for:**, offers plain choices, narrowest first: **Commands starting with…** (you type the start of the command) or **Every command**, and **Files matching…** or **Every file change** for edits. A call that cannot be narrowed safely starts on the narrow choice with its field empty, so "allow everything" is never the default.
 - **Don't allow** asks for an optional reason, which is passed to the model.
+
+Calls inside a script ask one by one under the script's row, each with the source line it comes from. A few cards show at a time, with **Previous** and **Next** for the rest, and **Next approval** in the command palette moves through them. **Deny all from this script** refuses every waiting call. Any denial ends the script; what it already did stays done.
+
+When a request is too large for the card, the card reads the complete arguments first, and allowing stays disabled until they are shown. If they cannot be read you can still refuse.
 
 The first answer from any client wins; a card answered elsewhere shows who resolved it, by device name or as **this device**.
 

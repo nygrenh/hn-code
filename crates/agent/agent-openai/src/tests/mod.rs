@@ -604,3 +604,28 @@ fn usage_carries_no_cost() {
     };
     assert_eq!(events.first(), Some(&ModelEvent::Usage(expected)));
 }
+
+#[test]
+fn a_call_cut_before_its_name_is_an_event_only_when_the_response_was_cut() {
+    for (reason, cut) in [
+        ("length", true),
+        ("content_filter", true),
+        ("tool_calls", false),
+    ] {
+        let stream = [
+            data_line(r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c"}]}}]}"#),
+            data_line(&format!(
+                r#"{{"choices":[{{"delta":{{}},"finish_reason":"{reason}"}}]}}"#
+            )),
+            "data: [DONE]\n\n".to_owned(),
+        ]
+        .concat();
+        let (events, error) = parse_str(&stream);
+        assert_eq!(events.contains(&ModelEvent::ToolCallCut), cut, "{reason}");
+        assert_eq!(
+            error,
+            (!cut).then_some(ErrorKind::InvalidResponse),
+            "{reason}"
+        );
+    }
+}

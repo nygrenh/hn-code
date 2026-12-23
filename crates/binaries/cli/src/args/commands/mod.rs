@@ -32,7 +32,7 @@ pub(crate) use queue::{
     QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer,
 };
 pub(crate) use setup::SetupArgs;
-pub(crate) use work::{ApprovalsArgs, ApproveArgs, DenyArgs, ExecArgs};
+pub(crate) use work::{ApprovalsArgs, ApproveArgs, CallsArgs, DenyArgs, ExecArgs, ScriptsArgs};
 
 mod defaults;
 mod history;
@@ -82,6 +82,10 @@ pub(crate) enum Command {
     Follow(FollowArgs),
     /// List approvals waiting for an answer.
     Approvals(ApprovalsArgs),
+    /// List the scripts a turn ran, oldest first.
+    Scripts(ScriptsArgs),
+    /// List the calls a script made, in order.
+    Calls(CallsArgs),
     /// Approve a tool call; the first answer wins.
     Approve(ApproveArgs),
     /// Deny a tool call; the first answer wins.
@@ -117,7 +121,9 @@ impl Command {
             | Self::Masters(_)
             | Self::Models(_)
             | Self::Follow(_)
-            | Self::Approvals(_) => false,
+            | Self::Approvals(_)
+            | Self::Scripts(_)
+            | Self::Calls(_) => false,
             Self::Devices(command) => !matches!(command, DevicesCommand::Ls),
             Self::Invites(command) => {
                 !matches!(command, InvitesCommand::Setup | InvitesCommand::Ls)

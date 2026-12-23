@@ -62,7 +62,7 @@ fn replay_provider(scripts: Vec<Vec<Step>>) -> FakeProvider {
 
 fn replay_tool_round(json: &str) -> Vec<Step> {
     let mut steps = vec![served("anthropic/claude", Some("Anthropic")), replay(json)];
-    steps.extend(tool_steps("c1", "read", "{}"));
+    steps.extend(script_steps("c1", &[("read", "{}")]));
     steps.push(costed_usage());
     steps.push(finish(FinishReason::ToolUse));
     steps
@@ -169,6 +169,8 @@ async fn a_provider_without_the_stored_format_gets_no_replay_back() {
         turn.blocks
             .push(block(older, 1, 0, event_records::BlockKind::Text, "answer"));
         turn.rounds.push(RoundRecord {
+            intent_count: 0,
+            admission: None,
             round: 1,
             replay: Some(inline_replay(FORMAT.as_str(), DETAILS)),
         });
@@ -272,6 +274,8 @@ fn view_with(replay: ReplayContent) -> BranchView {
         Some(session::re_exports::ToolStatus::Ok),
     ));
     turn.rounds.push(RoundRecord {
+        intent_count: 0,
+        admission: None,
         round: 1,
         replay: Some(replay),
     });
@@ -294,6 +298,7 @@ fn assembled_replays(
         caps,
         budget: ContextBudget::default(),
         blob_texts: texts,
+        parent: None,
     })
     .expect("assembles");
     assistant_replays(&context.request)
@@ -325,6 +330,7 @@ fn replay_bytes_count_toward_the_request_size() {
             caps,
             budget: ContextBudget::default(),
             blob_texts: &BlobTexts::new(),
+            parent: None,
         })
         .expect("assembles")
         .request
@@ -368,6 +374,7 @@ fn an_unusable_stored_replay_is_a_corrupt_view() {
         caps: REPLAY_CAPS,
         budget: ContextBudget::default(),
         blob_texts: &empty,
+        parent: None,
     })
     .expect_err("an empty replay is unusable");
     assert_eq!(error.kind(), ErrorKind::CorruptView { field: "replay" });
@@ -387,6 +394,8 @@ fn blob_replay_port(json: &str, stored: bool) -> FakePort {
             Some(session::re_exports::ToolStatus::Ok),
         ));
         current.rounds.push(RoundRecord {
+            intent_count: 0,
+            admission: None,
             round: 1,
             replay: Some(content),
         });

@@ -79,6 +79,13 @@ impl Policy {
         effect: Effect,
         args: &ToolArgs<'_>,
     ) -> ToolDecision {
+        if effect == Effect::Delegates {
+            return if tool == "run_script" {
+                ToolDecision::Delegated
+            } else {
+                ToolDecision::NotPermitted
+            };
+        }
         if effect == Effect::ReadWorkspace {
             return ToolDecision::AutoAllowed;
         }
@@ -105,6 +112,18 @@ impl Policy {
         effects: EffectSet,
         args: &ToolArgs<'_>,
     ) -> ToolDecision {
+        if effects.contains(records::Effect::Delegates) {
+            return if effects == EffectSet::default().with(records::Effect::Delegates)
+                && tool == "run_script"
+            {
+                ToolDecision::Delegated
+            } else {
+                ToolDecision::NotPermitted
+            };
+        }
+        if effects.bits() == 0 {
+            return ToolDecision::NotPermitted;
+        }
         let process_rule = effects.contains(effect_to_record(Effect::RunProcess))
             && self
                 .evaluate(mode, tool, Effect::RunProcess, args)
@@ -131,9 +150,44 @@ impl Policy {
         }
     }
 
+    /// Decides a whole call from its stored subject, so that a commit, a rebuild and the
+    /// engine reach the same decision from the same evidence.
+    ///
+    /// Stored words are exact, so a prefix rule they cover also matches the full command.
+    /// A longer pattern, or a path rule with omitted paths, cannot be checked and needs
+    /// an approval.
+    pub fn evaluate_subject(
+        &self,
+        mode: Mode,
+        tool: &str,
+        effects: EffectSet,
+        subject: &records::ToolSubject,
+    ) -> ToolDecision {
+        let argv: Option<Vec<String>> = match subject {
+            records::ToolSubject::Argv { words, .. } => {
+                Some(words.iter().map(|word| word.as_str().to_owned()).collect())
+            }
+            _ => None,
+        };
+        let paths: Vec<String> = match subject {
+            records::ToolSubject::Paths { paths, omitted: 0 } => {
+                paths.iter().map(|path| path.as_str().to_owned()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let args = ToolArgs {
+            argv: argv.as_deref(),
+            paths: &paths,
+        };
+        self.evaluate_call(mode, tool, effects, &args)
+    }
+
     /// Returns `true` when a tool with `effects` is offered to the model in `mode`.
     pub fn offered(mode: Mode, effects: EffectSet) -> bool {
-        mode == Mode::Agent || effects.bits() & !read_bit() == 0
+        effects.bits() != 0
+            && (effects == EffectSet::default().with(records::Effect::Delegates)
+                || (!effects.contains(records::Effect::Delegates)
+                    && (mode == Mode::Agent || effects.bits() & !read_bit() == 0)))
     }
 
     /// Plans `PolicySet` for a change, minting the ids of added rules.
@@ -182,6 +236,9 @@ impl Policy {
     pub(crate) fn check_set(&self, event: &PolicySet) -> Result<(), Error> {
         let mut added = BTreeSet::new();
         for rule in &event.rules_added {
+            if !rule_spec(rule).can_apply() {
+                return Err(violated(ValidationRule::DecisionMismatch));
+            }
             if !added.insert(rule.id) || self.is_used(rule.id) {
                 return Err(violated(ValidationRule::DuplicateRule));
             }
@@ -198,14 +255,13 @@ impl Policy {
 
     /// Checks the rule count and id of one remembered rule.
     pub(crate) fn check_add(&self, rule: &AllowRule) -> Result<(), Error> {
+        if !rule_spec(rule).can_apply() {
+            return Err(violated(ValidationRule::DecisionMismatch));
+        }
         if self.is_used(rule.id) {
             return Err(violated(ValidationRule::DuplicateRule));
         }
         check_live(self.rules.len() + 1)
-    }
-
-    pub(crate) fn is_live(&self, rule: RuleId) -> Option<&AllowRule> {
-        self.rules.get(&rule)
     }
 
     fn is_used(&self, rule: RuleId) -> bool {
@@ -249,4 +305,76 @@ fn check_live(live: usize) -> Result<(), Error> {
 
 fn read_bit() -> u32 {
     records::Effect::ReadWorkspace.bit().unwrap_or_default()
+}
+
+/// Checks that a master-offered rule scope is supported by the request subject.
+pub(crate) fn scope_matches(
+    scope: &records::ApprovalScope,
+    subject: &records::ToolSubject,
+    effects: EffectSet,
+) -> bool {
+    if !effects.contains(scope.effect)
+        || matches!(
+            scope.effect,
+            records::Effect::ReadWorkspace
+                | records::Effect::Delegates
+                | records::Effect::Unknown(_)
+        )
+    {
+        return false;
+    }
+    match (scope.matcher, subject) {
+        (records::Matcher::Any, _) => scope.pattern.is_empty(),
+        (records::Matcher::ArgvPrefix, records::ToolSubject::Argv { words, .. }) => {
+            rule::starts_with(
+                scope.pattern.as_str(),
+                words.iter().map(records::BoundedText::as_str),
+            )
+        }
+        (records::Matcher::PathGlob, records::ToolSubject::Paths { paths, omitted: 0 }) => {
+            !paths.is_empty()
+                && !scope.pattern.is_empty()
+                && paths
+                    .iter()
+                    .all(|path| glob::path_matches(scope.pattern.as_str(), path.as_str()))
+        }
+        _ => false,
+    }
+}
+
+/// A remembered rule must be one of the immutable offered scopes.
+pub(crate) fn remember_matches(tool: &crate::ToolRun, rule: &AllowRule) -> bool {
+    if tool.name_digest != integrity_base::BlobDigest::of(rule.tool.as_str().as_bytes()) {
+        return false;
+    }
+    let spec = work_queue::AllowRuleSpec {
+        tool: rule.tool.clone(),
+        effect: rule.effect,
+        matcher: rule.matcher.clone(),
+    };
+    if !spec.can_apply() {
+        return false;
+    }
+    let (matcher, pattern) = match &rule.matcher {
+        work_queue::AllowMatcher::Any => (records::Matcher::Any, ""),
+        work_queue::AllowMatcher::ArgvPrefix(pattern) => {
+            (records::Matcher::ArgvPrefix, pattern.as_str())
+        }
+        work_queue::AllowMatcher::PathGlob(pattern) => {
+            (records::Matcher::PathGlob, pattern.as_str())
+        }
+    };
+    tool.remember_scopes.iter().any(|scope| {
+        scope.effect == effect_to_record(rule.effect)
+            && scope.matcher == matcher
+            && scope.pattern.as_str() == pattern
+    })
+}
+
+fn rule_spec(rule: &AllowRule) -> work_queue::AllowRuleSpec {
+    work_queue::AllowRuleSpec {
+        tool: rule.tool.clone(),
+        effect: rule.effect,
+        matcher: rule.matcher.clone(),
+    }
 }

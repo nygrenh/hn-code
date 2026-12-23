@@ -141,6 +141,8 @@ pub(crate) enum Message {
     Stop,
     /// An approval card event.
     Approval(ApprovalMsg),
+    /// A script card event.
+    Script(crate::conversation::script::ScriptMsg),
     /// A card or window focus event.
     Feedback(super::FeedbackMsg),
     /// A queue pane action.

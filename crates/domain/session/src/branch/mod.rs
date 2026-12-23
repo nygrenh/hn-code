@@ -31,6 +31,10 @@ pub struct BranchLimits {
 pub struct RoundRecord {
     /// The round.
     pub round: u32,
+    /// Count of representable tool intents.
+    pub intent_count: u32,
+    /// Whether the round admitted all intents or discarded a suffix.
+    pub admission: Option<event_records::RoundAdmission>,
     /// The round's opaque reasoning state.
     pub replay: Option<ReplayContent>,
 }
@@ -134,6 +138,8 @@ impl BranchViewBuilder {
             block.state == BlockState::Completed
                 && (include_thinking || block.kind != BlockKind::Thinking)
         });
+        turn.tool_calls
+            .retain(|call| call.origin.parent().is_none());
         let current = self.limits.current == Some(turn.turn.turn_id);
         if !current && self.turns.len() >= self.limits.max_turns {
             self.truncated = true;

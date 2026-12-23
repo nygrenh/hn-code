@@ -1,15 +1,13 @@
 //! End to end: a random commit sequence reloads equal to memory, and rebuild equals incremental.
 use crate::support::command_payload;
-use event_records::{
-    BlockAbortReason, BoundedText, Content, FinishReason, RecoveryReason, ToolStatus,
-};
+use event_records::{BlockAbortReason, BoundedText, Content, RecoveryReason, ToolStatus};
 use hn_code_session_sqlite::SqliteSessionStore;
 use proptest::prelude::*;
 use session::{
     ActorInstance, ApprovalDecision, BlockAborted, BlockCompleted, Completion, CompletionPath,
     RecoveryInput, ResolvedMessage, Session, SessionDb, SessionStore, StopOrigin, ToolDecision,
     WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd,
-    re_exports::{AttemptId, ItemId, TurnId},
+    re_exports::{ApprovalId, AttemptId, ItemId, ToolCallId, TurnId},
 };
 use work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, Delivery, EditCommand, Effect, EnqueueCommand,
@@ -38,7 +36,8 @@ enum Step {
     Steer,
     Reorder,
     Workspace(u8),
-    Crash,
+    Children(u8),
+    Crash(u8, u8),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -56,7 +55,8 @@ fn step() -> impl Strategy<Value = Step> {
         1 => Just(Step::Steer),
         1 => Just(Step::Reorder),
         1 => (0u8..3).prop_map(Step::Workspace),
-        1 => Just(Step::Crash),
+        2 => any::<u8>().prop_map(Step::Children),
+        2 => (any::<u8>(), 0u8..9).prop_map(|(mask, cut)| Step::Crash(mask, cut)),
     ]
 }
 
@@ -116,9 +116,7 @@ async fn run_rounds(fixture: &mut Fixture, rounds: u8) {
         fixture.start_tool(turn, call, id).await;
         fixture.assert_reloads().await;
         fixture.finish_tool(turn, call, ToolStatus::Ok).await;
-        fixture
-            .close_round(turn, round, FinishReason::ToolUse)
-            .await;
+        fixture.finish_parent(turn).await;
     }
     fixture.assert_reloads().await;
     fixture.complete(item, CompletionPath::Completed).await;
@@ -131,13 +129,7 @@ async fn run_approval(fixture: &mut Fixture, approve: bool) {
     let approval = fixture.pending_approval(turn, round, id).await;
     fixture.assert_reloads().await;
     let decision = if approve {
-        ApprovalDecision::Approve {
-            remember: Some(AllowRuleSpec {
-                tool: AllowRuleTool::new("edit").unwrap(),
-                effect: Effect::WriteWorkspace,
-                matcher: AllowMatcher::Any,
-            }),
-        }
+        ApprovalDecision::Approve { remember: None }
     } else {
         ApprovalDecision::Deny { reason: None }
     };
@@ -175,9 +167,11 @@ async fn run_stop(fixture: &mut Fixture) {
             by: by.by,
         }),
         open_blocks: Vec::new(),
+        spools: Vec::new(),
         active_ms: 0,
         wall_ms: 0,
         changes: None,
+        cleanup_incomplete: false,
         at: fixture.now(),
     };
     let plan = fixture
@@ -337,15 +331,56 @@ async fn run_workspace(fixture: &mut Fixture, choice: u8) {
     fixture.commit(plan).await;
 }
 
-/// Starts a tool, then reopens the store as a crashed actor would and recovers.
-async fn run_crash(fixture: &mut Fixture) {
-    let (_, turn) = fixture.start_turn().await;
+/// Runs `cut` facts of a script with two approved writes, interleaved by `mask`.
+async fn interleave(fixture: &mut Fixture, mask: u8, cut: u8) -> (ItemId, TurnId, [u8; 2]) {
+    let (item, turn) = fixture.start_turn().await;
     let round = fixture.open_round(turn).await;
+    let ids = [fixture.fresh(), fixture.fresh()];
+    let mut phases = [0u8; 2];
+    for bit in 0..cut {
+        let mut index = usize::from((mask >> bit) & 1);
+        if phases[index] == 4 {
+            index = 1 - index;
+        }
+        let id = ids[index];
+        let call = ToolCallId::from_bytes([id; 16]);
+        match phases[index] {
+            0 => {
+                fixture.pending_approval(turn, round, id).await;
+            }
+            1 => {
+                let by = fixture.by();
+                let approval = ApprovalId::from_bytes([id; 16]);
+                let decision = ApprovalDecision::Approve { remember: None };
+                let plan = fixture
+                    .session
+                    .respond_approval(approval, &decision, by, None, &mut fixture.ids)
+                    .unwrap();
+                fixture.commit(plan).await;
+            }
+            2 => {
+                fixture.start_tool(turn, call, id).await;
+            }
+            _ => fixture.finish_tool(turn, call, ToolStatus::Ok).await,
+        }
+        phases[index] += 1;
+        fixture.assert_reloads().await;
+    }
+    (item, turn, phases)
+}
+
+async fn run_children(fixture: &mut Fixture, mask: u8) {
+    let (item, turn, _) = interleave(fixture, mask, 8).await;
+    fixture.finish_parent(turn).await;
+    fixture.complete(item, CompletionPath::Completed).await;
+}
+
+/// Cuts a script between two commits, then reopens the store as a crashed actor would
+/// and recovers.
+async fn run_crash(fixture: &mut Fixture, mask: u8, cut: u8) {
+    let (_, turn, phases) = interleave(fixture, mask, cut).await;
     let id = fixture.fresh();
-    let call = fixture
-        .request_tool(turn, round, id, read_effects(), ToolDecision::AutoAllowed)
-        .await;
-    fixture.start_tool(turn, call, id).await;
+    let open = phases.iter().filter(|phase| **phase == 3).count();
 
     let db = SqliteSessionStore::new()
         .open(&fixture.path, session::OpenMode::Writer)
@@ -357,7 +392,10 @@ async fn run_crash(fixture: &mut Fixture) {
         .unwrap();
     assert!(!lease.prior_clean());
     let snapshot = db.load().await.unwrap();
-    assert_eq!(snapshot.attempts.len(), 1);
+    assert_eq!(
+        snapshot.attempts.len(),
+        open + usize::from(phases != [0; 2])
+    );
     let attempts = snapshot.attempts.clone();
     let session = Session::restore(snapshot, session::re_exports::QueueLimits::default()).unwrap();
     let input = RecoveryInput {
@@ -373,6 +411,9 @@ async fn run_crash(fixture: &mut Fixture) {
         .unwrap()
         .into_parts();
     db.commit(&lease, commit).await.unwrap();
+    let closed = db.load().await.unwrap();
+    assert!(closed.attempts.is_empty() && closed.running.is_none());
+    assert!(next.state().tree().turn(turn).is_some());
     fixture.session = next;
     fixture.lease = lease;
     drop(db);
@@ -438,7 +479,8 @@ async fn apply_step(fixture: &mut Fixture, step: Step) {
         Step::Steer => run_steer(fixture).await,
         Step::Reorder => run_reorder(fixture).await,
         Step::Workspace(choice) => run_workspace(fixture, choice).await,
-        Step::Crash => run_crash(fixture).await,
+        Step::Children(mask) => run_children(fixture, mask).await,
+        Step::Crash(mask, cut) => run_crash(fixture, mask, cut).await,
     }
 }
 

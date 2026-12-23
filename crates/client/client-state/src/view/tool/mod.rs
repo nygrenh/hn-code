@@ -108,6 +108,9 @@ pub struct ToolResultView {
     pub partial_effects: Effects,
     /// When it completed.
     pub at: Timestamp,
+    pub child_digest: Option<event_records::ChildDigest>,
+    pub capture: Option<event_records::ToolCapture>,
+    pub store_manifest: Option<BlobRefView>,
 }
 
 /// A tool call's progress.
@@ -121,13 +124,14 @@ pub enum ToolCallState {
         attempt: AttemptId,
         /// Deadline the master set, in milliseconds.
         deadline_ms: u64,
+        deadline_class: event_records::ToolDeadline,
         /// When it started.
         started_at: Timestamp,
         /// Live output.
         output: LiveOutput,
     },
     /// Durably completed; supersedes any live output.
-    Completed(ToolResultView),
+    Completed(Box<ToolResultView>),
 }
 
 /// The resolution of an approval.
@@ -169,16 +173,52 @@ pub struct ApprovalView {
     pub args: Option<BlobRefView>,
     /// When the session's approval timeout fires.
     pub timeout_at: Option<Timestamp>,
+    pub args_digest: event_records::re_exports::BlobDigest,
+    pub args_size: u64,
+    pub environment: Option<String>,
+    pub remember_scopes: Vec<super::intent::AllowRule>,
+    pub requested_seq: u64,
     /// When it was requested.
     pub requested_at: Timestamp,
     /// State.
     pub state: ApprovalCardState,
+    /// The master reported an answer that replay has not reached yet.
+    pub answered_ahead: bool,
 }
 
 impl ApprovalView {
     /// Whether the approval still waits for an answer.
     pub const fn is_pending(&self) -> bool {
-        matches!(self.state, ApprovalCardState::Pending)
+        matches!(self.state, ApprovalCardState::Pending) && !self.answered_ahead
+    }
+}
+
+/// Incremental summary of a delegated parent's children.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ChildSummaryView {
+    pub admitted: u32,
+    pub completed: u32,
+    pub pending: u32,
+    pub latest: Option<ToolCallId>,
+    pub latest_tool: Option<String>,
+    /// The start of what the latest child acts on.
+    pub latest_subject: Option<String>,
+    pub latest_status: Option<ToolStatus>,
+    pub started: u32,
+    pub statuses: [u32; 10],
+    pub groups: [event_records::ChildGroupCounts; 6],
+}
+
+impl ChildSummaryView {
+    /// Children not yet completed.
+    pub const fn open(&self) -> u32 {
+        self.admitted.saturating_sub(self.completed)
+    }
+
+    /// Completed children that did not succeed.
+    pub const fn unsuccessful(&self) -> u32 {
+        let [ok, ..] = self.statuses;
+        self.completed.saturating_sub(ok)
     }
 }
 
@@ -191,6 +231,13 @@ pub struct ToolCallView {
     pub round: u32,
     /// Position within the round.
     pub ordinal: u32,
+    pub origin: event_records::ToolOrigin,
+    pub subject: event_records::ToolSubject,
+    pub args_digest: event_records::re_exports::BlobDigest,
+    pub args_size: u64,
+    pub environment: Option<String>,
+    pub requested_seq: u64,
+    pub child_summary: ChildSummaryView,
     /// Tool name.
     pub tool: String,
     /// Declared effects.

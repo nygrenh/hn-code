@@ -463,3 +463,23 @@ proptest! {
         prop_assert_eq!(assemble_chunks(&chunks), assemble(&transcript));
     }
 }
+
+#[test]
+fn a_call_cut_before_its_name_is_an_event_only_when_the_response_was_cut() {
+    for (reason, cut) in [
+        ("length", true),
+        ("content_filter", true),
+        ("tool_calls", false),
+    ] {
+        let stream = [
+            data(&json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c"}]}}]})),
+            data(&json!({"choices": [{"delta": {}, "finish_reason": reason}]})),
+            "data: [DONE]\n\n".to_owned(),
+        ]
+        .concat();
+        match assemble(&stream) {
+            Ok(events) => assert!(cut && events.contains(&ModelEvent::ToolCallCut), "{reason}"),
+            Err(kind) => assert!(!cut && kind == ErrorKind::InvalidResponse, "{reason}"),
+        }
+    }
+}

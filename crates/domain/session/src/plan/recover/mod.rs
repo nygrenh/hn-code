@@ -77,7 +77,21 @@ impl Session {
         };
         let plan = self
             .queue
-            .plan_recovery(&input.attempts, input.reason, by)
+            .plan_recovery_with_turn_effects(
+                &input.attempts,
+                input.reason,
+                by,
+                self.state.running().map(|run| {
+                    (
+                        run.item_id(),
+                        if run.world_changing_started() {
+                            work_queue::Effects::Possible
+                        } else {
+                            work_queue::Effects::None
+                        },
+                    )
+                }),
+            )
             .map_err(queue_error)?;
         let mut builder = self.begin(at);
         let items = plan.items().iter().map(|item| item.item).collect();
@@ -100,6 +114,7 @@ impl Session {
                 close_running(
                     &mut builder,
                     &Closing {
+                        round_cutoff: event_records::RoundCutoff::Interrupted,
                         blocks: &[],
                         abort: BlockAbortReason::Interrupted,
                         tool: ToolStatus::Interrupted,

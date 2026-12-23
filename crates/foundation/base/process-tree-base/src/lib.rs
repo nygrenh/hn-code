@@ -7,7 +7,8 @@
 //! itself runs inside a job. Dropping the [`Job`] closes its only handle and kills
 //! every process still in it.
 //!
-//! [`ProcessTree`] provides the common spawn, stop and reap interface.
+//! [`ProcessTree`] provides the common spawn, stop and reap interface. [`TreeWatch`]
+//! hands a tree whose owner was dropped to a [`TreeReaper`], which confirms its end.
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 
 error_base::define_error!(
@@ -35,5 +36,12 @@ pub use group::{ProcessTree, StopKind};
 
 mod group;
 
+pub use reaper::{ClosedNotice, ReaperWorker, TreeReaper, TreeWatch};
+
+mod reaper;
+
 pub mod prelude;
 pub mod re_exports;
+
+#[cfg(all(test, unix))]
+mod tests;

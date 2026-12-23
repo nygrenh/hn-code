@@ -170,6 +170,5 @@ async fn stop_during_a_hung_tool_returns_within_the_drain_deadline() {
             .iter()
             .any(|f| matches!(f, TurnFact::ToolCallCompleted { .. }))
     );
-    let open = report.open_tool.expect("the dropped call is reported open");
-    assert_eq!(open.partial_effects, session::re_exports::Effects::None);
+    assert!(report.drain_timed_out);
 }

@@ -231,6 +231,7 @@ fn row(byte: u8, project: ProjectId, archived: bool) -> SessionRow {
         head_seq: 1,
         queued: 0,
         pending_approvals: 0,
+        oldest_approval: None,
         created_by: Actor::Master,
         created_at: at(0),
     }

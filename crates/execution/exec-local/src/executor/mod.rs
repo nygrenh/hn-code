@@ -11,11 +11,13 @@ use std::{
 
 use base::BoxFuture;
 use exec::{CommandExecutor, CommandRequest, CommandResult, ExecutionIo};
+use process_tree_base::TreeReaper;
 
 /// Tokio-backed local executor; see the crate docs for the process-tree contract.
 pub struct LocalExecutor {
     config: LocalExecutorConfig,
     slots: ProcessSlots,
+    reaper: Option<TreeReaper>,
     parent: ParentEnvironment,
 }
 
@@ -39,6 +41,7 @@ impl LocalExecutor {
         Ok(Self {
             slots: ProcessSlots::new(config.max_processes())?,
             config,
+            reaper: None,
             parent: ParentEnvironment::Process,
         })
     }
@@ -54,6 +57,20 @@ impl LocalExecutor {
     }
 
     /// Replaces the parent environment the allowlist reads from.
+    /// Hands abandoned executions to `reaper`, whose worker the caller runs.
+    ///
+    /// Required for [`ExecutionIo::with_closed_notice`]: without a reaper a dropped
+    /// execution is killed, but its notice is never given. The process slot of an
+    /// abandoned execution then stays taken until its tree is gone.
+    pub fn with_reaper(mut self, reaper: TreeReaper) -> Self {
+        self.reaper = Some(reaper);
+        self
+    }
+
+    pub(crate) fn reaper(&self) -> Option<TreeReaper> {
+        self.reaper.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn with_parent_environment(
         mut self,

@@ -120,7 +120,9 @@ echo local | hn-code setup --non-interactive --local-master \
 
 ### Pairing
 
-Local setup finds `hn-code-master` beside the client executable or on `PATH`. Its
+Local setup finds `hn-code-master` beside the client executable or on `PATH`.
+`hn-code-script-host` must be installed beside `hn-code-master`, from the same build;
+without it turns fail as soon as the model runs a script. Its
 data directory is `--data-dir`, then `HN_CODE_DATA_DIR`, then the master's default
 (see [Local master](#local-master)). A master already running there is reused;
 otherwise a background master starts and survives client exit. Startup has a
@@ -326,7 +328,7 @@ hn-code send --session <id> [--steer] [--profile <id>] [--mode <mode>] [--wait] 
 hn-code stop --session <id> [--all]
 ```
 
-`send` queues a turn; the text comes from stdin when omitted or `-`. `--steer` delivers it into the running turn at its next tool round instead, or runs it as a normal turn if none is running. `--profile` and `--mode` apply to this turn only. `--wait` waits for the turn, prints it, and sets the exit code from its outcome.
+`send` queues a turn; the text comes from stdin when omitted or `-`. `--steer` delivers it into the running turn at its next tool round instead, or runs it as a normal turn if none is running. A running script ends at its next call to make room for it. `--profile` and `--mode` apply to this turn only. `--wait` waits for the turn, prints it, and sets the exit code from its outcome.
 
 `stop` stops the running turn; queued items behind it still run. `--all` also cancels everything queued.
 
@@ -382,6 +384,8 @@ hn-code follow --session <id> [--replay-only | --stream]
 
 With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `message`, `provider_detail` (the provider's own error text, untrusted and only for quoting) and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). The inline TUI shows the same usage as a dim line under the finished turn.
 
+A script is one `tool_call` record of `run_script`; its `children` count the calls it made and how they ended. An `approval_requested` record of such a call names the `script` and the source line.
+
 ## Retrying a change safely
 
 `--idempotency-key <uuid-v4>` names the one change a mutating command sends. Rerunning the same command with the same key is safe: the master applies it once and replays the original result, so the rerun exits and prints like the first run, with `"replayed": true` in JSON. The same key with a different change exits 12. Queue edits need `--revision` so that a rerun sends the same change. Commands that send no change refuse the flag.
@@ -390,11 +394,13 @@ With `--json`, each finished turn prints a `turn_finished` record with its `outc
 
 A session has a mode; `hn-code send --mode` overrides it for one turn.
 
-| mode    | tools offered to the model                                                              |
+| mode    | calls a script may make                                                                 |
 | ------- | --------------------------------------------------------------------------------------- |
 | `ask`   | read-only tools: `read_file`, `search`                                                  |
 | `plan`  | read-only tools: `read_file`, `search`                                                  |
 | `agent` | all built-in tools; edits and commands gated by the session's allow-rules and approvals |
+
+The model works by running Python scripts (`run_script`) that call these tools; each call is checked, approved and recorded by itself. `run_script` has no permission of its own, and no rule can be made for it. See [Scripts](architecture.md#scripts).
 
 Built-in workspace tools (`hn-code-tools-workspace`):
 
@@ -424,20 +430,32 @@ Sessions work directly in the project folder: what they edit is edited in your c
 When a tool call needs approval, the turn waits until someone answers. The first answer wins, from any client.
 
 ```text
-hn-code approvals [--session <id> [--recent]] [--limit <n>]
+hn-code approvals [--session <id> [--recent] [--before <seq>]] [--full] [--limit <n>]
 hn-code approve <session> <approval> [--remember TOOL:EFFECT[:MATCHER]]
 hn-code deny <session> <approval> [--reason <text>]
 ```
 
-`hn-code approvals` lists pending approvals of every session, or of one session with `--session`; `--recent` adds recently resolved ones. `--remember` approves and adds a session allow-rule:
+`hn-code approvals` lists pending approvals of every session, or of one session with `--session`; `--recent` adds recently resolved ones, and `--before` continues a long listing. Large arguments are listed as a preview; `--full` reads them completely. `--remember` approves and adds a session allow-rule:
 
 - `TOOL`: a tool name or `*`.
 - `EFFECT`: `write_workspace` or `run_process`.
 - `MATCHER`: `*` (any arguments, the default), `argv=WORD…` (commands whose argv starts with these space-separated words) or `glob=PATTERN` (paths matching a glob).
 
-For example `hn-code approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. The deny reason is shown to the model.
+For example `hn-code approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. The rule counts from then on, also for the later calls of the same script; calls that already wait still need their own answer. The deny reason is shown to the model.
+
+The calls inside a script ask one by one, and several can wait at once. A denial ends the script; what it did before stays done.
 
 `approve` and `deny` exit with code 11 (`approval_resolved`) when the approval was already answered; the message says how and by whom.
+
+## Scripts and their calls
+
+```text
+hn-code scripts --session <id> [--turn <id>] [--full] [--after <seq>]
+hn-code calls --session <id> <script> [--from <n>]
+```
+
+- `scripts` lists the scripts a turn ran, oldest first: those of the active branch's latest turn, or of `--turn`. `--full` prints each complete source, and `--after` continues a long listing.
+- `calls` lists the calls one script made, in order. `<script>` is the tool call id `scripts` prints, and `--from` starts at a later call.
 
 ## Workspace actions
 
@@ -497,6 +515,7 @@ With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on s
 | Alt-E               | load the last turn's message; Enter resends it as a new branch              |
 | Alt-←, Alt-→        | switch the newest fork of the active branch to the previous or next sibling |
 | Ctrl-O              | move the keys to the queue panel and back                                   |
+| Ctrl-T              | open or close the calls panel of the newest script                          |
 
 In the queue panel, `↑`/`k` and `↓`/`j` select an item, `K`/`J` move it up or down, `s` toggles steer, `c` or Delete cancels it, and Esc leaves the panel. When a change loses a race against another client, `r` rebases it on the current item and `d` discards it.
 
@@ -506,6 +525,8 @@ While an approval waits, a prompt takes the composer's place:
 
 - `a` or `y`: approve.
 - `r`: approve and remember the suggested allow-rule shown in the hint (only when one is offered).
+- `x`: deny every waiting call of the same script (only when a script asks).
+- Tab: show the next waiting approval.
 - `d` or `n`: deny; type a reason for the model, then Enter to deny or Esc to go back.
 - Esc outside the reason editor stops the running turn.
 

@@ -18,6 +18,8 @@ pub(crate) use stress::{OPEN_TEXT, Spec, stress};
 use transcript::transcript;
 
 #[cfg(test)]
+mod script;
+#[cfg(test)]
 mod stress;
 mod tools;
 mod transcript;
@@ -74,6 +76,7 @@ pub(crate) fn model() -> Result<Model, Error> {
                 head_seq: 0,
                 queued: 0,
                 pending_approvals: 0,
+                oldest_approval: None,
                 created_by: Actor::Master,
                 created_at: at(-ago - 60)?,
             })

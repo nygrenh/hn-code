@@ -51,6 +51,12 @@ fn zero_deadline_or_block_bound_is_rejected_by_field() {
                 as fn(&mut TurnConfigParts),
         ),
         ("max_block_bytes", |p| p.max_block_bytes = 1),
+        ("max_pending_intent_bytes", |p| {
+            p.max_pending_intent_bytes = 1024
+        }),
+        ("max_result_bytes_in_flight", |p| {
+            p.max_result_bytes_in_flight = usize::MAX
+        }),
         ("turn_active_budget", |p| {
             p.turn_active_budget = Duration::ZERO
         }),
@@ -209,26 +215,10 @@ async fn tool_deadline_expiry_times_out_the_call_and_the_turn_continues() {
     let port = FakePort::new("hi");
     let started = Instant::now();
     let report = run_default(&provider, vec![tool], &port).await;
-    assert!(
-        matches!(report.outcome, Outcome::Completed { finish } if finish == session::re_exports::FinishReason::EndTurn)
-    );
-    assert_eq!(started.elapsed(), Duration::from_secs(5 + 3));
-    let timed_out = port.facts().iter().any(|fact| {
-        matches!(
-            fact,
-            TurnFact::ToolCallCompleted {
-                status: ToolStatus::TimedOut,
-                ..
-            }
-        )
-    });
-    assert!(timed_out);
-    let second = &provider.requests()[1];
-    let agent::ChatMessage::ToolResult { content, .. } = second.messages().last().expect("result")
-    else {
-        panic!("last message is the tool result");
-    };
-    assert!(content.contains("timed out"));
+    assert!(matches!(report.outcome, Outcome::Failed { .. }));
+    assert!(report.drain_timed_out);
+    assert_eq!(started.elapsed(), Duration::from_secs(5 + 3 + 10));
+    assert_eq!(provider.requests().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

@@ -23,6 +23,8 @@ text_enum!(
         Network = "network",
         /// Touches something outside hn-code's model.
         External = "external",
+        /// Delegates to policy-checked native children.
+        Delegates = "delegates",
     }
 );
 
@@ -68,8 +70,11 @@ impl AllowRuleSpec {
     /// Whether the rule can ever change a decision. Reads are always allowed, and
     /// network or external effects need a rule that names the tool.
     pub fn can_apply(&self) -> bool {
+        if self.tool.as_str() == "run_script" {
+            return false;
+        }
         match self.effect {
-            Effect::ReadWorkspace => false,
+            Effect::ReadWorkspace | Effect::Delegates => false,
             Effect::Network | Effect::External => self.tool.as_str() != "*",
             Effect::WriteWorkspace | Effect::RunProcess => true,
         }

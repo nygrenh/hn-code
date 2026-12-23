@@ -29,14 +29,19 @@ error_base::define_error!(
 
 pub use config::{TurnConfig, TurnConfigParts};
 pub use context::{
-    AssembledContext, BlobTexts, ContextBudget, ContextInput, DEFAULT_CONTEXT_BYTES, UsageSample,
-    assemble,
+    AssembledContext, BlobTexts, ContextBudget, ContextInput, DEFAULT_CONTEXT_BYTES, ParentEnd,
+    UsageSample, assemble,
 };
-pub use convert::{effect_from_agent, effect_set_to_record, effect_to_agent, usage_to_record};
-pub use engine::{TurnPorts, TurnSpec, run_turn};
+pub use convert::{
+    effect_from_agent, effect_set_to_record, effect_to_agent, sub_call_status, usage_to_record,
+};
+pub use engine::{TurnPorts, TurnSpec, run_turn, script_prompt};
 pub use failure::{Disposition, disposition};
-pub use outcome::{OpenToolCall, Outcome, PartialBlock, TurnFailure, TurnReport};
-pub use port::{ApprovalVerdict, MAX_DELTA_BYTES, TurnDelta, TurnFact, TurnPhase, TurnPort};
+pub use outcome::{Outcome, PartialBlock, TurnFailure, TurnReport};
+pub use port::{
+    ApprovalCancel, ApprovalVerdict, MAX_DELTA_BYTES, ScriptResources, ScriptSeal, TurnDelta,
+    TurnFact, TurnPhase, TurnPort,
+};
 
 mod chunk;
 mod config;

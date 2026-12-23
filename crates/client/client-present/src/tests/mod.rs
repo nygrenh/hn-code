@@ -433,28 +433,19 @@ fn local_server_wording_covers_found_key_and_none() {
 }
 
 #[test]
-fn remembering_offers_the_narrowest_scope_first_in_plain_words() {
-    use crate::{RememberScope, ToolKind};
-    let run = RememberScope::offered(ToolKind::Run);
-    assert_eq!(
-        run,
-        [RememberScope::CommandStart, RememberScope::Everything]
-    );
-    assert_eq!(
-        RememberScope::CommandStart.label(ToolKind::Run),
-        "Commands starting with…"
-    );
-    assert_eq!(
-        RememberScope::Everything.label(ToolKind::Run),
-        "Every command"
-    );
-    assert_eq!(
-        RememberScope::offered(ToolKind::Edit),
-        [RememberScope::FilePattern, RememberScope::Everything]
-    );
-    for kind in [ToolKind::Run, ToolKind::Edit, ToolKind::Other] {
-        for scope in RememberScope::offered(kind) {
-            let text = scope.label(kind);
+fn remembering_is_offered_in_plain_words() {
+    use client_state::view::{AllowRule, RuleMatcher, ToolEffect};
+    for tool in ["run_command", "edit", "write", "mystery"] {
+        for matcher in [
+            RuleMatcher::Any,
+            RuleMatcher::ArgvPrefix(vec!["cargo".into(), "test".into()]),
+            RuleMatcher::PathGlob("src/a.rs".into()),
+        ] {
+            let text = crate::remember_label(&AllowRule {
+                tool: tool.into(),
+                effect: ToolEffect::RunProcess,
+                matcher,
+            });
             assert!(!text.contains("glob") && !text.contains("argv") && !text.contains("prefix"));
         }
     }

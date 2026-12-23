@@ -13,5 +13,8 @@ mod e2e;
 mod invite;
 mod projects;
 mod reset;
+// Reads `/proc` to see which helpers are alive.
+#[cfg(target_os = "linux")]
+mod script;
 mod stale;
 mod tools;

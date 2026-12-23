@@ -121,14 +121,15 @@ pub(super) async fn end_action(
     let (outcome, class, effects) = end_columns(event.end);
     let exit_code = event.exit_code.map(i64::from);
     let output = event.output.as_ref().map(|output| blob(&output.digest));
+    let output_media = event.output.as_ref().map(|value| value.media_type.as_str());
     let preview = event.output_preview.as_str();
     let duration = int(event.duration_ms, "duration_ms")?;
     let finished = seq(finished)?;
     let changed = sqlx::query!(
         "UPDATE workspace_actions SET outcome = ?1, failure_class = ?2, interrupted_effects = ?3,
            exit_code = ?4, output_blob = ?5, output_preview = ?6, duration_ms = ?7,
-           finished_seq = ?8
-         WHERE item_id = ?9 AND finished_seq IS NULL",
+           finished_seq = ?8, output_media_type = ?9
+         WHERE item_id = ?10 AND finished_seq IS NULL",
         outcome,
         class,
         effects,
@@ -137,6 +138,7 @@ pub(super) async fn end_action(
         preview,
         duration,
         finished,
+        output_media,
         item,
     )
     .execute(&mut *conn)
@@ -155,7 +157,7 @@ pub(crate) async fn read_open_actions(
         r#"SELECT w.item_id, w.attempt_id, w.outcome, w.failure_class,
                   w.interrupted_effects, w.exit_code, w.output_blob, w.output_preview,
                   w.duration_ms, w.started_seq, w.finished_seq,
-                  o.size AS "output_size?", o.media_type AS "output_media_type?"
+                  o.size AS "output_size?", w.output_media_type AS "output_media_type?"
            FROM workspace_actions w
            LEFT JOIN blobs o ON o.digest = w.output_blob
            WHERE w.finished_seq IS NULL ORDER BY w.item_id"#

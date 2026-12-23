@@ -3,8 +3,8 @@
 use crate::prelude::*;
 
 use session::{
-    SpoolOwner, SpooledOutput, ToolPhase,
-    re_exports::{BlobRef, BoundedText, MediaType},
+    SpoolOwner, SpooledOutput, ToolDecision, ToolPhase,
+    re_exports::{BlobRef, BoundedText, MediaType, ToolCallId},
 };
 use tokio::time::timeout;
 use work_queue::Lane;
@@ -31,6 +31,19 @@ impl SessionActor {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The delegated call that is executing; at most one is.
+    pub(super) fn open_script(&self) -> Option<ToolCallId> {
+        let running = self.session.state().running()?;
+        let mut tools = running.tools().iter();
+        tools
+            .find(|(_, tool)| {
+                tool.parent.is_none()
+                    && tool.decision == ToolDecision::Delegated
+                    && tool.phase == ToolPhase::Running
+            })
+            .map(|(call, _)| *call)
     }
 
     /// Open tool calls and executing workspace items: the spools an interruption attaches.
@@ -62,6 +75,12 @@ impl SessionActor {
 
     async fn publish_spool(&self, owner: SpoolOwner) -> Result<SpooledOutput, Error> {
         let key = spool_key(owner);
+        if self.ports.operations.owns(key.as_tool_call()) {
+            return Err(session_runtime_err!(
+                Blob,
+                "spool still has a physical owner"
+            ));
+        }
         let deadline = self.config.parts().store_op_deadline;
         let present = timeout(deadline, self.ports.spools.keys())
             .await
@@ -100,10 +119,11 @@ impl SessionActor {
             return;
         };
         let blocks: Vec<SpoolKey> = self.block_spool_keys().collect();
-        for key in keys
-            .into_iter()
-            .filter(|key| !keep.contains(key) && !blocks.contains(key))
-        {
+        for key in keys.into_iter().filter(|key| {
+            !keep.contains(key)
+                && !blocks.contains(key)
+                && !self.ports.operations.owns(key.as_tool_call())
+        }) {
             if let Ok(Ok(spool)) = timeout(deadline, self.ports.spools.open(key)).await {
                 let _discarded = timeout(deadline, spool.discard()).await;
             }

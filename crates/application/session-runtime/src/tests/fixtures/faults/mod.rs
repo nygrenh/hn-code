@@ -33,6 +33,14 @@ pub(crate) enum Target {
     BlockCompleted,
     /// The commit holding `TurnStarted`.
     TurnStarted,
+    /// The commit holding `ApprovalRequested`.
+    ApprovalRequested,
+    /// The commit completing a script's child.
+    ChildCompleted,
+    /// The commit completing a script.
+    ParentCompleted,
+    /// The commit with this many commits before it since arming.
+    Nth(usize),
 }
 
 /// What happens to the targeted commit.
@@ -42,6 +50,10 @@ pub(crate) enum Fault {
     HangBefore,
     /// Commits, then never answers: the process dies after `COMMIT`.
     HangAfter,
+    /// Waits for the release, then commits.
+    HoldBefore(Arc<Notify>),
+    /// Commits, then answers after the release.
+    HoldAfter(Arc<Notify>),
     /// Cancels the token, then commits: a shutdown landing during the commit.
     Cancel(CancellationToken),
     /// Fails with this store error and writes nothing.
@@ -54,6 +66,7 @@ pub(crate) struct Rule {
     target: Target,
     fault: Fault,
     fired: AtomicBool,
+    seen: AtomicUsize,
     /// Notified when the fault fired.
     pub(crate) hit: Notify,
 }
@@ -64,17 +77,33 @@ impl Rule {
             target,
             fault,
             fired: AtomicBool::new(false),
+            seen: AtomicUsize::new(0),
             hit: Notify::new(),
         })
     }
 
     fn matches(&self, commit: &SessionCommit) -> bool {
+        if let Target::Nth(nth) = self.target {
+            return self.seen.fetch_add(1, Ordering::SeqCst) == nth;
+        }
         commit.events().iter().any(|event| {
             matches!(
                 (self.target, event.record.record().decode_body()),
                 (Target::Recovery, Ok(EventBody::Recovered(_)))
                     | (Target::BlockCompleted, Ok(EventBody::BlockCompleted(_)))
                     | (Target::TurnStarted, Ok(EventBody::TurnStarted(_)))
+                    | (
+                        Target::ApprovalRequested,
+                        Ok(EventBody::ApprovalRequested(_))
+                    )
+            ) || matches!(
+                (self.target, event.record.record().decode_body()),
+                (Target::ChildCompleted, Ok(EventBody::ToolCallCompleted(end)))
+                    if end.child_digest.is_none()
+            ) || matches!(
+                (self.target, event.record.record().decode_body()),
+                (Target::ParentCompleted, Ok(EventBody::ToolCallCompleted(end)))
+                    if end.child_digest.is_some()
             )
         })
     }
@@ -214,6 +243,17 @@ impl SessionDb for FaultyDb {
                     rule.hit.notify_one();
                     std::future::pending().await
                 }
+                Fault::HoldBefore(release) => {
+                    rule.hit.notify_one();
+                    release.notified().await;
+                    self.inner.commit(lease, commit).await
+                }
+                Fault::HoldAfter(release) => {
+                    let receipt = self.inner.commit(lease, commit).await?;
+                    rule.hit.notify_one();
+                    release.notified().await;
+                    Ok(receipt)
+                }
                 Fault::Cancel(token) => {
                     token.cancel();
                     self.inner.commit(lease, commit).await
@@ -275,6 +315,56 @@ impl SessionDb for FaultyDb {
         self.inner.branch_view(leaf, limits)
     }
 
+    fn read_children(
+        &self,
+        parent: session::re_exports::ToolCallId,
+        cursor: Option<session::ChildCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<session::ChildPage, session::Error>> {
+        self.inner.read_children(parent, cursor, byte_limit)
+    }
+    fn read_open_children(
+        &self,
+        parent: session::re_exports::ToolCallId,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<session::OpenChildren, session::Error>> {
+        self.inner.read_open_children(parent, byte_limit)
+    }
+    fn parent_turn(
+        &self,
+        turn: TurnId,
+    ) -> BoxFuture<'_, Result<Option<session::ParentTurn>, session::Error>> {
+        self.inner.parent_turn(turn)
+    }
+
+    fn read_scripts(
+        &self,
+        turn: TurnId,
+        cursor: Option<session::ScriptCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<session::ScriptPage, session::Error>> {
+        self.inner.read_scripts(turn, cursor, byte_limit)
+    }
+    fn tool_call(
+        &self,
+        call: session::re_exports::ToolCallId,
+    ) -> BoxFuture<'_, Result<Option<session::ToolCallRecord>, session::Error>> {
+        self.inner.tool_call(call)
+    }
+    fn store_manifest(
+        &self,
+        turn: TurnId,
+    ) -> BoxFuture<'_, Result<Option<BlobRef>, session::Error>> {
+        self.inner.store_manifest(turn)
+    }
+    fn list_approvals(
+        &self,
+        filter: session::ApprovalListFilter,
+        before: Option<EventSeq>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<ApprovalRecord>, session::Error>> {
+        self.inner.list_approvals(filter, before, limit)
+    }
     fn user_message(
         &self,
         turn: TurnId,

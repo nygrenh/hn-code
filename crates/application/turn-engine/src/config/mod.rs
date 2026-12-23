@@ -3,8 +3,13 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
+use crate::engine::{MAX_INTENT_BYTES, MAX_RESULT_BYTES};
+
 const MIN_BLOCK_BYTES: usize = 4;
 const MINUTE: u64 = 60;
+const MEBIBYTE: usize = 1024 * 1024;
+// The byte semaphores count in u32 permits.
+const MAX_BUDGET_BYTES: usize = u32::MAX as usize >> 1;
 
 /// The unvalidated values of a [`TurnConfig`]; [`Default`] holds the S3-1 defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +34,10 @@ pub struct TurnConfigParts {
     pub store_op_deadline: Duration,
     /// Largest block; a longer one ends and a new one starts.
     pub max_block_bytes: usize,
+    /// Argument bytes of one script's open calls; a call past it is refused.
+    pub max_pending_intent_bytes: usize,
+    /// Result bytes one script's children may hold undelivered; past it they wait to start.
+    pub max_result_bytes_in_flight: usize,
 }
 
 impl Default for TurnConfigParts {
@@ -43,7 +52,9 @@ impl Default for TurnConfigParts {
             resource_wait_max: Duration::from_secs(10 * MINUTE),
             stop_drain_deadline: Duration::from_secs(10),
             store_op_deadline: Duration::from_secs(10),
-            max_block_bytes: 8 * 1024 * 1024,
+            max_block_bytes: 8 * MEBIBYTE,
+            max_pending_intent_bytes: 32 * MEBIBYTE,
+            max_result_bytes_in_flight: 64 * MEBIBYTE,
         }
     }
 }
@@ -58,7 +69,8 @@ impl TurnConfig {
     /// # Errors
     ///
     /// Returns [`ErrorKind::InvalidConfig`] naming the field for a zero deadline or
-    /// count, or a `max_block_bytes` that cannot hold one character. No side effects.
+    /// count, a `max_block_bytes` that cannot hold one character, or a byte budget
+    /// below its largest single charge. No side effects.
     pub fn try_new(parts: TurnConfigParts) -> Result<Self, Error> {
         let deadlines = [
             ("provider_first_event", parts.provider_first_event),
@@ -75,6 +87,24 @@ impl TurnConfig {
         }
         if parts.max_block_bytes < MIN_BLOCK_BYTES {
             return Err(invalid("max_block_bytes"));
+        }
+        // Each budget must fit its largest single charge, or that call could never run.
+        let budgets = [
+            (
+                "max_pending_intent_bytes",
+                parts.max_pending_intent_bytes,
+                MAX_INTENT_BYTES,
+            ),
+            (
+                "max_result_bytes_in_flight",
+                parts.max_result_bytes_in_flight,
+                MAX_RESULT_BYTES,
+            ),
+        ];
+        for (field, value, least) in budgets {
+            if !(least..=MAX_BUDGET_BYTES).contains(&value) {
+                return Err(invalid(field));
+            }
         }
         Ok(Self(parts))
     }

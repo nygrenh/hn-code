@@ -217,16 +217,19 @@ fn every_event() -> Vec<SessionEvent> {
         .into(),
         turn_finished(TurnEnd::Completed).into(),
         turn_finished(TurnEnd::Stopped {
+            effects: work_queue::Effects::None,
             stop_item_id: Some(item(2)),
         })
         .into(),
         turn_finished(TurnEnd::Failed {
+            effects: work_queue::Effects::None,
             class: FailureClass::ContextTooLarge,
             message: Some(text("too large")),
             detail: None,
         })
         .into(),
         turn_finished(TurnEnd::Failed {
+            effects: work_queue::Effects::None,
             class: FailureClass::ProviderModelUnavailable,
             message: Some(text("no endpoint")),
             detail: Some(text("0 endpoints available")),
@@ -251,6 +254,7 @@ fn every_event() -> Vec<SessionEvent> {
             round: 1,
             status: ModelCallStatus::Error,
             finish_reason: Some(FinishReason::ToolUse),
+            intent_count: 1,
             error_class: Some(FailureClass::ProviderTimeout),
             usage: Usage::default(),
             latency_ms: 1,
@@ -264,6 +268,15 @@ fn every_event() -> Vec<SessionEvent> {
                     ..blob()
                 }),
             }),
+        }
+        .into(),
+        hn_code_session::RoundAdmissionClosed {
+            turn_id: turn(1),
+            round: 1,
+            admission: records::RoundAdmission {
+                admitted: 1,
+                cutoff: Some(records::RoundCutoff::Steer),
+            },
         }
         .into(),
         BlockStarted {
@@ -291,11 +304,17 @@ fn every_event() -> Vec<SessionEvent> {
             turn_id: turn(1),
             tool_call_id: call,
             round: 1,
-            ordinal: 0,
-            provider_call_id: text("p"),
+            origin: records::ToolOrigin::Model {
+                ordinal: 0,
+                provider_call_id: text("p"),
+            },
             tool_name: text("t"),
             effects: EffectSet::default().with(records::Effect::External),
             args: ArgsContent::Inline(text("{}")),
+            args_digest: integrity_base::BlobDigest::of(b"{}"),
+            args_size: 2,
+            environment: None,
+            subject: records::ToolSubject::Other(text("subject")),
             decision: ToolDecision::RuleAllowed(RuleId::from_bytes([1; 16])),
         }
         .into(),
@@ -304,6 +323,7 @@ fn every_event() -> Vec<SessionEvent> {
             tool_call_id: call,
             attempt_id: AttemptId::from_bytes([1; 16]),
             deadline_ms: 1,
+            deadline_class: event_records::ToolDeadline::Native,
         }
         .into(),
         ToolCallCompleted {
@@ -318,6 +338,16 @@ fn every_event() -> Vec<SessionEvent> {
             diff: Some(diff()),
             duration_ms: Some(2),
             partial_effects: work_queue::Effects::Possible,
+            child_digest: None,
+            capture: Some(records::ToolCapture {
+                state: records::CaptureState::Complete,
+                retained_start: 0,
+                retained_bytes: blob().size,
+                total_bytes: Some(blob().size),
+                loss: None,
+                inline: None,
+            }),
+            store_manifest: None,
         }
         .into(),
         ApprovalRequested {
@@ -328,6 +358,10 @@ fn every_event() -> Vec<SessionEvent> {
             effects: EffectSet::default(),
             args_preview: text("{}"),
             args: Some(blob()),
+            args_digest: blob().digest,
+            args_size: blob().size,
+            environment: None,
+            remember_scopes: event_records::BoundedVec::default(),
             timeout_at: Some(timestamp),
         }
         .into(),
@@ -390,7 +424,7 @@ fn every_event() -> Vec<SessionEvent> {
 fn every_kind_round_trips_through_canonical_bytes() {
     let events = every_event();
     let kinds: std::collections::BTreeSet<_> = events.iter().map(|event| event.kind()).collect();
-    assert_eq!(kinds.len(), 24, "every registered kind is covered");
+    assert_eq!(kinds.len(), 25, "every registered kind is covered");
     for event in events {
         let body = EventBody::try_from(event.clone()).unwrap();
         let meta = RecordMeta {
@@ -411,6 +445,7 @@ fn every_kind_round_trips_through_canonical_bytes() {
 fn every_failure_class_round_trips_through_its_stored_code() {
     for class in FailureClass::ALL.iter().copied() {
         let event = turn_finished(TurnEnd::Failed {
+            effects: work_queue::Effects::None,
             class,
             message: None,
             detail: None,
@@ -419,6 +454,7 @@ fn every_failure_class_round_trips_through_its_stored_code() {
         assert_eq!(TurnFinished::try_from(body).unwrap(), event);
     }
     let billing = records::TurnFinished::try_from(turn_finished(TurnEnd::Failed {
+        effects: work_queue::Effects::None,
         class: FailureClass::ProviderBilling,
         message: None,
         detail: None,
@@ -586,6 +622,7 @@ fn debug_output_redacts_user_content() {
     let denied: SessionEvent = resolved(ApprovalResolution::Denied, Some(secret)).into();
     assert!(!format!("{denied:?}").contains(secret));
     let failed = TurnEnd::Failed {
+        effects: work_queue::Effects::None,
         class: FailureClass::Internal,
         message: Some(text(secret)),
         detail: Some(text(secret)),

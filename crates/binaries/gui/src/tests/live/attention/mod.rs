@@ -87,7 +87,8 @@ fn approval(master: u8) -> (Key, AttentionEntry) {
         state: AttentionState::AwaitingApproval {
             approval,
             tool: "read_file".into(),
-            args_preview: "notes.md".into(),
+            args_preview: r#"{"path":"notes.md"}"#.into(),
+            count: 1,
         },
         resolved: None,
     };

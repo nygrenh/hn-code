@@ -11,7 +11,8 @@
 pub use integrity_base::BlobDigest;
 pub use outcome::{CommandOutput, CommandResult, CommandStatus, SpooledOutput, Termination};
 pub use port::{
-    CommandExecutor, ExecutionIo, NoProgress, OutputProgress, OutputSpool, OutputStream,
+    ClosedNotice, CommandExecutor, ExecutionIo, NoProgress, OutputProgress, OutputSpool,
+    OutputStream,
 };
 pub use request::{
     CommandLine, CommandRequest, DEFAULT_PREVIEW_BYTES, Environment, MAX_COMMAND_BYTES,

@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use session::SessionEvent;
 use tokio::time::sleep;
@@ -209,4 +209,68 @@ async fn stop_running(handle: &crate::SessionHandle) {
         .await
         .expect("stop in time")
         .expect("stop");
+}
+
+/// A subscriber whose commit notices are late: the live message alone finds the head.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delta_ahead_of_its_start_replays_one_page_per_step_up_to_the_head() {
+    let mut harness = Harness::new(vec![hanging_round(&["hello"])], config(|_| {})).await;
+    let (handle, _exit) = harness.start().await;
+    enqueue(&handle, "go").await;
+    let mut watcher = subscribe(&handle, 0, None, DeltaMode::On).await;
+    let mut block = None;
+    while block.is_none() {
+        block = decode(&next(&mut watcher).await)
+            .iter()
+            .find_map(|event| match event {
+                SessionEvent::BlockStarted(started) => Some((started.block_id, started.turn_id)),
+                _ => None,
+            });
+    }
+    let (block, turn) = block.expect("block started");
+    let head = handle.status().current().head_seq.get();
+
+    let (_silent, notices) = tokio::sync::broadcast::channel(4);
+    let live = Arc::new(crate::live::Live::new(16));
+    let (snapshot, receiver) = live.subscribe();
+    let mut late = crate::Subscription::new(crate::subscription::Attach {
+        db: Arc::from(harness.reader().await),
+        store_deadline: super::fixtures::WAIT,
+        page_bytes: 1,
+        head_seq: 1,
+        head_hash: None,
+        after_seq: 1,
+        notices,
+        status: handle.status(),
+        live: Some((Arc::clone(&live), snapshot, receiver)),
+    });
+    assert!(matches!(
+        next(&mut late).await,
+        SubscriptionItem::Live { next: 2 }
+    ));
+    assert!(matches!(next(&mut late).await, SubscriptionItem::Status(_)));
+    // A block nothing committed is dropped after the replay; the open one is delivered.
+    let unknown = session::re_exports::BlockId::from_bytes([9; 16]);
+    for block in [unknown, block] {
+        live.open(block, turn, event_records::BlockKind::Text);
+        live.delta(block, "tail");
+    }
+    let mut seen = Vec::new();
+    let delta = loop {
+        match next(&mut late).await {
+            item @ SubscriptionItem::Events(_) => {
+                seen.extend(seqs(&item));
+                assert_eq!(seqs(&item).len(), 1, "one bounded page per step");
+                assert_eq!(late.is_behind(), seen.last() != Some(&head));
+            }
+            SubscriptionItem::Status(_) => {}
+            other => break other,
+        }
+    };
+    assert_eq!(seen, (2..=head).collect::<Vec<_>>());
+    assert!(matches!(
+        delta,
+        SubscriptionItem::BlockDelta { block_id, delta_seq: 1, .. } if block_id == block
+    ));
+    stop_running(&handle).await;
 }

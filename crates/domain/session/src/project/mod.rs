@@ -96,6 +96,11 @@ pub enum ProjectionChange {
         /// The event.
         completed_seq: EventSeq,
     },
+    /// Closes round admission.
+    ModelAdmissionClosed {
+        event: Box<crate::RoundAdmissionClosed>,
+        closed_seq: EventSeq,
+    },
     /// Inserts `tool_calls`.
     ToolCallInserted(Box<ToolCallRecord>),
     /// Sets `tool_calls.state` to `awaiting_approval`.
@@ -114,6 +119,8 @@ pub enum ProjectionChange {
         tool_call_id: id_base::ToolCallId,
         /// The attempt.
         attempt_id: id_base::AttemptId,
+        deadline_class: event_records::ToolDeadline,
+        deadline_ms: u64,
         /// The event.
         started_seq: EventSeq,
     },
@@ -123,6 +130,11 @@ pub enum ProjectionChange {
         event: Box<ToolCallCompleted>,
         /// The event.
         completed_seq: EventSeq,
+    },
+    /// Updates the durable folded tool progress.
+    ToolProgressChanged {
+        turn_id: TurnId,
+        progress: Box<crate::RunningToolProgress>,
     },
     /// Inserts `approvals` as pending.
     ApprovalInserted(Box<ApprovalRecord>),
@@ -163,7 +175,7 @@ impl TurnEnded {
     pub(crate) fn write_to(&self, turn: &mut TurnRecord) {
         turn.state = turn_end_state(&self.event.end);
         turn.failure_class = self.failure_class();
-        turn.interrupted_effects = self.interrupted_effects();
+        turn.ending_effects = self.ending_effects();
         turn.rounds = self.event.rounds;
         turn.usage = self.event.usage;
         turn.active_ms = Some(self.event.active_ms);
@@ -179,12 +191,9 @@ impl TurnEnded {
         }
     }
 
-    /// Returns `turns.interrupted_effects`.
-    pub fn interrupted_effects(&self) -> Option<Effects> {
-        match &self.event.end {
-            TurnEnd::Interrupted { effects, .. } => Some(*effects),
-            _ => None,
-        }
+    /// Returns `turns.ending_effects`.
+    pub fn ending_effects(&self) -> Option<Effects> {
+        self.event.end.ending_effects()
     }
 
     /// Returns `turns.state`.
@@ -273,9 +282,19 @@ pub fn project(state: &SessionState, record: &EventRecord) -> Result<ProjectionD
         at: record.occurred_at(),
         actor: actor_from_record(record.actor()),
     };
+    let progress = state.running().and_then(|running| {
+        running
+            .progress_after(&event)
+            .map(|progress| ProjectionChange::ToolProgressChanged {
+                turn_id: running.turn_id(),
+                progress: Box::new(progress),
+            })
+    });
+    let mut changes = changes::changes(state, event, context);
+    changes.extend(progress);
     Ok(ProjectionDelta {
         head: Some(record.seq()),
-        changes: changes::changes(state, event, context),
+        changes,
     })
 }
 

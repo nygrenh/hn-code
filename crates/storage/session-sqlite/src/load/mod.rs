@@ -10,8 +10,8 @@ use crate::{
     commit::AttemptRow,
     meta::select_meta,
     projection::{
-        read_all_approvals, read_all_turns, read_blocks, read_model_calls, read_open_actions,
-        read_rules, read_tool_calls, select_approval, select_user_message,
+        read_active_approvals, read_all_turns, read_blocks, read_model_calls, read_open_actions,
+        read_rules, read_running_tool_calls, select_approval, select_user_message,
     },
     queue::{read_live_items, select_meta as select_queue_meta},
     state::read_summary,
@@ -33,10 +33,13 @@ impl SqliteSessionDb {
             Some(turn) => Some(RunningRows {
                 blocks: read_blocks(&mut tx, turn).await?,
                 model_calls: read_model_calls(&mut tx, turn).await?,
-                tool_calls: read_tool_calls(&mut tx, turn).await?,
+                tool_calls: read_running_tool_calls(&mut tx, turn).await?,
+                tool_progress: crate::projection::progress::read(&mut tx, turn).await?,
             }),
         };
-        let approvals = read_all_approvals(&mut tx).await?;
+        let approvals = read_active_approvals(&mut tx).await?;
+        let seen_approvals = crate::projection::seen_approval_ids(&mut tx).await?;
+        let seen_tool_ids = crate::projection::progress::seen_all(&mut tx).await?;
         let open_actions = read_open_actions(&mut tx).await?;
         let items = read_live_items(&mut tx).await?;
         let attempts = read_started_attempts(&mut tx).await?;
@@ -48,6 +51,8 @@ impl SqliteSessionDb {
             turns,
             running,
             approvals,
+            seen_approvals,
+            seen_tool_ids,
             open_actions,
             items,
             attempts,
@@ -61,6 +66,16 @@ impl SqliteSessionDb {
     ) -> StoreResult<Option<MessageRecord>> {
         let mut tx = self.begin_read().await?;
         select_user_message(&mut tx, turn).await
+    }
+
+    pub(crate) async fn read_approval_page(
+        &self,
+        filter: session::ApprovalListFilter,
+        before: Option<event_records::EventSeq>,
+        limit: u32,
+    ) -> StoreResult<Vec<ApprovalRecord>> {
+        let mut tx = self.begin_read().await?;
+        crate::projection::list_approvals(&mut tx, filter, before, limit).await
     }
 
     pub(crate) async fn read_approval(

@@ -72,11 +72,29 @@ fn numeric_values_reject_values_outside_their_ranges() {
 fn message_bounds_cover_blob_size_and_attachment_count() {
     let digest = BlobDigest::from_bytes([1; 32]);
     let preview = ContentPreview::new("p").unwrap();
-    assert!(MessageContent::blob(digest, preview.clone(), 64 * 1024 * 1024).is_ok());
-    assert!(MessageContent::blob(digest, preview, 64 * 1024 * 1024 + 1).is_err());
+    assert!(
+        MessageContent::blob(
+            digest,
+            preview.clone(),
+            64 * 1024 * 1024,
+            hn_code_work_queue::UploadMediaType::new("text/plain").unwrap()
+        )
+        .is_ok()
+    );
+    assert!(
+        MessageContent::blob(
+            digest,
+            preview,
+            64 * 1024 * 1024 + 1,
+            hn_code_work_queue::UploadMediaType::new("text/plain").unwrap()
+        )
+        .is_err()
+    );
     let attachment = Attachment {
         digest,
         name: AttachmentName::new("a").unwrap(),
+        size: 1,
+        media_type: hn_code_work_queue::UploadMediaType::new("text/plain").unwrap(),
     };
     let content = MessageContent::inline("x").unwrap();
     assert!(TurnMessage::new(content.clone(), vec![attachment.clone(); 16]).is_ok());

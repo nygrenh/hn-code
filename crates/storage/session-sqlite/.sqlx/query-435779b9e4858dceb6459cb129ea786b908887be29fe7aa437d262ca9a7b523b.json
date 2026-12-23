@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE workspace_actions SET outcome = ?1, failure_class = ?2, interrupted_effects = ?3,\n           exit_code = ?4, output_blob = ?5, output_preview = ?6, duration_ms = ?7,\n           finished_seq = ?8, output_media_type = ?9\n         WHERE item_id = ?10 AND finished_seq IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "435779b9e4858dceb6459cb129ea786b908887be29fe7aa437d262ca9a7b523b"
+}

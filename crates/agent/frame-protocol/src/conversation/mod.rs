@@ -33,7 +33,6 @@ pub struct Conversation {
     helper_transfer: Option<Transfer>,
     pending: BTreeSet<u64>,
     last_call: Option<u64>,
-    waiting: BTreeSet<u64>,
     state_request: Option<u64>,
     last_state: Option<u64>,
 }
@@ -80,7 +79,6 @@ impl Conversation {
             helper_transfer: None,
             pending: BTreeSet::new(),
             last_call: None,
-            waiting: BTreeSet::new(),
             state_request: None,
             last_state: None,
         }
@@ -166,10 +164,11 @@ impl Conversation {
             }
             (Stage::Check, Helper, CheckDiagnostic { .. }) => {}
             (Stage::Check, Helper, ComputeReady) => self.stage = Stage::Ready,
-            (Stage::Ready, Master, ComputeStart { lease_ms })
-            | (Stage::Resume, Master, Resume { lease_ms })
-                if *lease_ms > 0 =>
-            {
+            (Stage::Ready, Master, ComputeStart { lease_ms }) if *lease_ms > 0 => {
+                self.stage = Stage::Running;
+                self.phase = Phase::Compute;
+            }
+            (Stage::Resume, Master, Resume) => {
                 self.stage = Stage::Running;
                 self.phase = Phase::Compute;
             }
@@ -179,21 +178,22 @@ impl Conversation {
                 Helper,
                 Call {
                     call_id,
-                    eager,
+                    site,
                     range,
                     ..
                 },
             ) => {
                 range.validate(self.source_len)?;
+                if let CallSite::Gathered { await_range, .. } = site
+                    && !await_range.validate(self.source_len)?.contains(*range)
+                {
+                    return Err(frame_err!(InvalidRange, "call lies outside its gather"));
+                }
                 if self.last_call.is_some_and(|last| *call_id <= last) {
                     return Err(frame_err!(Protocol, "duplicate or unordered call id"));
                 }
                 self.last_call = Some(*call_id);
                 self.pending.insert(*call_id);
-                if *eager {
-                    self.waiting.insert(*call_id);
-                    self.suspend();
-                }
             }
             (
                 Stage::Running,
@@ -207,20 +207,18 @@ impl Conversation {
                 if !call_ids.iter().copied().eq(self.pending.iter().copied()) {
                     return Err(frame_err!(Protocol, "unknown pending call id"));
                 }
-                self.waiting = self.pending.clone();
                 self.suspend();
             }
             (Stage::Waiting, Master, Results { items }) if self.state_request.is_none() => {
                 if items
                     .iter()
-                    .any(|item| !self.waiting.contains(&item.call_id))
+                    .any(|item| !self.pending.contains(&item.call_id))
                 {
                     return Err(frame_err!(Protocol, "unexpected call result"));
                 }
                 for item in items {
                     self.pending.remove(&item.call_id);
                 }
-                self.waiting.clear();
                 self.stage = Stage::Resume;
             }
             (Stage::Running, Helper, State { request_id, .. }) => {

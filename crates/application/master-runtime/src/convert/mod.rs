@@ -26,7 +26,11 @@ pub(crate) fn summary(from: &session::SessionSummary) -> Result<SessionSummary, 
             TitleOrigin::Auto => TitleSource::Auto,
             TitleOrigin::User => TitleSource::User,
         },
-        status: status(from.status, from.pending_approval)?,
+        status: status(
+            from.status,
+            from.pending_approval,
+            from.pending_approval_count,
+        )?,
         mode: mode(from.mode),
         default_profile: from.default_profile_id,
         queued,
@@ -42,14 +46,21 @@ pub(crate) fn summary(from: &session::SessionSummary) -> Result<SessionSummary, 
 pub(crate) fn status(
     status: session::SessionStatus,
     pending: Option<id_base::ApprovalId>,
+    count: u32,
 ) -> Result<SessionStatus, Error> {
+    if (pending.is_some() != (count > 0))
+        || (status == session::SessionStatus::AwaitingApproval) != (count > 0)
+    {
+        return Err(invalid("pending_approval"));
+    }
     Ok(match status {
         session::SessionStatus::Idle => SessionStatus::Idle,
         session::SessionStatus::Queued => SessionStatus::Queued,
         session::SessionStatus::Running => SessionStatus::Running,
-        session::SessionStatus::AwaitingApproval => {
-            SessionStatus::AwaitingApproval(pending.ok_or_else(|| invalid("pending_approval"))?)
-        }
+        session::SessionStatus::AwaitingApproval => SessionStatus::AwaitingApproval(
+            pending.ok_or_else(|| invalid("pending_approval"))?,
+            std::num::NonZeroU32::new(count).ok_or_else(|| invalid("pending_approval_count"))?,
+        ),
         session::SessionStatus::Error(ErrorReason::Failed) => {
             SessionStatus::Error(SessionErrorReason::Failed)
         }

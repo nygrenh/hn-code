@@ -45,11 +45,13 @@ pub use catalog::{
     ReasoningEfforts, ReasoningSupport, SupportedParams,
 };
 pub use delegated::{
-    BranchReads, ByteRange, CallableSet, CancelReason, CorrelationKey, DelegatedTool, Dispatch,
-    MAX_RANGE_BYTES, MAX_SCRIPT_SOURCE_BYTES, MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES,
-    OutputWrite, RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptSource,
-    ScriptStore, SourceSpan, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
-    SubCallStatus, SubCallTicket, SubCalls, ToolComposition,
+    BranchReads, ByteRange, CallPage, CallRow, CallState, CallableSet, CancelReason, CaptureState,
+    CorrelationKey, DelegatedTool, Dispatch, MAX_PAGE_CURSOR_BYTES, MAX_RANGE_BYTES,
+    MAX_SCRIPT_OUTPUT_BYTES, MAX_SCRIPT_SOURCE_BYTES, MAX_SCRIPT_TIMEOUT, MAX_STORE_KEY_BYTES,
+    MAX_STORE_VALUE_BYTES, OutputCapture, OutputWrite, PageCursor, RangeRead, ScriptContext,
+    ScriptOptions, ScriptOutput, ScriptPorts, ScriptReport, ScriptSource, ScriptStore, SourceSpan,
+    StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket,
+    SubCalls, ToolComposition,
 };
 pub use detail::{MAX_PROVIDER_DETAIL_BYTES, ProviderDetail};
 pub use diff::{
@@ -67,8 +69,8 @@ pub use request::{
 };
 pub use served::{MAX_SERVED_MODEL_BYTES, MAX_SERVED_PROVIDER_BYTES, ServedModel, ServedProvider};
 pub use tool::{
-    BlobRef, BlobSink, BodyKind, Effect, EffectSet, Entry, FieldDecl, FieldType, FieldValue,
-    MAX_RESULT_FIELD_NAME_BYTES, MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_FIELDS,
+    BlobRef, BlobSink, BodyKind, CallExecutor, Effect, EffectSet, Entry, FieldDecl, FieldType,
+    FieldValue, MAX_RESULT_FIELD_NAME_BYTES, MAX_RESULT_FIELD_TEXT_BYTES, MAX_RESULT_FIELDS,
     MAX_RESULT_INLINE_BYTES, MAX_SIGNATURE_FIELDS, MAX_TOOL_ARGS_BYTES,
     MAX_TOOL_ERROR_MESSAGE_BYTES, MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, OperationEnd,
     OperationGuard, OperationKind, OperationLedger, OperationRecord, OperationRequest,

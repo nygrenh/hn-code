@@ -3,16 +3,16 @@ use std::sync::Arc;
 
 use client_state::re_exports::{
     ApprovalId, AttemptId, BlobDigest, BlockId, ItemId, MasterId, MessageId, SessionId, Timestamp,
-    ToolCallId, TurnId,
+    ToolCallId, ToolDeadline, ToolOrigin, ToolSubject, TurnId,
 };
 use client_state::view::{
     Actor, ApprovalCardState, ApprovalView, BlobRefView, BlockKind, BlockState, BlockView,
-    ContentView, DiffFileView, DiffSummaryView, FileChange, LiveOutput, MessageOrigin, Mode,
-    OpenBlock, OutputTail, PolicyDecision, ProjectionState, Q, SessionStatus, SessionView,
-    StreamState, SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect, ToolResultView,
-    ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView,
-    UsageView, UserMessageView, WorkspaceActionResult, WorkspaceActionState, WorkspaceActionView,
-    WorkspaceOutcome,
+    ChildSummaryView, ContentView, DiffFileView, DiffSummaryView, FileChange, LiveOutput,
+    MessageOrigin, Mode, OpenBlock, OutputTail, PolicyDecision, ProjectionState, Q, SessionStatus,
+    SessionView, StreamState, SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect,
+    ToolResultView, ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState,
+    TurnView, UsageView, UserMessageView, WorkspaceActionResult, WorkspaceActionState,
+    WorkspaceActionView, WorkspaceOutcome,
 };
 use hn_code_tui_inline::{InlineOptions, InlineTerminal};
 
@@ -135,6 +135,7 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
         usage: UsageView::default(),
         rounds: Vec::new(),
         entries,
+        live_children: std::collections::BTreeMap::new(),
     }
 }
 
@@ -146,7 +147,7 @@ pub fn view(session: u8, mut turns: Vec<TurnView>) -> SessionView {
         parent = Some(turn.id);
     }
     let active_path = turns.iter().map(|turn| turn.id).collect();
-    SessionView {
+    let mut view = SessionView {
         session: session_id(session),
         project: None,
         title: String::new(),
@@ -158,14 +159,20 @@ pub fn view(session: u8, mut turns: Vec<TurnView>) -> SessionView {
         unavailable: false,
         head_seq: 0,
         server_head_seq: 0,
+        server_pending_approvals: 0,
+        oldest_approval: None,
+        pending_approval_index: std::collections::BTreeMap::new(),
         sync: SyncState::Live,
+        ahead: None,
         projection: ProjectionState::Current,
         active_leaf: turns.last().map(|turn| turn.id),
         active_path,
         turns: turns.into_iter().map(Arc::new).collect(),
         kept_records: Vec::new(),
         workspace_actions: Vec::new(),
-    }
+    };
+    view.index_approvals();
+    view
 }
 
 pub fn approval_id(n: u8) -> ApprovalId {
@@ -181,8 +188,14 @@ pub fn approval(n: u8) -> ApprovalView {
         args_preview: r#"{"argv": ["cargo", "test"]}"#.to_owned(),
         args: None,
         timeout_at: None,
+        args_digest: BlobDigest::from_bytes([5; 32]),
+        args_size: 27,
+        environment: None,
+        remember_scopes: Vec::new(),
+        requested_seq: u64::from(n),
         requested_at: at(),
         state: ApprovalCardState::Pending,
+        answered_ahead: false,
     }
 }
 
@@ -205,6 +218,7 @@ pub fn running_tool(output: LiveOutput) -> ToolCallState {
     ToolCallState::Running {
         attempt: AttemptId::from_bytes([9; 16]),
         deadline_ms: 60_000,
+        deadline_class: ToolDeadline::Native,
         started_at: at(),
         output,
     }
@@ -234,7 +248,7 @@ pub fn diff() -> DiffSummaryView {
 }
 
 pub fn completed_tool(output: &str, exit: i32) -> ToolCallState {
-    ToolCallState::Completed(ToolResultView {
+    ToolCallState::Completed(Box::new(ToolResultView {
         status: if exit == 0 {
             ToolStatus::Ok
         } else {
@@ -249,7 +263,10 @@ pub fn completed_tool(output: &str, exit: i32) -> ToolCallState {
         duration_ms: Some(1_500),
         partial_effects: client_state::view::Effects::None,
         at: at(),
-    })
+        child_digest: None,
+        capture: None,
+        store_manifest: None,
+    }))
 }
 
 /// A `run_command` call, with an approval card when `approval` is set.
@@ -258,6 +275,16 @@ pub fn tool(n: u8, state: ToolCallState, approval: Option<ApprovalView>) -> Tran
         id: ToolCallId::from_bytes([n; 16]),
         round: 1,
         ordinal: u32::from(n),
+        origin: ToolOrigin::Model {
+            provider_call_id: "call".try_into().unwrap(),
+            ordinal: u32::from(n),
+        },
+        subject: ToolSubject::Other("command".try_into().unwrap()),
+        args_digest: BlobDigest::from_bytes([5; 32]),
+        args_size: 29,
+        environment: None,
+        requested_seq: u64::from(n),
+        child_summary: ChildSummaryView::default(),
         tool: "run_command".to_owned(),
         effects: vec![ToolEffect::RunProcess],
         args: ContentView::Inline(r#"{"argv": ["cargo",   "test"]}"#.to_owned()),

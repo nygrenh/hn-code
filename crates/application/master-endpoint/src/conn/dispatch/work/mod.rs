@@ -95,18 +95,41 @@ pub(super) async fn list_approvals(
         ApprovalFilter::Recent => ApprovalListing::Recent,
     };
     let limit = usize::from(body.limit).min(MAX_APPROVALS);
-    let listed = runtime
-        .list_approvals(body.session_id, listing, limit)
-        .await
-        .map_err(failed(conn, Kind::LIST_APPROVALS))?;
+    let before = inbound::approval_before(body.before)?;
+    let (listed, more) = match body.session_id {
+        Some(session_id) => {
+            // One extra row tells whether another page follows.
+            let mut listed = runtime
+                .approval_page(session_id, listing, before, limit.saturating_add(1))
+                .await
+                .map_err(failed(conn, Kind::LIST_APPROVALS))?;
+            let more = listed.len() > limit;
+            listed.truncate(limit);
+            (listed, more)
+        }
+        None => {
+            let listed = runtime
+                .list_approvals(None, listing, limit)
+                .await
+                .map_err(failed(conn, Kind::LIST_APPROVALS))?;
+            (listed, false)
+        }
+    };
     let mut list = ApprovalList {
         approvals: listed
             .iter()
             .map(|listed| outbound::approval_summary(listed.session_id, &listed.approval))
             .collect(),
+        next: None,
     };
-    while !super::fits(conn, ServerBody::ApprovalList(list.clone())) && !list.approvals.is_empty() {
+    if more {
+        list.next = list.approvals.last().map(|last| last.requested_seq);
+    }
+    while list.approvals.len() > 1 && !super::fits(conn, ServerBody::ApprovalList(list.clone())) {
         list.approvals.truncate(list.approvals.len() / 2);
+        list.next = body
+            .session_id
+            .and_then(|_| list.approvals.last().map(|last| last.requested_seq));
     }
     Ok(ServerBody::ApprovalList(list))
 }

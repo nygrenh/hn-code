@@ -14,6 +14,8 @@ path = "src/main.rs"
 agent = { workspace = true }
 agent-openai = { workspace = true }
 agent-openrouter = { workspace = true }
+# The delegated script tool over the sandboxed helper.
+agent-script = { workspace = true }
 base = { workspace = true }
 blobs-fs = { workspace = true }
 catalog = { workspace = true }
@@ -29,6 +31,8 @@ master-runtime = { workspace = true }
 master-sqlite = { workspace = true }
 observe-base = { workspace = true }
 process-base = { workspace = true }
+# Ends process trees whose owners went away.
+process-tree-base = { workspace = true }
 runtime-base = { workspace = true }
 session-runtime = { workspace = true }
 session-sqlite = { workspace = true }

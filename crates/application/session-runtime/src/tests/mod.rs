@@ -1,4 +1,5 @@
 //! Actor tests against a real SQLite session, a fake provider and fake master ports.
+#![expect(clippy::indexing_slicing, reason = "test assertions")]
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -10,6 +11,7 @@ mod approval;
 mod archive;
 mod branches;
 mod changes;
+mod children;
 mod collect;
 mod edits;
 mod faults;

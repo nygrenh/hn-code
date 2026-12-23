@@ -104,6 +104,26 @@ impl<B: BlobStore> SessionBlobs for StoreBlobs<B> {
         })
     }
 
+    fn read_range(
+        &self,
+        blob: &BlobRef,
+        offset: u64,
+        len: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        let digest = blob.digest;
+        let size = blob.size;
+        Box::pin(async move {
+            if len > READ_CHUNK || offset.checked_add(len as u64).is_none() {
+                return Err(session_runtime_err!(Blob, "blob range is invalid"));
+            }
+            self.store
+                .open_range(digest, size, offset.min(size), len)
+                .await
+                .map(|range| Some(range.into_bytes()))
+                .map_err(|source| session_runtime_err!(Blob, "blob read failed", source))
+        })
+    }
+
     fn list(&self) -> BoxFuture<'_, Result<Vec<BlobEntry>, Error>> {
         Box::pin(async move {
             self.store

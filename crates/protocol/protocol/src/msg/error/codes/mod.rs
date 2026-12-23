@@ -72,6 +72,7 @@ open_code!(
         INVITE = 9 => "invite",
         UPLOAD = 10 => "upload",
         SUBSCRIPTION = 11 => "subscription",
+        TOOL_CALL = 12 => "tool_call",
     }
 );
 open_code!(

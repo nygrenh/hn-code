@@ -4,11 +4,13 @@
 //! and reads them back into a snapshot, validating through its private row types.
 use crate::prelude::*;
 
+use event_records::{ApprovalScope, BoundedVec, ToolCapture, ToolDeadline, ToolSubject};
 use event_records::{
     ArgsContent, AttachmentRef, BlobRef, BlockKind, BoundedText, Content, DiffSummary, EffectSet,
     EventSeq, FinishReason, ModelCallStatus, ReplayContent, ToolStatus, Usage,
 };
 use id_base::{ApprovalId, AttemptId, BlockId, ItemId, MessageId, ProfileId, ToolCallId, TurnId};
+use integrity_base::BlobDigest;
 use time_base::Timestamp;
 use work_queue::{Actor, Effects, FailureClass, Mode};
 
@@ -106,10 +108,12 @@ pub struct TurnRecord {
     pub mode: Mode,
     /// The failure class when failed.
     pub failure_class: Option<FailureClass>,
-    /// The effects when interrupted.
-    pub interrupted_effects: Option<Effects>,
+    /// The effect evidence for an unsuccessful turn.
+    pub ending_effects: Option<Effects>,
     /// Completed rounds.
     pub rounds: u32,
+    /// Latest immutable store manifest inherited by descendants.
+    pub store_manifest: Option<BlobRef>,
     /// Accumulated usage.
     pub usage: Usage,
     /// Active time when finished.
@@ -187,6 +191,11 @@ pub struct ModelCallRecord {
     pub status: Option<ModelCallStatus>,
     /// The finish reason.
     pub finish_reason: Option<FinishReason>,
+    /// Provider intents when the round has completed.
+    pub intent_count: Option<u32>,
+    /// Durable closure of the admitted prefix.
+    pub admission: Option<event_records::RoundAdmission>,
+    pub admission_closed_seq: Option<EventSeq>,
     /// The failure class.
     pub error_class: Option<FailureClass>,
     /// The usage once completed.
@@ -218,16 +227,20 @@ pub struct ToolCallRecord {
     pub turn_id: TurnId,
     /// The round.
     pub round: u32,
-    /// The ordinal within the round.
-    pub ordinal: u32,
-    /// The provider's call id.
-    pub provider_call_id: BoundedText<128>,
+    /// Model or script origin.
+    pub origin: event_records::ToolOrigin,
     /// The tool.
     pub tool_name: BoundedText<64>,
     /// The effects.
     pub effects: EffectSet,
     /// The arguments.
     pub args: ArgsContent,
+    pub subject: ToolSubject,
+    pub args_digest: BlobDigest,
+    pub args_size: u64,
+    pub environment: Option<BoundedText<128>>,
+    pub deadline_class: Option<ToolDeadline>,
+    pub deadline_ms: Option<u64>,
     /// The decision and its matched rule.
     pub decision: ToolDecision,
     /// The state.
@@ -248,6 +261,10 @@ pub struct ToolCallRecord {
     pub diff: Option<DiffSummary>,
     /// The duration.
     pub duration_ms: Option<u64>,
+    pub partial_effects: Effects,
+    pub child_digest: Option<event_records::ChildDigest>,
+    pub capture: Option<ToolCapture>,
+    pub store_manifest: Option<BlobRef>,
     /// The `ToolCallRequested` event.
     pub requested_seq: EventSeq,
     /// The `ToolCallStarted` event.
@@ -255,7 +272,7 @@ pub struct ToolCallRecord {
     /// The `ToolCallCompleted` event.
     pub completed_seq: Option<EventSeq>,
 }
-debug_fields!(ToolCallRecord: tool_call_id, turn_id, round, ordinal, tool_name, decision, state, status);
+debug_fields!(ToolCallRecord: tool_call_id, turn_id, round, origin, tool_name, decision, state, status);
 
 /// One `approvals` row.
 #[derive(Clone, Eq, PartialEq)]
@@ -276,6 +293,10 @@ pub struct ApprovalRecord {
     pub args_preview: BoundedText<2048>,
     /// The full arguments.
     pub args: Option<BlobRef>,
+    pub args_digest: BlobDigest,
+    pub args_size: u64,
+    pub environment: Option<BoundedText<128>>,
+    pub remember_scopes: BoundedVec<ApprovalScope, 3>,
     /// The resolution; `None` while pending.
     pub resolution: Option<ApprovalResolution>,
     /// When it was requested.

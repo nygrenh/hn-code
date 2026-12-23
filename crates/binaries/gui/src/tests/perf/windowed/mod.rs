@@ -25,6 +25,7 @@ const SPEC: Spec = Spec {
     code_lines: 10,
     table_rows: 3,
     output_lines: 30,
+    children: 0,
 };
 
 /// What the transcript shows.

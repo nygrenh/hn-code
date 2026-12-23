@@ -136,6 +136,14 @@ kinds! {
     APPROVAL_RESPONDED = 0x0502, "ApprovalResponded", ServerToClient, RESP, None, Bounded;
     LIST_APPROVALS = 0x0503, "ListApprovals", ClientToServer, REQ, Some(Kind::APPROVAL_LIST), Bounded;
     APPROVAL_LIST = 0x0504, "ApprovalList", ServerToClient, RESP, None, Encoded;
+    READ_TOOL_ARGS = 0x0505, "ReadToolArgs", ClientToServer, REQ, Some(Kind::TOOL_ARGS), Bounded;
+    TOOL_ARGS = 0x0506, "ToolArgs", ServerToClient, RESP, None, Bounded;
+    READ_CHILDREN = 0x0507, "ReadChildren", ClientToServer, REQ, Some(Kind::CHILDREN_PAGE), Bounded;
+    CHILDREN_PAGE = 0x0508, "ChildrenPage", ServerToClient, RESP, None, Encoded;
+    READ_SCRIPTS = 0x0509, "ReadScripts", ClientToServer, REQ, Some(Kind::SCRIPTS_PAGE), Bounded;
+    SCRIPTS_PAGE = 0x050A, "ScriptsPage", ServerToClient, RESP, None, Encoded;
+    READ_OPEN_SCRIPT = 0x050B, "ReadOpenScript", ClientToServer, REQ, Some(Kind::OPEN_SCRIPT_PAGE), Bounded;
+    OPEN_SCRIPT_PAGE = 0x050C, "OpenScriptPage", ServerToClient, RESP, None, Encoded;
 
     SUBSCRIBE_SESSION_LIST = 0x0601, "SubscribeSessionList", ClientToServer, REQ, Some(Kind::SUBSCRIBED), Bounded;
     SUBSCRIBE_SESSION = 0x0602, "SubscribeSession", ClientToServer, REQ, Some(Kind::SUBSCRIBED), Bounded;

@@ -81,6 +81,11 @@ fn history_and_queue_keys_map_to_actions() {
             KeyModifiers::CONTROL,
             KeyAction::Regenerate,
         ),
+        (
+            KeyCode::Char('t'),
+            KeyModifiers::CONTROL,
+            KeyAction::ToggleCalls,
+        ),
         (KeyCode::Char('e'), KeyModifiers::ALT, KeyAction::EditLast),
         (KeyCode::Left, KeyModifiers::ALT, KeyAction::Branch(false)),
         (KeyCode::Right, KeyModifiers::ALT, KeyAction::Branch(true)),
@@ -124,7 +129,7 @@ fn slash_commands_set_per_turn_overrides_or_explain_usage() {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Blank;
+pub(crate) struct Blank;
 
 impl TerminalBackend for Blank {
     fn size(&self) -> Result<TermSize, tui_inline::Error> {
@@ -136,7 +141,7 @@ impl TerminalBackend for Blank {
     }
 }
 
-fn terminal() -> InlineTerminal<Blank> {
+pub(crate) fn terminal() -> InlineTerminal<Blank> {
     InlineTerminal::new(Blank, InlineOptions::new()).unwrap()
 }
 

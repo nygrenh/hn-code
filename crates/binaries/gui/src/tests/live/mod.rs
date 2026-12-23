@@ -20,7 +20,7 @@ mod intents;
 mod keys;
 mod model;
 mod notify;
-mod queue;
+pub(super) mod queue;
 mod status;
 
 /// Records intents with ids that never repeat; fails every submit when `fail` is set.

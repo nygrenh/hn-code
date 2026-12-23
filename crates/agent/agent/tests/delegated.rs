@@ -133,6 +133,24 @@ impl BranchReads for NoReads {
     ) -> BoxFuture<'a, Result<RangeRead, Error>> {
         Box::pin(async { Err(Error::new(ErrorKind::InvalidRequest, "not granted")) })
     }
+
+    fn read_calls<'a>(
+        &'a self,
+        _parent: hn_code_agent::OutputHandle,
+        _cursor: Option<&'a hn_code_agent::PageCursor>,
+        _byte_limit: u32,
+    ) -> BoxFuture<'a, Result<hn_code_agent::CallPage, Error>> {
+        Box::pin(async { Err(Error::new(ErrorKind::InvalidRequest, "not granted")) })
+    }
+
+    fn read_scripts<'a>(
+        &'a self,
+        _turn: hn_code_agent::re_exports::TurnId,
+        _cursor: Option<&'a hn_code_agent::PageCursor>,
+        _byte_limit: u32,
+    ) -> BoxFuture<'a, Result<hn_code_agent::CallPage, Error>> {
+        Box::pin(async { Err(Error::new(ErrorKind::InvalidRequest, "not granted")) })
+    }
 }
 
 #[derive(Default)]
@@ -412,7 +430,7 @@ fn script_inputs_are_bounded() {
     assert!(ScriptSource::try_new("x".repeat(MAX_SCRIPT_SOURCE_BYTES + 1)).is_err());
     assert!(ScriptSource::try_new("a\0b").is_err());
     assert!(!format!("{:?}", ScriptSource::try_new("secret").unwrap()).contains("secret"));
-    assert!(ScriptOptions::try_new(Some(Duration::ZERO)).is_err());
+    assert!(ScriptOptions::try_new(Some(Duration::ZERO), None).is_err());
     assert!(SourceSpan::try_new(5, 4).is_err());
     assert!(ByteRange::try_new(0, 0).is_err());
     assert!(ByteRange::try_new(0, MAX_RANGE_BYTES + 1).is_err());

@@ -5,6 +5,7 @@
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
+mod calls;
 mod common;
 mod composer;
 mod contracts;

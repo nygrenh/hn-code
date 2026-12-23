@@ -3,14 +3,16 @@ use crate::prelude::*;
 
 use event_records::Usage;
 use id_base::TurnId;
-use session::{TurnEnded, TurnRecord};
+use session::{ParentTurn, TurnEnded, TurnRecord};
 use work_queue::{Effects, FailureClass};
 
 use crate::columns::{
-    UsageColumns, blob, bounded, bytes_from, int_from, optional_blob, optional_bytes_from,
-    optional_int, optional_int_from, optional_seq, optional_seq_from, optional_text_from,
-    optional_time_from, seq, seq_from, text_from, time_from,
+    JoinedBlob, UsageColumns, blob, bounded, bytes_from, int_from, optional_blob,
+    optional_bytes_from, optional_int, optional_int_from, optional_seq, optional_seq_from,
+    optional_text_from, optional_time_from, seq, seq_from, text_from, time_from,
 };
+
+use crate::error::{corrupt, not_found};
 
 use super::one_row;
 
@@ -29,7 +31,7 @@ struct TurnRow {
     model: String,
     mode: String,
     failure_class: Option<String>,
-    interrupted_effects: Option<String>,
+    ending_effects: Option<String>,
     rounds: i64,
     usage_input: i64,
     usage_output: i64,
@@ -38,6 +40,9 @@ struct TurnRow {
     usage_cache_write: i64,
     usage_cost: Option<i64>,
     usage_upstream_cost: Option<i64>,
+    store_manifest: Option<Vec<u8>>,
+    manifest_size: Option<i64>,
+    manifest_media_type: Option<String>,
     active_ms: Option<i64>,
     started_seq: i64,
     finished_seq: Option<i64>,
@@ -79,13 +84,19 @@ impl TryFrom<TurnRow> for TurnRecord {
                 ENTITY,
                 "failure_class",
             )?,
-            interrupted_effects: optional_text_from::<Effects>(
-                row.interrupted_effects.as_deref(),
+            ending_effects: optional_text_from::<Effects>(
+                row.ending_effects.as_deref(),
                 ENTITY,
-                "interrupted_effects",
+                "ending_effects",
             )?,
             rounds: int_from(row.rounds, ENTITY, "rounds")?,
             usage: usage.into_usage(ENTITY)?,
+            store_manifest: JoinedBlob {
+                digest: row.store_manifest,
+                size: row.manifest_size,
+                media_type: row.manifest_media_type,
+            }
+            .into_ref(ENTITY, "store_manifest")?,
             active_ms: optional_int_from(row.active_ms, ENTITY, "active_ms")?,
             started_seq: seq_from(row.started_seq, ENTITY, "started_seq")?,
             finished_seq: optional_seq_from(row.finished_seq, ENTITY, "finished_seq")?,
@@ -108,7 +119,7 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
     let model = turn.model.as_str();
     let mode = turn.mode.as_str();
     let class = turn.failure_class.map(FailureClass::as_str);
-    let effects = turn.interrupted_effects.map(Effects::as_str);
+    let effects = turn.ending_effects.map(Effects::as_str);
     let rounds = i64::from(turn.rounds);
     let usage = UsageColumns::try_from(turn.usage)?;
     let active = optional_int(turn.active_ms, "active_ms")?;
@@ -119,11 +130,11 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
     sqlx::query!(
         "INSERT INTO turns
            (turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state, profile_id,
-            provider_kind, model, mode, failure_class, interrupted_effects, rounds, usage_input,
+            provider_kind, model, mode, failure_class, ending_effects, rounds, usage_input,
             usage_output, usage_reasoning, usage_cache_read, usage_cache_write, usage_cost,
-            usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at)
+            usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest, manifest_media_type)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, (SELECT store_manifest FROM turns WHERE turn_id = ?3), (SELECT manifest_media_type FROM turns WHERE turn_id = ?3))",
         id,
         item,
         parent,
@@ -154,6 +165,7 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
     .execute(&mut *conn)
     .await
     .sql(ENTITY)?;
+    super::progress::write(conn, turn.turn_id, &session::RunningToolProgress::default()).await?;
     Ok(())
 }
 
@@ -192,14 +204,14 @@ pub(super) async fn end(conn: &mut SqliteConnection, ended: &TurnEnded) -> Store
     let id = blob(&ended.event.turn_id);
     let state = ended.state().as_str();
     let class = ended.failure_class().map(FailureClass::as_str);
-    let effects = ended.interrupted_effects().map(Effects::as_str);
+    let effects = ended.ending_effects().map(Effects::as_str);
     let rounds = i64::from(ended.event.rounds);
     let usage = UsageColumns::try_from(ended.event.usage)?;
     let active = optional_int(Some(ended.event.active_ms), "active_ms")?;
     let finished = seq(ended.finished_seq)?;
     let finished_at = ended.finished_at.unix_millis();
     let changed = sqlx::query!(
-        "UPDATE turns SET state = ?1, failure_class = ?2, interrupted_effects = ?3, rounds = ?4,
+        "UPDATE turns SET state = ?1, failure_class = ?2, ending_effects = ?3, rounds = ?4,
            usage_input = ?5, usage_output = ?6, usage_reasoning = ?7, usage_cache_read = ?8,
            usage_cache_write = ?9, usage_cost = ?10, usage_upstream_cost = ?11, active_ms = ?12,
            finished_seq = ?13, finished_at = ?14
@@ -235,17 +247,54 @@ pub(crate) async fn select_turn(
     let id = blob(&turn);
     let row = sqlx::query_as!(
         TurnRow,
-        "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,
-                profile_id, provider_kind, model, mode, failure_class, interrupted_effects, rounds,
+        r#"SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,
+                profile_id, provider_kind, model, mode, failure_class, ending_effects, rounds,
                 usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,
-                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at
-         FROM turns WHERE turn_id = ?1",
+                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,
+                b.size AS "manifest_size?", turns.manifest_media_type AS "manifest_media_type?"
+         FROM turns LEFT JOIN blobs b ON b.digest = turns.store_manifest WHERE turn_id = ?1"#,
         id,
     )
     .fetch_optional(&mut *conn)
     .await
     .sql(ENTITY)?;
     row.map(TurnRecord::try_from).transpose()
+}
+
+/// Reads how the parent of `turn` ended; `None` for a root turn.
+pub(crate) async fn select_parent_turn(
+    conn: &mut SqliteConnection,
+    turn: TurnId,
+) -> StoreResult<Option<ParentTurn>> {
+    let id = blob(&turn);
+    let parent = sqlx::query_scalar!("SELECT parent_turn_id FROM turns WHERE turn_id = ?1", id)
+        .fetch_optional(&mut *conn)
+        .await
+        .sql(ENTITY)?
+        .ok_or_else(|| not_found(ENTITY))?;
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    let parent: TurnId = bytes_from(&parent, ENTITY, "parent")?;
+    let id = blob(&parent);
+    let omitted = sqlx::query_scalar!(
+        r#"SELECT COALESCE(SUM(intent_count - admitted), 0) AS "omitted!: i64"
+         FROM model_calls WHERE turn_id = ?1 AND admitted IS NOT NULL"#,
+        id,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .sql(ENTITY)?;
+    let record = select_turn(conn, parent)
+        .await?
+        .ok_or_else(|| corrupt(ENTITY, "parent"))?;
+    Ok(Some(ParentTurn {
+        turn: parent,
+        state: record.state,
+        failure_class: record.failure_class,
+        effects: record.ending_effects,
+        omitted_calls: u32::try_from(omitted).unwrap_or(u32::MAX),
+    }))
 }
 
 /// Reads every turn in id order.

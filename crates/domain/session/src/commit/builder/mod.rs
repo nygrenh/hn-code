@@ -177,7 +177,6 @@ impl<'s> CommitBuilder<'s> {
         self.blobs.push(BlobRegistration {
             digest: blob.digest,
             size: blob.size,
-            media_type: blob.media_type.clone(),
             at: self.at,
         });
     }
@@ -383,6 +382,7 @@ fn event_blobs(event: &SessionEvent) -> Vec<&BlobRef> {
         }
         SessionEvent::ToolCallCompleted(event) => {
             blobs.extend(event.output.iter());
+            blobs.extend(event.store_manifest.iter());
             push_diff(event.diff.as_ref(), &mut blobs);
         }
         SessionEvent::ApprovalRequested(event) => blobs.extend(event.args.iter()),

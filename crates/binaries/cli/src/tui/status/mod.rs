@@ -11,7 +11,7 @@ use client_present::{
 use client_runtime::ClientSnapshot;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{SessionId, Timestamp};
-use client_state::view::{Q, SessionStatus, WorkStatus};
+use client_state::view::{Q, SessionStatus, SessionView, WorkStatus};
 
 use observe_base::tracing::warn;
 
@@ -19,11 +19,16 @@ pub(super) const CLOCK_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Clock values captured by the terminal shell and supplied to the formatter.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Clock {
+pub(crate) struct Clock {
     offset: UtcOffset,
 }
 
 impl Clock {
+    #[cfg(test)]
+    pub(crate) const UTC: Self = Self {
+        offset: UtcOffset::UTC,
+    };
+
     pub(super) async fn sample() -> Self {
         // Await each lookup before scheduling another.
         let local = match tokio::task::spawn_blocking(UtcOffset::current_local_offset).await {
@@ -64,19 +69,42 @@ pub(super) fn status_line(
     );
     let mut parts = vec![format!("{label}: {phase}")];
     if let Some(view) = snapshot.session(session) {
-        parts.push(session_name(&view.title).to_owned());
-        if let Some(work) = WorkStatus::of(view) {
-            let phase = work.phase.map_or_else(
-                || session_status(SessionStatus::Running).headline(Case::Lower),
-                |phase| turn_phase(phase).headline(Case::Lower),
-            );
-            parts.push(format!("{phase} ({})", clock.when(now, work.since)));
-        } else {
-            parts.push(session_status(view.status).headline(Case::Lower));
-        }
-        if view.status == SessionStatus::Running {
-            parts.push(String::from("Esc stop · Alt-Enter send during response"));
-        }
+        let steering = snapshot
+            .queue(session)
+            .is_some_and(|queue| queue.steer_waits());
+        parts.extend(session_parts(view, steering, clock, now));
     }
     parts.join(" · ")
+}
+
+/// The parts about one session; `steering` when a message waits for the running response.
+pub(crate) fn session_parts(
+    view: &SessionView,
+    steering: bool,
+    clock: Clock,
+    now: Option<Timestamp>,
+) -> Vec<String> {
+    let mut parts = vec![session_name(&view.title).to_owned()];
+    if let Some(work) = WorkStatus::of(view) {
+        let phase = work.phase.map_or_else(
+            || session_status(SessionStatus::Running).headline(Case::Lower),
+            |phase| turn_phase(phase).headline(Case::Lower),
+        );
+        parts.push(format!("{phase} ({})", clock.when(now, work.since)));
+    } else {
+        parts.push(session_status(view.status).headline(Case::Lower));
+    }
+    if let Some(ahead) = view.ahead.as_deref() {
+        let waiting = (!ahead.approvals.is_empty()).then(|| client_present::waiting_ahead(ahead));
+        let facts = waiting
+            .into_iter()
+            .chain(client_present::running_ahead(ahead));
+        parts.extend(facts.map(|fact| format!("{fact} (catching up)")));
+    }
+    if steering && client_present::runs_script(view) {
+        parts.push(client_present::steer_pending().to_owned());
+    } else if view.status == SessionStatus::Running {
+        parts.push(String::from("Esc stop · Alt-Enter send during response"));
+    }
+    parts
 }

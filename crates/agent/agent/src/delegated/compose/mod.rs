@@ -113,6 +113,15 @@ impl ToolComposition {
             .collect();
         CallableSet::try_new(kept)
     }
+
+    /// Returns the delegated tool's prompt text for `callables`.
+    ///
+    /// # Errors
+    ///
+    /// As [`DelegatedTool::prompt_fragment`].
+    pub fn prompt_fragment(&self, callables: &CallableSet) -> Result<String, Error> {
+        self.delegated.prompt_fragment(callables)
+    }
 }
 
 impl fmt::Debug for ToolComposition {

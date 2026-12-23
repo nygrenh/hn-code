@@ -10,19 +10,21 @@ use crate::ui::Spacing;
 
 use client_present::ApprovalAnswer;
 use client_state::re_exports::SessionId;
-use client_state::view::{ApprovalView, Q, RuleMatcher, ToolCallView};
+use client_state::view::{ApprovalView, ContentView, Q, ToolCallView};
 use iced::widget::{column, container, row};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
+use crate::conversation::tool::PREVIEW_ROWS;
 use crate::icons::{Icon, icon};
 use crate::model::Model;
 use crate::theme;
 use crate::ui::{
-    Action, ActionBar, ActionKind, ActionState, ApprovalCard, Ctx, Field, FieldState, Line, Tip,
+    Action, ActionBar, ActionKind, ActionState, ApprovalCard, CodeBlock, Ctx, DiffView, Field,
+    FieldState, Line, Tip,
 };
 
-use super::{ApprovalMsg, Draft, MatcherKind, RuleDraft};
+use super::{ApprovalMsg, Draft, Exact, RuleChoice, exact::MAX_ROWS};
 
 /// What a card needs besides the approval.
 #[derive(Clone, Copy, Debug)]
@@ -31,6 +33,9 @@ pub(crate) struct CardCx<'a> {
     pub(crate) session: Q<SessionId>,
     pub(crate) layers: &'a crate::app::LayerStack,
     pub(crate) model: &'a Model,
+    pub(crate) approvals: &'a super::ApprovalsUi,
+    /// Expanded rows.
+    pub(crate) toggled: &'a std::collections::HashSet<crate::conversation::keys::RowKey>,
     /// Whether intents reach a runtime.
     pub(crate) connected: bool,
 }
@@ -39,52 +44,30 @@ fn msg(m: ApprovalMsg) -> Message {
     Message::Approval(m)
 }
 
-fn remember_editor<'a>(cx: CardCx<'a>, key: super::Key, d: &'a RuleDraft) -> Element<'a, Message> {
+fn remember_editor<'a>(
+    cx: CardCx<'a>,
+    key: super::Key,
+    choice: &'a RuleChoice,
+) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
-    let tool = client_present::tool_kind(d.tool());
-    let offered: Vec<MatcherKind> = client_present::RememberScope::offered(tool)
-        .iter()
-        .map(|scope| MatcherKind::of(*scope))
-        .collect();
     let kinds = crate::ui::choice(
         l,
-        offered.iter().map(|kind| {
+        choice.offers().iter().enumerate().map(|(index, rule)| {
             crate::ui::Choice::new(
-                kind.scope().label(tool),
-                ActionState::Enabled(msg(ApprovalMsg::Matcher(key, *kind))),
+                client_present::remember_label(rule),
+                ActionState::Enabled(msg(ApprovalMsg::PickRule(key, index))),
             )
         }),
-        offered.iter().position(|kind| *kind == d.kind),
+        Some(choice.picked()),
     );
-    let mut col = column![
+    let col = column![
         l.label(client_present::remember_heading(), Type::Small, p.muted),
         container(kinds)
             .padding(l.space(Spacing::Xxs))
             .style(theme::bordered(p, p.raised, l.radius(Radius::Md))),
     ]
     .spacing(l.space(Spacing::Sm));
-    if let Some(value) = d.text() {
-        let hint = match d.kind {
-            MatcherKind::PathGlob => "src/**/*.rs",
-            _ => "cargo test",
-        };
-        col = col.push(Field::new(
-            l,
-            d.kind.scope().field().unwrap_or_default(),
-            hint,
-            value,
-            FieldState::Editable(Box::new(move |t| msg(ApprovalMsg::MatcherText(key, t)))),
-        ));
-    }
-    let go = d.rule().map_or_else(
-        || {
-            ActionState::Disabled(client_present::Wording::label(
-                "Fill in the field above first",
-            ))
-        },
-        |_| ActionState::Enabled(msg(ApprovalMsg::ApproveRemembered(key))),
-    );
     col.push(ActionBar::new(
         l,
         Line::new(l, ""),
@@ -92,7 +75,7 @@ fn remember_editor<'a>(cx: CardCx<'a>, key: super::Key, d: &'a RuleDraft) -> Ele
             Action::new(
                 client_present::approval_answer(client_present::ApprovalAnswer::ThisSession),
                 ActionKind::Primary,
-                go,
+                ActionState::Enabled(msg(ApprovalMsg::ApproveRemembered(key))),
             ),
             Action::new(
                 "Cancel",
@@ -136,68 +119,170 @@ fn deny_editor<'a>(cx: CardCx<'a>, key: super::Key, reason: &'a str) -> Element<
     .into()
 }
 
+/// The change, the long command or the preview marked incomplete.
+fn arguments<'a>(
+    cx: CardCx<'a>,
+    key: super::Key,
+    call: &ToolCallView,
+    preview: Option<Element<'a, Message>>,
+    expand: crate::conversation::keys::RowKey,
+) -> (String, Option<Element<'a, Message>>) {
+    let l = cx.look;
+    let p = l.pal;
+    let subject = client_present::tool_subject(call);
+    if matches!(call.args, ContentView::Inline(_)) {
+        return (subject, preview);
+    }
+    let caption = |text: &'static str, color| crate::ui::para(l, text, Type::Small, color);
+    let Some(Exact::Ready(exact)) = cx.approvals.exact(key) else {
+        let shown = call
+            .approval
+            .as_ref()
+            .map_or("", |a| a.args_preview.as_str());
+        let id = format!("approval-preview:{}:{}", key.0.id(), key.1);
+        let failed = matches!(cx.approvals.exact(key), Some(Exact::Failed));
+        let state = if failed {
+            row![
+                caption(client_present::args_unavailable(), p.red),
+                Action::new(
+                    "Try again",
+                    ActionKind::Ghost,
+                    ActionState::Enabled(msg(ApprovalMsg::ReadExact(key))),
+                )
+                .view(l)
+            ]
+        } else {
+            row![caption(client_present::fetching_args(), p.muted)]
+        };
+        let body = column![
+            caption(client_present::incomplete_args(), p.amber),
+            CodeBlock::new(l, shown, id)
+                .fold(cx.toggled.contains(&expand), Message::ToggleRow(expand)),
+            state.spacing(l.space(Spacing::Sm)).align_y(Center).wrap(),
+        ]
+        .spacing(l.space(Spacing::Xs));
+        return (subject, Some(body.into()));
+    };
+    let open = cx.toggled.contains(&expand);
+    let mut body = column![].spacing(l.space(Spacing::Xs));
+    if !exact.change.is_empty() {
+        let view = DiffView::new(&exact.change);
+        body = body.push(if open {
+            view.view(l)
+        } else {
+            view.limit(PREVIEW_ROWS, Message::ToggleRow(expand)).view(l)
+        });
+    } else if !exact.text.is_empty() {
+        let id = format!("approval-args:{}:{}", key.0.id(), key.1);
+        body = body.push(
+            CodeBlock::new(l, std::sync::Arc::clone(&exact.text), id)
+                .fold(open, Message::ToggleRow(expand)),
+        );
+    }
+    if exact.hidden > 0 {
+        body = body.push(
+            row![
+                caption_owned(l, format!("Showing the first {MAX_ROWS} lines")),
+                Action::new(
+                    "Copy all",
+                    ActionKind::Ghost,
+                    ActionState::Enabled(Message::CopyText(std::sync::Arc::clone(&exact.whole))),
+                )
+                .view(l)
+            ]
+            .spacing(l.space(Spacing::Sm))
+            .align_y(Center),
+        );
+    }
+    let bare = exact.change.is_empty() && exact.text.is_empty();
+    (exact.subject.clone(), (!bare).then(|| body.into()))
+}
+
+fn caption_owned<'a>(l: Ctx, text: String) -> Element<'a, Message> {
+    l.label(text, Type::Small, l.pal.muted).into()
+}
+
 /// The card of a pending approval: what is asked, a preview of the change, then Allow once, Allow for this session, Don't allow.
 pub(crate) fn card<'a>(
     cx: CardCx<'a>,
     call: &'a ToolCallView,
     a: &'a ApprovalView,
     preview: Option<Element<'a, Message>>,
+    line: Option<String>,
 ) -> Element<'a, Message> {
     let l = cx.look;
     let p = l.pal;
+    crate::perf::count(|c| c.approval_cards += 1);
     let key = (cx.session, a.id);
     let kind = client_present::tool_kind(&call.tool);
-    let subject = client_present::tool_subject(call);
-    let detail = if subject.is_empty() {
+    let expand = crate::conversation::keys::RowKey {
+        session: cx.session,
+        row: crate::conversation::keys::RowId::ToolMore(call.id),
+    };
+    let (subject, preview) = arguments(cx, key, call, preview, expand);
+    let allowed = |message| match cx.approvals.unread(key, call) {
+        Some(why) => ActionState::Disabled(client_present::Wording::label(why)),
+        None => ActionState::Enabled(msg(message)),
+    };
+    let detail = if subject.is_empty() && preview.is_none() {
         a.args_preview.clone()
     } else {
         subject
     };
     let words = |answer| client_present::approval_answer(answer);
     let target = super::target(key);
-    let mut note = column![].spacing(l.space(Spacing::Sm));
+    let mut note: Vec<Element<'a, Message>> = Vec::new();
     if let Some(failure) = cx
         .model
         .outcome_for(target)
         .and_then(|outcome| outcome.result.as_ref().err())
     {
-        note = note.push(l.label(crate::errors::human_failure(failure), Type::Small, p.red));
+        note.push(
+            l.label(crate::errors::human_failure(failure), Type::Small, p.red)
+                .into(),
+        );
     }
     let editing = cx.layers.approval_draft(key).is_some();
-    let quiet = |text: String| l.label(text, Type::Small, p.muted);
+    let quiet = |text: String| l.label(text, Type::Small, p.muted).into();
     let (allow, deny) = if let Some(pending) = cx.model.pending_for(target) {
-        note = note.push(quiet(super::pending_text(&pending.state).to_owned()));
+        note.push(quiet(super::pending_text(&pending.state).to_owned()));
         (Vec::new(), None)
     } else if let Some(answer) = super::answer(cx.model, key) {
-        note = note.push(quiet(super::answer_text(cx.model, cx.session, answer)));
+        note.push(quiet(super::answer_text(cx.model, cx.session, answer)));
         (Vec::new(), None)
     } else if !cx.connected {
-        note = note.push(l.label("Connect hn-code to answer", Type::Small, p.faint));
+        note.push(
+            l.label("Connect hn-code to answer", Type::Small, p.faint)
+                .into(),
+        );
         (Vec::new(), None)
     } else {
         match cx.layers.approval_draft(key) {
             Some(Draft::Remember(d)) => {
-                note = note.push(cx.layers.inline_widget(remember_editor(cx, key, d)));
+                note.push(cx.layers.inline_widget(remember_editor(cx, key, d)));
                 (Vec::new(), None)
             }
             Some(Draft::Deny(reason)) => {
-                note = note.push(cx.layers.inline_widget(deny_editor(cx, key, reason)));
+                note.push(cx.layers.inline_widget(deny_editor(cx, key, reason)));
                 (Vec::new(), None)
             }
             None => {
-                let mut allow = vec![Action::new(
-                    words(ApprovalAnswer::Once),
-                    ActionKind::Primary,
-                    ActionState::Enabled(msg(ApprovalMsg::Approve(key))),
-                )];
+                let mut allow = vec![
+                    Action::new(
+                        words(ApprovalAnswer::Once),
+                        ActionKind::Primary,
+                        allowed(ApprovalMsg::Approve(key)),
+                    )
+                    .id(super::allow_id(key)),
+                ];
                 if let Some(rule) = call.suggested_rule() {
                     allow.push(
                         Action::new(
                             words(ApprovalAnswer::ThisSession),
                             ActionKind::Secondary,
-                            ActionState::Enabled(msg(ApprovalMsg::Remember(key))),
+                            allowed(ApprovalMsg::Remember(key)),
                         )
-                        .tip(Tip::new(rule_text(&rule.matcher))),
+                        .tip(Tip::new(client_present::remember_label(&rule))),
                     );
                 }
                 let deny = Action::new(
@@ -213,9 +298,16 @@ pub(crate) fn card<'a>(
         crate::conversation::tool::icon_of(kind),
         client_present::approval_question(kind),
     )
-    .detail(detail)
-    .allow(allow)
-    .note(note);
+    .allow(allow);
+    if !note.is_empty() {
+        card = card.note(column(note).spacing(l.space(Spacing::Sm)));
+    }
+    if !detail.is_empty() {
+        card = card.detail(detail);
+    }
+    if let Some(line) = line {
+        card = card.reason(line);
+    }
     // Editors need the room; the preview is for the plain question.
     if let Some(preview) = preview.filter(|_| !editing) {
         card = card.preview(preview);
@@ -232,13 +324,4 @@ pub(crate) fn card<'a>(
             a.id
         ),
     )
-}
-
-/// A tooltip naming what a suggested matcher allows.
-const fn rule_text(m: &RuleMatcher) -> &'static str {
-    match m {
-        RuleMatcher::ArgvPrefix(_) => "Also allow this command later",
-        RuleMatcher::PathGlob(_) => "Also allow this path later",
-        RuleMatcher::Any => "Also allow this tool later",
-    }
 }

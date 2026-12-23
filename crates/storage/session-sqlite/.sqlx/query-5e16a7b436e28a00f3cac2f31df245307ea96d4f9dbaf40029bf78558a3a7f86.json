@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_calls SET replay_media_type = 'text/plain' WHERE replay_blob IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "5e16a7b436e28a00f3cac2f31df245307ea96d4f9dbaf40029bf78558a3a7f86"
+}

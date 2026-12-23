@@ -149,19 +149,23 @@ fn message(builder: &mut CommandDigestBuilder, value: &TurnMessage) {
             digest,
             preview,
             len,
+            media_type,
         } => {
             builder
                 .text("blob")
                 .bytes(digest.as_bytes())
                 .text(preview.as_str())
-                .uint(*len);
+                .uint(*len)
+                .text(media_type.as_str());
         }
     }
     builder.uint(count(value.attachments().len()));
     for attachment in value.attachments() {
         builder
             .bytes(attachment.digest.as_bytes())
-            .text(attachment.name.as_str());
+            .text(attachment.name.as_str())
+            .uint(attachment.size)
+            .text(attachment.media_type.as_str());
     }
 }
 

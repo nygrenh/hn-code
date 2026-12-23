@@ -34,12 +34,10 @@ impl WorkStatus {
             } => Some((turn, phase, round, since)),
             TurnState::Finished(_) => None,
         })?;
-        let waiting_on = turn
-            .tool_calls()
-            .filter_map(|call| call.approval.as_ref())
-            .filter(|approval| approval.is_pending())
-            .min_by_key(|approval| approval.requested_at)
-            .map(|approval| approval.id);
+        let waiting_on = session
+            .pending_approvals()
+            .find(|(owner, ..)| owner.id == turn.id)
+            .map(|(_, _, approval)| approval.id);
         Some(Self {
             turn: turn.id,
             phase,

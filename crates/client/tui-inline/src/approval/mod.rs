@@ -1,7 +1,10 @@
 //! The inline approval prompt: takes the composer's place while an approval waits.
 use crate::prelude::*;
 
-use client_present::{Case, tool_effect};
+use client_present::{
+    Case, args_unavailable, deny_all, fetching_args, incomplete_args, next_approval, tool_effect,
+    waiting_for_approval,
+};
 
 use client_state::re_exports::ApprovalId;
 use client_state::view::{ApprovalView, ToolEffect};
@@ -22,6 +25,38 @@ pub struct ApprovalRequest {
     args_preview: String,
     effects: Vec<ToolEffect>,
     remember: Option<String>,
+    args: ArgsState,
+    /// This request's position and how many wait, when more than one does.
+    queue: Option<(u32, u32)>,
+    script: Option<ScriptOrigin>,
+}
+
+/// How much of the arguments the prompt holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ArgsState {
+    /// The exact arguments.
+    Complete,
+    /// A prefix, with nothing reading the rest.
+    Incomplete,
+    /// A prefix, while the rest is read.
+    Reading,
+    /// A prefix; the rest could not be read.
+    Unavailable,
+}
+
+/// The script a request comes from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScriptOrigin {
+    /// The line the call was made at and its text; a hint only.
+    line: Option<(u32, String)>,
+}
+
+impl ScriptOrigin {
+    /// A request made by a script, at `line` when it is known.
+    pub const fn new(line: Option<(u32, String)>) -> Self {
+        Self { line }
+    }
 }
 
 impl ApprovalRequest {
@@ -33,7 +68,47 @@ impl ApprovalRequest {
             args_preview: approval.args_preview.clone(),
             effects: approval.effects.clone(),
             remember: None,
+            args: if approval.args.is_some() {
+                ArgsState::Incomplete
+            } else {
+                ArgsState::Complete
+            },
+            queue: None,
+            script: None,
         }
+    }
+
+    /// Replaces the preview by the exact arguments.
+    #[must_use]
+    pub fn with_exact_args(mut self, args: String) -> Self {
+        self.args_preview = args;
+        self.args = ArgsState::Complete;
+        self
+    }
+
+    /// Sets how the shown prefix relates to the exact arguments.
+    #[must_use]
+    pub const fn with_args_state(mut self, state: ArgsState) -> Self {
+        self.args = state;
+        self
+    }
+
+    /// Shows that this is request `position` (from 1) of `total` and offers the next one.
+    #[must_use]
+    pub const fn with_queue(mut self, position: u32, total: u32) -> Self {
+        self.queue = if total > 1 {
+            Some((position, total))
+        } else {
+            None
+        };
+        self
+    }
+
+    /// Names the script the call comes from and offers to refuse all its waiting calls.
+    #[must_use]
+    pub fn with_script(mut self, script: ScriptOrigin) -> Self {
+        self.script = Some(script);
+        self
     }
 
     /// Offers approve-and-remember, showing `rule` as the rule to add.
@@ -51,6 +126,36 @@ impl ApprovalRequest {
     /// The rule text approve-and-remember adds, when offered.
     pub fn remember(&self) -> Option<&str> {
         self.remember.as_deref()
+    }
+}
+
+impl ApprovalRequest {
+    /// Rows under the question: whether it is complete, where it comes from, how many wait.
+    fn notes(&self, wrap: WrapWidth) -> Vec<Row> {
+        let mut notes = Vec::new();
+        match self.args {
+            ArgsState::Complete => {}
+            ArgsState::Incomplete => notes.push(incomplete_args().to_owned()),
+            ArgsState::Reading => {
+                notes.push(format!("{} · {}", incomplete_args(), fetching_args()));
+            }
+            ArgsState::Unavailable => {
+                notes.push(format!("{} · {}", incomplete_args(), args_unavailable()));
+            }
+        }
+        if let Some((line, text)) = self.script.as_ref().and_then(|s| s.line.as_ref()) {
+            notes.push(format!("line {line} of the script: {text}"));
+        }
+        if let Some((position, total)) = self.queue {
+            notes.push(format!(
+                "{} · this is {position} of {total}",
+                waiting_for_approval(total)
+            ));
+        }
+        notes
+            .iter()
+            .map(|note| Row::truncated(&format!("  {}", sanitize(note)), RowStyle::Dim, wrap))
+            .collect()
     }
 }
 
@@ -82,6 +187,10 @@ pub enum PromptAction {
         /// Reason shown to the model.
         reason: String,
     },
+    /// Show the next waiting approval; this one stays unanswered.
+    Next,
+    /// Deny every waiting call of this request's script.
+    DenyScript,
 }
 
 impl std::fmt::Debug for PromptAction {
@@ -91,6 +200,8 @@ impl std::fmt::Debug for PromptAction {
             Self::Edited => formatter.write_str("Edited"),
             Self::Approve { remember } => write!(formatter, "Approve {{ remember: {remember} }}"),
             Self::Deny { reason } => write!(formatter, "Deny({} bytes)", reason.len()),
+            Self::Next => formatter.write_str("Next"),
+            Self::DenyScript => formatter.write_str("DenyScript"),
         }
     }
 }
@@ -106,7 +217,8 @@ enum Stage {
 /// An approval prompt with its own reason editor.
 ///
 /// Choosing: `a`/`y` approves, `r` approves and remembers (when offered),
-/// `d`/`n` asks for a deny reason. In the reason editor Enter denies and Esc
+/// `d`/`n` asks for a deny reason, Tab shows the next waiting request and `x`
+/// refuses every waiting call of the same script (when offered). In the reason editor Enter denies and Esc
 /// goes back. After an answer the prompt shows it was sent until the view
 /// resolves the approval.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -142,6 +254,11 @@ impl ApprovalPrompt {
     /// Applies one key.
     pub fn apply(&mut self, key: PromptKey) -> PromptAction {
         match (&mut self.stage, key) {
+            (Stage::Sent, PromptKey::Key(ComposerKey::Char('\t')))
+                if self.request.queue.is_some() =>
+            {
+                PromptAction::Next
+            }
             (Stage::Sent, _) => PromptAction::Edited,
             (Stage::Choosing, PromptKey::Cancel) => PromptAction::Unhandled,
             (Stage::Reason(_), PromptKey::Cancel) => {
@@ -158,6 +275,8 @@ impl ApprovalPrompt {
                         self.stage = Stage::Reason(Composer::new());
                         PromptAction::Edited
                     }
+                    '\t' if self.request.queue.is_some() => PromptAction::Next,
+                    'x' if self.request.script.is_some() => self.answer(PromptAction::DenyScript),
                     _ => PromptAction::Edited,
                 }
             }
@@ -195,21 +314,44 @@ impl ApprovalPrompt {
             .map(|effect| tool_effect(*effect).headline(Case::Lower))
             .collect::<Vec<_>>()
             .join(", ");
-        let args = sanitize(&request.args_preview)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        // Spaces stay as they are: they can matter inside an argument.
+        let args = sanitize(&request.args_preview).replace('\n', " ");
         let question = match &self.stage {
             Stage::Reason(_) => format!("deny {}: reason for the model", request.tool),
             _ => format!("allow {} [{effects}]: {args}", request.tool),
         };
         let mut rows = prefixed_rows(&question, wrap, RowStyle::Bold, QUESTION);
-        rows.truncate(max_rows.saturating_sub(1).max(1));
+        let notes = if matches!(self.stage, Stage::Reason(_)) {
+            Vec::new()
+        } else {
+            request.notes(wrap)
+        };
+        // The notes and one hint row stay; a long question says how much of it is cut.
+        let kept = max_rows.saturating_sub(1 + notes.len()).max(1);
+        if rows.len() > kept {
+            let hidden = rows.len() - kept + usize::from(kept > 1);
+            if kept > 1 {
+                rows.truncate(kept - 1);
+                let cut = format!("  … {hidden} more rows; enlarge the terminal to read them");
+                rows.push(Row::truncated(&cut, RowStyle::Dim, wrap));
+            } else {
+                rows.truncate(kept);
+            }
+        }
+        rows.extend(notes.into_iter().take(max_rows.saturating_sub(kept)));
         let hint = match &self.stage {
             Stage::Choosing => {
                 let mut hint = String::from("a approve · d deny");
                 if let Some(rule) = &request.remember {
                     hint.push_str(&format!(" · r approve and remember {rule}"));
+                }
+                if request.queue.is_some() {
+                    let next = next_approval().to_lowercase();
+                    hint.push_str(&format!(" · Tab {next}"));
+                }
+                if request.script.is_some() {
+                    let all = deny_all().to_lowercase();
+                    hint.push_str(&format!(" · x {all}"));
                 }
                 hint.push_str(" · Esc stop");
                 hint

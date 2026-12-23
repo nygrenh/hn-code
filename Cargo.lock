@@ -2033,6 +2033,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hn-code-agent-script"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hn-code-agent",
+ "hn-code-agent-frame-protocol",
+ "hn-code-base",
+ "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-process-tree-base",
+ "hn-code-runtime-base",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hn-code-base"
 version = "0.1.0"
 dependencies = [
@@ -2370,6 +2387,7 @@ dependencies = [
  "hn-code-agent",
  "hn-code-agent-openai",
  "hn-code-agent-openrouter",
+ "hn-code-agent-script",
  "hn-code-base",
  "hn-code-blobs-fs",
  "hn-code-catalog",
@@ -2384,6 +2402,7 @@ dependencies = [
  "hn-code-master-sqlite",
  "hn-code-observe-base",
  "hn-code-process-base",
+ "hn-code-process-tree-base",
  "hn-code-runtime-base",
  "hn-code-session-runtime",
  "hn-code-session-sqlite",
@@ -2554,8 +2573,13 @@ dependencies = [
 name = "hn-code-script-host"
 version = "0.1.0"
 dependencies = [
+ "hn-code-agent",
  "hn-code-agent-frame-protocol",
+ "hn-code-agent-script",
  "hn-code-error-base",
+ "hn-code-id-base",
+ "hn-code-process-tree-base",
+ "hn-code-tools-workspace",
  "monty",
  "monty-alloc",
  "monty-type-checking",
@@ -2565,6 +2589,7 @@ dependencies = [
  "ruff_text_size",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2622,6 +2647,7 @@ dependencies = [
  "hn-code-session-sqlite",
  "hn-code-turn-engine",
  "hn-code-work-queue",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
@@ -2757,6 +2783,8 @@ dependencies = [
  "hn-code-session",
  "hn-code-work-queue",
  "proptest",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

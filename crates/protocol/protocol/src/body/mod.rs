@@ -11,7 +11,7 @@ use crate::bootstrap::{Hello, Reject, Welcome};
 use crate::kind::Direction;
 use crate::msg::{
     approval::*, blob::*, catalog::*, connection::*, delta::*, error::*, models::*, pairing::*,
-    profile::*, push::*, queue::*, subscribe::*, work::*,
+    profile::*, push::*, queue::*, script::*, subscribe::*, work::*,
 };
 
 /// A DTO that is the body of exactly one kind.
@@ -151,6 +151,10 @@ body_enum!(
         GetWorkItem,
         RespondApproval,
         ListApprovals,
+        ReadToolArgs,
+        ReadChildren,
+        ReadScripts,
+        ReadOpenScript,
         SubscribeSessionList,
         SubscribeSession,
         SubscribeQueue,
@@ -201,6 +205,10 @@ body_enum!(
         WorkItemDetail,
         ApprovalResponded,
         ApprovalList,
+        ToolArgs,
+        ChildrenPage,
+        ScriptsPage,
+        OpenScriptPage,
         Subscribed,
         Unsubscribed,
         SessionEvents,

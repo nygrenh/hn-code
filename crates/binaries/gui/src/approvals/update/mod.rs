@@ -4,15 +4,19 @@ use crate::prelude::*;
 
 use client_state::view::{AllowRule, ApprovalDecision, AttentionState, Intent, Mutation};
 
-use crate::app::App;
+use iced::Task;
 
-use super::{ActivityAnswer, ApprovalMsg, Draft, Key, MatcherKind, RuleDraft, clamp_reason};
+use crate::app::{App, Message};
+
+use super::{ActivityAnswer, ApprovalMsg, Draft, Key, RuleChoice, clamp_reason};
 
 impl App {
     /// Applies an approval card event.
-    pub(crate) fn approval_update(&mut self, msg: ApprovalMsg) {
+    pub(crate) fn approval_update(&mut self, msg: ApprovalMsg) -> Task<Message> {
         match msg {
-            ApprovalMsg::Approve(key) => self.respond(key, ApprovalDecision::Approve, None),
+            ApprovalMsg::Approve(key) => {
+                self.respond(key, ApprovalDecision::Approve, None);
+            }
             ApprovalMsg::Activity(key, answer) => {
                 let (session, approval) = key;
                 let still_listed = self.model.attention.awaiting_approval().any(|entry| {
@@ -33,35 +37,22 @@ impl App {
                 }
             }
             ApprovalMsg::Remember(key) => {
-                if let Some(rule) = self.suggestion(key) {
-                    let mut draft = RuleDraft::from_rule(&rule);
-                    // No safe narrowing was found: ask for one rather than default to everything.
-                    if draft.kind == MatcherKind::Any
-                        && let Some(scope) = client_present::RememberScope::offered(
-                            client_present::tool_kind(draft.tool()),
-                        )
-                        .first()
-                        .filter(|scope| **scope != client_present::RememberScope::Everything)
-                    {
-                        draft.kind = MatcherKind::of(*scope);
-                    }
-                    let draft = Draft::Remember(draft);
-                    self.layers.set_approval_editor(Some((key, draft)));
+                let choice = self
+                    .approval_call(key)
+                    .and_then(|call| RuleChoice::new(call.remember_offers()));
+                if let Some(choice) = choice {
+                    self.layers
+                        .set_approval_editor(Some((key, Draft::Remember(choice))));
                 }
             }
-            ApprovalMsg::Matcher(key, kind) => {
-                if let Some(Draft::Remember(rule)) = self.layers.approval_draft_mut(key) {
-                    rule.kind = kind;
-                }
-            }
-            ApprovalMsg::MatcherText(key, text) => {
-                if let Some(Draft::Remember(rule)) = self.layers.approval_draft_mut(key) {
-                    rule.set_text(text);
+            ApprovalMsg::PickRule(key, index) => {
+                if let Some(Draft::Remember(choice)) = self.layers.approval_draft_mut(key) {
+                    choice.pick(index);
                 }
             }
             ApprovalMsg::ApproveRemembered(key) => {
                 let rule = match self.layers.approval_draft(key) {
-                    Some(Draft::Remember(draft)) => draft.rule(),
+                    Some(Draft::Remember(choice)) => choice.rule().cloned(),
                     _ => None,
                 };
                 if let Some(rule) = rule {
@@ -89,24 +80,32 @@ impl App {
                     self.layers.set_approval_editor(None);
                 }
             }
+            ApprovalMsg::Next => return self.next_approval(),
+            ApprovalMsg::ShowFrom(script, seq) => self.approvals_from(script, seq),
+            ApprovalMsg::DenyScript(script) => self.deny_script(script),
+            ApprovalMsg::ExactParsed(key, parsed) => self.exact_parsed(key, parsed),
+            ApprovalMsg::ReadExact(key) => {
+                self.approvals.exact.remove(&key);
+            }
         }
+        self.exact_sync();
+        Task::none()
     }
 
-    /// The suggested remember rule of a pending approval in the snapshot.
-    fn suggestion(&self, (session, approval): Key) -> Option<AllowRule> {
-        let view = self.model.transcript(session)?;
-        let (_, call, _) = view
-            .pending_approvals()
-            .find(|(_, _, pending)| pending.id == approval)?;
-        call.suggested_rule()
-    }
-
-    fn respond(&mut self, key: Key, decision: ApprovalDecision, remember: Option<AllowRule>) {
-        if self.model.pending_for(super::target(key)).is_some()
-            || super::answer(&self.model, key).is_some()
-            || !super::waiting(&self.model, key)
-        {
-            return;
+    /// Answers `key` if it still waits; returns whether the answer was sent.
+    pub(super) fn respond(
+        &mut self,
+        key: Key,
+        decision: ApprovalDecision,
+        remember: Option<AllowRule>,
+    ) -> bool {
+        let unread = || {
+            self.approval_call(key)
+                .and_then(|call| self.approvals.unread(key, call))
+        };
+        let unseen = || unread().is_some() || self.is_ahead(key);
+        if !self.unanswered(key) || decision == ApprovalDecision::Approve && unseen() {
+            return false;
         }
         let (session, approval) = key;
         let intent = Intent::Mutate(Mutation::RespondApproval {
@@ -115,6 +114,6 @@ impl App {
             decision,
             remember,
         });
-        self.submit(intent);
+        self.submit(intent)
     }
 }

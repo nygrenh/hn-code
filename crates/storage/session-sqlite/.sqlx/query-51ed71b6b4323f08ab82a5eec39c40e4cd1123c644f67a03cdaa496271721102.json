@@ -1,0 +1,19 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS(SELECT 1 FROM tool_calls WHERE tool_call_id = ?1 AND origin = 'model' AND tool_name = 'run_script')",
+  "describe": {
+    "columns": [
+      {
+        "name": "EXISTS(SELECT 1 FROM tool_calls WHERE tool_call_id = ?1 AND origin = 'model' AND tool_name = 'run_script')",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "51ed71b6b4323f08ab82a5eec39c40e4cd1123c644f67a03cdaa496271721102"
+}

@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT content_inline, content_blob, content_preview, content_len, content_media_type\n         FROM payload_turn WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "content_inline",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_turn",
+            "name": "content_inline"
+          }
+        }
+      },
+      {
+        "name": "content_blob",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_turn",
+            "name": "content_blob"
+          }
+        }
+      },
+      {
+        "name": "content_preview",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_turn",
+            "name": "content_preview"
+          }
+        }
+      },
+      {
+        "name": "content_len",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "payload_turn",
+            "name": "content_len"
+          }
+        }
+      },
+      {
+        "name": "content_media_type",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_turn",
+            "name": "content_media_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [true, true, true, false, true]
+  },
+  "hash": "f98bf7a827d38852bc889ec63451601bc0a99c701660773f558df80ae0ff9016"
+}

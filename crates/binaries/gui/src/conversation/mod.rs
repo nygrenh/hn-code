@@ -10,7 +10,7 @@ use crate::theme::Type;
 
 use crate::ui::{SizeClass, Spacing};
 
-use client_state::view::{SessionView, SyncState, TranscriptEntry, TurnView};
+use client_state::view::{SessionView, SyncState, TurnView};
 use iced::widget::{Space, column, container, responsive, row, stack};
 use iced::{Center, Element, Fill, Length};
 
@@ -25,6 +25,7 @@ use crate::ui::{
 };
 use prepared::Estimate;
 
+mod ahead;
 pub(crate) mod branch;
 mod changes;
 mod delivery;
@@ -35,6 +36,7 @@ pub(crate) mod link;
 pub(crate) mod pending;
 mod pickers;
 pub(crate) mod prepared;
+pub(crate) mod script;
 pub(crate) mod tool;
 pub(crate) mod window;
 
@@ -108,6 +110,8 @@ fn transcript<'a>(
             session: view.session,
             toggled: &app.toggled,
             layers: &app.layers,
+            approvals: &app.approvals,
+            scripts: &app.scripts,
             model: &app.model,
             connected: app.sink.is_some(),
             prepared: app.model.prepared.get(&view.session).map(AsRef::as_ref),
@@ -139,8 +143,14 @@ fn transcript<'a>(
         },
         |(frame, rows)| (frame, Some(rows)),
     );
-    let content = column![turns, delivery, Space::new().height(l.space(Spacing::Xl))]
-        .spacing(l.space(Spacing::Xl));
+    let ahead = view.and_then(|view| ahead::view(app, l, view));
+    let content = column![
+        turns,
+        ahead,
+        delivery,
+        Space::new().height(l.space(Spacing::Xl))
+    ]
+    .spacing(l.space(Spacing::Xl));
     let margin = l.space(gutter(l));
     let list = crate::ui::Scroll::new(
         l,
@@ -199,21 +209,33 @@ fn span(app: &App, l: Ctx) -> window::Span {
 
 /// Plans which of `turns` to build.
 fn frame(app: &App, l: Ctx, view: &SessionView, turns: &[&TurnView]) -> std::rc::Rc<window::Frame> {
+    let asks = |turn: &TurnView, key: crate::approvals::Key| {
+        view.session == key.0
+            && turn
+                .tool_calls()
+                .any(|call| call.approval.as_ref().is_some_and(|a| a.id == key.1))
+    };
     // A turn with an open editor stays built wherever it is scrolled to.
     let edited = |turn: &TurnView| match app.layers.inline() {
         Some(Layer::Resend(edit)) => edit.session == view.session && edit.turn == turn.id,
-        Some(Layer::ApprovalEditor(edit)) => turn.entries.iter().any(|entry| {
-            matches!(entry, TranscriptEntry::Tool(tool) if tool
-                .approval
-                .as_ref()
-                .is_some_and(|approval| (view.session, approval.id) == edit.0))
-        }),
+        Some(Layer::ApprovalEditor(edit)) => asks(turn, edit.0),
         _ => false,
     };
-    let pinned = app
+    let edited = app
         .layers
         .inline()
         .and_then(|_| turns.iter().position(|turn| edited(turn)));
+    // So does the turn of the card the keyboard moves to.
+    let pinned = edited.or_else(|| {
+        let key = app
+            .approvals
+            .focused()
+            .filter(|key| key.0 == view.session)?;
+        let (turn, ..) = view
+            .pending_approvals()
+            .find(|(_, _, approval)| approval.id == key.1)?;
+        turns.iter().position(|shown| shown.id == turn.id)
+    });
     let prepared = app.model.prepared.get(&view.session);
     let width = app.viewport.width.min(l.extent(Extent::Column));
     let estimate = |index: usize| {
@@ -326,7 +348,9 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
                 .as_ref()
                 .filter(|(failed, _)| *failed == id)
                 .map(|(_, error)| error.to_string());
-            if delivery.is_some() || view.is_some_and(|view| !view.turns.is_empty()) {
+            if delivery.is_some()
+                || view.is_some_and(|view| !view.turns.is_empty() || view.ahead.is_some())
+            {
                 transcript(app, l, view, delivery)
             } else if let Some(reason) = failure {
                 open_failed(l, id, &reason)

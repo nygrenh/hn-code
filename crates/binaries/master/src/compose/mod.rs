@@ -13,18 +13,23 @@ use exec_local::{LocalExecutor, LocalExecutorConfig};
 use folder_git::GitChangeTracker;
 use key_store::FileKeyStore;
 use master_endpoint::UploadFault;
-use master_runtime::{DataDir, MasterPorts, MasterRuntime, StoreBlobsFactory};
+use master_runtime::{DataDir, MasterPorts, MasterRuntime, OperationIndex, StoreBlobsFactory};
 use master_sqlite::{SqliteMasterStore, re_exports::OpenMode};
 use observe_base::tracing::warn;
+use process_tree_base::TreeReaper;
 use runtime_base::{BlockingPool, BlockingPoolLimits};
 use session_sqlite::SqliteSessionStore;
-use tools_workspace::WorkspaceTools;
 
 use crate::{
     config::Settings,
     providers::{self, Providers},
     spools::FsSpoolsFactory,
 };
+
+pub(crate) use reaper::Reaper;
+
+mod reaper;
+mod script;
 
 /// Opening the data directory, the key store and `master.db`, each.
 const OPEN_DEADLINE: Duration = Duration::from_secs(30);
@@ -76,7 +81,8 @@ pub(crate) async fn open_data_dir(pool: &Pool, path: &Path) -> Result<DataDir, E
 }
 
 /// Opens the adapters at the paths `dir` names and starts the runtime; the first
-/// start creates the master identity in the key store.
+/// start creates the master identity in the key store. `reaper` ends the processes of
+/// dropped commands and scripts, so its worker must outlive the runtime.
 ///
 /// # Errors
 ///
@@ -86,6 +92,7 @@ pub(crate) async fn start(
     pool: &Pool,
     dir: DataDir,
     settings: &Settings,
+    reaper: TreeReaper,
 ) -> Result<MasterRuntime, Error> {
     let keys_dir = dir.keys_dir();
     let keys = pool
@@ -100,13 +107,14 @@ pub(crate) async fn start(
     .map_err(|_elapsed| master_err!(Timeout, "master database did not open in time"))?
     .map_err(Error::store_open)?;
     let config = settings.runtime().clone();
-    let tools = WorkspaceTools::try_new()
-        .map_err(|error| master_err!(Runtime, "workspace tools not built", error))?;
+    let operations = OperationIndex::default();
+    let tools = script::tools(dir.root(), reaper.clone(), operations.clone())?;
     // The executor's slots are the only process bound (E-P4-1).
     let executor = LocalExecutor::new(
         LocalExecutorConfig::default().with_max_processes(config.parts().process_slots),
     )
-    .map_err(|error| master_err!(Config, "process executor is invalid", error))?;
+    .map_err(|error| master_err!(Config, "process executor is invalid", error))?
+    .with_reaper(reaper);
     let ports = MasterPorts {
         master_store: Arc::new(master_store) as Arc<dyn MasterStore>,
         session_store: Arc::new(SqliteSessionStore::new()),
@@ -121,6 +129,7 @@ pub(crate) async fn start(
         tools: Arc::new(tools),
         tracker: Arc::new(GitChangeTracker::default()),
         executor: Arc::new(executor),
+        operations,
         spools: Arc::new(FsSpoolsFactory::new(blob_store(pool))),
         pool: pool.0.clone(),
     };

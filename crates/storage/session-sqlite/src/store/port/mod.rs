@@ -6,12 +6,13 @@ use std::path::Path;
 use base::BoxFuture;
 use event_log::ChainHead;
 use event_records::{BlobRef, EventSeq, StopTarget};
-use id_base::{ApprovalId, ItemId, TurnId};
+use id_base::{ApprovalId, ItemId, ToolCallId, TurnId};
 use integrity_base::BlobDigest;
 use session::{
-    ActorInstance, ApprovalRecord, BranchLimits, BranchView, CommitReceipt, Error, EventPage,
-    IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenMode, QueueRead, QueueSnapshot,
-    SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary,
+    ActorInstance, ApprovalRecord, BranchLimits, BranchView, ChildCursor, ChildPage, CommitReceipt,
+    Error, EventPage, IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenChildren,
+    OpenMode, ParentTurn, QueueRead, QueueSnapshot, ScriptCursor, ScriptPage, SessionCommit,
+    SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary,
 };
 use work_queue::{ItemHistory, WorkItem};
 
@@ -110,6 +111,59 @@ impl SessionDb for SqliteSessionDb {
         Box::pin(self.read_branch(leaf, limits))
     }
 
+    fn tool_call(
+        &self,
+        call: ToolCallId,
+    ) -> BoxFuture<'_, Result<Option<session::ToolCallRecord>, Error>> {
+        Box::pin(async move {
+            let mut tx = self.begin_read().await?;
+            crate::projection::select_tool_call(&mut tx, call).await
+        })
+    }
+
+    fn read_children(
+        &self,
+        parent: ToolCallId,
+        cursor: Option<ChildCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<ChildPage, Error>> {
+        Box::pin(self.children_page(parent, cursor, byte_limit))
+    }
+
+    fn read_open_children(
+        &self,
+        parent: ToolCallId,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<OpenChildren, Error>> {
+        Box::pin(self.open_children(parent, byte_limit))
+    }
+
+    fn parent_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<ParentTurn>, Error>> {
+        Box::pin(async move {
+            let mut tx = self.begin_read().await?;
+            crate::projection::select_parent_turn(&mut tx, turn).await
+        })
+    }
+
+    fn read_scripts(
+        &self,
+        turn: TurnId,
+        cursor: Option<ScriptCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<ScriptPage, Error>> {
+        Box::pin(self.scripts_page(turn, cursor, byte_limit))
+    }
+
+    fn store_manifest(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<BlobRef>, Error>> {
+        Box::pin(async move {
+            let mut tx = self.begin_read().await?;
+            let row = crate::projection::select_turn(&mut tx, turn)
+                .await?
+                .ok_or_else(|| crate::error::not_found(SessionEntity::Turn))?;
+            Ok(row.store_manifest)
+        })
+    }
+
     fn user_message(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<MessageRecord>, Error>> {
         Box::pin(self.read_user_message(turn))
     }
@@ -119,6 +173,15 @@ impl SessionDb for SqliteSessionDb {
         approval: ApprovalId,
     ) -> BoxFuture<'_, Result<Option<ApprovalRecord>, Error>> {
         Box::pin(self.read_approval(approval))
+    }
+
+    fn list_approvals(
+        &self,
+        filter: session::ApprovalListFilter,
+        before: Option<event_records::EventSeq>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<ApprovalRecord>, Error>> {
+        Box::pin(self.read_approval_page(filter, before, limit))
     }
 
     fn stop_targets(&self, stop_item: ItemId) -> BoxFuture<'_, Result<Vec<StopTarget>, Error>> {

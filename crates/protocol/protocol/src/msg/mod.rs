@@ -17,5 +17,6 @@ pub(crate) mod pairing;
 pub(crate) mod profile;
 pub(crate) mod push;
 pub(crate) mod queue;
+pub(crate) mod script;
 pub(crate) mod subscribe;
 pub(crate) mod work;

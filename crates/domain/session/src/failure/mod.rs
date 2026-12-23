@@ -106,6 +106,12 @@ text_enum!(
         OpenBlockLeft = "open_block_left",
         /// `TurnFinished` while a tool call has not completed.
         ToolCallLeft = "tool_call_left",
+        /// Turn effect evidence disagrees with prior starts.
+        TurnEffectsMismatch = "turn_effects_mismatch",
+        /// The preceding round admission has not closed.
+        RoundAdmissionLeft = "round_admission_left",
+        /// A model round admission count or cutoff is inconsistent.
+        InvalidRoundAdmission = "invalid_round_admission",
         /// `TurnFinished` while an approval is pending.
         PendingApprovalLeft = "pending_approval_left",
         /// `TurnFinished` while a model call is open.

@@ -28,6 +28,7 @@ pub(super) const SMALL: Spec = Spec {
     code_lines: 10,
     table_rows: 3,
     output_lines: 5,
+    children: 0,
 };
 
 fn open(spec: Spec) -> (Rig, Work) {

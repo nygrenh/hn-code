@@ -255,7 +255,7 @@ fn awaiting_attention_must_agree_with_the_status() {
     IndexUpdate::new(session(), idle.clone(), change.clone(), None).expect_err("status is idle");
 
     let awaiting = SessionSummary {
-        status: SessionStatus::AwaitingApproval(approval()),
+        status: SessionStatus::AwaitingApproval(approval(), std::num::NonZeroU32::MIN),
         ..idle
     };
     IndexUpdate::new(session(), awaiting, change, None).expect("consistent");
@@ -362,7 +362,7 @@ fn delete_is_not_blocked_by_index_error_or_queued_status() {
 fn delete_is_blocked_by_index_running_and_awaiting_approval() {
     for status in [
         SessionStatus::Running,
-        SessionStatus::AwaitingApproval(approval()),
+        SessionStatus::AwaitingApproval(approval(), std::num::NonZeroU32::MIN),
     ] {
         SessionActivity::from_index(status, QueuedCount::ZERO)
             .ensure_deletable()
@@ -373,8 +373,12 @@ fn delete_is_blocked_by_index_running_and_awaiting_approval() {
 #[test]
 fn pending_approvals_counter_follows_status() {
     assert_eq!(
-        SessionStatus::AwaitingApproval(approval()).pending_approvals(),
-        1
+        SessionStatus::AwaitingApproval(
+            approval(),
+            std::num::NonZeroU32::new(70000).expect("count")
+        )
+        .pending_approvals(),
+        70000
     );
     assert_eq!(SessionStatus::Running.pending_approvals(), 0);
 }

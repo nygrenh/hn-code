@@ -140,7 +140,8 @@ pub fn summary() -> SessionSummary {
         last_activity_ms: ms(),
         head_seq: u64::MAX,
         queued: u16::MAX,
-        pending_approvals: u16::MAX,
+        pending_approvals: u32::MAX,
+        oldest_approval: Some(ApprovalId::from_bytes(id16())),
         created_by: actor(),
         created_at_ms: ms(),
         ext: ext(),
@@ -345,6 +346,7 @@ pub fn attention() -> AttentionEntryW {
         project_id: ProjectId::from_bytes(id16()),
         at_ms: ms(),
         state: AttentionState::AwaitingApproval {
+            count: u32::MAX,
             approval_id: ApprovalId::from_bytes(id16()),
             tool: s(MAX_NAME),
             args_preview: s(512),

@@ -5,6 +5,7 @@
 )]
 use crate::prelude::*;
 
+use agent::SubCallStatus;
 use session::re_exports::{BlockKind, EffectSet, FinishReason, ToolStatus, Usage};
 use work_queue::Effect as QueueEffect;
 
@@ -16,6 +17,7 @@ pub const fn effect_from_agent(effect: agent::Effect) -> QueueEffect {
         agent::Effect::RunProcess => QueueEffect::RunProcess,
         agent::Effect::Network => QueueEffect::Network,
         agent::Effect::External => QueueEffect::External,
+        agent::Effect::Delegates => QueueEffect::Delegates,
     }
 }
 
@@ -27,6 +29,7 @@ pub const fn effect_to_agent(effect: QueueEffect) -> agent::Effect {
         QueueEffect::RunProcess => agent::Effect::RunProcess,
         QueueEffect::Network => agent::Effect::Network,
         QueueEffect::External => agent::Effect::External,
+        QueueEffect::Delegates => agent::Effect::Delegates,
     }
 }
 
@@ -80,5 +83,21 @@ pub(crate) const fn tool_status_to_record(status: &agent::ToolStatus) -> ToolSta
         agent::ToolStatus::Error { .. } => ToolStatus::Error,
         agent::ToolStatus::TimedOut => ToolStatus::TimedOut,
         agent::ToolStatus::Cancelled => ToolStatus::Cancelled,
+    }
+}
+
+/// How a recorded status reads to a script.
+pub fn sub_call_status(status: ToolStatus) -> SubCallStatus {
+    match status {
+        ToolStatus::Ok => SubCallStatus::Ok,
+        ToolStatus::Error => SubCallStatus::Error,
+        ToolStatus::NotPermitted => SubCallStatus::NotPermitted,
+        ToolStatus::Denied => SubCallStatus::Denied,
+        ToolStatus::ApprovalTimedOut => SubCallStatus::ApprovalTimedOut,
+        ToolStatus::TimedOut => SubCallStatus::TimedOut,
+        ToolStatus::Cancelled => SubCallStatus::Cancelled,
+        ToolStatus::Interrupted | ToolStatus::Unknown(_) => SubCallStatus::Interrupted,
+        ToolStatus::WorkspaceBusy => SubCallStatus::WorkspaceBusy,
+        ToolStatus::ResourceBusy => SubCallStatus::ResourceBusy,
     }
 }

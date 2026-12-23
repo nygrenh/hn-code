@@ -1,7 +1,3 @@
-#![expect(
-    unused_imports,
-    reason = "convention prelude import; fixture uses no prelude types"
-)]
 use crate::prelude::*;
 
 use std::io::Cursor;
@@ -142,14 +138,14 @@ fn direct_await_submits_then_waits_for_result() {
                     }],
                 },
             ),
-            (Phase::Suspension, Message::Resume { lease_ms: 1000 }),
+            (Phase::Suspension, Message::Resume),
         ],
     );
     assert!(messages.iter().any(|message| matches!(
         message,
         Message::Call {
             call_id: 0,
-            direct_await: true,
+            site: CallSite::Awaited,
             ..
         }
     )));

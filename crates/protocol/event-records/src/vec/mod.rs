@@ -30,6 +30,15 @@ impl<T, const MAX: usize> BoundedVec<T, MAX> {
         Ok(Self(items))
     }
 
+    /// Appends a value if there is room, returning whether it was retained.
+    pub fn push_if_room(&mut self, item: T) -> bool {
+        if self.0.len() == MAX {
+            return false;
+        }
+        self.0.push(item);
+        true
+    }
+
     /// Borrows the items in order.
     pub fn as_slice(&self) -> &[T] {
         &self.0

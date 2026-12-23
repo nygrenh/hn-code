@@ -11,7 +11,7 @@ use crate::master::{Ctx, MasterState};
 use crate::subscriptions::{SubLookup, Target};
 use crate::view::{
     ClientEvent, IntentFailure, IntentStatus, PreconditionView, ProtocolViolation, RpcCode,
-    RpcFailureDetail, SessionChange,
+    RpcFailureDetail, SessionChange, SessionStatus,
 };
 use crate::wire::inbound::{project_view, reply, rpc_failure, session_row};
 
@@ -46,7 +46,19 @@ impl MasterState {
         };
         match body {
             ServerBody::WireError(error) => self.on_rpc_error(ctx, pending, &error),
-            body if header.kind == pending.expected => self.on_reply(ctx, pending, body),
+            body if header.kind == pending.expected => {
+                if pending.script_read.is_some_and(|read| {
+                    !read.matches(&body)
+                        || self
+                            .sessions
+                            .get(&read.session())
+                            .is_some_and(|model| !model.matches_read_head(&body))
+                }) {
+                    self.fail_pending(ctx, pending, IntentFailure::MalformedResponse);
+                } else {
+                    self.on_reply(ctx, pending, body);
+                }
+            }
             _ => self.on_wrong_kind(ctx, header.corr, pending, header.kind),
         }
     }
@@ -95,6 +107,11 @@ impl MasterState {
                 self.outbox_changed(ctx, session);
             }
             Purpose::Ping | Purpose::Unsubscribe(_) => {}
+            Purpose::Ahead {
+                session,
+                generation,
+                ..
+            } => self.ahead_failed(session, generation),
             Purpose::Subscribe(_) | Purpose::Pair => self.fail_connection(ctx, None),
         }
     }
@@ -116,6 +133,14 @@ impl MasterState {
                 ctx.intent(intent, status);
             }
             (Purpose::Outbox(intent), body) => self.on_outbox_reply(ctx, intent, body),
+            (
+                Purpose::Ahead {
+                    session,
+                    generation,
+                    read,
+                },
+                body,
+            ) => self.on_ahead_reply(ctx, session, generation, read, body),
             (Purpose::Pair | Purpose::Subscribe(_), _) => self.fail_connection(ctx, None),
         }
     }
@@ -157,6 +182,11 @@ impl MasterState {
                 self.catalog.remove_session(deleted.session_id);
                 ctx.emit(ClientEvent::SessionListChanged { master: self.id });
             }
+            ServerBody::ApprovalResponded(responded) => {
+                if let Some(session) = session {
+                    self.approval_answered(ctx, session, responded.approval_id);
+                }
+            }
             ServerBody::Enqueued(protocol::Enqueued {
                 item,
                 queue_change_seq,
@@ -179,6 +209,11 @@ impl MasterState {
         let failure = rpc_failure(error);
         match pending.purpose {
             Purpose::Ping | Purpose::Unsubscribe(_) => {}
+            Purpose::Ahead {
+                session,
+                generation,
+                ..
+            } => self.ahead_failed(session, generation),
             Purpose::Pair => self.on_pair_failed(ctx, error),
             Purpose::Read(intent) => {
                 let result = if failure.code == RpcCode::Timeout {
@@ -226,10 +261,14 @@ impl MasterState {
             },
         ) = (self.sessions.get_mut(&session), head)
         {
-            model.note_status(
-                crate::view::SessionStatus::from_code(status.get()),
-                head_seq,
-            );
+            let status = SessionStatus::from_code(status.get());
+            model.note_status(status, head_seq);
+            if status == SessionStatus::AwaitingApproval {
+                model.expect_some_waiting();
+            }
+            let waiting = model.view().server_pending_approvals;
+            model.expect_running(status, waiting);
+            self.ahead_attention(ctx, session);
             ctx.emit(ClientEvent::Session {
                 session: Q::new(self.id, session),
                 change: SessionChange::Sync,

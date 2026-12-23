@@ -457,6 +457,74 @@ async fn dropping_the_execution_kills_the_group() {
 }
 
 #[tokio::test]
+async fn an_abandoned_execution_is_confirmed_after_its_group_is_gone() {
+    let fixture = Fixture::new();
+    let (reaper, worker) = process_tree_base::TreeReaper::new();
+    let executor = executor(fast()).with_reaper(reaper);
+    let available = executor.process_slots().available();
+    let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let notice = {
+        let closed = std::sync::Arc::clone(&closed);
+        let pid = fixture.path().join("grandchild");
+        std::sync::Arc::new(move || {
+            let pid = std::fs::read_to_string(&pid).expect("pid");
+            let running = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
+                .is_ok_and(|stat| !stat.contains(") Z "));
+            closed.store(!running, std::sync::atomic::Ordering::SeqCst);
+            true
+        })
+    };
+    let spool = MemorySpool::default();
+    let io =
+        ExecutionIo::new(&spool, &NoProgress, CancellationToken::new()).with_closed_notice(notice);
+    let script = "trap '' TERM; sleep 30 & echo $! > grandchild; wait";
+    tokio::time::timeout(
+        Duration::from_millis(500),
+        executor.execute(fixture.path(), shell(script, BOUND), io),
+    )
+    .await
+    .expect_err("still running when dropped");
+    assert_eq!(executor.process_slots().available(), available - 1);
+    tokio::time::timeout(BOUND, worker.run(std::future::ready(())))
+        .await
+        .expect("worker drains");
+    assert!(closed.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(executor.process_slots().available(), available);
+}
+
+#[tokio::test]
+async fn a_failed_execution_is_confirmed_too_and_a_finished_one_is_not() {
+    let fixture = Fixture::new();
+    let (reaper, worker) = process_tree_base::TreeReaper::new();
+    let executor = executor(fast()).with_reaper(reaper);
+    let notices = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let spool = MemorySpool::default();
+    let io = || {
+        let notices = std::sync::Arc::clone(&notices);
+        ExecutionIo::new(&spool, &NoProgress, CancellationToken::new()).with_closed_notice(
+            std::sync::Arc::new(move || {
+                // Refused once, as while the caller is still ending.
+                notices.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0
+            }),
+        )
+    };
+    executor
+        .execute(fixture.path(), shell("true", BOUND), io())
+        .await
+        .expect("finished");
+    let missing =
+        shell("true", BOUND).with_directory(RelativeDirectory::new("missing").expect("directory"));
+    executor
+        .execute(fixture.path(), missing, io())
+        .await
+        .expect_err("missing directory");
+    tokio::time::timeout(BOUND, worker.run(std::future::ready(())))
+        .await
+        .expect("worker drains");
+    assert_eq!(notices.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn missing_file_and_escaping_directories_are_rejected_before_spawning() {
     let fixture = Fixture::new();
     let outside = Fixture::new();

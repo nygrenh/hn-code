@@ -1,7 +1,7 @@
 //! Catalog: projects, sessions, policy reads (0x02xx, S3-2 §3.3).
 use crate::prelude::*;
 
-use id_base::{IdempotencyKey, ProfileId, ProjectId, SessionId};
+use id_base::{ApprovalId, IdempotencyKey, ProfileId, ProjectId, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
@@ -71,7 +71,9 @@ pub struct SessionSummary {
     /// Queued item count.
     pub queued: u16,
     /// Pending approval count.
-    pub pending_approvals: u16,
+    pub pending_approvals: u32,
+    /// The oldest pending approval.
+    pub oldest_approval: Option<ApprovalId>,
     /// Creator.
     pub created_by: WireActor,
     /// Creation time.
@@ -83,6 +85,7 @@ pub struct SessionSummary {
 impl Validate for SessionSummary {
     fn validate(&self) -> Result<(), Error> {
         text("title", &self.title, 0, MAX_TITLE)?;
+        approval_count(self.status, self.pending_approvals, self.oldest_approval)?;
         ext_list(&self.ext)
     }
 }
@@ -232,4 +235,29 @@ wire_body! {
     ArchiveProject => ARCHIVE_PROJECT,
     CreateSession => CREATE_SESSION,
     UnarchiveProject => UNARCHIVE_PROJECT,
+}
+
+pub(crate) fn approval_count(
+    status: SessionStatus,
+    count: u32,
+    oldest: Option<ApprovalId>,
+) -> Result<(), Error> {
+    if (count > 0) != oldest.is_some()
+        || (status == SessionStatus::AWAITING_APPROVAL && count == 0)
+        || (matches!(
+            status,
+            SessionStatus::IDLE
+                | SessionStatus::QUEUED
+                | SessionStatus::RUNNING
+                | SessionStatus::ERROR
+                | SessionStatus::AWAITING_APPROVAL
+        ) && status != SessionStatus::AWAITING_APPROVAL
+            && count > 0)
+    {
+        return Err(crate::validate::bound(
+            "pending_approvals",
+            crate::validate::BoundReason::OutOfRange,
+        ));
+    }
+    Ok(())
 }

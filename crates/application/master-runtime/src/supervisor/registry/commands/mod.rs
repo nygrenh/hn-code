@@ -4,7 +4,7 @@ use crate::prelude::*;
 use id_base::SessionId;
 use runtime_base::TaskOwner;
 use session::SessionStatus;
-use tokio::{sync::oneshot, time::Instant};
+use tokio::time::Instant;
 
 use super::{Registry, Slot};
 use crate::supervisor::{Activated, ActivityLease, CloseMode, Command, Reply};
@@ -34,6 +34,7 @@ impl Registry {
                 }
                 self.failures.remove(&session_id);
                 self.marked.remove(&session_id);
+                self.operations().sweep(|session| *session != session_id);
             }
             Command::Peek(session_id, reply) => {
                 let handle = match self.slots.get(&session_id) {
@@ -46,7 +47,14 @@ impl Registry {
     }
 
     /// Closes an actor for archive or delete; `reply` fires once its task exited.
-    fn close_for(&mut self, session_id: SessionId, mode: CloseMode, reply: oneshot::Sender<()>) {
+    fn close_for(&mut self, session_id: SessionId, mode: CloseMode, reply: Reply<()>) {
+        if mode == CloseMode::Retire && self.operations().is_active(session_id) {
+            let _gone = reply.send(Err(master_runtime_err!(
+                Busy,
+                "session has unresolved physical work"
+            )));
+            return;
+        }
         match self.slots.remove(&session_id) {
             Some(Slot::Running {
                 generation, token, ..
@@ -111,7 +119,7 @@ impl Registry {
                         }
                     }
                 }
-                let _gone = reply.send(());
+                let _gone = reply.send(Ok(()));
             }
         }
     }

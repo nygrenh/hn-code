@@ -6,7 +6,7 @@
 use crate::prelude::*;
 
 use event_log::ChainHead;
-use event_records::{EncodedRecord, EventSeq, MediaType};
+use event_records::{EncodedRecord, EventSeq};
 use id_base::{AttemptId, ItemId, TurnId};
 use integrity_base::BlobDigest;
 use time_base::Timestamp;
@@ -78,8 +78,6 @@ pub struct BlobRegistration {
     pub digest: BlobDigest,
     /// The size.
     pub size: u64,
-    /// The media type.
-    pub media_type: MediaType,
     /// `created_at`.
     pub at: Timestamp,
 }

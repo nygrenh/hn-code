@@ -262,6 +262,8 @@ impl SubCallTicket {
     ///
     /// It always resolves: a child the engine could not finish resolves as
     /// [`SubCallStatus::Interrupted`]. Dropping it leaves the child running.
+    /// Poll all open tickets concurrently: an undelivered result holds back
+    /// children waiting for result memory.
     pub fn outcome(self) -> BoxFuture<'static, SubCallOutcome> {
         self.outcome
     }

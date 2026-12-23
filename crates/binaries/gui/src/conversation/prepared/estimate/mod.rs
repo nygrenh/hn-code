@@ -9,6 +9,9 @@ use crate::ui::{Ctx, Spacing};
 
 use super::content_text;
 
+/// Rows an approval card is about as tall as.
+const CARD_ROWS: u32 = 5;
+
 /// What a turn holds, in units a width turns into a height.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Estimate {
@@ -25,8 +28,15 @@ pub(crate) struct Estimate {
 impl Estimate {
     pub(crate) fn of(turn: &TurnView) -> Self {
         // The footer is one more row.
+        // A waiting script shows a few cards, each as tall as several rows.
+        let cards = turn
+            .live_children
+            .values()
+            .filter(|call| call.approval.as_ref().is_some_and(|a| a.is_pending()))
+            .take(crate::approvals::MAX_SHOWN)
+            .count();
         let mut out = Self {
-            rows: 1,
+            rows: 1 + CARD_ROWS * u32::try_from(cards).unwrap_or(u32::MAX),
             ..Self::default()
         };
         for entry in &turn.entries {

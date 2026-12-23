@@ -16,6 +16,7 @@ pub enum AttentionState {
     AwaitingApproval {
         /// The approval.
         approval: ApprovalId,
+        count: u32,
         /// Tool name.
         tool: String,
         /// Argument preview.
@@ -99,6 +100,7 @@ pub enum NotifyKind {
     AwaitingApproval {
         /// The approval.
         approval: ApprovalId,
+        count: u32,
         /// Tool name.
         tool: String,
     },

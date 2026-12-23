@@ -119,11 +119,12 @@ fn message_parts(message: &TurnMessage) -> (protocol::MessageContent, Vec<Attach
             digest,
             preview,
             len,
+            media_type,
         } => protocol::MessageContent::Blob {
             blob: BlobRefW {
                 digest: WireDigest::from_bytes(digest.into_bytes()),
                 size: *len,
-                media_type: String::new(),
+                media_type: media_type.as_str().to_owned(),
             },
             preview: preview.as_str().to_owned(),
         },
@@ -134,8 +135,8 @@ fn message_parts(message: &TurnMessage) -> (protocol::MessageContent, Vec<Attach
         .map(|attachment| AttachmentRefW {
             blob: BlobRefW {
                 digest: WireDigest::from_bytes(attachment.digest.into_bytes()),
-                size: 0,
-                media_type: String::new(),
+                size: attachment.size,
+                media_type: attachment.media_type.as_str().to_owned(),
             },
             name: attachment.name.as_str().to_owned(),
         })

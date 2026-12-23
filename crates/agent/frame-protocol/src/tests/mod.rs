@@ -146,8 +146,7 @@ fn catalog_and_transferred_message_are_bounded_and_typed() {
         call_id: 0,
         name: "read_file".into(),
         args: vec![0; MAX_FRAME_BYTES + 1],
-        eager: false,
-        direct_await: true,
+        site: CallSite::Awaited,
         range: SourceRange { start: 0, end: 4 },
     };
     let encoded =
@@ -259,8 +258,7 @@ fn rejects_unknown_call_results_and_late_frames() {
         call_id: 3,
         name: "read_file".into(),
         args: vec![],
-        eager: false,
-        direct_await: true,
+        site: CallSite::Awaited,
         range: SourceRange { start: 0, end: 3 },
     };
     conversation
@@ -342,8 +340,7 @@ fn rejects_wrong_transfer_reference() {
         call_id: 1,
         name: "read_file".into(),
         args: vec![],
-        eager: false,
-        direct_await: false,
+        site: CallSite::Unproven,
         range: SourceRange { start: 0, end: 3 },
     };
     let wrong = frame(

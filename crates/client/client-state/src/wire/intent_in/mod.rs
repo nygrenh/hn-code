@@ -36,7 +36,7 @@ fn markdown(content: MessageContent) -> Option<String> {
     }
 }
 
-fn rule(rule: AllowRuleSpecW) -> Option<AllowRule> {
+pub(crate) fn rule(rule: AllowRuleSpecW) -> Option<AllowRule> {
     let matcher = match protocol::RuleMatcher::from_open(&rule.matcher).ok()?? {
         protocol::RuleMatcher::Any => RuleMatcher::Any,
         protocol::RuleMatcher::ArgvPrefix(argv) => RuleMatcher::ArgvPrefix(argv),

@@ -28,6 +28,7 @@ mod devices;
 mod lifecycle;
 mod profiles;
 mod queue;
+mod script;
 mod work;
 
 /// Most tools `MasterInfo` carries.
@@ -346,6 +347,10 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
         ClientBody::SearchSessions(body) => lifecycle::search(conn, &body).await,
         ClientBody::RespondApproval(body) => work::respond_approval(conn, &body).await,
         ClientBody::ListApprovals(body) => work::list_approvals(conn, &body).await,
+        ClientBody::ReadToolArgs(body) => script::tool_args(conn, &body).await,
+        ClientBody::ReadChildren(body) => script::children(conn, &body).await,
+        ClientBody::ReadScripts(body) => script::scripts(conn, &body).await,
+        ClientBody::ReadOpenScript(body) => script::open(conn, &body).await,
         ClientBody::ReadBlob(body) => blob::read(conn, &body).await,
         ClientBody::PutBlobBegin(body) => blob::begin(conn, &body).await,
         ClientBody::PutBlobChunk(body) => blob::chunk(conn, body).await,
@@ -475,6 +480,7 @@ fn page_cursor(token: &PageToken) -> Result<SessionPageCursor, WireError> {
     })
 }
 
+/// Whether `body` fits one frame in the connection's codec.
 fn fits(conn: &Conn, body: ServerBody) -> bool {
     conn.frame(Corr(1), protocol::SubId(0), body).is_ok()
 }

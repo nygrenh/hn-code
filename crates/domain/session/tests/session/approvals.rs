@@ -54,14 +54,23 @@ fn an_approved_call_may_start_and_the_wait_ends() {
     harness.commit(plan);
     let running = harness.session.state().running().unwrap();
     assert_eq!(running.pending_approval(), None);
-    let tool = running.tools().values().next().unwrap();
+    let tool = running
+        .tools()
+        .values()
+        .find(|tool| tool.parent.is_some())
+        .unwrap();
     assert_eq!(tool.phase, ToolPhase::Approved);
     assert_eq!(
         harness.session.summary().unwrap().status,
         SessionStatus::Running
     );
     let turn = running.turn_id();
-    let call = *running.tools().keys().next().unwrap();
+    let call = *running
+        .tools()
+        .iter()
+        .find(|(_, tool)| tool.parent.is_some())
+        .unwrap()
+        .0;
     harness.start_tool(turn, call, 9);
     harness.finish_tool(turn, call, ToolStatus::Ok);
 }
@@ -83,13 +92,19 @@ fn a_denied_call_can_only_complete_without_running() {
     assert_eq!(row.deny_reason.as_ref().unwrap().as_str(), "no");
     let running = harness.session.state().running().unwrap();
     let turn = running.turn_id();
-    let call = *running.tools().keys().next().unwrap();
+    let call = *running
+        .tools()
+        .iter()
+        .find(|(_, tool)| tool.parent.is_some())
+        .unwrap()
+        .0;
     assert_eq!(running.tools()[&call].phase, ToolPhase::Refused);
     let start = hn_code_session::ToolCallStarted {
         turn_id: turn,
         tool_call_id: call,
         attempt_id: hn_code_session::re_exports::AttemptId::from_bytes([1; 16]),
         deadline_ms: 1,
+        deadline_class: event_records::ToolDeadline::Native,
     };
     let id = hn_code_session::re_exports::EventId::from_bytes([1; 16]);
     let at = harness.session.summary().unwrap().last_activity_at;
@@ -302,13 +317,19 @@ fn a_timeout_resolves_as_timed_out_by_the_master() {
 }
 
 #[test]
-fn at_most_one_approval_is_pending_after_a_round_with_two_calls() {
+fn two_approvals_can_be_pending_and_the_oldest_is_reported() {
     let (mut harness, approval) = pending();
-    let plan = respond(&mut harness, approval, &approve()).unwrap();
-    harness.commit(plan);
     let turn = harness.session.state().running().unwrap().turn_id();
     let round = 1;
     let second = harness.pending_approval(turn, round, 2);
+    assert_eq!(harness.session.summary().unwrap().pending_approval_count, 2);
+    assert_eq!(
+        harness.session.summary().unwrap().pending_approval,
+        Some(approval)
+    );
+    let plan = respond(&mut harness, approval, &approve()).unwrap();
+    harness.commit(plan);
+    assert_eq!(harness.session.summary().unwrap().pending_approval_count, 1);
     assert_eq!(
         harness.session.summary().unwrap().pending_approval,
         Some(second)

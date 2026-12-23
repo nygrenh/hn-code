@@ -1,6 +1,10 @@
 //! Explicit boundary exports: the upstream types in this crate's public signatures.
 
-pub use event_records::re_exports::BlobDigest;
+pub use event_log::EventHash;
+pub use event_records::{
+    BoundedText, BoundedVec, ChildDigest, ChildGroupCounts, ToolDeadline, ToolOrigin, ToolSubject,
+    re_exports::BlobDigest,
+};
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, DeviceId, IdempotencyKey, InviteId, ItemId, MasterId,
     MessageId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,

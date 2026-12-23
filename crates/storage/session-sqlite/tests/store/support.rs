@@ -154,12 +154,18 @@ pub fn tool_request(
         turn_id: turn,
         tool_call_id: ToolCallId::from_bytes([id; 16]),
         round,
-        ordinal: u32::from(id),
-        provider_call_id: BoundedText::new("call").unwrap(),
+        origin: event_records::ToolOrigin::Model {
+            ordinal: 0,
+            provider_call_id: BoundedText::new("call").unwrap(),
+        },
         tool_name: BoundedText::new("edit").unwrap(),
         effects,
         args: ArgsContent::Inline(BoundedText::new("{}").unwrap()),
         decision,
+        subject: event_records::ToolSubject::Other(BoundedText::new("edit").unwrap()),
+        args_digest: integrity_base::BlobDigest::of(b"{}"),
+        args_size: 2,
+        environment: None,
     }
 }
 
@@ -176,6 +182,9 @@ pub fn tool_completed(turn: TurnId, call: ToolCallId, status: ToolStatus) -> Too
         diff: None,
         duration_ms: Some(9),
         partial_effects: work_queue::Effects::None,
+        child_digest: None,
+        capture: None,
+        store_manifest: None,
     }
 }
 
@@ -368,6 +377,7 @@ impl Fixture {
     }
 
     pub async fn open_round(&mut self, turn: TurnId) -> u32 {
+        self.finish_parent(turn).await;
         let round = self.session.state().running().unwrap().rounds() + 1;
         self.event(ModelCallStarted {
             turn_id: turn,
@@ -387,6 +397,7 @@ impl Fixture {
             round,
             status: ModelCallStatus::Ok,
             finish_reason: Some(finish),
+            intent_count: u32::from(finish == FinishReason::ToolUse),
             error_class: None,
             usage: Usage {
                 input: 3,
@@ -415,6 +426,100 @@ impl Fixture {
         block_id
     }
 
+    pub async fn finish_parent(&mut self, turn: TurnId) {
+        let parent = self
+            .session
+            .state()
+            .running()
+            .unwrap()
+            .tools()
+            .iter()
+            .find(|(_, tool)| tool.parent.is_none())
+            .map(|(id, tool)| (*id, tool.clone()));
+        if let Some((id, tool)) = parent {
+            let round = tool.round;
+            let mut end = tool_completed(
+                turn,
+                id,
+                if tool.aborted {
+                    ToolStatus::Error
+                } else {
+                    ToolStatus::Ok
+                },
+            );
+            if tool.digest.partial_effects == event_records::Effects::Possible
+                || (tool.aborted && tool.digest.world_changing_started)
+            {
+                end.partial_effects = work_queue::Effects::Possible;
+            }
+            end.child_digest = Some(tool.digest);
+            self.event(end).await;
+            let running = self.session.state().running().unwrap();
+            let admitted = running.admitted_count();
+            let cutoff =
+                (admitted < running.intent_count()).then_some(if running.permission_cutoff() {
+                    event_records::RoundCutoff::PermissionDenied
+                } else {
+                    event_records::RoundCutoff::Failure
+                });
+            self.event(session::RoundAdmissionClosed {
+                turn_id: turn,
+                round,
+                admission: event_records::RoundAdmission { admitted, cutoff },
+            })
+            .await;
+        }
+    }
+
+    pub async fn ensure_parent(&mut self, turn: TurnId, round: u32) -> ToolCallId {
+        if let Some(parent) = self
+            .session
+            .state()
+            .running()
+            .unwrap()
+            .tools()
+            .iter()
+            .find(|(_, tool)| tool.parent.is_none())
+            .map(|(id, _)| *id)
+        {
+            return parent;
+        }
+        if self
+            .session
+            .state()
+            .running()
+            .unwrap()
+            .open_round()
+            .is_some()
+        {
+            self.close_round(turn, round, FinishReason::ToolUse).await;
+        }
+        let mut parent_bytes = *turn.as_bytes();
+        parent_bytes[..4].copy_from_slice(&round.to_be_bytes());
+        parent_bytes[4] = 0xff;
+        let parent = ToolCallId::from_bytes(parent_bytes);
+        let mut request = tool_request(
+            turn,
+            round,
+            0,
+            EffectSet::default().with(event_records::Effect::Delegates),
+            ToolDecision::Delegated,
+        );
+        request.tool_call_id = parent;
+        request.tool_name = BoundedText::new("run_script").unwrap();
+        request.subject = event_records::ToolSubject::Delegated;
+        self.event(request).await;
+        self.event(ToolCallStarted {
+            turn_id: turn,
+            tool_call_id: parent,
+            attempt_id: AttemptId::from_bytes(parent_bytes),
+            deadline_ms: 1000,
+            deadline_class: event_records::ToolDeadline::TurnBudget,
+        })
+        .await;
+        parent
+    }
+
     pub async fn request_tool(
         &mut self,
         turn: TurnId,
@@ -423,9 +528,33 @@ impl Fixture {
         effects: EffectSet,
         decision: ToolDecision,
     ) -> ToolCallId {
+        self.request_tool_with(turn, round, id, effects, decision, |_| {})
+            .await
+    }
+
+    /// Requests a child after `change` edited its request.
+    pub async fn request_tool_with(
+        &mut self,
+        turn: TurnId,
+        round: u32,
+        id: u8,
+        effects: EffectSet,
+        decision: ToolDecision,
+        change: impl FnOnce(&mut session::ToolCallRequested),
+    ) -> ToolCallId {
         let tool_call_id = ToolCallId::from_bytes([id; 16]);
-        self.event(tool_request(turn, round, id, effects, decision))
-            .await;
+        let parent = self.ensure_parent(turn, round).await;
+        let ordinal = self.session.state().running().unwrap().tools()[&parent]
+            .digest
+            .total;
+        let mut request = tool_request(turn, round, id, effects, decision);
+        request.origin = event_records::ToolOrigin::Script {
+            parent,
+            ordinal,
+            line_hint: None,
+        };
+        change(&mut request);
+        self.event(request).await;
         tool_call_id
     }
 
@@ -436,6 +565,7 @@ impl Fixture {
             tool_call_id: call,
             attempt_id,
             deadline_ms: 1000,
+            deadline_class: event_records::ToolDeadline::Native,
         })
         .await;
         attempt_id
@@ -460,6 +590,15 @@ impl Fixture {
             effects,
             args_preview: BoundedText::new("{}").unwrap(),
             args: None,
+            args_digest: integrity_base::BlobDigest::of(b"{}"),
+            args_size: 2,
+            environment: None,
+            remember_scopes: event_records::BoundedVec::new(vec![event_records::ApprovalScope {
+                effect: event_records::Effect::WriteWorkspace,
+                matcher: event_records::Matcher::Any,
+                pattern: BoundedText::new("").unwrap(),
+            }])
+            .unwrap(),
             timeout_at: None,
         })
         .await;
@@ -472,9 +611,11 @@ impl Fixture {
             path,
             stop: None,
             open_blocks: Vec::new(),
+            spools: Vec::new(),
             active_ms: 1,
             wall_ms: 2,
             changes: None,
+            cleanup_incomplete: false,
             at: self.now(),
         }
     }

@@ -82,7 +82,15 @@ async fn tool_round_then_final_text_round_sends_the_tool_result_back() {
     let facts = watched.facts();
     let started_at = facts
         .iter()
-        .position(|f| matches!(f, TurnFact::ToolCallStarted { .. }))
+        .position(|f| {
+            matches!(
+                f,
+                TurnFact::ToolCallStarted {
+                    deadline_class: event_records::ToolDeadline::Native,
+                    ..
+                }
+            )
+        })
         .expect("started");
     let invoked_with = tool.invoked.lock().expect("lock")[0];
     assert_eq!(invoked_with, started_at + 1);
@@ -90,9 +98,9 @@ async fn tool_round_then_final_text_round_sends_the_tool_result_back() {
         TurnFact::ToolCallRequested {
             decision,
             round,
-            ordinal,
+            origin: origin @ event_records::ToolOrigin::Script { .. },
             ..
-        } => Some((*decision, *round, *ordinal)),
+        } => Some((*decision, *round, origin.ordinal())),
         _ => None,
     });
     assert_eq!(requested, Some((ToolDecision::AutoAllowed, 1, 0)));
@@ -103,7 +111,7 @@ async fn tool_round_then_final_text_round_sends_the_tool_result_back() {
         matches!(&messages[1], ChatMessage::Assistant { tool_calls, .. } if tool_calls.len() == 1)
     );
     assert!(
-        matches!(&messages[2], ChatMessage::ToolResult { content, .. } if content == "file body")
+        matches!(&messages[2], ChatMessage::ToolResult { content, .. } if content == "ok; 1 inner call\nfile body")
     );
     let output = watched
         .deltas()
@@ -148,7 +156,14 @@ async fn tool_rounds_have_no_count_limit() {
 #[tokio::test(start_paused = true)]
 async fn unknown_tool_is_refused_in_every_mode_and_the_model_sees_it() {
     for mode in [Mode::Ask, Mode::Plan, Mode::Agent] {
-        let provider = FakeProvider::new(vec![tool_round("c1", "ghost"), text_round("ok")]);
+        let provider = FakeProvider::new(vec![
+            {
+                let mut steps = tool_steps("c1", "ghost", "{}");
+                steps.push(finish(FinishReason::ToolUse));
+                steps
+            },
+            text_round("ok"),
+        ]);
         let port = FakePort::with_mode("hi", mode);
         let report = run(
             &provider,
@@ -173,9 +188,7 @@ async fn unknown_tool_is_refused_in_every_mode_and_the_model_sees_it() {
                 _ => None,
             })
             .collect();
-        let external = hn_code_turn_engine::effect_set_to_record(agent::EffectSet::from(
-            agent::Effect::External,
-        ));
+        let external = event_records::EffectSet::default();
         assert_eq!(
             requested,
             [(external, ToolDecision::NotPermitted)],
@@ -190,7 +203,7 @@ async fn unknown_tool_is_refused_in_every_mode_and_the_model_sees_it() {
         match requests[1].messages().last().expect("messages") {
             ChatMessage::ToolResult { content, .. } => {
                 assert!(
-                    content.ends_with("tool `ghost` does not exist"),
+                    content.contains("tools are only available inside run_script"),
                     "{mode:?}: {content}"
                 );
             }
@@ -218,7 +231,7 @@ async fn write_tool_is_not_offered_in_ask_mode_and_a_call_is_not_permitted() {
     )
     .await;
     assert!(matches!(report.outcome, Outcome::Completed { .. }));
-    assert!(provider.requests()[0].tools().is_empty());
+    assert!(provider.requests()[0].tools().len() == 1);
     assert_eq!(completed_statuses(&port), [ToolStatus::NotPermitted]);
     assert!(tool.invoked.lock().expect("lock").is_empty());
 }

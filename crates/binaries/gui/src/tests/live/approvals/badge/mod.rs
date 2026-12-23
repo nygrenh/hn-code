@@ -35,6 +35,7 @@ fn awaiting(master: u8, n: u8) -> AttentionEntry {
         approval: ApprovalId::from_bytes([n; 16]),
         tool: "run_command".into(),
         args_preview: "{}".into(),
+        count: 1,
     };
     entry(master, n, state)
 }

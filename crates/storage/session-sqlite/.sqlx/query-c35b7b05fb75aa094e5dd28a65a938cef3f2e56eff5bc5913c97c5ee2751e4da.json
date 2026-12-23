@@ -1,0 +1,79 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT turn_id, content_inline, content_blob, content_preview, content_len, content_media_type\n         FROM payload_edit_and_resend WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "turn_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "name": "content_inline",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_inline"
+          }
+        }
+      },
+      {
+        "name": "content_blob",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_blob"
+          }
+        }
+      },
+      {
+        "name": "content_preview",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_preview"
+          }
+        }
+      },
+      {
+        "name": "content_len",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_len"
+          }
+        }
+      },
+      {
+        "name": "content_media_type",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_edit_and_resend",
+            "name": "content_media_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true, true, true, false, true]
+  },
+  "hash": "c35b7b05fb75aa094e5dd28a65a938cef3f2e56eff5bc5913c97c5ee2751e4da"
+}

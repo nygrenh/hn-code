@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_calls SET admitted = ?1, cutoff = ?2, admission_seq = ?3 WHERE turn_id = ?4 AND round = ?5 AND completed_seq IS NOT NULL AND admission_seq IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d607b83d863719a258d3eb279d98a108e826965c0db2131f30c82bf9c8edb573"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO messages\n           (message_id, turn_id, item_id, origin, before_round, content_inline, content_blob,\n            content_preview, content_len, seq, content_media_type)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "6401c3a3b9bd9f6c9494d1aa34724b664bb3567d4e94cb8066e6499173a28266"
+}

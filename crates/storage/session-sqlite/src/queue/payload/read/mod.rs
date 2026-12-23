@@ -6,7 +6,7 @@ use work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
     BackgroundPayload, ContentPreview, ControlPayload, ExecuteCommand, ExecuteTimeout, ItemKind,
     ItemPayload, MessageContent, Mode, PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy,
-    StopScope, TimeoutChoice, Title, TurnMessage, TurnPayload, WorkingDir,
+    StopScope, TimeoutChoice, Title, TurnMessage, TurnPayload, UploadMediaType, WorkingDir,
 };
 
 use crate::{
@@ -94,13 +94,17 @@ fn content_from(
     digest: Option<Vec<u8>>,
     preview: Option<String>,
     len: i64,
+    media_type: Option<String>,
 ) -> StoreResult<MessageContent> {
-    match (inline, digest, preview) {
-        (Some(text), None, None) => MessageContent::inline(text).stored(ENTITY, "content_inline"),
-        (None, Some(digest), Some(preview)) => MessageContent::blob(
+    match (inline, digest, preview, media_type) {
+        (Some(text), None, None, None) => {
+            MessageContent::inline(text).stored(ENTITY, "content_inline")
+        }
+        (None, Some(digest), Some(preview), Some(media_type)) => MessageContent::blob(
             bytes_from(&digest, ENTITY, "content_blob")?,
             ContentPreview::new(preview).stored(ENTITY, "content_preview")?,
             int_from(len, ENTITY, "content_len")?,
+            UploadMediaType::new(media_type).stored(ENTITY, "content_media_type")?,
         )
         .stored(ENTITY, "content_len"),
         _ => Err(corrupt(ENTITY, "content")),
@@ -109,7 +113,7 @@ fn content_from(
 
 async fn read_attachments(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<Vec<Attachment>> {
     let rows = sqlx::query!(
-        "SELECT digest, name FROM payload_attachments WHERE item_id = ?1 ORDER BY ordinal",
+        "SELECT digest, name, size, media_type FROM payload_attachments WHERE item_id = ?1 ORDER BY ordinal",
         id,
     )
     .fetch_all(&mut *conn)
@@ -119,6 +123,9 @@ async fn read_attachments(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult
         .map(|row| {
             Ok(Attachment {
                 digest: bytes_from(&row.digest, ENTITY, "digest")?,
+                size: int_from(row.size, ENTITY, "attachment_size")?,
+                media_type: UploadMediaType::new(row.media_type)
+                    .stored(ENTITY, "attachment_media_type")?,
                 name: AttachmentName::new(row.name).stored(ENTITY, "attachment_name")?,
             })
         })
@@ -127,7 +134,7 @@ async fn read_attachments(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult
 
 async fn read_turn(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<TurnMessage> {
     let row = sqlx::query!(
-        "SELECT content_inline, content_blob, content_preview, content_len
+        "SELECT content_inline, content_blob, content_preview, content_len, content_media_type
          FROM payload_turn WHERE item_id = ?1",
         id,
     )
@@ -140,6 +147,7 @@ async fn read_turn(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<TurnMe
         row.content_blob,
         row.content_preview,
         row.content_len,
+        row.content_media_type,
     )?;
     let attachments = read_attachments(conn, id).await?;
     TurnMessage::new(content, attachments).stored(ENTITY, "attachments")
@@ -147,7 +155,7 @@ async fn read_turn(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<TurnMe
 
 async fn read_edit(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<TurnPayload> {
     let row = sqlx::query!(
-        "SELECT turn_id, content_inline, content_blob, content_preview, content_len
+        "SELECT turn_id, content_inline, content_blob, content_preview, content_len, content_media_type
          FROM payload_edit_and_resend WHERE item_id = ?1",
         id,
     )
@@ -160,6 +168,7 @@ async fn read_edit(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<TurnPa
         row.content_blob,
         row.content_preview,
         row.content_len,
+        row.content_media_type,
     )?;
     let attachments = read_attachments(conn, id).await?;
     Ok(TurnPayload::EditAndResend {

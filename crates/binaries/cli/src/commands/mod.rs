@@ -30,6 +30,7 @@ mod models;
 pub(crate) mod profiles;
 pub(crate) mod projects;
 pub(crate) mod queue;
+mod scripts;
 mod sessions;
 mod setup;
 pub(crate) mod turns;
@@ -250,6 +251,8 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Stop(args)) => turns::stop(settings, wanted, args, json).await,
         Some(Command::Follow(args)) => turns::follow(settings, wanted, args, json).await,
         Some(Command::Approvals(args)) => approvals::list(settings, wanted, args, json).await,
+        Some(Command::Scripts(args)) => scripts::scripts(settings, wanted, args, json).await,
+        Some(Command::Calls(args)) => scripts::calls(settings, wanted, args, json).await,
         Some(Command::Approve(args)) => approvals::approve(settings, wanted, args, json).await,
         Some(Command::Deny(args)) => approvals::deny(settings, wanted, args, json).await,
         Some(Command::Exec(args)) => workspace::exec(settings, wanted, args, json).await,
@@ -262,6 +265,16 @@ fn interactive(plain: bool) -> bool {
         && std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal()
         && std::env::var("TERM").map_or(true, |term| term != "dumb")
+}
+
+/// The largest range `master` serves in one read of stored content.
+fn blob_chunk(client: &Client, master: MasterId) -> Result<u32, Error> {
+    client
+        .handle()
+        .snapshot()
+        .connection(master)
+        .and_then(|connection| connection.max_blob_chunk)
+        .ok_or_else(|| cli_err!(Runtime, "the master does not serve stored content"))
 }
 
 /// Resolves when the user presses Ctrl-C; never when the signal cannot be watched.
@@ -345,11 +358,14 @@ pub(crate) async fn resolve_session(
         | IntentReply::LocalModels(..)
         | IntentReply::ProbedLocalModels(..)
         | IntentReply::BlobChunk(..)
+        | IntentReply::Children(..)
+        | IntentReply::Scripts(..)
+        | IntentReply::ToolArgs(..)
         | IntentReply::ApprovalResponded(..)
         | IntentReply::QueueItemEdited(..)
         | IntentReply::SessionDeleted(..)
         | IntentReply::Queue { .. }
-        | IntentReply::Approvals(..)
+        | IntentReply::Approvals { .. }
         | IntentReply::Devices(..)
         | IntentReply::Device(..)
         | IntentReply::Invites(..)

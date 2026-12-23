@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{EnqueueRequest, SessionHandle};
 
-async fn steer(handle: &SessionHandle, body: &str) -> session::re_exports::ItemId {
+pub(super) async fn steer(handle: &SessionHandle, body: &str) -> session::re_exports::ItemId {
     let message = TurnMessage::new(MessageContent::inline(body).expect("inline"), Vec::new())
         .expect("message");
     let command = EnqueueCommand::new(
@@ -65,7 +65,7 @@ async fn steer_is_delivered_at_the_next_tool_round_boundary() {
     wait_events(&handle, |events| {
         events
             .iter()
-            .any(|event| matches!(event, SessionEvent::ToolCallStarted(_)))
+            .any(|event| matches!(event, SessionEvent::ToolCallStarted(started) if started.deadline_class == event_records::ToolDeadline::Native))
     })
     .await;
     let steered = steer(&handle, "also check the docs").await;

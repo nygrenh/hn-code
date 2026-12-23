@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO message_attachments (message_id, ordinal, digest, name, media_type)\n             VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "04eb64a5dc3a536c8410f733dc4902184dc1b45de9d609da288fa06aed7a6ec3"
+}

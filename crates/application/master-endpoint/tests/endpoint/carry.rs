@@ -132,11 +132,18 @@ async fn cancel_ends_a_read_in_flight_but_a_routed_mutation_still_answers() {
         else {
             panic!("no master info");
         };
-        assert_eq!(info.tools.len(), 1, "the offered tools are advertised");
-        assert_eq!(info.tools[0].name, "run_command");
+        let tools: Vec<_> = info
+            .tools
+            .iter()
+            .map(|tool| (tool.name.as_str(), tool.effects.clone()))
+            .collect();
         assert_eq!(
-            info.tools[0].effects,
-            vec![protocol::ToolEffect::RUN_PROCESS]
+            tools,
+            [
+                ("run_command", vec![protocol::ToolEffect::RUN_PROCESS]),
+                ("run_script", vec![protocol::ToolEffect::DELEGATES]),
+            ],
+            "native tools, then the script"
         );
         master.stop().await;
     })

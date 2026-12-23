@@ -69,9 +69,9 @@ pub use actor::Actor;
 pub use body::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, BlockAborted,
     BlockCompleted, BlockStarted, EventBody, KindBody, ModelCallCompleted, ModelCallStarted,
-    PolicySet, Recovered, SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet,
-    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UnknownBody,
-    UserMessage, WorkspaceActionFinished, WorkspaceActionStarted,
+    PolicySet, Recovered, RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied,
+    StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished,
+    TurnStarted, UnknownBody, UserMessage, WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use code::{
     ApprovalOutcome, BlockAbortReason, BlockKind, BranchCause, Effect, EffectSet, Effects,
@@ -87,8 +87,10 @@ pub use kind::{Criticality, EventKind, KindClass, KindInfo};
 pub use record::{ChainLink, EventRecord, RecordMeta};
 pub use seq::EventSeq;
 pub use shared::{
-    AllowRule, ArgsContent, AttachmentName, AttachmentRef, BlobRef, Content, DiffFile, DiffSummary,
-    GitRev, MAX_BLOB_BYTES, MediaType, REPLAY_MEDIA_TYPE, ReplayBody, ReplayContent, StopTarget,
+    AllowRule, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef, BlobRef, CaptureLoss,
+    CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile, DiffSummary,
+    GitRev, MAX_BLOB_BYTES, MediaType, NotableChild, REPLAY_MEDIA_TYPE, ReplayBody, ReplayContent,
+    RoundAdmission, RoundCutoff, StopTarget, ToolCapture, ToolDeadline, ToolOrigin, ToolSubject,
     Usage,
 };
 pub use text::{BoundedBytes, BoundedText};

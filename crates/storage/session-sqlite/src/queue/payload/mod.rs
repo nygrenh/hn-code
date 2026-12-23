@@ -23,6 +23,7 @@ struct ContentColumns<'a> {
     inline: Option<&'a str>,
     blob: Option<Vec<u8>>,
     preview: Option<&'a str>,
+    media_type: Option<&'a str>,
     len: i64,
 }
 
@@ -35,16 +36,19 @@ impl<'a> TryFrom<&'a MessageContent> for ContentColumns<'a> {
                 inline: Some(text.as_str()),
                 blob: None,
                 preview: None,
+                media_type: None,
                 len: int(text.as_str().len() as u64, "content_len")?,
             },
             MessageContent::Blob {
                 digest,
                 preview,
                 len,
+                media_type,
             } => Self {
                 inline: None,
                 blob: Some(blob(digest)),
                 preview: Some(preview.as_str()),
+                media_type: Some(media_type.as_str()),
                 len: int(*len, "content_len")?,
             },
         })
@@ -77,14 +81,15 @@ pub(super) async fn insert_payload(
             let content = ContentColumns::try_from(message.content())?;
             sqlx::query!(
                 "INSERT INTO payload_edit_and_resend
-                   (item_id, turn_id, content_inline, content_blob, content_preview, content_len)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                   (item_id, turn_id, content_inline, content_blob, content_preview, content_len, content_media_type)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 id,
                 turn,
                 content.inline,
                 content.blob,
                 content.preview,
                 content.len,
+                content.media_type,
             )
             .execute(&mut *conn)
             .await
@@ -157,13 +162,14 @@ async fn insert_turn(
 ) -> StoreResult<()> {
     let content = ContentColumns::try_from(message.content())?;
     sqlx::query!(
-        "INSERT INTO payload_turn (item_id, content_inline, content_blob, content_preview, content_len)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO payload_turn (item_id, content_inline, content_blob, content_preview, content_len, content_media_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         id,
         content.inline,
         content.blob,
         content.preview,
         content.len,
+        content.media_type,
     )
     .execute(&mut *conn)
     .await
@@ -180,12 +186,16 @@ async fn insert_attachments(
         let ordinal = int(ordinal as u64, "ordinal")?;
         let digest = blob(&attachment.digest);
         let name = attachment.name.as_str();
+        let size = int(attachment.size, "attachment_size")?;
+        let media_type = attachment.media_type.as_str();
         sqlx::query!(
-            "INSERT INTO payload_attachments (item_id, ordinal, digest, name) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO payload_attachments (item_id, ordinal, digest, name, size, media_type) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             id,
             ordinal,
             digest,
             name,
+            size,
+            media_type,
         )
         .execute(&mut *conn)
         .await

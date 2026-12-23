@@ -831,7 +831,7 @@ async fn session_summary_checks_refuse_each_violation() {
         "awaiting without approval" => |row| row.status = "awaiting_approval".to_owned(),
         "approval without awaiting" => |row| row.pending_approval = Some(vec![1; 16]),
         "pending approvals below" => |row| row.pending_approvals = -1,
-        "pending approvals above" => |row| row.pending_approvals = 2,
+        "pending approvals above" => |row| row.pending_approvals = 4_294_967_296,
         "last_activity_at" => |row| row.last_activity_at = -1,
         "indexed through" => |row| row.indexed = 0,
         "summary version" => |row| row.version = 0,

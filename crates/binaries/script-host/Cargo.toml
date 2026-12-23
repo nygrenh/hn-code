@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 error-base = { workspace = true }
-frame-protocol = { package = "hn-code-agent-frame-protocol", path = "../../agent/frame-protocol" }
+frame-protocol = { workspace = true }
 monty = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95" }
 monty-types = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95" }
 monty-type-checking = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95" }
@@ -24,3 +24,11 @@ ruff_python_parser = "=0.0.23"
 ruff_text_size = "=0.0.23"
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+agent = { workspace = true }
+agent-script = { workspace = true }
+id-base = { workspace = true }
+process-tree-base = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tools-workspace = { workspace = true }

@@ -3,7 +3,8 @@ use crate::prelude::*;
 
 use event_log::ChainHead;
 use event_records::{EncodedRecord, EventSeq};
-use id_base::{ApprovalId, MasterId, ProfileId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, MasterId, ProfileId, ProjectId, SessionId, ToolCallId, TurnId};
+use std::collections::BTreeSet;
 use time_base::Timestamp;
 use work_queue::{Actor, ApprovalTimeout, ExecutionAttempt, Mode, Title, WorkItem};
 
@@ -153,6 +154,8 @@ pub struct SessionSummary {
     pub queued_count: u32,
     /// The pending approval; not a `session_state` column.
     pub pending_approval: Option<ApprovalId>,
+    /// Number of pending approvals.
+    pub pending_approval_count: u32,
 }
 
 /// The `queue_meta` singleton.
@@ -166,6 +169,24 @@ pub struct QueueMeta {
     pub change_floor: u64,
 }
 
+/// Folded state of the active model parent.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ActiveParentProgress {
+    pub parent: ToolCallId,
+    pub digest: event_records::ChildDigest,
+    pub open_children: u32,
+    pub aborted: bool,
+}
+
+/// Durable summary of model admission and child lifecycle progress.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RunningToolProgress {
+    pub next_model_ordinal: u32,
+    pub permission_cutoff: bool,
+    pub world_changing_started: bool,
+    pub active_parent: Option<ActiveParentProgress>,
+}
+
 /// The running turn's rows.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RunningRows {
@@ -173,8 +194,9 @@ pub struct RunningRows {
     pub blocks: Vec<BlockRecord>,
     /// Its model calls.
     pub model_calls: Vec<ModelCallRecord>,
-    /// Its tool calls.
+    /// Its open tool calls.
     pub tool_calls: Vec<ToolCallRecord>,
+    pub tool_progress: RunningToolProgress,
 }
 
 /// What an opening actor loads (S3-3 §8.5 step 5). Transcript content stays behind.
@@ -190,8 +212,12 @@ pub struct SessionSnapshot {
     pub turns: Vec<TurnRecord>,
     /// The rows of the running turn, if a turn is `running`.
     pub running: Option<RunningRows>,
-    /// Every `approvals` row.
+    /// Approval rows associated with active calls.
     pub approvals: Vec<ApprovalRecord>,
+    /// Compact identity set for replay duplicate validation.
+    pub seen_approvals: BTreeSet<ApprovalId>,
+    /// Compact identity set for replay duplicate validation.
+    pub seen_tool_ids: BTreeSet<ToolCallId>,
     /// `workspace_actions` rows not finished.
     pub open_actions: Vec<WorkspaceActionRecord>,
     /// Non-terminal `work_items` with payloads and resources.

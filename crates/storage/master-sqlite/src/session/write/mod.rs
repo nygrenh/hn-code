@@ -139,7 +139,7 @@ impl<'a> From<&'a SessionSummary> for SummaryColumns<'a> {
             SessionStatus::Idle => ("idle", None, None),
             SessionStatus::Queued => ("queued", None, None),
             SessionStatus::Running => ("running", None, None),
-            SessionStatus::AwaitingApproval(approval) => (
+            SessionStatus::AwaitingApproval(approval, _) => (
                 "awaiting_approval",
                 None,
                 Some(approval.as_bytes().to_vec()),

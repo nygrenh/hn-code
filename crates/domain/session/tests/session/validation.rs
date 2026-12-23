@@ -399,9 +399,9 @@ fn turn_finished_needs_everything_closed() {
     );
     assert_eq!(
         rule_of(try_event(&harness, finished(turn, 0))),
-        Rule::ModelCallLeft
+        Rule::ToolCallLeft
     );
-    harness.close_round(turn, round, FinishReason::EndTurn);
+    harness.finish_parent(turn);
     assert_eq!(
         rule_of(try_event(&harness, finished(turn, 0))),
         Rule::RoundsMismatch
@@ -429,6 +429,7 @@ fn rounds_go_up_by_one_with_one_call_open() {
         round,
         status: event_records::ModelCallStatus::Ok,
         finish_reason: None,
+        intent_count: 0,
         error_class: None,
         usage: Usage::default(),
         latency_ms: 0,
@@ -453,7 +454,7 @@ fn a_later_round_has_no_count_limit() {
     let mut harness = Harness::new();
     let (_, turn) = harness.start_turn();
     let round = harness.open_round(turn);
-    harness.close_round(turn, round, FinishReason::ToolUse);
+    harness.close_round(turn, round, FinishReason::EndTurn);
     let event = ModelCallStarted {
         turn_id: turn,
         round: 2,
@@ -523,14 +524,16 @@ fn tool_calls_stay_in_their_round_and_keep_decisions_consistent() {
     );
     let round = harness.open_round(turn);
     harness.request_tool(turn, round, 1, read_effects(), auto);
-    let mut duplicate = tool_request(turn, round, 2, read_effects(), auto);
+    let mut duplicate = harness.child_request(turn, round, 2, read_effects(), auto);
     duplicate.tool_call_id = ToolCallId::from_bytes([1; 16]);
     assert_eq!(
         rule_of(try_event(&harness, duplicate)),
         Rule::DuplicateToolCall
     );
-    let mut used = tool_request(turn, round, 2, read_effects(), auto);
-    used.ordinal = 1;
+    let mut used = harness.child_request(turn, round, 2, read_effects(), auto);
+    if let event_records::ToolOrigin::Script { ordinal, .. } = &mut used.origin {
+        *ordinal = 0;
+    }
     assert_eq!(
         rule_of(try_event(&harness, used)),
         Rule::InvalidToolCallOrder
@@ -540,7 +543,7 @@ fn tool_calls_stay_in_their_round_and_keep_decisions_consistent() {
     assert_eq!(
         rule_of(try_event(
             &harness,
-            tool_request(turn, round, 3, write, auto)
+            harness.child_request(turn, round, 3, write, auto)
         )),
         Rule::DecisionMismatch
     );
@@ -548,10 +551,94 @@ fn tool_calls_stay_in_their_round_and_keep_decisions_consistent() {
     assert_eq!(
         rule_of(try_event(
             &harness,
-            tool_request(turn, round, 3, write, dead_rule)
+            harness.child_request(turn, round, 3, write, dead_rule)
         )),
         Rule::DecisionMismatch
     );
+}
+
+#[test]
+fn a_rule_decision_must_follow_from_the_stored_subject() {
+    use event_records::ToolSubject;
+    use work_queue::{
+        AllowMatcher, AllowRuleSpec, AllowRuleTool, Effect, PolicyRuleChange, ProfileChoice,
+        RulePattern, SetPolicy, TimeoutChoice,
+    };
+    fn texts<const N: usize, const M: usize>(
+        values: &[&str],
+    ) -> event_records::BoundedVec<BoundedText<N>, M> {
+        let values = values.iter().map(|text| BoundedText::new(*text).unwrap());
+        event_records::BoundedVec::new(values.collect()).unwrap()
+    }
+    let argv = |words: &[&str], omitted| ToolSubject::Argv {
+        words: texts(words),
+        omitted,
+    };
+    let paths = |paths: &[&str], omitted| ToolSubject::Paths {
+        paths: texts(paths),
+        omitted,
+    };
+    let command = |text: &str| ToolSubject::OpaqueCommand {
+        text: BoundedText::new(text).unwrap(),
+        omitted_bytes: 0,
+    };
+    let prefix = || AllowMatcher::ArgvPrefix(RulePattern::new("cargo test").unwrap());
+    let glob = || AllowMatcher::PathGlob(RulePattern::new("src/**").unwrap());
+    for (matcher, subject, allowed) in [
+        (prefix(), argv(&["cargo", "test"], 0), true),
+        (prefix(), argv(&["cargo", "test"], u32::MAX), true),
+        (prefix(), argv(&["cargo"], 1), false),
+        (prefix(), argv(&[], 2), false),
+        (prefix(), command("cargo test"), false),
+        (glob(), paths(&["src/a"], 0), true),
+        (glob(), paths(&["src/a"], 1), false),
+        (glob(), paths(&[], 1), false),
+    ] {
+        let mut harness = Harness::new();
+        let spec = AllowRuleSpec {
+            tool: AllowRuleTool::new("edit").unwrap(),
+            effect: Effect::WriteWorkspace,
+            matcher,
+        };
+        let rules = vec![PolicyRuleChange::Add(spec)];
+        let change = SetPolicy::new(None, ProfileChoice::Keep, TimeoutChoice::Keep, rules);
+        let policy = harness.session.state().policy().clone();
+        let set = policy.plan_set(None, &change.unwrap(), &mut harness.ids);
+        harness.event(set.unwrap());
+        let rule = harness.session.state().policy().rules().next().unwrap().id;
+        let (_, turn) = harness.start_turn();
+        let round = harness.open_round(turn);
+        harness.ensure_parent(turn, round);
+        let request = |decision| {
+            let mut request = harness.child_request(turn, round, 1, write_effects(), decision);
+            request.subject = subject.clone();
+            request
+        };
+        let by_rule = request(ToolDecision::RuleAllowed(rule));
+        let asking = request(ToolDecision::NeedsApproval);
+        // Asking although a rule allows is stricter, so it always stands.
+        assert!(try_event(&harness, asking.clone()).is_ok(), "{subject:?}");
+        let right = if allowed {
+            by_rule
+        } else {
+            assert_eq!(
+                rule_of(try_event(&harness, by_rule)),
+                Rule::DecisionMismatch,
+                "{subject:?}"
+            );
+            asking
+        };
+        harness.event(right);
+        let live = harness.session.state();
+        let (rebuilt, _) =
+            hn_code_session::rebuild(crate::fixtures::key(), harness.log.iter()).unwrap();
+        assert_eq!(&rebuilt, live);
+        let rows = harness.rows.snapshot(&harness.session);
+        assert_eq!(
+            &hn_code_session::SessionState::restore(&rows).unwrap(),
+            live
+        );
+    }
 }
 
 #[test]
@@ -566,8 +653,13 @@ fn an_unknown_tool_is_refused_cleanly_in_every_mode() {
         let round = harness.open_round(turn);
         let call = harness.request_tool(turn, round, 1, external, ToolDecision::NotPermitted);
         harness.finish_tool(turn, call, ToolStatus::NotPermitted);
-        let offered_read = tool_request(turn, round, 2, read_effects(), ToolDecision::NotPermitted);
-        try_event(&harness, offered_read).unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+        let offered_read =
+            harness.child_request(turn, round, 2, read_effects(), ToolDecision::NotPermitted);
+        assert_eq!(
+            rule_of(try_event(&harness, offered_read)),
+            Rule::InvalidToolCallOrder,
+            "{mode:?}"
+        );
     }
 }
 
@@ -578,12 +670,15 @@ fn a_not_permitted_decision_is_required_when_the_mode_forbids_the_effect() {
     let mut harness = Harness::with_seed(&seed);
     let (_, turn) = harness.start_turn();
     let round = harness.open_round(turn);
-    let approval = tool_request(turn, round, 1, write_effects(), ToolDecision::NeedsApproval);
+    harness.ensure_parent(turn, round);
+    let approval =
+        harness.child_request(turn, round, 1, write_effects(), ToolDecision::NeedsApproval);
     assert_eq!(
         rule_of(try_event(&harness, approval)),
         Rule::DecisionMismatch
     );
-    let refused = tool_request(turn, round, 1, write_effects(), ToolDecision::NotPermitted);
+    let refused =
+        harness.child_request(turn, round, 1, write_effects(), ToolDecision::NotPermitted);
     try_event(&harness, refused).unwrap();
 }
 
@@ -597,6 +692,7 @@ fn a_tool_starts_only_when_allowed_or_approved() {
         tool_call_id: call,
         attempt_id: AttemptId::from_bytes([1; 16]),
         deadline_ms: 1,
+        deadline_class: event_records::ToolDeadline::Native,
     };
     assert_eq!(
         rule_of(try_event(&harness, start(ToolCallId::from_bytes([9; 16])))),
@@ -630,7 +726,7 @@ fn a_tool_that_never_ran_cannot_report_a_run_status() {
 }
 
 #[test]
-fn an_approval_needs_a_call_waiting_for_one_and_no_other_pending() {
+fn approvals_bind_each_child_independently() {
     let mut harness = Harness::new();
     let (_, turn) = harness.start_turn();
     let round = harness.open_round(turn);
@@ -640,8 +736,12 @@ fn an_approval_needs_a_call_waiting_for_one_and_no_other_pending() {
         tool_call_id: call,
         tool_name: BoundedText::new("edit").unwrap(),
         effects: write_effects(),
-        args_preview: BoundedText::default(),
+        args_preview: BoundedText::new("{}").unwrap(),
         args: None,
+        args_digest: integrity_base::BlobDigest::of(b"{}"),
+        args_size: 2,
+        environment: None,
+        remember_scopes: event_records::BoundedVec::default(),
         timeout_at: None,
     };
     let read = harness.request_tool(turn, round, 1, read_effects(), ToolDecision::AutoAllowed);
@@ -651,10 +751,7 @@ fn an_approval_needs_a_call_waiting_for_one_and_no_other_pending() {
     );
     let first = harness.pending_approval(turn, round, 2);
     let other = harness.request_tool(turn, round, 3, write_effects(), ToolDecision::NeedsApproval);
-    assert_eq!(
-        rule_of(try_event(&harness, request(9, other))),
-        Rule::InvalidApprovalRequest
-    );
+    try_event(&harness, request(9, other)).unwrap();
     let reused = ApprovalRequested {
         approval_id: first,
         ..request(9, other)

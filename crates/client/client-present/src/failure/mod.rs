@@ -139,6 +139,7 @@ fn missing(entity: NotFoundEntity) -> Wording {
         NotFoundEntity::Device => "The device no longer exists",
         NotFoundEntity::Invite => "The invitation no longer exists",
         NotFoundEntity::Upload => "The upload is unavailable",
+        NotFoundEntity::ToolCall => "The tool call no longer exists",
         NotFoundEntity::Subscription => "Live updates are unavailable",
         NotFoundEntity::Unknown(_) => "The requested resource no longer exists",
     })

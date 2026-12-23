@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tool_calls SET args_digest = zeroblob(32) WHERE origin = 'script'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "977a2024d976b3db0c04862aa4a9845235278491f248e1eae1fd8b0623cecc2e"
+}

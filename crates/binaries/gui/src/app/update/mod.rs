@@ -89,8 +89,15 @@ impl App {
         if matches!(message, Message::Key(..)) {
             self.logo_touch();
         }
+        let exact = match &message {
+            Message::Client(ClientEvent::Intent { id, status, .. }) => Task::batch([
+                self.exact_observe(*id, status),
+                self.source_observe(*id, status),
+            ]),
+            _ => Task::none(),
+        };
         let task = self.update_inner(message);
-        let task = Task::batch([task, self.feedback_sync()]);
+        let task = Task::batch([exact, task, self.feedback_sync()]);
         if !self.close.frozen {
             self.queue_sync();
         }
@@ -263,6 +270,7 @@ impl App {
                 self.connection_snapshot();
                 self.catalog_snapshot(&previous);
                 self.edit_sync();
+                self.approvals_sync();
                 self.scroll.stick();
             }
             Message::Started(result) => {
@@ -284,6 +292,7 @@ impl App {
                 self.switch_to(id);
                 self.refresh_permissions();
                 self.open_active();
+                self.approvals_sync();
             }
             Message::ToggleProject(p) => {
                 if !self.collapsed.remove(&p) {
@@ -304,12 +313,14 @@ impl App {
                 if !self.toggled.remove(&key) {
                     self.toggled.insert(key);
                 }
+                self.script_toggled(key);
                 // Following keeps the end in view; otherwise layout holds the view still.
                 self.scroll.stick();
             }
             Message::ToggleSidebar => self.toggle_sidebar(),
             Message::ToggleTheme => self.appearance.toggle_theme(Instant::now()),
-            Message::Approval(m) => self.approval_update(m),
+            Message::Approval(m) => return self.approval_update(m),
+            Message::Script(m) => self.script_update(m),
             Message::Feedback(m) => self.feedback_update(m),
             Message::Report(..)
             | Message::Send

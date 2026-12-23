@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT digest, name, size, media_type FROM payload_attachments WHERE item_id = ?1 ORDER BY ordinal",
+  "describe": {
+    "columns": [
+      {
+        "name": "digest",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_attachments",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_attachments",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "size",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "payload_attachments",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "media_type",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_attachments",
+            "name": "media_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, false]
+  },
+  "hash": "a468858c68614f16b2a2baef0868c18a1dbc76d9552db7147da92d3e2369f2f5"
+}

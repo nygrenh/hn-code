@@ -136,7 +136,7 @@ fn run_rounds(harness: &mut Harness, item: ItemId, turn: TurnId, rounds: u8) {
         let call = harness.request_tool(turn, round, id, read_effects(), ToolDecision::AutoAllowed);
         harness.start_tool(turn, call, id);
         harness.finish_tool(turn, call, ToolStatus::Ok);
-        harness.close_round(turn, round, FinishReason::ToolUse);
+        harness.finish_parent(turn);
     }
     harness.complete(item, CompletionPath::Completed);
 }
@@ -242,9 +242,11 @@ fn apply_step(harness: &mut Harness, step: Step) {
                     by: by.by,
                 }),
                 open_blocks: Vec::new(),
+                spools: Vec::new(),
                 active_ms: 0,
                 wall_ms: 0,
                 changes: None,
+                cleanup_incomplete: false,
                 at: harness.now(),
             };
             let plan = harness
@@ -471,8 +473,11 @@ fn blobs_named_by_events_are_registered_and_held_by_their_event() {
         size: 4,
         media_type: event_records::MediaType::new("application/json").unwrap(),
     };
+    harness.ensure_parent(turn, round);
     let mut request =
-        crate::fixtures::tool_request(turn, round, 1, read_effects(), ToolDecision::AutoAllowed);
+        harness.child_request(turn, round, 1, read_effects(), ToolDecision::AutoAllowed);
+    request.args_digest = blob.digest;
+    request.args_size = blob.size;
     request.args = ArgsContent::Blob {
         blob: blob.clone(),
         preview: BoundedText::new("{").unwrap(),
@@ -511,6 +516,7 @@ fn a_replay_blob_is_registered_and_held_by_its_model_call() {
         round,
         status: event_records::ModelCallStatus::Ok,
         finish_reason: None,
+        intent_count: 0,
         error_class: None,
         usage: event_records::Usage::default(),
         latency_ms: 0,
@@ -554,6 +560,8 @@ fn item_payload_blobs_are_held_and_released_on_replace() {
     let attachment = work_queue::Attachment {
         digest,
         name: work_queue::AttachmentName::new("a.txt").unwrap(),
+        size: 10,
+        media_type: work_queue::UploadMediaType::new("text/plain").unwrap(),
     };
     let message =
         TurnMessage::new(MessageContent::inline("hi").unwrap(), vec![attachment]).unwrap();

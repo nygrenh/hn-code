@@ -218,6 +218,9 @@ impl Session {
             policy_revision: policy.revision(),
             queued_count: u32::try_from(queued).unwrap_or(u32::MAX),
             pending_approval,
+            pending_approval_count: self.state.running().map_or(0, |run| {
+                u32::try_from(run.pending_approval_count()).unwrap_or(u32::MAX)
+            }),
         };
         if previous.is_some_and(|previous| *previous != summary) {
             summary.summary_version = summary.summary_version.saturating_add(1);

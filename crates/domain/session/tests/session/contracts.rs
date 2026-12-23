@@ -41,6 +41,9 @@ fn values_and_ports_have_the_intended_auto_traits() {
     assert_send_sync::<hn_code_session::Error>();
     assert_send_sync::<EventPage>();
     assert_send_sync::<QueueRead>();
+    assert_send_sync::<hn_code_session::ChildPage>();
+    assert_send_sync::<hn_code_session::OpenChildren>();
+    assert_send_sync::<hn_code_session::ScriptPage>();
 }
 
 /// Compiles only while both traits stay object-safe, and every future `Send`.
@@ -79,6 +82,14 @@ fn ports_are_object_safe_and_futures_are_send(
     send(db.queue_snapshot(64));
     send(db.work_item(item));
     send(db.branch_view(turn, limits));
+    send(db.read_children(
+        hn_code_session::re_exports::ToolCallId::from_bytes([1; 16]),
+        None,
+        1024,
+    ));
+    send(db.read_scripts(turn, None, 1024));
+    send(db.store_manifest(turn));
+    send(db.tool_call(hn_code_session::re_exports::ToolCallId::from_bytes([1; 16])));
     send(db.user_message(turn));
     send(db.approval(approval));
     send(db.stop_targets(item));
@@ -203,10 +214,18 @@ fn blob_ref(digest: BlobDigest, size: u64) -> event_records::BlobRef {
 fn resolving_a_message_fills_in_blob_metadata() {
     let body = BlobDigest::of(b"body");
     let file = BlobDigest::of(b"file");
-    let content = MessageContent::blob(body, ContentPreview::new("bo").unwrap(), 4).unwrap();
+    let content = MessageContent::blob(
+        body,
+        ContentPreview::new("bo").unwrap(),
+        4,
+        work_queue::UploadMediaType::new("text/plain").unwrap(),
+    )
+    .unwrap();
     let attachment = Attachment {
         digest: file,
         name: AttachmentName::new("a.txt").unwrap(),
+        size: 4,
+        media_type: work_queue::UploadMediaType::new("application/octet-stream").unwrap(),
     };
     let message = TurnMessage::new(content, vec![attachment]).unwrap();
     let found = |digest: &BlobDigest| Some(blob_ref(*digest, 4));
@@ -330,6 +349,8 @@ fn inline_replay_state_counts_toward_the_branch_budget() {
     });
     let replay = |body| RoundRecord {
         round: 1,
+        intent_count: 0,
+        admission: None,
         replay: Some(ReplayContent {
             format: BoundedText::new("openrouter.reasoning_details.v1").unwrap(),
             body,
@@ -349,6 +370,8 @@ fn inline_replay_state_counts_toward_the_branch_budget() {
             replay(ReplayBody::Blob(blob)),
             RoundRecord {
                 round: 2,
+                intent_count: 0,
+                admission: None,
                 replay: None,
             },
         ],

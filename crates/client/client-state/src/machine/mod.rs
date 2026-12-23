@@ -120,6 +120,10 @@ pub enum Input {
 /// One thing for the runtime to do, in order.
 #[derive(Debug, Eq, PartialEq)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "outbound frames stay inline to avoid a per-send allocation"
+)]
 pub enum Effect {
     /// Opens a connection; answer with [`Input::Transport`].
     Connect {

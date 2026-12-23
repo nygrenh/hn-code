@@ -262,6 +262,7 @@ impl Harness {
     }
 
     pub fn open_round(&mut self, turn: TurnId) -> u32 {
+        self.finish_parent(turn);
         let round = self.session.state().running().unwrap().rounds() + 1;
         self.event(ModelCallStarted {
             turn_id: turn,
@@ -275,11 +276,27 @@ impl Harness {
     }
 
     pub fn close_round(&mut self, turn: TurnId, round: u32, finish: FinishReason) {
+        self.close_round_with_intents(
+            turn,
+            round,
+            finish,
+            u32::from(finish == FinishReason::ToolUse),
+        );
+    }
+
+    pub fn close_round_with_intents(
+        &mut self,
+        turn: TurnId,
+        round: u32,
+        finish: FinishReason,
+        intent_count: u32,
+    ) {
         self.event(ModelCallCompleted {
             turn_id: turn,
             round,
             status: ModelCallStatus::Ok,
             finish_reason: Some(finish),
+            intent_count,
             error_class: None,
             usage: Usage {
                 input: 3,
@@ -312,6 +329,120 @@ impl Harness {
         block_id
     }
 
+    pub fn finish_parent(&mut self, turn: TurnId) {
+        let parent = self.session.state().running().and_then(|run| {
+            run.tools()
+                .iter()
+                .find(|(_, tool)| tool.decision == ToolDecision::Delegated)
+                .map(|(id, tool)| (*id, tool.clone()))
+        });
+        if let Some((id, tool)) = parent {
+            let mut end = tool_completed(
+                turn,
+                id,
+                if tool.aborted {
+                    ToolStatus::Error
+                } else {
+                    ToolStatus::Ok
+                },
+            );
+            if tool.digest.partial_effects == event_records::Effects::Possible
+                || (tool.aborted && tool.digest.world_changing_started)
+            {
+                end.partial_effects = work_queue::Effects::Possible;
+            }
+            end.child_digest = Some(tool.digest);
+            self.event(end);
+            let run = self.session.state().running().unwrap();
+            let round = run.rounds();
+            let admitted = run.admitted_count();
+            let cutoff = (admitted < run.intent_count()).then_some(if run.permission_cutoff() {
+                event_records::RoundCutoff::PermissionDenied
+            } else {
+                event_records::RoundCutoff::Failure
+            });
+            self.event(hn_code_session::RoundAdmissionClosed {
+                turn_id: turn,
+                round,
+                admission: event_records::RoundAdmission { admitted, cutoff },
+            });
+        }
+    }
+
+    pub fn ensure_parent(&mut self, turn: TurnId, round: u32) -> ToolCallId {
+        if let Some(id) = self
+            .session
+            .state()
+            .running()
+            .unwrap()
+            .tools()
+            .iter()
+            .find(|(_, tool)| tool.decision == ToolDecision::Delegated)
+            .map(|(id, _)| *id)
+        {
+            return id;
+        }
+        if self
+            .session
+            .state()
+            .running()
+            .unwrap()
+            .open_round()
+            .is_some()
+        {
+            self.close_round(turn, round, FinishReason::ToolUse);
+        }
+        let mut bytes = [255; 16];
+        bytes[..4].copy_from_slice(&round.to_be_bytes());
+        bytes[4..12].copy_from_slice(&turn.as_bytes()[8..]);
+        let id = ToolCallId::from_bytes(bytes);
+        let mut request = tool_request(
+            turn,
+            round,
+            0,
+            EffectSet::default().with(event_records::Effect::Delegates),
+            ToolDecision::Delegated,
+        );
+        request.tool_call_id = id;
+        request.tool_name = BoundedText::new("run_script").unwrap();
+        request.origin = event_records::ToolOrigin::Model {
+            provider_call_id: BoundedText::new("script").unwrap(),
+            ordinal: 0,
+        };
+        self.event(request);
+        self.event(ToolCallStarted {
+            turn_id: turn,
+            tool_call_id: id,
+            attempt_id: AttemptId::from_bytes(bytes),
+            deadline_ms: 1000,
+            deadline_class: event_records::ToolDeadline::TurnBudget,
+        });
+        id
+    }
+
+    pub fn child_request(
+        &self,
+        turn: TurnId,
+        round: u32,
+        id: u8,
+        effects: EffectSet,
+        decision: ToolDecision,
+    ) -> ToolCallRequested {
+        let run = self.session.state().running().unwrap();
+        let (parent, tool) = run
+            .tools()
+            .iter()
+            .find(|(_, tool)| tool.decision == ToolDecision::Delegated)
+            .unwrap();
+        let mut request = tool_request(turn, round, id, effects, decision);
+        request.origin = event_records::ToolOrigin::Script {
+            parent: *parent,
+            ordinal: tool.digest.total,
+            line_hint: None,
+        };
+        request
+    }
+
     pub fn request_tool(
         &mut self,
         turn: TurnId,
@@ -321,7 +452,8 @@ impl Harness {
         decision: ToolDecision,
     ) -> ToolCallId {
         let tool_call_id = ToolCallId::from_bytes([id; 16]);
-        self.event(tool_request(turn, round, id, effects, decision));
+        self.ensure_parent(turn, round);
+        self.event(self.child_request(turn, round, id, effects, decision));
         tool_call_id
     }
 
@@ -332,6 +464,7 @@ impl Harness {
             tool_call_id: call,
             attempt_id,
             deadline_ms: 1000,
+            deadline_class: event_records::ToolDeadline::Native,
         });
         attempt_id
     }
@@ -353,6 +486,15 @@ impl Harness {
             effects,
             args_preview: BoundedText::new("{}").unwrap(),
             args: None,
+            args_digest: integrity_base::BlobDigest::of(b"{}"),
+            args_size: 2,
+            environment: None,
+            remember_scopes: event_records::BoundedVec::new(vec![event_records::ApprovalScope {
+                effect: event_records::Effect::WriteWorkspace,
+                matcher: event_records::Matcher::Any,
+                pattern: BoundedText::default(),
+            }])
+            .unwrap(),
             timeout_at: None,
         });
         approval_id
@@ -364,9 +506,11 @@ impl Harness {
             path,
             stop: None,
             open_blocks: Vec::new(),
+            spools: Vec::new(),
             active_ms: 1,
             wall_ms: 2,
             changes: None,
+            cleanup_incomplete: false,
             at: self.now(),
         };
         let plan = self
@@ -403,11 +547,23 @@ pub fn tool_request(
         turn_id: turn,
         tool_call_id: ToolCallId::from_bytes([id; 16]),
         round,
-        ordinal: u32::from(id),
-        provider_call_id: BoundedText::new("call").unwrap(),
+        origin: event_records::ToolOrigin::Model {
+            ordinal: u32::from(id),
+            provider_call_id: BoundedText::new("call").unwrap(),
+        },
         tool_name: BoundedText::new("edit").unwrap(),
         effects,
         args: ArgsContent::Inline(BoundedText::new("{}").unwrap()),
+        args_digest: integrity_base::BlobDigest::of(b"{}"),
+        args_size: 2,
+        environment: None,
+        subject: if decision == ToolDecision::Delegated {
+            event_records::ToolSubject::Delegated
+        } else if decision == ToolDecision::NotPermitted && effects.bits() == 0 {
+            event_records::ToolSubject::Refusal
+        } else {
+            event_records::ToolSubject::Other(BoundedText::default())
+        },
         decision,
     }
 }
@@ -425,5 +581,8 @@ pub fn tool_completed(turn: TurnId, call: ToolCallId, status: ToolStatus) -> Too
         diff: None,
         duration_ms: None,
         partial_effects: work_queue::Effects::None,
+        child_digest: None,
+        capture: None,
+        store_manifest: None,
     }
 }

@@ -114,7 +114,7 @@ fn run_command_subject_is_the_argv_only_for_plain_command_lines() {
     ] {
         assert_eq!(
             subject(unsafe_line),
-            PolicySubject::opaque(),
+            PolicySubject::from_opaque_command(unsafe_line),
             "{unsafe_line}"
         );
     }

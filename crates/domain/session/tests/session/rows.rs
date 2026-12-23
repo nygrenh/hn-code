@@ -23,6 +23,7 @@ pub struct Rows {
     pub blocks: BTreeMap<BlockId, BlockRecord>,
     pub model_calls: BTreeMap<(TurnId, u32), ModelCallRecord>,
     pub tool_calls: BTreeMap<ToolCallId, ToolCallRecord>,
+    pub tool_progress: BTreeMap<TurnId, hn_code_session::RunningToolProgress>,
     pub approvals: BTreeMap<ApprovalId, ApprovalRecord>,
     pub actions: BTreeMap<ItemId, WorkspaceActionRecord>,
     pub attempts: BTreeMap<AttemptId, ExecutionAttempt>,
@@ -41,6 +42,7 @@ impl Rows {
             blocks: BTreeMap::new(),
             model_calls: BTreeMap::new(),
             tool_calls: BTreeMap::new(),
+            tool_progress: BTreeMap::new(),
             approvals: BTreeMap::new(),
             actions: BTreeMap::new(),
             attempts: BTreeMap::new(),
@@ -103,7 +105,7 @@ impl Rows {
                 let turn = self.turns.get_mut(&ended.event.turn_id).unwrap();
                 turn.state = ended.state();
                 turn.failure_class = ended.failure_class();
-                turn.interrupted_effects = ended.interrupted_effects();
+                turn.ending_effects = ended.ending_effects();
                 turn.rounds = ended.event.rounds;
                 turn.usage = ended.event.usage;
                 turn.active_ms = Some(ended.event.active_ms);
@@ -144,6 +146,7 @@ impl Rows {
                     .unwrap();
                 call.status = Some(event.status);
                 call.finish_reason = event.finish_reason;
+                call.intent_count = Some(event.intent_count);
                 call.error_class = event.error_class;
                 call.usage = Some(event.usage);
                 call.latency_ms = Some(event.latency_ms);
@@ -152,6 +155,14 @@ impl Rows {
                 call.served_provider.clone_from(&event.served_provider);
                 call.replay.clone_from(&event.replay);
                 call.completed_seq = Some(*completed_seq);
+            }
+            Change::ModelAdmissionClosed { event, closed_seq } => {
+                let call = self
+                    .model_calls
+                    .get_mut(&(event.turn_id, event.round))
+                    .unwrap();
+                call.admission = Some(event.admission);
+                call.admission_closed_seq = Some(*closed_seq);
             }
             Change::ToolCallInserted(call) => {
                 self.tool_calls.insert(call.tool_call_id, (**call).clone());
@@ -166,11 +177,15 @@ impl Rows {
             Change::ToolCallRunning {
                 tool_call_id,
                 started_seq,
+                deadline_class,
+                deadline_ms,
                 ..
             } => {
                 let call = self.tool_calls.get_mut(tool_call_id).unwrap();
                 call.state = ToolCallState::Running;
                 call.started_seq = Some(*started_seq);
+                call.deadline_class = Some(*deadline_class);
+                call.deadline_ms = Some(*deadline_ms);
             }
             Change::ToolCallEnded {
                 event,
@@ -179,7 +194,18 @@ impl Rows {
                 let call = self.tool_calls.get_mut(&event.tool_call_id).unwrap();
                 call.state = ToolCallState::Completed;
                 call.status = Some(event.status);
+                call.partial_effects = event.partial_effects;
+                call.child_digest = event.child_digest.clone();
+                call.capture = event.capture.clone();
+                call.store_manifest = event.store_manifest.clone();
+                if let Some(manifest) = &event.store_manifest {
+                    self.turns.get_mut(&event.turn_id).unwrap().store_manifest =
+                        Some(manifest.clone());
+                }
                 call.completed_seq = Some(*completed_seq);
+            }
+            Change::ToolProgressChanged { turn_id, progress } => {
+                self.tool_progress.insert(*turn_id, (**progress).clone());
             }
             Change::ApprovalInserted(approval) => {
                 self.approvals
@@ -235,9 +261,10 @@ impl Rows {
             tool_calls: self
                 .tool_calls
                 .values()
-                .filter(|call| call.turn_id == turn)
+                .filter(|call| call.turn_id == turn && call.state != ToolCallState::Completed)
                 .cloned()
                 .collect(),
+            tool_progress: self.tool_progress.get(&turn).cloned().unwrap_or_default(),
         });
         SessionSnapshot {
             meta: self.meta,
@@ -245,7 +272,18 @@ impl Rows {
             rules: self.rules.values().cloned().collect(),
             turns: self.turns.values().cloned().collect(),
             running,
-            approvals: self.approvals.values().cloned().collect(),
+            approvals: self
+                .approvals
+                .values()
+                .filter(|approval| {
+                    self.tool_calls
+                        .get(&approval.tool_call_id)
+                        .is_some_and(|call| call.state != ToolCallState::Completed)
+                })
+                .cloned()
+                .collect(),
+            seen_approvals: self.approvals.keys().copied().collect(),
+            seen_tool_ids: self.tool_calls.keys().copied().collect(),
             open_actions: self
                 .actions
                 .values()

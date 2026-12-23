@@ -1,0 +1,380 @@
+//! Dropped calls, continuation notes, the context cutoff and result rendering.
+
+use agent::{
+    ChatMessage, FinishReason, ModelCallRef, ModelEvent, ProviderCaps, ReasoningReplay,
+    ReplayFormat,
+};
+use event_records::{ChildDigest, ChildGroup, NotableChild, RoundAdmission, RoundCutoff};
+use hn_code_turn_engine::{
+    AssembledContext, BlobTexts, ContextBudget, ContextInput, Error, ErrorKind, Outcome, ParentEnd,
+    TurnFact, assemble,
+};
+use session::{
+    BranchTurn, BranchView, RoundRecord, TurnState,
+    re_exports::{
+        ArgsContent, BlobDigest, BlobRef, BoundedText, BoundedVec, Content, Effects, FailureClass,
+        MediaType, ToolCallId, ToolStatus, TurnId,
+    },
+};
+
+use crate::fixtures::*;
+
+const CAPS: ProviderCaps = ProviderCaps {
+    tool_calls: true,
+    thinking: true,
+    reasoning_replay: ReasoningReplay::NotRequired,
+    replay_format: None,
+};
+
+const OLD: TurnId = TurnId::from_bytes([1; 16]);
+const PARENT: TurnId = TurnId::from_bytes([2; 16]);
+
+fn try_assemble(
+    turns: Vec<BranchTurn>,
+    caps: ProviderCaps,
+    texts: &BlobTexts,
+    parent: Option<ParentEnd>,
+) -> Result<AssembledContext, Error> {
+    assemble(ContextInput {
+        call: ModelCallRef::new(TURN, 1),
+        view: &BranchView {
+            turns,
+            truncated: false,
+        },
+        system: None,
+        tools: composition(Vec::new()).advertised(),
+        caps,
+        budget: ContextBudget::default(),
+        blob_texts: texts,
+        parent,
+    })
+}
+
+fn users(context: &AssembledContext) -> Vec<String> {
+    let texts = context.request.messages().iter();
+    texts
+        .filter_map(|message| match message {
+            ChatMessage::User { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ended(id: TurnId, body: &str, state: TurnState, class: Option<FailureClass>) -> BranchTurn {
+    let mut turn = user_turn(id, body);
+    turn.turn.state = state;
+    turn.turn.failure_class = class;
+    turn.turn.ending_effects = Some(Effects::Possible);
+    turn
+}
+
+fn current(parent: TurnId) -> BranchTurn {
+    let mut turn = user_turn(TURN, "now");
+    turn.turn.parent_turn_id = Some(parent);
+    turn
+}
+
+fn completed_text(port: &FakePort) -> Vec<String> {
+    let facts = port.facts().into_iter();
+    facts
+        .filter_map(|fact| match fact {
+            TurnFact::BlockCompleted { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_length_finish_says_that_its_calls_never_ran() {
+    let cut = Step::Event(ModelEvent::ToolCallCut);
+    let open = tool_steps("c1", "run_script", "{\"code\":\"pri")[..2].to_vec();
+    let ended = tool_steps("c1", "run_script", "{\"code\":\"pri");
+    for (calls, count) in [
+        (vec![cut.clone()], 1),
+        (open, 1),
+        ([ended, vec![cut.clone()]].concat(), 2),
+    ] {
+        let steps = [
+            vec![start(0), delta(0, "Let me look.")],
+            calls,
+            vec![usage(10), finish(FinishReason::MaxTokens)],
+        ]
+        .concat();
+        let port = FakePort::new("hi");
+        let report = run_default(&FakeProvider::new(vec![steps]), Vec::new(), &port).await;
+        assert!(matches!(
+            report.outcome,
+            Outcome::Completed {
+                finish: session::re_exports::FinishReason::MaxTokens
+            }
+        ));
+        let texts = completed_text(&port);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(texts[0], "Let me look.");
+        assert!(
+            texts[1].contains(&format!("Tool calls dropped: {count}.")),
+            "{}",
+            texts[1]
+        );
+        assert!(texts[1].contains("output limit"));
+        let facts = port.facts();
+        let requested = |fact: &TurnFact| matches!(fact, TurnFact::ToolCallRequested { .. });
+        assert!(!facts.iter().any(requested));
+    }
+    // A cut call can never be part of a finished tool round.
+    let steps = vec![cut, finish(FinishReason::ToolUse)];
+    let port = FakePort::new("hi");
+    let report = run_default(&FakeProvider::new(vec![steps]), Vec::new(), &port).await;
+    assert_eq!(
+        crate::deadlines::class(&report),
+        FailureClass::ProviderInvalidResponse
+    );
+}
+
+#[test]
+fn an_unfinished_parent_adds_one_note_before_the_message() {
+    let mut parent = ended(
+        PARENT,
+        "old",
+        TurnState::Failed,
+        Some(FailureClass::ProviderTimeout),
+    );
+    parent.rounds.push(RoundRecord {
+        round: 1,
+        intent_count: 3,
+        admission: Some(RoundAdmission {
+            admitted: 1,
+            cutoff: Some(RoundCutoff::Failure),
+        }),
+        replay: None,
+    });
+    let turns = vec![parent, current(PARENT)];
+    let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
+    let texts = users(&context);
+    let note = &texts[texts.len() - 2];
+    assert!(
+        note.contains(&format!(
+            "the previous turn {PARENT} failed: the model provider timed out"
+        )),
+        "{note}"
+    );
+    assert!(note.contains("2 generated tool calls were omitted and never ran"));
+    assert!(note.contains(&format!("read_output(\"{PARENT}\", kind=\"scripts\")")));
+    assert!(note.contains("may have changed files"));
+    assert_eq!(texts.last().map(String::as_str), Some("now"));
+
+    for state in [TurnState::Completed, TurnState::Stopped] {
+        let turns = vec![ended(PARENT, "old", state, None), current(PARENT)];
+        let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
+        assert_eq!(users(&context), ["old", "now"]);
+    }
+}
+
+#[test]
+fn a_turn_over_the_context_cuts_history_for_every_descendant() {
+    let too_large = || {
+        let class = Some(FailureClass::ContextTooLarge);
+        ended(PARENT, "huge", TurnState::Failed, class)
+    };
+    let turns = vec![user_turn(OLD, "oldest"), too_large(), current(PARENT)];
+    let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
+    let texts = users(&context);
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts[0].contains("its context was too large"));
+    assert!(context.trimmed);
+
+    let child = TurnId::from_bytes([3; 16]);
+    let turns = vec![too_large(), user_turn(child, "after"), current(child)];
+    let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
+    assert_eq!(users(&context), ["after", "now"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_port_supplies_the_note_when_the_view_lost_the_parent() {
+    let port = FakePort::new("now");
+    port.edit(|state| {
+        state.parent_end = Some(ParentEnd {
+            turn: PARENT,
+            state: TurnState::Interrupted,
+            failure_class: None,
+            effects: Some(Effects::None),
+            omitted_calls: 0,
+        });
+    });
+    let provider = FakeProvider::new(vec![text_round("ok")]);
+    run_default(&provider, Vec::new(), &port).await;
+    let requests = provider.requests();
+    assert!(
+        matches!(&requests[0].messages()[0], ChatMessage::User { text }
+        if text.contains("was interrupted. It changed nothing."))
+    );
+}
+
+#[test]
+fn a_current_turn_over_the_request_bound_is_too_large_and_an_older_one_is_dropped() {
+    let text = "x".repeat(agent::MAX_CHAT_REQUEST_BYTES + 1);
+    let digest = BlobDigest::of(text.as_bytes());
+    let mut texts = BlobTexts::new();
+    texts.insert(digest, text.clone(), true);
+    let big = |mut turn: BranchTurn| {
+        turn.messages[0].content = Content::Blob {
+            blob: BlobRef {
+                digest,
+                size: text.len() as u64,
+                media_type: MediaType::new("text/plain").expect("media type"),
+            },
+            preview: BoundedText::truncated("x"),
+        };
+        turn
+    };
+    let error = try_assemble(vec![big(user_turn(TURN, ""))], CAPS, &texts, None)
+        .expect_err("over the bound");
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Agent {
+            kind: agent::ErrorKind::ContextTooLarge
+        }
+    );
+    let turns = vec![big(user_turn(OLD, "")), user_turn(TURN, "now")];
+    let context = try_assemble(turns, CAPS, &texts, None).expect("assembles");
+    assert_eq!(users(&context), ["now"]);
+}
+
+#[test]
+fn a_required_replay_never_goes_out_with_changed_calls() {
+    let caps = ProviderCaps {
+        reasoning_replay: ReasoningReplay::Required,
+        replay_format: Some(ReplayFormat::OpenRouterReasoningDetailsV1),
+        ..CAPS
+    };
+    let refused = |mut turn: BranchTurn| {
+        let mut call = tool_record(
+            turn.turn.turn_id,
+            1,
+            0,
+            "c1",
+            Some(ToolStatus::NotPermitted),
+        );
+        call.decision = session::ToolDecision::NotPermitted;
+        turn.tool_calls.push(call);
+        turn
+    };
+    let turns = vec![refused(user_turn(OLD, "old")), user_turn(TURN, "now")];
+    let context = try_assemble(turns, caps, &BlobTexts::new(), None).expect("older is dropped");
+    assert_eq!(users(&context), ["now"]);
+    let error = try_assemble(
+        vec![refused(user_turn(TURN, "now"))],
+        caps,
+        &BlobTexts::new(),
+        None,
+    )
+    .expect_err("current cannot be sent");
+    assert!(error.message().contains("continue in a new turn"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_malformed_call_in_history_stays_sendable_over_later_rounds() {
+    let mut old = user_turn(OLD, "old");
+    let mut call = tool_record(OLD, 1, 0, "bad", Some(ToolStatus::NotPermitted));
+    call.decision = session::ToolDecision::NotPermitted;
+    call.args = ArgsContent::Inline(BoundedText::new("{\"code\":\"unfinished").expect("fits"));
+    old.tool_calls.push(call);
+    let port = FakePort::new("hi");
+    port.edit(|state| state.older.push(old));
+    let mut broken = tool_steps("c1", "run_script", "{\"code\":");
+    broken.push(finish(FinishReason::ToolUse));
+    let rounds = vec![
+        broken.clone(),
+        tool_round("c2", "ghost"),
+        text_round("done"),
+    ];
+    let provider = FakeProvider::new(rounds);
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    for (request, calls) in requests.iter().zip([1, 2, 3]) {
+        let mut seen = 0;
+        for message in request.messages() {
+            let ChatMessage::Assistant { tool_calls, .. } = message else {
+                continue;
+            };
+            for call in tool_calls {
+                seen += 1;
+                assert_eq!(call.name().as_str(), "run_script");
+                let json: serde_json::Value =
+                    serde_json::from_str(call.arguments().as_str()).expect("valid JSON");
+                assert!(json["code"].is_string());
+            }
+        }
+        assert_eq!(seen, calls);
+    }
+}
+
+#[test]
+fn a_failed_script_shows_output_then_the_error_then_its_calls() {
+    let child = ToolCallId::from_bytes([9; 16]);
+    let mut call = tool_record(TURN, 1, 0, "c1", Some(ToolStatus::Error));
+    call.duration_ms = Some(1_250);
+    call.summary = Some(BoundedText::truncated("line 3: ValueError: boom"));
+    call.output_preview = Some(BoundedText::truncated(
+        "head\n[... 90 bytes omitted ...]\ntail\n",
+    ));
+    call.capture = Some(event_records::ToolCapture {
+        state: event_records::CaptureState::Capped,
+        retained_start: 0,
+        retained_bytes: 100,
+        total_bytes: Some(120),
+        loss: Some(event_records::CaptureLoss::Limit),
+        inline: None,
+    });
+    call.child_digest = Some(ChildDigest {
+        total: 3,
+        started: 2,
+        ok: 1,
+        error: 1,
+        cancelled: 1,
+        nonzero_exit: 1,
+        partial_effects: event_records::Effects::Possible,
+        notable: BoundedVec::new(vec![NotableChild {
+            id: child,
+            ordinal: 1,
+            group: ChildGroup::RunCommand,
+            status: ToolStatus::Error,
+            exit_code: Some(2),
+            partial_effects: event_records::Effects::Possible,
+        }])
+        .expect("fits"),
+        unreleased_effects: 1,
+        unreleased_first_names: BoundedVec::new(vec![BoundedText::truncated("write")])
+            .expect("fits"),
+        ..ChildDigest::default()
+    });
+    let id = call.tool_call_id;
+    let mut turn = user_turn(TURN, "now");
+    turn.tool_calls.push(call);
+    let context = try_assemble(vec![turn], CAPS, &BlobTexts::new(), None).expect("assembles");
+    let result = context
+        .request
+        .messages()
+        .iter()
+        .find_map(|message| match message {
+            ChatMessage::ToolResult { content, .. } => Some(content.clone()),
+            _ => None,
+        });
+    let want = format!(
+        "tool call failed; 1.2 s; 3 inner calls\n\
+         [stdout before error]\n\
+         head\n[... 90 bytes omitted ...]\ntail\n\
+         [stdout truncated: 100 bytes captured of 120 printed; read them in a script with \
+         print(read_output(\"{id}\", offset=0)[\"text\"])]\n\
+         line 3: ValueError: boom\n\
+         Calls made before failure (effects are not undone): 3 made, 2 started; 1 ok, 1 failed, 1 cancelled\n\
+         - call 1 run_command: failed, exit code 2, partial effects are possible (id {child})\n\
+         1 command exited nonzero\n\
+         Partial effects are possible; check before retrying.\n\
+         1 call never awaited and did not run: write\n\
+         [list the calls in a script with read_output(\"{id}\", kind=\"calls\")]"
+    );
+    assert_eq!(result.expect("result"), want);
+}

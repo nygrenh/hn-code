@@ -1,0 +1,19 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT count(*) FROM tool_calls WHERE turn_id = ?1 AND origin = 'model' AND tool_name = 'run_script' AND requested_seq <= ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "count(*)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false]
+  },
+  "hash": "12acb3fef5ab2945a9096f573fcd53174dd8ac8d0d2511f9eb5679ef961fac5f"
+}

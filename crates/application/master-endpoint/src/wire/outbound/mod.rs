@@ -24,12 +24,14 @@ pub(crate) use models::{model_info, model_page, model_page_token};
 pub(crate) use pairing::{device_info, invite_info};
 pub(crate) use payload::work_item_payload;
 pub(crate) use profile::{profile_info, profile_revision, provider_kind_info};
+pub(crate) use script::{children_page, open_script, scripts_page, tool_args};
 
 mod detail;
 mod models;
 mod pairing;
 mod payload;
 mod profile;
+mod script;
 
 /// Longest `WorkItemSummary.preview`.
 const MAX_ITEM_PREVIEW: usize = 512;
@@ -97,7 +99,7 @@ pub(crate) fn session_status(status: catalog::SessionStatus) -> SessionStatus {
         catalog::SessionStatus::Idle => SessionStatus::IDLE,
         catalog::SessionStatus::Queued => SessionStatus::QUEUED,
         catalog::SessionStatus::Running => SessionStatus::RUNNING,
-        catalog::SessionStatus::AwaitingApproval(_) => SessionStatus::AWAITING_APPROVAL,
+        catalog::SessionStatus::AwaitingApproval(..) => SessionStatus::AWAITING_APPROVAL,
         catalog::SessionStatus::Error(_) => SessionStatus::ERROR,
     }
 }
@@ -148,6 +150,7 @@ pub(crate) fn session_summary(entry: &SessionIndexEntry) -> SessionSummary {
         head_seq: summary.indexed_through.to_u64(),
         queued: summary.queued.get(),
         pending_approvals: summary.status.pending_approvals(),
+        oldest_approval: summary.status.oldest_approval(),
         created_by: actor(parts.created_by),
         created_at_ms: millis(parts.created_at),
         ext: Vec::new(),

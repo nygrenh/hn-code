@@ -146,6 +146,7 @@ impl CatalogActor {
             summary.status,
             update.last_turn.as_ref(),
             update.last_approval.as_ref(),
+            update.oldest_pending.as_ref(),
             at,
         )?;
         let update = IndexUpdate::new(session_id, summary, transition.change, transition.resolved)

@@ -24,6 +24,7 @@ fn approval() -> ApprovalId {
 fn requested(approval_id: ApprovalId, preview: &str) -> ApprovalNotice {
     ApprovalNotice::Requested {
         approval_id,
+        turn_id: TurnId::random().expect("entropy"),
         tool_call_id: ToolCallId::random().expect("entropy"),
         tool_name: "run_command".to_owned(),
         args_preview: preview.to_owned(),
@@ -56,7 +57,15 @@ fn step(
     turn: Option<&TurnEndNotice>,
     notice: Option<&ApprovalNotice>,
 ) -> Transition {
-    transition(seen, status, turn, notice, now()).expect("transition")
+    transition(
+        seen,
+        status,
+        turn,
+        notice,
+        notice.filter(|notice| matches!(notice, ApprovalNotice::Requested { .. })),
+        now(),
+    )
+    .expect("transition")
 }
 
 /// Stores the transition as the catalog would and reads it back as a feed entry.
@@ -84,13 +93,14 @@ fn a_new_request_is_an_awaiting_transition_with_its_tool_and_a_bounded_preview()
     let long = "é".repeat(400);
     let change = step(
         Seen::fresh(SessionStatus::Running),
-        SessionStatus::AwaitingApproval(approval),
+        SessionStatus::AwaitingApproval(approval, std::num::NonZeroU32::MIN),
         None,
         Some(&requested(approval, &long)),
     );
     let item = stored(&change, 3);
     let AttentionKind::AwaitingApproval {
         approval_id,
+        count,
         tool,
         args_preview,
     } = item.kind
@@ -99,12 +109,13 @@ fn a_new_request_is_an_awaiting_transition_with_its_tool_and_a_bounded_preview()
     };
     assert_eq!(approval_id, approval);
     assert_eq!(tool, "run_command");
+    assert_eq!(count, 1);
     assert!(args_preview.len() <= 512 && long.starts_with(&args_preview));
     assert_eq!(item.resolved, None);
 
     let again = step(
         change.seen,
-        SessionStatus::AwaitingApproval(approval),
+        SessionStatus::AwaitingApproval(approval, std::num::NonZeroU32::MIN),
         None,
         Some(&requested(approval, &long)),
     );
@@ -131,7 +142,7 @@ fn a_resolution_clears_attention_and_carries_who_resolved_it() {
     let approval = approval();
     let pending = step(
         Seen::fresh(SessionStatus::Running),
-        SessionStatus::AwaitingApproval(approval),
+        SessionStatus::AwaitingApproval(approval, std::num::NonZeroU32::MIN),
         None,
         Some(&requested(approval, "{}")),
     );
@@ -168,7 +179,10 @@ fn a_resolution_coalesced_with_an_interruption_moves_to_interrupted_carrying_it(
         reason: InterruptReason::Crash,
     });
     let change = step(
-        Seen::fresh(SessionStatus::AwaitingApproval(approval)),
+        Seen::fresh(SessionStatus::AwaitingApproval(
+            approval,
+            std::num::NonZeroU32::MIN,
+        )),
         SessionStatus::Idle,
         Some(&end),
         Some(&ApprovalNotice::Resolved {
@@ -194,6 +208,7 @@ fn a_resolution_coalesced_with_an_interruption_moves_to_interrupted_carrying_it(
 #[test]
 fn turn_ends_announce_once_and_stops_draw_no_attention() {
     let failed = turn_end(TurnEnd::Failed {
+        effects: Effects::None,
         class: FailureClass::ProviderTimeout,
         message: None,
         detail: None,
@@ -216,7 +231,10 @@ fn turn_ends_announce_once_and_stops_draw_no_attention() {
     let again = step(change.seen, SessionStatus::Idle, Some(&failed), None);
     assert_eq!(again.change, AttentionChange::Keep);
 
-    let stopped = turn_end(TurnEnd::Stopped { stop_item_id: None });
+    let stopped = turn_end(TurnEnd::Stopped {
+        stop_item_id: None,
+        effects: Effects::None,
+    });
     let change = step(
         Seen::fresh(SessionStatus::Running),
         SessionStatus::Idle,
@@ -243,4 +261,86 @@ fn an_unreadable_detail_is_left_out_of_the_feed() {
         resolved: None,
     };
     assert_eq!(AttentionItem::from_entry(entry), None);
+}
+
+fn waiting(oldest: ApprovalId, count: u32) -> SessionStatus {
+    SessionStatus::AwaitingApproval(oldest, std::num::NonZeroU32::new(count).expect("count"))
+}
+
+#[test]
+fn resolving_one_of_several_approvals_keeps_waiting_on_the_next_oldest() {
+    let (first, second) = (approval(), approval());
+    let (first_request, second_request) = (requested(first, "one"), requested(second, "two"));
+    let opened = transition(
+        Seen::fresh(SessionStatus::Running),
+        waiting(first, 1),
+        None,
+        None,
+        Some(&first_request),
+        now(),
+    )
+    .expect("transition");
+    let grown = transition(
+        opened.seen,
+        waiting(first, 2),
+        None,
+        None,
+        Some(&first_request),
+        now(),
+    )
+    .expect("transition");
+    let item = stored(&grown, 7);
+    assert!(matches!(
+        item.kind,
+        AttentionKind::AwaitingApproval { approval_id, count: 2, .. } if approval_id == first
+    ));
+
+    let answered = resolved(first, work_queue::Actor::Master);
+    let next = transition(
+        grown.seen,
+        waiting(second, 1),
+        None,
+        Some(&answered),
+        Some(&second_request),
+        now(),
+    )
+    .expect("transition");
+    assert_eq!(
+        next.resolved.map(|resolution| resolution.approval_id),
+        Some(first)
+    );
+    let item = stored(&next, 8);
+    assert!(matches!(
+        item.kind,
+        AttentionKind::AwaitingApproval { approval_id, count: 1, .. } if approval_id == second
+    ));
+
+    let again = transition(
+        next.seen,
+        waiting(second, 1),
+        None,
+        Some(&answered),
+        Some(&second_request),
+        now(),
+    )
+    .expect("transition");
+    assert_eq!(again.change, AttentionChange::Keep);
+    assert_eq!(again.resolved, None, "a resolution is announced once");
+}
+
+#[test]
+fn a_pending_status_without_its_request_is_an_error() {
+    let (oldest, other) = (approval(), requested(approval(), "other"));
+    for pending in [None, Some(&other)] {
+        let error = transition(
+            Seen::fresh(SessionStatus::Running),
+            waiting(oldest, 1),
+            None,
+            None,
+            pending,
+            now(),
+        )
+        .expect_err("inconsistent update");
+        assert_eq!(error.kind(), ErrorKind::Internal);
+    }
 }

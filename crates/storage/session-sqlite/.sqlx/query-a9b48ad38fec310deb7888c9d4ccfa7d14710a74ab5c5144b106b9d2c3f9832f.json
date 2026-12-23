@@ -1,0 +1,19 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(max(ordinal) + 1, 0) AS \"count!: i64\" FROM tool_calls WHERE parent_tool_call_id = ?1 AND origin = 'script'",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "a9b48ad38fec310deb7888c9d4ccfa7d14710a74ab5c5144b106b9d2c3f9832f"
+}

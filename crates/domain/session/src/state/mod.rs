@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::collections::{BTreeMap, VecDeque};
 
-use id_base::{ApprovalId, AttemptId, ItemId, ProjectId, TurnId};
+use id_base::{ApprovalId, AttemptId, ItemId, ProjectId, ToolCallId, TurnId};
 use work_queue::{Mode, Title};
 
 use crate::{
@@ -11,8 +11,10 @@ use crate::{
     TitleOrigin, TitleSource, TurnEnd, TurnTree,
 };
 
+pub(crate) use running::args_identity;
 pub use running::{RunningTurn, ToolPhase, ToolRun};
 
+mod identity_set;
 mod restore;
 mod running;
 
@@ -45,6 +47,8 @@ pub struct SessionState {
     tree: TurnTree,
     running: Option<RunningTurn>,
     approvals: BTreeMap<ApprovalId, ApprovalEntry>,
+    seen_approvals: identity_set::IdentitySet,
+    seen_tool_ids: identity_set::IdentitySet,
     open_actions: BTreeMap<ItemId, OpenAction>,
     follow_ups: VecDeque<FollowUp>,
 }
@@ -69,6 +73,8 @@ impl SessionState {
             tree: TurnTree::default(),
             running: None,
             approvals: BTreeMap::new(),
+            seen_approvals: identity_set::IdentitySet::default(),
+            seen_tool_ids: identity_set::IdentitySet::default(),
             open_actions: BTreeMap::new(),
             follow_ups: VecDeque::new(),
         })
@@ -114,7 +120,15 @@ impl SessionState {
         self.running.as_ref()
     }
 
-    /// Returns one approval.
+    pub(crate) fn approval_seen(&self, id: ApprovalId) -> bool {
+        self.seen_approvals.contains(id.as_bytes())
+    }
+
+    pub(crate) fn tool_seen(&self, id: ToolCallId) -> bool {
+        self.seen_tool_ids.contains(id.as_bytes())
+    }
+
+    /// Returns one active approval.
     pub fn approval(&self, approval: ApprovalId) -> Option<&ApprovalEntry> {
         self.approvals.get(&approval)
     }
@@ -221,6 +235,7 @@ impl SessionState {
                 self.settle(FollowUp::UserMessage(message.turn_id));
             }
             ProjectionChange::ApprovalInserted(approval) => {
+                self.seen_approvals.insert(approval.approval_id.as_bytes());
                 self.approvals.insert(
                     approval.approval_id,
                     ApprovalEntry {
@@ -232,7 +247,11 @@ impl SessionState {
                     },
                 );
                 if let Some(running) = &mut self.running {
-                    running.pending_approval_set(approval.approval_id);
+                    running.pending_approval_set(approval.approval_id, approval.requested_seq);
+                    if let Some(tool) = running.tools.get_mut(&approval.tool_call_id) {
+                        tool.remember_scopes = approval.remember_scopes.clone();
+                        tool.approval_id = Some(approval.approval_id);
+                    }
                 }
             }
             ProjectionChange::ApprovalEnded { event, .. } => {
@@ -241,6 +260,30 @@ impl SessionState {
                 }
                 if let Some(running) = &mut self.running {
                     running.approval_ended(event);
+                }
+            }
+            ProjectionChange::ToolCallInserted(call) => {
+                self.seen_tool_ids.insert(call.tool_call_id.as_bytes());
+                if let Some(running) = &mut self.running {
+                    running.apply(change);
+                }
+            }
+            ProjectionChange::ToolCallEnded { event, .. } => {
+                if let Some(approval) = self
+                    .running
+                    .as_ref()
+                    .and_then(|run| run.tools().get(&event.tool_call_id))
+                    .and_then(|tool| tool.approval_id)
+                {
+                    self.approvals.remove(&approval);
+                }
+                if let Some(manifest) = &event.store_manifest
+                    && let Some(turn) = self.tree.turn_mut(event.turn_id)
+                {
+                    turn.store_manifest = Some(manifest.clone());
+                }
+                if let Some(running) = &mut self.running {
+                    running.apply(change);
                 }
             }
             ProjectionChange::WorkspaceActionInserted(action) => {

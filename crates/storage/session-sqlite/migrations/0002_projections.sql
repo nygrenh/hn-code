@@ -45,7 +45,7 @@ CREATE TABLE turns (
   model               TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) <= 128),
   mode                TEXT NOT NULL CHECK (mode IN ('ask','plan','agent')),
   failure_class       TEXT NULL,
-  interrupted_effects TEXT NULL CHECK (interrupted_effects IN ('none','possible')),
+  ending_effects TEXT NULL CHECK (ending_effects IN ('none','possible')),
   rounds              INTEGER NOT NULL DEFAULT 0 CHECK (rounds >= 0),
   usage_input         INTEGER NOT NULL DEFAULT 0,
   usage_output        INTEGER NOT NULL DEFAULT 0,
@@ -54,18 +54,35 @@ CREATE TABLE turns (
   usage_cache_write   INTEGER NOT NULL DEFAULT 0,
   usage_cost          INTEGER NULL CHECK (usage_cost >= 0),
   usage_upstream_cost INTEGER NULL CHECK (usage_upstream_cost >= 0),
+  store_manifest      BLOB NULL REFERENCES blobs(digest),
+  manifest_media_type TEXT NULL CHECK (length(manifest_media_type) BETWEEN 3 AND 127),
   active_ms           INTEGER NULL CHECK (active_ms >= 0),
   started_seq         INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   finished_seq        INTEGER NULL UNIQUE REFERENCES events(seq),
   started_at          INTEGER NOT NULL CHECK (started_at >= 0),
   finished_at         INTEGER NULL CHECK (finished_at >= 0),
+  CHECK ((store_manifest IS NULL) = (manifest_media_type IS NULL)),
   CHECK ((origin = 'new') = (supersedes_turn_id IS NULL)),
   CHECK ((state = 'failed') = (failure_class IS NOT NULL)),
-  CHECK ((state = 'interrupted') = (interrupted_effects IS NOT NULL)),
+  CHECK ((state IN ('failed','stopped','interrupted')) = (ending_effects IS NOT NULL)),
   CHECK ((state = 'running') = (finished_seq IS NULL))
 ) STRICT;
 CREATE INDEX turns_by_parent ON turns(parent_turn_id, started_seq);
 CREATE UNIQUE INDEX turns_one_running ON turns(state) WHERE state = 'running';
+
+CREATE TABLE running_tool_progress (
+  turn_id BLOB PRIMARY KEY NOT NULL REFERENCES turns(turn_id),
+  next_model_ordinal INTEGER NOT NULL CHECK (next_model_ordinal BETWEEN 0 AND 4294967295),
+  world_changing_started INTEGER NOT NULL CHECK (world_changing_started IN (0,1)),
+  permission_cutoff INTEGER NOT NULL CHECK (permission_cutoff IN (0,1)),
+  parent_id BLOB NULL REFERENCES tool_calls(tool_call_id),
+  digest BLOB NULL CHECK (length(digest) <= 1024),
+  open_children INTEGER NULL CHECK (open_children >= 0),
+  aborted INTEGER NULL CHECK (aborted IN (0,1)),
+  CHECK ((parent_id IS NULL) = (digest IS NULL)),
+  CHECK ((parent_id IS NULL) = (open_children IS NULL)),
+  CHECK ((parent_id IS NULL) = (aborted IS NULL))
+) STRICT;
 
 CREATE TABLE messages (
   message_id       BLOB PRIMARY KEY NOT NULL CHECK (length(message_id) = 16),
@@ -75,10 +92,12 @@ CREATE TABLE messages (
   before_round     INTEGER NOT NULL CHECK (before_round >= 0),
   content_inline   TEXT NULL CHECK (length(CAST(content_inline AS BLOB)) <= 24576),
   content_blob     BLOB NULL REFERENCES blobs(digest),
+  content_media_type TEXT NULL CHECK (length(content_media_type) BETWEEN 3 AND 127),
   content_preview  TEXT NULL CHECK (length(CAST(content_preview AS BLOB)) <= 2048),
   content_len      INTEGER NOT NULL CHECK (content_len >= 0),
   seq              INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   CHECK ((content_inline IS NULL) <> (content_blob IS NULL)),
+  CHECK ((content_blob IS NULL) = (content_media_type IS NULL)),
   CHECK ((content_blob IS NULL) = (content_preview IS NULL))
 ) STRICT;
 CREATE INDEX messages_by_turn ON messages(turn_id, seq);
@@ -87,6 +106,7 @@ CREATE TABLE message_attachments (
   message_id  BLOB NOT NULL REFERENCES messages(message_id),
   ordinal     INTEGER NOT NULL CHECK (ordinal BETWEEN 0 AND 15),
   digest      BLOB NOT NULL REFERENCES blobs(digest),
+  media_type  TEXT NOT NULL CHECK (length(media_type) BETWEEN 3 AND 127),
   name        TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 255),
   PRIMARY KEY (message_id, ordinal)
 ) STRICT, WITHOUT ROWID;
@@ -101,12 +121,14 @@ CREATE TABLE blocks (
   partial          INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0,1)),
   content_inline   TEXT NULL CHECK (length(CAST(content_inline AS BLOB)) <= 24576),
   content_blob     BLOB NULL REFERENCES blobs(digest),
+  content_media_type TEXT NULL CHECK (length(content_media_type) BETWEEN 3 AND 127),
   content_preview  TEXT NULL CHECK (length(CAST(content_preview AS BLOB)) <= 2048),
   content_len      INTEGER NULL CHECK (content_len >= 0),
   started_seq      INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   ended_seq        INTEGER NULL UNIQUE REFERENCES events(seq),
   CHECK (state = 'completed' OR (content_inline IS NULL AND content_blob IS NULL)),
   CHECK (state <> 'completed' OR ((content_inline IS NULL) <> (content_blob IS NULL))),
+  CHECK ((content_blob IS NULL) = (content_media_type IS NULL)),
   CHECK ((content_blob IS NULL) = (content_preview IS NULL)),
   CHECK ((state = 'open') = (ended_seq IS NULL)),
   UNIQUE (turn_id, ordinal)
@@ -135,13 +157,26 @@ CREATE TABLE model_calls (
   replay_format     TEXT NULL CHECK (length(CAST(replay_format AS BLOB)) BETWEEN 1 AND 64),
   replay_inline     TEXT NULL CHECK (length(CAST(replay_inline AS BLOB)) <= 16384),
   replay_blob       BLOB NULL REFERENCES blobs(digest),
+  replay_media_type TEXT NULL CHECK (length(replay_media_type) BETWEEN 3 AND 127),
   context_bytes     INTEGER NOT NULL CHECK (context_bytes >= 0),
   started_seq       INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   completed_seq     INTEGER NULL UNIQUE REFERENCES events(seq),
+  intent_count      INTEGER NULL CHECK (intent_count BETWEEN 0 AND 4294967295),
+  admitted          INTEGER NULL CHECK (admitted BETWEEN 0 AND 4294967295),
+  cutoff            TEXT NULL CHECK (cutoff IN ('stop','steer','permission_denied','failure','interrupted','budget')),
+  admission_seq     INTEGER NULL UNIQUE REFERENCES events(seq),
+  CHECK ((completed_seq IS NULL) = (intent_count IS NULL)),
+  CHECK (intent_count IS NULL OR ((COALESCE(finish_reason,'') = 'tool_use') = (intent_count > 0))),
+  CHECK (finish_reason <> 'tool_use' OR status = 'ok'),
+  CHECK ((admission_seq IS NULL) = (admitted IS NULL)),
+  CHECK (admitted IS NULL OR (finish_reason = 'tool_use' AND admitted <= intent_count)),
+  CHECK (cutoff IS NULL OR admitted IS NOT NULL),
+  CHECK (admitted IS NULL OR ((cutoff IS NOT NULL) = (admitted < intent_count))),
   CHECK ((completed_seq IS NULL) = (status IS NULL)),
   CHECK (usage_input IS NOT NULL OR (usage_cost IS NULL AND usage_upstream_cost IS NULL)),
   CHECK (completed_seq IS NOT NULL OR (served_model IS NULL AND served_provider IS NULL
                                        AND replay_format IS NULL)),
+  CHECK ((replay_blob IS NULL) = (replay_media_type IS NULL)),
   CHECK (replay_inline IS NULL OR replay_blob IS NULL),
   CHECK ((replay_format IS NULL) = (replay_inline IS NULL AND replay_blob IS NULL)),
   PRIMARY KEY (turn_id, round)
@@ -151,40 +186,82 @@ CREATE TABLE tool_calls (
   tool_call_id     BLOB PRIMARY KEY NOT NULL CHECK (length(tool_call_id) = 16),
   turn_id          BLOB NOT NULL REFERENCES turns(turn_id),
   round            INTEGER NOT NULL CHECK (round >= 1),
-  ordinal          INTEGER NOT NULL CHECK (ordinal >= 0),
-  provider_call_id TEXT NOT NULL CHECK (length(CAST(provider_call_id AS BLOB)) <= 128),
-  tool_name        TEXT NOT NULL CHECK (length(CAST(tool_name AS BLOB)) BETWEEN 1 AND 64),
+  origin           TEXT NOT NULL CHECK (origin IN ('model','script')),
+  ordinal          INTEGER NOT NULL CHECK (ordinal BETWEEN 0 AND 4294967295),
+  provider_call_id TEXT NULL CHECK (provider_call_id IS NULL OR length(CAST(provider_call_id AS BLOB)) <= 128),
+  parent_tool_call_id BLOB NULL REFERENCES tool_calls(tool_call_id),
+  line_hint        INTEGER NULL CHECK (line_hint IS NULL OR line_hint BETWEEN 0 AND 4294967295),
+  tool_name        TEXT NOT NULL CHECK (length(CAST(tool_name AS BLOB)) <= 64),
   effects          INTEGER NOT NULL CHECK (effects BETWEEN 0 AND 4294967295),
+  subject          BLOB NOT NULL CHECK (length(subject) <= 8192),
+  args_digest      BLOB NOT NULL CHECK (length(args_digest) = 32),
+  args_size        INTEGER NOT NULL CHECK (args_size >= 0),
+  environment      TEXT NULL CHECK (length(CAST(environment AS BLOB)) <= 128),
+  deadline_class   BLOB NULL CHECK (length(deadline_class) <= 64),
+  deadline_ms      INTEGER NULL CHECK (deadline_ms >= 0),
+  capture          BLOB NULL CHECK (length(capture) <= 32768),
   args_inline      TEXT NULL CHECK (length(CAST(args_inline AS BLOB)) <= 16384),
   args_blob        BLOB NULL REFERENCES blobs(digest),
+  args_media_type TEXT NULL CHECK (length(args_media_type) BETWEEN 3 AND 127),
   args_preview     TEXT NULL CHECK (length(CAST(args_preview AS BLOB)) <= 2048),
-  decision         TEXT NOT NULL CHECK (decision IN ('auto_allowed','rule_allowed','needs_approval','not_permitted')),
+  decision         TEXT NOT NULL CHECK (decision IN ('auto_allowed','rule_allowed','needs_approval','not_permitted','delegated')),
   matched_rule     BLOB NULL REFERENCES allow_rules(rule_id),
   state            TEXT NOT NULL CHECK (state IN ('requested','awaiting_approval','running','completed')),
   status           TEXT NULL CHECK (status IN ('ok','error','timed_out','cancelled','interrupted','not_permitted','denied','approval_timed_out','workspace_busy','resource_busy')),
   exit_code        INTEGER NULL,
   summary          TEXT NULL CHECK (length(CAST(summary AS BLOB)) <= 4096),
   output_blob      BLOB NULL REFERENCES blobs(digest),
+  output_media_type TEXT NULL CHECK (length(output_media_type) BETWEEN 3 AND 127),
   output_preview   TEXT NULL CHECK (length(CAST(output_preview AS BLOB)) <= 4096),
   output_truncated INTEGER NOT NULL DEFAULT 0 CHECK (output_truncated IN (0,1)),
   diff_blob        BLOB NULL REFERENCES blobs(digest),
+  diff_media_type TEXT NULL CHECK (length(diff_media_type) BETWEEN 3 AND 127),
   diff_files       INTEGER NULL CHECK (diff_files >= 0),
   diff_insertions  INTEGER NULL CHECK (diff_insertions >= 0),
   diff_deletions   INTEGER NULL CHECK (diff_deletions >= 0),
   duration_ms      INTEGER NULL CHECK (duration_ms >= 0),
+  partial_effects  TEXT NOT NULL DEFAULT 'none' CHECK (partial_effects IN ('none','possible')),
+  child_digest     BLOB NULL CHECK (child_digest IS NULL OR length(CAST(child_digest AS BLOB)) <= 1024),
+  store_manifest   BLOB NULL REFERENCES blobs(digest),
+  manifest_media_type TEXT NULL CHECK (length(manifest_media_type) BETWEEN 3 AND 127),
   requested_seq    INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   started_seq      INTEGER NULL UNIQUE REFERENCES events(seq),
   completed_seq    INTEGER NULL UNIQUE REFERENCES events(seq),
   CHECK ((args_inline IS NULL) <> (args_blob IS NULL)),
+  CHECK (args_inline IS NULL OR length(CAST(args_inline AS BLOB)) = args_size),
+  CHECK (args_blob IS NULL OR args_blob = args_digest),
+  CHECK (length(tool_name) > 0 OR decision = 'not_permitted'),
+  CHECK (decision <> 'delegated' OR (origin = 'model' AND tool_name = 'run_script' AND effects = 32)),
+  CHECK ((effects & 32) = 0 OR decision = 'delegated'),
+  FOREIGN KEY (args_blob, args_size) REFERENCES blobs(digest, size),
   CHECK ((args_blob IS NULL) = (args_preview IS NULL)),
+  CHECK ((args_blob IS NULL) = (args_media_type IS NULL)),
+  CHECK ((output_blob IS NULL) = (output_media_type IS NULL)),
+  CHECK ((diff_blob IS NULL) = (diff_media_type IS NULL)),
+  CHECK ((store_manifest IS NULL) = (manifest_media_type IS NULL)),
+  CHECK ((deadline_class IS NULL) = (deadline_ms IS NULL)),
+  CHECK ((started_seq IS NULL) = (deadline_ms IS NULL)),
+  CHECK (store_manifest IS NULL OR (decision = 'delegated' AND status = 'ok')),
+  CHECK (child_digest IS NULL OR decision = 'delegated'),
+  CHECK ((state = 'completed' AND decision = 'delegated') = (child_digest IS NOT NULL)),
   CHECK ((decision = 'rule_allowed') = (matched_rule IS NOT NULL)),
   CHECK ((state = 'completed') = (status IS NOT NULL)),
+  CHECK ((state = 'completed') = (completed_seq IS NOT NULL)),
+  CHECK (state <> 'running' OR started_seq IS NOT NULL),
+  CHECK (output_blob IS NULL OR capture IS NOT NULL),
   CHECK ((diff_blob IS NULL) = (diff_files IS NULL)),
   CHECK ((diff_blob IS NULL) = (diff_insertions IS NULL)),
   CHECK ((diff_blob IS NULL) = (diff_deletions IS NULL)),
-  UNIQUE (turn_id, round, ordinal)
+  CHECK ((origin = 'model' AND provider_call_id IS NOT NULL AND parent_tool_call_id IS NULL AND line_hint IS NULL) OR
+         (origin = 'script' AND provider_call_id IS NULL AND parent_tool_call_id IS NOT NULL)),
+  CHECK (origin <> 'script' OR round >= 1)
 ) STRICT;
+CREATE INDEX tool_calls_active ON tool_calls(turn_id, round, ordinal) WHERE state <> 'completed';
 CREATE INDEX tool_calls_by_turn ON tool_calls(turn_id, round, ordinal);
+CREATE UNIQUE INDEX tool_calls_model_ordinal ON tool_calls(turn_id, round, ordinal) WHERE origin = 'model';
+CREATE INDEX tool_calls_scripts ON tool_calls(turn_id, requested_seq) WHERE origin = 'model' AND tool_name = 'run_script';
+CREATE UNIQUE INDEX tool_calls_child_ordinal ON tool_calls(parent_tool_call_id, ordinal) WHERE origin = 'script';
+
 
 CREATE TABLE approvals (
   approval_id        BLOB PRIMARY KEY NOT NULL CHECK (length(approval_id) = 16),
@@ -193,8 +270,13 @@ CREATE TABLE approvals (
   tool_call_id       BLOB NOT NULL UNIQUE REFERENCES tool_calls(tool_call_id),
   tool_name          TEXT NOT NULL CHECK (length(CAST(tool_name AS BLOB)) BETWEEN 1 AND 64),
   effects            INTEGER NOT NULL CHECK (effects BETWEEN 0 AND 4294967295),
+  args_digest        BLOB NOT NULL CHECK (length(args_digest) = 32),
+  args_size          INTEGER NOT NULL CHECK (args_size >= 0),
+  environment        TEXT NULL CHECK (length(CAST(environment AS BLOB)) <= 128),
+  remember_scopes    BLOB NOT NULL CHECK (length(remember_scopes) <= 8192),
   args_preview       TEXT NOT NULL CHECK (length(CAST(args_preview AS BLOB)) <= 2048),
   args_blob          BLOB NULL REFERENCES blobs(digest),
+  args_media_type TEXT NULL CHECK (length(args_media_type) BETWEEN 3 AND 127),
   state              TEXT NOT NULL CHECK (state IN ('pending','approved','denied','timed_out','cancelled_by_stop','interrupted')),
   requested_at       INTEGER NOT NULL CHECK (requested_at >= 0),
   timeout_at         INTEGER NULL CHECK (timeout_at >= 0),
@@ -205,12 +287,18 @@ CREATE TABLE approvals (
   resolved_by_device BLOB CHECK (resolved_by_device IS NULL OR length(resolved_by_device) = 32),
   deny_reason        TEXT NULL CHECK (length(CAST(deny_reason AS BLOB)) <= 512),
   remember_rule_id   BLOB NULL REFERENCES allow_rules(rule_id),
+  CHECK ((args_blob IS NULL) = (args_media_type IS NULL)),
+  CHECK (args_blob IS NULL OR args_blob = args_digest),
+  CHECK (args_blob IS NOT NULL OR args_size = length(CAST(args_preview AS BLOB))),
+  FOREIGN KEY (args_blob, args_size) REFERENCES blobs(digest, size),
   CHECK ((resolved_by_kind IS 'device') = (resolved_by_device IS NOT NULL)),
   CHECK ((state = 'pending') = (resolved_seq IS NULL)),
   CHECK ((resolved_seq IS NULL) = (resolved_by_kind IS NULL)),
   CHECK ((resolved_seq IS NULL) = (resolved_at IS NULL))
 ) STRICT;
-CREATE UNIQUE INDEX approvals_one_pending ON approvals(item_id) WHERE state = 'pending';
+
+CREATE INDEX approvals_pending ON approvals(requested_seq) WHERE state = 'pending';
+CREATE INDEX approvals_recent ON approvals(requested_seq);
 
 CREATE TABLE workspace_actions (
   item_id             BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id),
@@ -220,10 +308,12 @@ CREATE TABLE workspace_actions (
   interrupted_effects TEXT NULL CHECK (interrupted_effects IN ('none','possible')),
   exit_code           INTEGER NULL,
   output_blob         BLOB NULL REFERENCES blobs(digest),
+  output_media_type TEXT NULL CHECK (length(output_media_type) BETWEEN 3 AND 127),
   output_preview      TEXT NULL CHECK (length(CAST(output_preview AS BLOB)) <= 4096),
   duration_ms         INTEGER NULL CHECK (duration_ms >= 0),
   started_seq         INTEGER NOT NULL UNIQUE REFERENCES events(seq),
   finished_seq        INTEGER NULL UNIQUE REFERENCES events(seq),
+  CHECK ((output_blob IS NULL) = (output_media_type IS NULL)),
   CHECK ((finished_seq IS NULL) = (outcome IS NULL)),
   CHECK ((outcome IS 'failed') = (failure_class IS NOT NULL)),
   CHECK ((outcome IS 'interrupted') = (interrupted_effects IS NOT NULL))

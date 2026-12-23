@@ -88,6 +88,7 @@ event_body!(
         round: u32,
         status: ModelCallStatus,
         finish_reason: Option<FinishReason>,
+        intent_count: u32,
         error_class: Option<FailureClass>,
         usage: Usage,
         latency_ms: u64,
@@ -95,6 +96,15 @@ event_body!(
         served_model: Option<BoundedText<128>>,
         served_provider: Option<BoundedText<64>>,
         replay: Option<ReplayContent>,
+    }
+);
+
+event_body!(
+    /// `0x0112`: the model round's admitted prefix has ended.
+    RoundAdmissionClosed {
+        turn_id: TurnId,
+        round: u32,
+        admission: crate::RoundAdmission,
     }
 );
 

@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration};
 
+use agent::{Entry, OperationEnd, OperationKind, OperationRequest, OperationSupervisor};
 use exec::{
     CommandExecutor, CommandLine, CommandRequest, CommandStatus, ExecutionIo, OutputProgress,
     OutputStream, RelativeDirectory,
@@ -52,6 +53,8 @@ pub(in crate::actor) struct Job {
     /// The project folder.
     pub(in crate::actor) folder: PathBuf,
     pub(in crate::actor) executor: Arc<dyn CommandExecutor>,
+    pub(in crate::actor) operations: crate::PhysicalOperations,
+    pub(in crate::actor) guard: Arc<crate::project_folder::FolderGuard>,
     pub(in crate::actor) spools: Arc<dyn SessionSpools>,
     pub(in crate::actor) live: Arc<Live>,
     pub(in crate::actor) store_deadline: Duration,
@@ -99,11 +102,46 @@ impl Job {
             live: Arc::clone(&self.live),
             key,
         };
-        let io = ExecutionIo::new(&handle, &progress, cancel.child());
-        let result = self
-            .executor
-            .execute(&self.folder, request, io)
-            .await
+        let mut io = ExecutionIo::new(&handle, &progress, cancel.child());
+        if let Some(closed) = self.operations.closed_notice(key.as_tool_call()) {
+            io = io.with_closed_notice(closed);
+        }
+        let deadline = started
+            .into_std()
+            .checked_add(Duration::from_millis(u64::from(
+                self.command.timeout.as_millis(),
+            )))
+            .ok_or_else(|| session_runtime_err!(Workspace, "command deadline is invalid"))?;
+        let operation = self
+            .operations
+            .begin_owned(
+                OperationRequest {
+                    call_id: key.as_tool_call(),
+                    kind: OperationKind::Process,
+                    task: "workspace-command",
+                    cancellation: cancel.clone(),
+                    deadline,
+                },
+                Some(Arc::clone(&self.guard)),
+                Some(Arc::clone(&spool)),
+            )
+            .map_err(|source| {
+                session_runtime_err!(Workspace, "command ownership failed", source)
+            })?;
+        if operation.enter() != Entry::Proceed {
+            operation.finish(OperationEnd::Completed);
+            return Err(session_runtime_err!(
+                Workspace,
+                "command cancelled before start"
+            ));
+        }
+        let result = self.executor.execute(&self.folder, request, io).await;
+        operation.finish(if result.is_ok() {
+            OperationEnd::Completed
+        } else {
+            OperationEnd::Failed
+        });
+        let result = result
             .map_err(|source| session_runtime_err!(Workspace, "command did not run", source))?;
         let (end, exit_code) = match result.status() {
             CommandStatus::Exited { code: 0 } => (WorkspaceActionEnd::Succeeded, Some(0)),

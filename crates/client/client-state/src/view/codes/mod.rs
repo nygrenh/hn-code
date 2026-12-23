@@ -215,6 +215,7 @@ view_code!(
         RunProcess = 3 => "run_process",
         Network = 4 => "network",
         External = 5 => "external",
+        Delegates = 6 => "delegates",
     }
 );
 view_code!(
@@ -251,6 +252,7 @@ view_code!(
         Invite = 9 => "invite",
         Upload = 10 => "upload",
         Subscription = 11 => "subscription",
+        ToolCall = 12 => "tool_call",
     }
 );
 view_code!(
@@ -275,6 +277,7 @@ view_code!(
         RuleAllowed = 2 => "rule_allowed",
         NeedsApproval = 3 => "needs_approval",
         NotPermitted = 4 => "not_permitted",
+        Delegated = 5 => "delegated",
     }
 );
 view_code!(

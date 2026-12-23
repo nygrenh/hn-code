@@ -109,6 +109,7 @@ pub(crate) enum Control {
         session::re_exports::ApprovalId,
         Reply<Option<session::ApprovalRecord>>,
     ),
+    OpenScript(Reply<Option<session::re_exports::ToolCallId>>),
     Edit(Box<EditRequest>, Reply<Edited>),
     SubscribeQueue(
         crate::QueueSubscribeRequest,
@@ -246,6 +247,21 @@ impl SessionHandle {
         send(
             &self.inner.control,
             Control::Subscribe(request, reply),
+            Inbox::Control,
+        )?;
+        receive(answer).await
+    }
+
+    /// The script call that is executing, if any; answered from memory.
+    ///
+    /// # Errors
+    ///
+    /// `Busy` for a full control inbox and `Unavailable` once the actor stopped.
+    pub async fn open_script(&self) -> Result<Option<session::re_exports::ToolCallId>, Error> {
+        let (reply, answer) = oneshot::channel();
+        send(
+            &self.inner.control,
+            Control::OpenScript(reply),
             Inbox::Control,
         )?;
         receive(answer).await

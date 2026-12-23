@@ -132,7 +132,7 @@ fn spawn(options: InlineOptions) -> Spawned {
 fn render_thread_answers_the_prompt_with_the_shown_rule_and_a_deny_reason() {
     let (recorder, render, mut ui_events, thread) = spawn(InlineOptions::new());
     let view = waiting();
-    let pending = pending_approval(&view).unwrap();
+    let pending = pending_approval(&view, None, None).unwrap();
     render
         .blocking_send(RenderMsg::View(Some(Arc::new(view))))
         .unwrap();
@@ -233,6 +233,7 @@ fn notifications_ring_for_approvals_and_ended_turns_and_name_other_sessions() {
             NotifyKind::AwaitingApproval {
                 approval: ApprovalId::from_bytes([1; 16]),
                 tool: String::from("run_command"),
+                count: 1,
             },
             true,
         ),

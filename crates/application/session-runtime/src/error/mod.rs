@@ -64,7 +64,6 @@ impl Error {
         session_runtime_err!(Unavailable, "session actor is not running")
     }
 
-    /// Returns `true` when the actor must stop: its state may be behind the store.
     /// Whether a cancelled task owner refused to spawn a child.
     pub(crate) fn is_spawn_refused(&self) -> bool {
         std::error::Error::source(self)
@@ -72,6 +71,7 @@ impl Error {
             .is_some_and(|source| source.kind() == runtime_base::ErrorKind::ShuttingDown)
     }
 
+    /// Returns `true` when the actor must stop: its state may be behind the store.
     pub(crate) fn is_fatal(&self) -> bool {
         matches!(
             self.kind(),

@@ -14,7 +14,7 @@ use work_queue::{
 use crate::{
     ApprovalResolution, ApprovalResolved, BlockAborted, BlockCompleted, CommitBuilder, IdSource,
     ModelCallCompleted, PlannedCommit, Session, SpoolOwner, SpooledOutput, StopApplied,
-    ToolCallCompleted, ToolPhase, TurnEnd, TurnFinished, convert::queue_error, failure::violated,
+    ToolCallCompleted, TurnEnd, TurnFinished, convert::queue_error, failure::violated,
 };
 
 /// How a running turn ended. Interruption is planned by recovery alone.
@@ -68,18 +68,23 @@ pub struct Completion {
     pub stop: Option<StopOrigin>,
     /// Open blocks with content to keep.
     pub open_blocks: Vec<OpenBlockEnd>,
+    /// Retained output for open calls, published before closing the turn.
+    pub spools: Vec<SpooledOutput>,
     /// Active time, excluding approval waits.
     pub active_ms: u64,
     /// Wall time.
     pub wall_ms: u64,
     /// Files changed in the project folder.
     pub changes: Option<DiffSummary>,
+    /// Physical work of the turn has not ended: what is still open closes `Interrupted`.
+    pub cleanup_incomplete: bool,
     /// When.
     pub at: Timestamp,
 }
 
 /// How [`close_running`] ends whatever the turn left open.
 pub(super) struct Closing<'a> {
+    pub(super) round_cutoff: event_records::RoundCutoff,
     pub(super) blocks: &'a [OpenBlockEnd],
     pub(super) abort: BlockAbortReason,
     pub(super) tool: ToolStatus,
@@ -123,7 +128,7 @@ pub(super) fn close_running(
             )?,
         };
     }
-    if let Some(approval_id) = running.pending_approval() {
+    for approval_id in running.pending_approvals().collect::<Vec<_>>() {
         let entry = builder
             .session()
             .state()
@@ -142,14 +147,41 @@ pub(super) fn close_running(
             },
         )?;
     }
-    let mut open: Vec<(u32, u32, ToolCallId, bool)> = running
+    let mut open: Vec<(bool, u32, u32, ToolCallId, bool, bool)> = running
         .tools()
         .iter()
-        .filter(|(_, tool)| tool.phase != ToolPhase::Completed)
-        .map(|(id, tool)| (tool.round, tool.ordinal, *id, tool.attempt.is_some()))
+        .map(|(id, tool)| {
+            (
+                tool.parent.is_none(),
+                tool.round,
+                tool.ordinal,
+                *id,
+                tool.attempt.is_some() && tool.effects.bits() & !33 != 0,
+                tool.attempt.is_some(),
+            )
+        })
         .collect();
     open.sort_unstable();
-    for (_, _, tool_call_id, started) in open {
+    for (_, _, _, tool_call_id, started, launched) in open {
+        let resolution = builder
+            .session()
+            .state()
+            .running()
+            .and_then(|run| run.tools().get(&tool_call_id))
+            .and_then(|tool| tool.resolution);
+        let status = match resolution {
+            Some(ApprovalResolution::Denied) => ToolStatus::Denied,
+            Some(ApprovalResolution::TimedOut) => ToolStatus::ApprovalTimedOut,
+            Some(ApprovalResolution::CancelledByStop) => ToolStatus::Cancelled,
+            _ => closing.tool,
+        };
+        let child_digest = builder
+            .session()
+            .state()
+            .running()
+            .and_then(|run| run.tools().get(&tool_call_id))
+            .filter(|tool| tool.decision == crate::ToolDecision::Delegated)
+            .map(|tool| tool.digest.clone());
         let spool = closing
             .spools
             .iter()
@@ -160,7 +192,7 @@ pub(super) fn close_running(
             ToolCallCompleted {
                 turn_id,
                 tool_call_id,
-                status: closing.tool,
+                status,
                 exit_code: None,
                 summary: BoundedText::default(),
                 output: spool.map(|spool| spool.output.clone()),
@@ -169,8 +201,33 @@ pub(super) fn close_running(
                 output_truncated: spool.is_some(),
                 diff: None,
                 duration_ms: None,
+                child_digest: child_digest.clone(),
+                capture: spool
+                    .map(|spool| event_records::ToolCapture {
+                        state: event_records::CaptureState::Incomplete,
+                        retained_start: 0,
+                        retained_bytes: spool.output.size,
+                        total_bytes: None,
+                        loss: Some(event_records::CaptureLoss::Interrupted),
+                        inline: None,
+                    })
+                    .or_else(|| {
+                        launched.then_some(event_records::ToolCapture {
+                            state: event_records::CaptureState::Missing,
+                            retained_start: 0,
+                            retained_bytes: 0,
+                            total_bytes: None,
+                            loss: Some(event_records::CaptureLoss::Unavailable),
+                            inline: None,
+                        })
+                    }),
+                store_manifest: None,
                 // A started call may have had effects before it was cut off.
-                partial_effects: if started {
+                partial_effects: if started
+                    || child_digest.as_ref().is_some_and(|digest| {
+                        digest.world_changing_started
+                            || digest.partial_effects == event_records::Effects::Possible
+                    }) {
                     Effects::Possible
                 } else {
                     Effects::None
@@ -187,6 +244,7 @@ pub(super) fn close_running(
                 round,
                 status: closing.model,
                 finish_reason: None,
+                intent_count: 0,
                 error_class: None,
                 usage: Usage::default(),
                 latency_ms: 0,
@@ -194,6 +252,27 @@ pub(super) fn close_running(
                 served_model: None,
                 served_provider: None,
                 replay: None,
+            },
+        )?;
+    }
+    if let Some(running) = builder.session().state().running()
+        && !running.admission_closed()
+    {
+        let admitted = running.admitted_count();
+        let cutoff =
+            (admitted < running.intent_count()).then_some(if running.permission_cutoff() {
+                event_records::RoundCutoff::PermissionDenied
+            } else {
+                closing.round_cutoff
+            });
+        let round = running.rounds();
+        builder.event(
+            ids.event_id()?,
+            Actor::Master,
+            crate::RoundAdmissionClosed {
+                turn_id,
+                round,
+                admission: event_records::RoundAdmission { admitted, cutoff },
             },
         )?;
     }
@@ -222,9 +301,11 @@ impl Session {
             path,
             stop,
             open_blocks,
+            spools,
             active_ms,
             wall_ms,
             changes,
+            cleanup_incomplete: unresolved,
             at,
         } = completion;
         let turn_id = self
@@ -242,6 +323,15 @@ impl Session {
             return Err(missing_stop());
         }
         let stopper = stop.map_or(Actor::Master, |stop| stop.by);
+        let effects = if self
+            .state
+            .running()
+            .is_some_and(|run| run.world_changing_started())
+        {
+            Effects::Possible
+        } else {
+            Effects::None
+        };
         let (end, result, cleanup_incomplete, outcome) = match path {
             CompletionPath::Completed => (
                 TurnEnd::Completed,
@@ -256,6 +346,7 @@ impl Session {
             } => (
                 TurnEnd::Failed {
                     class,
+                    effects,
                     message: message
                         .as_ref()
                         .map(|message| BoundedText::truncated(message.as_str())),
@@ -269,6 +360,7 @@ impl Session {
                 let origin = stop.ok_or_else(missing_stop)?;
                 (
                     TurnEnd::Stopped {
+                        effects,
                         stop_item_id: Some(origin.stop_item),
                     },
                     if drain_timeout {
@@ -286,24 +378,40 @@ impl Session {
                 )
             }
         };
+        let cleanup_incomplete = cleanup_incomplete || unresolved;
+        let over_budget = matches!(
+            &end,
+            TurnEnd::Failed { class, .. } if *class == FailureClass::TurnBudgetExceeded
+        );
         let mut builder = self.begin(at);
         close_running(
             &mut builder,
             &Closing {
+                round_cutoff: if stopping {
+                    event_records::RoundCutoff::Stop
+                } else if over_budget {
+                    event_records::RoundCutoff::Budget
+                } else {
+                    event_records::RoundCutoff::Failure
+                },
                 blocks: &open_blocks,
                 abort: if stopping {
                     BlockAbortReason::StoppedEmpty
                 } else {
                     BlockAbortReason::ProviderError
                 },
-                tool: ToolStatus::Cancelled,
-                approval: if stopping {
+                tool: if cleanup_incomplete {
+                    ToolStatus::Interrupted
+                } else {
+                    ToolStatus::Cancelled
+                },
+                approval: if stopping || over_budget {
                     ApprovalResolution::CancelledByStop
                 } else {
                     ApprovalResolution::Interrupted
                 },
                 model: ModelCallStatus::Cancelled,
-                spools: &[],
+                spools: &spools,
                 approval_by: stopper,
             },
             ids,

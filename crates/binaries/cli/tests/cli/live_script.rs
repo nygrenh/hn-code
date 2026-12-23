@@ -1,11 +1,11 @@
 //! A session with a running tool call and workspace action; a delta
 //! subscription also gets live output and argument deltas after `Live`.
 
-use client_state::re_exports::{AttemptId, ItemId, MessageId, ToolCallId};
+use client_state::re_exports::{AttemptId, BlobDigest, ItemId, MessageId, ToolCallId};
 use event_records::{
     ArgsContent, Content, EffectSet, EventBody, ExtList, Mode as RecordMode, PolicyDecision,
-    SessionCreated, ToolCallRequested, ToolCallStarted, TurnOrigin, TurnStarted, UserMessage,
-    WorkspaceActionStarted,
+    SessionCreated, ToolCallRequested, ToolCallStarted, ToolDeadline, ToolOrigin, ToolSubject,
+    TurnOrigin, TurnStarted, UserMessage, WorkspaceActionStarted,
 };
 use protocol::{
     Corr, DeltaGap, DeltaMode, GapTarget, Live, OutputStream, ServerBody, SessionEvents,
@@ -22,6 +22,8 @@ pub(crate) const CALL: ToolCallId = ToolCallId::from_bytes([50; 16]);
 pub(crate) const ARGS_CALL: ToolCallId = ToolCallId::from_bytes([51; 16]);
 /// The running workspace action.
 pub(crate) const ACTION: ItemId = ItemId::from_bytes([52; 16]);
+
+const ARGS: &str = r#"{"command":"cargo test"}"#;
 
 fn bodies(master: client_state::re_exports::MasterId) -> Vec<EventBody> {
     vec![
@@ -59,11 +61,17 @@ fn bodies(master: client_state::re_exports::MasterId) -> Vec<EventBody> {
             turn_id: TURN,
             tool_call_id: CALL,
             round: 1,
-            ordinal: 0,
-            provider_call_id: "call_1".try_into().unwrap(),
+            origin: ToolOrigin::Model {
+                provider_call_id: "call_1".try_into().unwrap(),
+                ordinal: 0,
+            },
+            subject: ToolSubject::Other("cargo test".try_into().unwrap()),
+            args_digest: BlobDigest::of(ARGS.as_bytes()),
+            args_size: ARGS.len() as u64,
+            environment: None,
             tool_name: "run_command".try_into().unwrap(),
             effects: EffectSet::from_bits(0b100),
-            args: ArgsContent::Inline(r#"{"command":"cargo test"}"#.try_into().unwrap()),
+            args: ArgsContent::Inline(ARGS.try_into().unwrap()),
             decision: PolicyDecision::AutoAllowed,
             matched_rule: None,
             ext: ExtList::empty(),
@@ -74,6 +82,7 @@ fn bodies(master: client_state::re_exports::MasterId) -> Vec<EventBody> {
             tool_call_id: CALL,
             attempt_id: AttemptId::from_bytes([53; 16]),
             deadline_ms: 60_000,
+            deadline_class: ToolDeadline::Native,
             ext: ExtList::empty(),
         }
         .into(),

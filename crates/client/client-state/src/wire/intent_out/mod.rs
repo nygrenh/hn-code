@@ -306,9 +306,56 @@ pub(crate) fn intent_body(
 /// The request body of a read.
 pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
     match read {
+        ReadRequest::ReadChildren {
+            session,
+            parent,
+            cursor,
+            byte_limit,
+        } => ClientBody::ReadChildren(protocol::ReadChildren {
+            session_id: *session.id(),
+            parent,
+            byte_limit,
+            cursor: cursor.map(|cursor| protocol::ChildCursorW {
+                session_id: *session.id(),
+                parent,
+                high_water: cursor.high_water,
+                next_ordinal: cursor.next_ordinal,
+            }),
+        }),
+        ReadRequest::ReadScripts {
+            session,
+            turn,
+            cursor,
+            byte_limit,
+        } => ClientBody::ReadScripts(protocol::ReadScripts {
+            session_id: *session.id(),
+            turn,
+            byte_limit,
+            cursor: cursor.map(|cursor| protocol::ScriptCursorW {
+                session_id: *session.id(),
+                turn,
+                high_water: cursor.high_water,
+                after: cursor.after,
+            }),
+        }),
+        ReadRequest::ReadToolArgs {
+            session,
+            of,
+            offset,
+            len,
+        } => ClientBody::ReadToolArgs(protocol::ReadToolArgs {
+            session_id: *session.id(),
+            of: match of {
+                crate::view::ToolArgsOf::Approval(id) => protocol::ToolArgsOf::Approval(id),
+                crate::view::ToolArgsOf::Call(id) => protocol::ToolArgsOf::Call(id),
+            },
+            offset,
+            len,
+        }),
         ReadRequest::ListApprovals {
             session,
             filter,
+            before,
             limit,
             ..
         } => ClientBody::ListApprovals(ListApprovals {
@@ -317,6 +364,7 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
                 ApprovalFilter::Pending => protocol::ApprovalFilter::Pending,
                 ApprovalFilter::Recent => protocol::ApprovalFilter::Recent,
             },
+            before,
             limit,
         }),
         ReadRequest::ListProjects {

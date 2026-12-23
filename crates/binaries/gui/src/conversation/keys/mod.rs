@@ -17,6 +17,8 @@ pub(crate) enum RowId {
     Tool(ToolCallId),
     /// The rest of a tool call's output or diff.
     ToolMore(ToolCallId),
+    /// All lines of a script's source.
+    ScriptSource(ToolCallId),
     /// How a turn ended.
     Ending(TurnId),
     /// The files a turn changed, collapsed to one line.

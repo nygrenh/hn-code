@@ -123,6 +123,68 @@ impl Tool for ProcessTool {
     }
 }
 
+/// `x*40000` is that many `x`: a script's source is bounded below what it can build.
+fn expanded(command: &str) -> String {
+    match command
+        .split_once('*')
+        .and_then(|(text, count)| Some((text, count.parse().ok()?)))
+    {
+        Some((text, count)) => text.repeat(count),
+        None => command.to_owned(),
+    }
+}
+
+/// Fake delegated entry: each source line is one `run_command` child, all submitted at once.
+#[derive(Debug)]
+pub(crate) struct TestScript(ToolDescriptor);
+
+impl TestScript {
+    pub(crate) fn new() -> Self {
+        Self(
+            ToolDescriptor::try_new_delegated(
+                ToolName::try_new("run_script").unwrap(),
+                "runs a test script",
+                r#"{"type":"object"}"#,
+            )
+            .unwrap(),
+        )
+    }
+}
+
+impl agent::DelegatedTool for TestScript {
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.0
+    }
+    fn invoke<'a>(
+        &'a self,
+        context: agent::ScriptContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
+        Box::pin(async move {
+            let mut tickets = Vec::new();
+            for (index, command) in context.source().as_str().lines().enumerate() {
+                let command = expanded(command);
+                let request = agent::SubCallRequest::new(
+                    ToolName::try_new("run_command")?,
+                    ToolArgs::try_new(format!("{{\"command\":\"{command}\"}}"))?,
+                    None,
+                    agent::CorrelationKey::new(u64::try_from(index).unwrap_or(u64::MAX)),
+                );
+                tickets.push(context.sub_calls().submit(request).await?);
+            }
+            let mut status = ToolStatus::Ok;
+            for ticket in tickets {
+                let outcome = ticket.outcome().await;
+                if outcome.status() != agent::SubCallStatus::Ok {
+                    status = ToolStatus::Error {
+                        message: outcome.diagnostic().to_owned(),
+                    };
+                }
+            }
+            Ok(ToolOutcome::new(status, "script ended"))
+        })
+    }
+}
+
 /// Opens a session's spools through its blob store, as the binary does.
 pub(crate) struct FsSpoolsFactory(pub(crate) BlockingPool);
 

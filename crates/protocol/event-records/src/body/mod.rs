@@ -18,7 +18,7 @@ pub use tool::{
 };
 pub use turn::{
     BlockAborted, BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted,
-    SteerDelivered, TurnFinished, TurnStarted, UserMessage,
+    RoundAdmissionClosed, SteerDelivered, TurnFinished, TurnStarted, UserMessage,
 };
 pub use workspace::{WorkspaceActionFinished, WorkspaceActionStarted};
 
@@ -163,6 +163,7 @@ event_registry! {
     TurnFinished = TURN_FINISHED, 0x0103, Critical;
     ModelCallStarted = MODEL_CALL_STARTED, 0x0110, NonCritical;
     ModelCallCompleted = MODEL_CALL_COMPLETED, 0x0111, NonCritical;
+    RoundAdmissionClosed = ROUND_ADMISSION_CLOSED, 0x0112, NonCritical;
     BlockStarted = BLOCK_STARTED, 0x0120, NonCritical;
     BlockCompleted = BLOCK_COMPLETED, 0x0121, NonCritical;
     BlockAborted = BLOCK_ABORTED, 0x0122, NonCritical;

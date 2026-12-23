@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_attachments (item_id, ordinal, digest, name, size, media_type) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "314df5f11f494532a8ad52f5eaa62685e8e736f057139e39001646a6aae7d5ae"
+}

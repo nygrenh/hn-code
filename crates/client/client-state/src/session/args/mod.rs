@@ -19,7 +19,7 @@ impl SessionModel {
     /// Repeats and deltas of an already requested call are dropped.
     pub(crate) fn apply_tool_args(&mut self, delta: ToolArgsDelta) -> Option<SessionChange> {
         let call = delta.tool_call_id;
-        if self.frozen() || self.tool_index.contains_key(&call) {
+        if self.frozen() || self.tool_ids.contains(&call) {
             return None;
         }
         let last = self.args_seq.get(&call).copied();
@@ -39,7 +39,7 @@ impl SessionModel {
 
     /// The master dropped argument deltas of `call`.
     pub(crate) fn apply_args_gap(&self, call: ToolCallId) -> Option<SessionChange> {
-        if self.frozen() || self.tool_index.contains_key(&call) {
+        if self.frozen() || self.tool_ids.contains(&call) {
             return None;
         }
         Some(SessionChange::ToolArgsGap { call })

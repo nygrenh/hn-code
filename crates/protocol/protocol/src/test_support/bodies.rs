@@ -360,7 +360,44 @@ pub fn client_bodies() -> Vec<ClientBody> {
         ListApprovals {
             session_id: Some(sid()),
             state: ApprovalFilter::Recent,
+            before: Some(u64::MAX),
             limit: 64,
+        }
+        .into(),
+        ReadToolArgs {
+            session_id: sid(),
+            of: ToolArgsOf::Approval(ApprovalId::from_bytes(ID)),
+            offset: u64::MAX - u64::from(MAX_BLOB_CHUNK_POSTCARD as u32),
+            len: MAX_BLOB_CHUNK_POSTCARD as u32,
+        }
+        .into(),
+        ReadChildren {
+            session_id: sid(),
+            parent: ToolCallId::from_bytes(ID),
+            cursor: Some(ChildCursorW {
+                session_id: sid(),
+                parent: ToolCallId::from_bytes(ID),
+                high_water: u32::MAX,
+                next_ordinal: u32::MAX - 1,
+            }),
+            byte_limit: MAX_SCRIPT_PAGE_BYTES,
+        }
+        .into(),
+        ReadScripts {
+            session_id: sid(),
+            turn: TurnId::from_bytes(ID),
+            cursor: Some(ScriptCursorW {
+                session_id: sid(),
+                turn: TurnId::from_bytes(ID),
+                high_water: u64::MAX,
+                after: Some(u64::MAX - 1),
+            }),
+            byte_limit: MAX_SCRIPT_PAGE_BYTES,
+        }
+        .into(),
+        ReadOpenScript {
+            session_id: sid(),
+            byte_limit: MAX_SCRIPT_PAGE_BYTES,
         }
         .into(),
         SubscribeSessionList {

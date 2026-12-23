@@ -9,9 +9,8 @@ use client_state::re_exports::{
 use client_state::view::{
     Actor, BlockKind, BlockState, BlockView, CostView, MessageOrigin, Mode, OpenBlock,
     PolicyDecision, ProjectionState, Q, RoundView, SessionStatus, SessionView, StreamState,
-    SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect, ToolResultView, ToolStatus,
-    TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView, UsageView,
-    UserMessageView,
+    SyncState, TitleSource, ToolCallState, ToolEffect, ToolResultView, ToolStatus, TranscriptEntry,
+    TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView, UsageView, UserMessageView,
 };
 
 use super::{at, id, text, tools};
@@ -44,20 +43,20 @@ pub(super) fn tool_row(
         duration_ms: Some(20),
         partial_effects: client_state::view::Effects::None,
         at: at(-5)?,
+        child_digest: None,
+        capture: None,
+        store_manifest: None,
     };
-    Ok(TranscriptEntry::Tool(Box::new(ToolCallView {
-        id: ToolCallId::from_bytes(id(7, n)),
-        round: 1,
-        ordinal: 0,
-        tool: tool.into(),
-        effects: vec![ToolEffect::ReadWorkspace],
-        args: text(args),
-        decision: PolicyDecision::AutoAllowed,
-        matched_rule: None,
-        requested_at: at(-5)?,
-        approval: None,
-        state: ToolCallState::Completed(result),
-    })))
+    let mut call = tools::call(
+        ToolCallId::from_bytes(id(7, n)),
+        tool,
+        ToolEffect::ReadWorkspace,
+        args,
+        ToolCallState::Completed(Box::new(result)),
+    )?;
+    call.decision = PolicyDecision::AutoAllowed;
+    call.requested_at = at(-5)?;
+    Ok(TranscriptEntry::Tool(Box::new(call)))
 }
 
 pub(super) fn user(n: u32, body: &str, minutes: i64) -> Result<TranscriptEntry, Error> {
@@ -93,8 +92,10 @@ pub(super) fn turn(
         usage: UsageView::default(),
         rounds: Vec::new(),
         entries,
+        live_children: std::collections::BTreeMap::new(),
     })
 }
+
 pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
     let done = TurnState::Finished(TurnFinish {
         outcome: TurnOutcome::Completed,
@@ -173,6 +174,8 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         usage: first.usage,
         served_model: Some("claude-fallback".into()),
         served_provider: Some("anthropic".into()),
+        intent_count: 0,
+        admission: None,
     }];
     let running = TurnState::Running {
         phase: None,
@@ -190,7 +193,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
     entries.push(block(3, BlockKind::Text, 2, live));
     let second = turn(2, Some(1), running, entries)?;
     let path = vec![first.id, second.id];
-    Ok(SessionView {
+    let mut view = SessionView {
         session,
         project: Some(ProjectId::from_bytes(id(1, 1))),
         title: "Port the GUI shell".into(),
@@ -203,11 +206,17 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         head_seq: 9,
         server_head_seq: 9,
         sync: SyncState::Live,
+        ahead: None,
         projection: ProjectionState::Current,
         active_leaf: Some(second.id),
         active_path: path,
         turns: vec![Arc::new(first), Arc::new(second)],
         kept_records: vec![],
         workspace_actions: vec![],
-    })
+        server_pending_approvals: 0,
+        oldest_approval: None,
+        pending_approval_index: std::collections::BTreeMap::new(),
+    };
+    view.index_approvals();
+    Ok(view)
 }

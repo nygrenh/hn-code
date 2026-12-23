@@ -15,6 +15,8 @@ use client_state::view::{
 };
 use serde_json::{Value, json};
 
+use crate::approval::format_rule;
+
 pub(crate) use money::{model_list, model_text, usage_fields};
 pub(crate) use profile::{profile, profile_text};
 
@@ -151,7 +153,8 @@ pub(crate) fn actor(actor: Actor) -> Value {
     }
 }
 
-pub(crate) fn approval(approval: &ApprovalSummaryView) -> Value {
+/// `full` is the complete argument text, when it was read.
+pub(crate) fn approval(approval: &ApprovalSummaryView, full: Option<&str>) -> Value {
     json!({
         "session": approval.session.id().to_string(),
         "approval": approval.approval.to_string(),
@@ -160,7 +163,12 @@ pub(crate) fn approval(approval: &ApprovalSummaryView) -> Value {
         "tool": approval.tool,
         "effects": approval.effects.iter().map(|effect| effect.wire_name()).collect::<Vec<_>>(),
         "args_preview": approval.args_preview,
+        "args": full,
+        "args_complete": approval.args.is_none(),
+        "args_size": approval.args_size,
+        "remember": approval.remember_scopes.iter().map(format_rule).collect::<Vec<_>>(),
         "args_blob": approval.args.as_ref().map(|blob| blob.digest.to_string()),
+        "requested_seq": approval.requested_seq,
         "requested_at": approval.requested_at.to_string(),
         "state": approval.state.wire_name(),
         "by": approval.by.map(actor),

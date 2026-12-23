@@ -70,6 +70,7 @@ open_code!(
         RUN_PROCESS = 3 => "run_process",
         NETWORK = 4 => "network",
         EXTERNAL = 5 => "external",
+        DELEGATES = 6 => "delegates",
     }
 );
 open_code!(

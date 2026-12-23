@@ -4,14 +4,17 @@ use crate::prelude::*;
 
 use std::collections::{HashMap, HashSet};
 
+use client_present::{ToolKind, tool_kind};
 use client_state::re_exports::{ApprovalId, BlockId, ItemId, MessageId, ToolCallId, TurnId};
 use client_state::view::{
-    ApprovalCardState, ApprovalView, BlockState, BlockView, OpenBlock, SessionView, ToolCallState,
-    ToolCallView, TranscriptEntry, TurnState, TurnView, WorkspaceActionState,
+    ApprovalCardState, ApprovalView, BlockState, BlockView, ContentView, OpenBlock, SessionView,
+    ToolCallState, ToolCallView, ToolStatus, TranscriptEntry, TurnState, TurnView,
+    WorkspaceActionState,
 };
 use serde_json::{Value, json};
 
 use super::content_text;
+use crate::approval::format_rule;
 use crate::output;
 
 /// A unit already emitted as NDJSON.
@@ -67,9 +70,22 @@ impl JsonSink {
         }))
     }
 
-    /// Records that became final in `view`. Stops at the first unit still
-    /// streaming, so records keep transcript order.
+    /// Records that became final in `view`, then approvals waiting behind an
+    /// unfinished unit, such as those of a running script.
     pub(crate) fn records(&mut self, view: &SessionView) -> Vec<Value> {
+        let mut records = self.finished(view);
+        for (turn, call, approval) in super::active_approvals(view) {
+            if self.emitted.contains(&Emitted::TurnStarted(turn.id))
+                && self.emitted.insert(Emitted::Approval(approval.id))
+            {
+                records.push(approval_record(turn, call, approval));
+            }
+        }
+        records
+    }
+
+    /// Stops at the first unit still streaming, so records keep transcript order.
+    fn finished(&mut self, view: &SessionView) -> Vec<Value> {
         let mut records = Vec::new();
         for action in &view.workspace_actions {
             if let WorkspaceActionState::Finished(result) = &action.state
@@ -116,7 +132,7 @@ impl JsonSink {
                         if let Some(approval) = &call.approval
                             && self.emitted.insert(Emitted::Approval(approval.id))
                         {
-                            records.push(approval_record(turn.id, call, approval));
+                            records.push(approval_record(turn, call, approval));
                         }
                         let ToolCallState::Completed(_) = &call.state else {
                             return records;
@@ -158,16 +174,24 @@ impl JsonSink {
     }
 }
 
-fn approval_record(turn: TurnId, call: &ToolCallView, approval: &ApprovalView) -> Value {
+fn approval_record(turn: &TurnView, call: &ToolCallView, approval: &ApprovalView) -> Value {
     json!({
         "type": "approval_requested",
-        "turn": turn.to_string(),
+        "turn": turn.id.to_string(),
         "tool_call": call.id.to_string(),
         "approval": approval.id.to_string(),
         "tool": approval.tool,
         "effects": approval.effects.iter().map(|effect| effect.wire_name()).collect::<Vec<_>>(),
         "args_preview": approval.args_preview,
-        "pending": matches!(approval.state, ApprovalCardState::Pending),
+        "args_complete": matches!(call.args, ContentView::Inline(_)),
+        "args_size": approval.args_size,
+        "remember": approval.remember_scopes.iter().map(format_rule).collect::<Vec<_>>(),
+        "script": call.origin.parent().map(|parent| json!({
+            "tool_call": parent.to_string(),
+            "ordinal": call.origin.ordinal(),
+            "line": super::script_line(turn, call),
+        })),
+        "pending": approval.is_pending(),
     })
 }
 
@@ -188,6 +212,7 @@ fn tool_record(turn: TurnId, call: &ToolCallView) -> Value {
             })),
             ApprovalCardState::Pending => None,
         });
+    let children = (tool_kind(&call.tool) == ToolKind::Script).then(|| children(call));
     json!({
         "type": "tool_call",
         "turn": turn.to_string(),
@@ -203,6 +228,27 @@ fn tool_record(turn: TurnId, call: &ToolCallView) -> Value {
         "output_preview": result.map(|result| result.output_preview.clone()),
         "truncated": result.is_some_and(|result| result.truncated),
         "diff": result.and_then(|result| result.diff.as_ref()).map(output::diff),
+        "children": children,
+    })
+}
+
+/// How many calls a script made and how they ended.
+fn children(call: &ToolCallView) -> Value {
+    let summary = &call.child_summary;
+    let statuses: serde_json::Map<String, Value> = (1..)
+        .zip(summary.statuses)
+        .filter(|(_, count)| *count > 0)
+        .map(|(code, count)| {
+            (
+                ToolStatus::from_code(code).wire_name().to_owned(),
+                json!(count),
+            )
+        })
+        .collect();
+    json!({
+        "admitted": summary.admitted,
+        "completed": summary.completed,
+        "statuses": statuses,
     })
 }
 

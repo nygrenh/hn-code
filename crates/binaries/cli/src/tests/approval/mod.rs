@@ -3,8 +3,8 @@ use crate::prelude::*;
 
 use client_state::re_exports::DeviceId;
 use client_state::view::{
-    Actor, AllowRule, ApprovalState, ContentView, IntentFailure, MutationKind, PreconditionView,
-    RpcCode, RpcFailure, RpcFailureDetail, RuleMatcher, ToolEffect,
+    Actor, AllowRule, ApprovalState, IntentFailure, MutationKind, PreconditionView, RpcCode,
+    RpcFailure, RpcFailureDetail, RuleMatcher, ToolEffect,
 };
 
 use super::transcript::tool_call;
@@ -97,20 +97,23 @@ fn rules_that_do_nothing_are_refused_with_the_reason() {
 }
 
 #[test]
-fn the_suggested_rule_names_the_program_of_a_command() {
-    let call = tool_call(false);
+fn the_suggested_rule_is_the_narrowest_one_the_master_offers() {
+    let mut call = tool_call(false);
     let rule = call.suggested_rule().unwrap();
     assert_eq!(format_rule(&rule), "run_command:run_process:argv=cargo");
-    let mut opaque = call.clone();
-    opaque.args = ContentView::Inline(String::from("not json"));
+    let any = AllowRule {
+        matcher: RuleMatcher::Any,
+        ..rule.clone()
+    };
+    let offers = &mut call.approval.as_mut().unwrap().remember_scopes;
+    offers.insert(0, any);
+    assert_eq!(call.suggested_rule(), Some(rule));
+    call.approval.as_mut().unwrap().remember_scopes.clear();
     assert_eq!(
-        opaque.suggested_rule().unwrap().matcher,
-        RuleMatcher::Any,
-        "unparsable arguments match any"
+        call.suggested_rule(),
+        None,
+        "nothing offered, nothing guessed"
     );
-    let mut effectless = call;
-    effectless.effects.clear();
-    assert!(effectless.suggested_rule().is_none(), "no effect, no rule");
 }
 
 #[test]

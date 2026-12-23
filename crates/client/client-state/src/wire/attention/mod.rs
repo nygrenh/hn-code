@@ -27,10 +27,12 @@ pub(crate) fn attention_entry(
         Some(protocol::AttentionState::None) => AttentionState::None,
         Some(protocol::AttentionState::AwaitingApproval {
             approval_id,
+            count,
             tool,
             args_preview,
         }) => AttentionState::AwaitingApproval {
             approval: approval_id,
+            count,
             tool,
             args_preview,
         },

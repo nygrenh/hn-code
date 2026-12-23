@@ -33,7 +33,7 @@ use crate::{
 };
 
 pub(crate) use provider::{FakeFactory, Step, hanging_round, text_round};
-pub(crate) use tool::{ProcessTool, tool_round};
+pub(crate) use tool::{LingeringTool, ProcessTool, script_round, tool_round};
 pub(crate) use workspace::{FakeExecutor, FakeTracker, FsSpoolsFactory};
 
 pub(crate) mod folder;
@@ -127,9 +127,16 @@ impl Env {
             keys: Arc::new(keys),
             providers: Arc::clone(&self.factory) as Arc<dyn ModelProviderFactory>,
             catalogs: self.catalogs.clone(),
-            tools: Arc::clone(&self.tools) as Arc<dyn agent::ToolRegistry>,
+            tools: Arc::new(
+                agent::ToolComposition::try_new(
+                    Arc::clone(&self.tools) as Arc<dyn agent::ToolRegistry>,
+                    Arc::new(tool::TestScript::new()),
+                )
+                .expect("composition"),
+            ),
             tracker: Arc::new(FakeTracker),
             executor: Arc::clone(&self.executor) as Arc<dyn exec::CommandExecutor>,
+            operations: crate::OperationIndex::default(),
             spools: Arc::new(FsSpoolsFactory(pool.clone())),
             pool,
         };

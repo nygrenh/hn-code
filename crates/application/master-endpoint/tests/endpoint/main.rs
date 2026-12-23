@@ -43,6 +43,7 @@ mod projects;
 mod queue;
 mod queue_feed;
 mod requests;
+mod scripts;
 mod secrets;
 mod stall;
 mod streaming;

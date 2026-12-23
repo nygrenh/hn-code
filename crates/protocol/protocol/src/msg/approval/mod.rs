@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{
     AllowRuleSpecW, ApprovalFilter, ApprovalOutcome, ApprovalState, BlobRefW, MAX_PREVIEW,
-    Replayed, ToolEffect, UnixMillis, WireActor, name,
+    Replayed, ToolEffect, UnixMillis, WireActor, WireDigest, name,
 };
-use crate::validate::{count, list, range, text};
+use crate::validate::{BoundReason, bound, count, list, range, text};
 
 const MAX_DENY_REASON: usize = 1_024;
 const MAX_APPROVALS: u16 = 64;
@@ -76,13 +76,22 @@ pub struct ListApprovals {
     pub session_id: Option<SessionId>,
     /// Which approvals.
     pub state: ApprovalFilter,
+    /// Continues one session's listing below this `requested_seq`.
+    pub before: Option<u64>,
     /// Result count, 1..64.
     pub limit: u16,
 }
 
 impl Validate for ListApprovals {
     fn validate(&self) -> Result<(), Error> {
-        range("limit", self.limit, 1, MAX_APPROVALS)
+        range("limit", self.limit, 1, MAX_APPROVALS)?;
+        if self
+            .before
+            .is_some_and(|before| before == 0 || self.session_id.is_none())
+        {
+            return Err(bound("before", BoundReason::Malformed));
+        }
+        Ok(())
     }
 }
 
@@ -106,6 +115,15 @@ pub struct ApprovalSummaryW {
     pub args_preview: String,
     /// Full arguments when they did not fit inline.
     pub args: Option<BlobRefW>,
+    /// SHA-256 and length of exact committed arguments.
+    pub args_digest: WireDigest,
+    pub args_size: u64,
+    /// Environment bound to the approved invocation, when applicable.
+    pub environment: Option<String>,
+    /// Scope choices offered by the master.
+    pub remember_scopes: Vec<AllowRuleSpecW>,
+    /// Sequence of the `ApprovalRequested` event, the listing order.
+    pub requested_seq: u64,
     /// Request time.
     pub requested_at_ms: UnixMillis,
     /// State.
@@ -117,9 +135,16 @@ pub struct ApprovalSummaryW {
 impl Validate for ApprovalSummaryW {
     fn validate(&self) -> Result<(), Error> {
         name("tool", &self.tool)?;
+        if self.requested_seq == 0 {
+            return Err(bound("requested_seq", BoundReason::OutOfRange));
+        }
         count("effects", self.effects.len(), 0, MAX_EFFECTS)?;
         text("args_preview", &self.args_preview, 0, MAX_PREVIEW)?;
-        self.args.validate()
+        self.args.validate()?;
+        if let Some(environment) = &self.environment {
+            text("environment", environment, 1, 128)?;
+        }
+        list("remember_scopes", &self.remember_scopes, 0, 3)
     }
 }
 
@@ -127,13 +152,20 @@ impl Validate for ApprovalSummaryW {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalList {
-    /// At most 64 approvals.
+    /// At most 64 approvals, newest request first.
     pub approvals: Vec<ApprovalSummaryW>,
+    /// `before` of the next page of one session's listing; `None` at its end.
+    pub next: Option<u64>,
 }
 
 impl Validate for ApprovalList {
     fn validate(&self) -> Result<(), Error> {
-        list("approvals", &self.approvals, 0, usize::from(MAX_APPROVALS))
+        list("approvals", &self.approvals, 0, usize::from(MAX_APPROVALS))?;
+        if self.next.is_some() && self.next != self.approvals.last().map(|last| last.requested_seq)
+        {
+            return Err(bound("next", BoundReason::Malformed));
+        }
+        Ok(())
     }
 }
 

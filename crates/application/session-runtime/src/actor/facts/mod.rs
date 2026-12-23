@@ -17,6 +17,7 @@ use crate::{
 
 use super::{SessionActor, millis, now, turn::message_digests};
 
+mod eligible;
 mod round;
 mod tool;
 
@@ -62,23 +63,43 @@ impl SessionActor {
                 let policy = self.session.state().policy().clone();
                 engine_respond(reply, Ok(policy))
             }
+            ChildRequest::OnAncestry(candidate, reply) => {
+                let tree = self.session.state().tree();
+                let authorized = tree.is_ancestor(candidate, turn);
+                engine_respond(reply, Ok(authorized))
+            }
+            ChildRequest::CancelApproval(approval, reason, reply) => {
+                let result = self.cancel_approval(approval, reason).await;
+                engine_respond(reply, result)
+            }
+            ChildRequest::ChildDigest(parent, reply) => {
+                let result = self
+                    .session
+                    .state()
+                    .running()
+                    .and_then(|running| running.tools().get(&parent))
+                    .filter(|tool| tool.open_children == 0)
+                    .map(|tool| tool.digest.clone())
+                    .ok_or_else(|| session_runtime_err!(Internal, "child digest unavailable"));
+                engine_respond(reply, result)
+            }
             ChildRequest::AwaitApproval(approval, reply) => {
-                self.await_approval(approval, reply);
+                self.await_approval(approval, reply).await;
                 Ok(())
             }
         }
     }
 
     async fn commit_fact(&mut self, turn: TurnId, fact: TurnFact) -> Result<(), Error> {
-        let (events, after) = self.fact_events(turn, fact).await?;
+        self.check_open(&fact)?;
+        let (mut event, after) = self.fact_events(turn, fact).await?;
+        self.settle_success(&mut event);
         let mut builder = self.session.begin(now()?);
-        for event in events {
-            let id = session::IdSource::event_id(&mut self.ids)
-                .map_err(|source| Error::session(source, "id minting failed"))?;
-            builder
-                .event(id, Actor::Master, event)
-                .map_err(|source| Error::session(source, "event rejected"))?;
-        }
+        let id = session::IdSource::event_id(&mut self.ids)
+            .map_err(|source| Error::session(source, "id minting failed"))?;
+        builder
+            .event(id, Actor::Master, event)
+            .map_err(|source| Error::session(source, "event rejected"))?;
         let planned = builder
             .finish()
             .map_err(|source| Error::session(source, "commit rejected"))?;
@@ -99,12 +120,12 @@ impl SessionActor {
         Ok(())
     }
 
-    /// The events of one fact, with what changes once they commit.
+    /// The event of one fact, with what changes once they commit.
     async fn fact_events(
         &mut self,
         turn: TurnId,
         fact: TurnFact,
-    ) -> Result<(Vec<SessionEvent>, After), Error> {
+    ) -> Result<(SessionEvent, After), Error> {
         let record = self
             .session
             .state()
@@ -162,8 +183,8 @@ impl SessionActor {
             TurnFact::ToolCallRequested {
                 tool_call,
                 round,
-                ordinal,
-                provider_call_id,
+                origin,
+                subject,
                 tool_name,
                 effects,
                 args,
@@ -174,8 +195,11 @@ impl SessionActor {
                     turn_id: turn,
                     tool_call_id: tool_call,
                     round,
-                    ordinal,
-                    provider_call_id: BoundedText::truncated(provider_call_id.as_str()),
+                    origin,
+                    subject,
+                    args_digest: session::re_exports::BlobDigest::of(args.as_str().as_bytes()),
+                    args_size: args.as_str().len() as u64,
+                    environment: None,
                     tool_name: BoundedText::truncated(tool_name.as_str()),
                     effects,
                     args: stored_args,
@@ -183,28 +207,22 @@ impl SessionActor {
                 }
                 .into()
             }
-            TurnFact::ApprovalRequested {
-                approval,
-                tool_call,
-                tool_name,
-                effects,
-                args,
-            } => {
-                let (event, deadline) = self
-                    .approval_event(turn, approval, tool_call, &tool_name, effects, &args)
-                    .await?;
-                after.approval = Some((approval, deadline));
+            fact @ TurnFact::ApprovalRequested { .. } => {
+                let (event, deadline) = self.approval_event(turn, fact).await?;
+                after.approval = Some((event.approval_id, deadline));
                 event.into()
             }
             TurnFact::ToolCallStarted {
                 tool_call,
                 attempt,
                 deadline,
+                deadline_class,
             } => ToolCallStarted {
                 turn_id: turn,
                 tool_call_id: tool_call,
                 attempt_id: attempt,
                 deadline_ms: millis(deadline),
+                deadline_class,
             }
             .into(),
             TurnFact::ToolCallCompleted {
@@ -213,17 +231,53 @@ impl SessionActor {
                 outcome,
                 duration,
                 partial_effects,
+                child_digest,
+                capture,
+                store_manifest,
             } => {
                 after.output_done = Some(tool_call);
-                self.completed_event(turn, tool_call, status, &outcome, duration, partial_effects)
-                    .await?
-                    .into()
+                let mut event = self
+                    .completed_event(turn, tool_call, status, &outcome, duration, partial_effects)
+                    .await?;
+                let run = self
+                    .session
+                    .state()
+                    .running()
+                    .and_then(|running| running.tools().get(&tool_call))
+                    .ok_or_else(|| {
+                        session_runtime_err!(Internal, "completed tool has no request")
+                    })?;
+                if run.decision == session::ToolDecision::Delegated {
+                    let mut digest = run.digest.clone();
+                    if let Some(delivered) = child_digest {
+                        digest.undelivered = delivered.undelivered;
+                        digest.unconsumed_reads = delivered.unconsumed_reads;
+                        digest.unreleased_effects = delivered.unreleased_effects;
+                        digest.unreleased_first_names = delivered.unreleased_first_names;
+                    }
+                    event.child_digest = Some(digest);
+                }
+                let launched = run.phase == session::ToolPhase::Running;
+                if run.decision == session::ToolDecision::Delegated {
+                    event.capture = capture;
+                } else {
+                    self.capture_result(&mut event, &outcome, launched, capture)
+                        .await?;
+                }
+                event.store_manifest = store_manifest;
+                event.into()
             }
+            TurnFact::RoundAdmissionClosed { round, admission } => session::RoundAdmissionClosed {
+                turn_id: turn,
+                round,
+                admission,
+            }
+            .into(),
             fact @ TurnFact::RoundCompleted { .. } => {
                 self.round_completed(turn, fact).await?.into()
             }
         };
-        Ok((vec![event], after))
+        Ok((event, after))
     }
 
     /// Commits `SteerDelivered` for every pending steer item and returns them.

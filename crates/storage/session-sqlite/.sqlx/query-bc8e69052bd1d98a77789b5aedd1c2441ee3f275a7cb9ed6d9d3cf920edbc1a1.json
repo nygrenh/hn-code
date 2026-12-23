@@ -1,0 +1,590 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.tool_call_id, t.turn_id, t.round, t.ordinal, t.origin, t.parent_tool_call_id, t.line_hint, t.provider_call_id, t.tool_name,\n                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,\n                  t.state, t.status, t.exit_code, t.summary, t.output_blob, t.output_preview,\n                  t.output_truncated, t.diff_blob, t.diff_files, t.diff_insertions, t.diff_deletions,\n                  t.duration_ms, t.partial_effects, t.child_digest, t.store_manifest, t.requested_seq, t.started_seq, t.completed_seq,\n                  a.size AS \"args_blob_size?\", t.args_media_type AS \"args_media_type?\",\n                  o.size AS \"output_size?\", t.output_media_type AS \"output_media_type?\",\n                  d.size AS \"diff_size?\", t.diff_media_type AS \"diff_media_type?\",\n                  m.size AS \"manifest_size?\", t.manifest_media_type AS \"manifest_media_type?\"\n           FROM tool_calls t\n           LEFT JOIN blobs a ON a.digest = t.args_blob\n           LEFT JOIN blobs o ON o.digest = t.output_blob\n           LEFT JOIN blobs d ON d.digest = t.diff_blob\n           LEFT JOIN blobs m ON m.digest = t.store_manifest\n           WHERE t.parent_tool_call_id = ?1 AND t.origin = 'script' AND t.ordinal >= ?2 AND t.ordinal < ?3 ORDER BY t.ordinal LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "tool_call_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "tool_call_id"
+          }
+        }
+      },
+      {
+        "name": "turn_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "name": "round",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "ordinal",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "ordinal"
+          }
+        }
+      },
+      {
+        "name": "origin",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "origin"
+          }
+        }
+      },
+      {
+        "name": "parent_tool_call_id",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "parent_tool_call_id"
+          }
+        }
+      },
+      {
+        "name": "line_hint",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "line_hint"
+          }
+        }
+      },
+      {
+        "name": "provider_call_id",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "provider_call_id"
+          }
+        }
+      },
+      {
+        "name": "tool_name",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "tool_name"
+          }
+        }
+      },
+      {
+        "name": "effects",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "effects"
+          }
+        }
+      },
+      {
+        "name": "subject",
+        "ordinal": 10,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "args_digest",
+        "ordinal": 11,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "args_digest"
+          }
+        }
+      },
+      {
+        "name": "args_size",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "args_size"
+          }
+        }
+      },
+      {
+        "name": "environment",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "environment"
+          }
+        }
+      },
+      {
+        "name": "deadline_class",
+        "ordinal": 14,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "deadline_class"
+          }
+        }
+      },
+      {
+        "name": "deadline_ms",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "deadline_ms"
+          }
+        }
+      },
+      {
+        "name": "capture",
+        "ordinal": 16,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "capture"
+          }
+        }
+      },
+      {
+        "name": "args_inline",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "args_inline"
+          }
+        }
+      },
+      {
+        "name": "args_blob",
+        "ordinal": 18,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "args_blob"
+          }
+        }
+      },
+      {
+        "name": "args_preview",
+        "ordinal": 19,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "args_preview"
+          }
+        }
+      },
+      {
+        "name": "decision",
+        "ordinal": 20,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "decision"
+          }
+        }
+      },
+      {
+        "name": "matched_rule",
+        "ordinal": 21,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "matched_rule"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 22,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 23,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "exit_code",
+        "ordinal": 24,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "exit_code"
+          }
+        }
+      },
+      {
+        "name": "summary",
+        "ordinal": 25,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "summary"
+          }
+        }
+      },
+      {
+        "name": "output_blob",
+        "ordinal": 26,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "output_blob"
+          }
+        }
+      },
+      {
+        "name": "output_preview",
+        "ordinal": 27,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "output_preview"
+          }
+        }
+      },
+      {
+        "name": "output_truncated",
+        "ordinal": 28,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "output_truncated"
+          }
+        }
+      },
+      {
+        "name": "diff_blob",
+        "ordinal": 29,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "diff_blob"
+          }
+        }
+      },
+      {
+        "name": "diff_files",
+        "ordinal": 30,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "diff_files"
+          }
+        }
+      },
+      {
+        "name": "diff_insertions",
+        "ordinal": 31,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "diff_insertions"
+          }
+        }
+      },
+      {
+        "name": "diff_deletions",
+        "ordinal": 32,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "diff_deletions"
+          }
+        }
+      },
+      {
+        "name": "duration_ms",
+        "ordinal": 33,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "duration_ms"
+          }
+        }
+      },
+      {
+        "name": "partial_effects",
+        "ordinal": 34,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "partial_effects"
+          }
+        }
+      },
+      {
+        "name": "child_digest",
+        "ordinal": 35,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "child_digest"
+          }
+        }
+      },
+      {
+        "name": "store_manifest",
+        "ordinal": 36,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "store_manifest"
+          }
+        }
+      },
+      {
+        "name": "requested_seq",
+        "ordinal": 37,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "requested_seq"
+          }
+        }
+      },
+      {
+        "name": "started_seq",
+        "ordinal": 38,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "started_seq"
+          }
+        }
+      },
+      {
+        "name": "completed_seq",
+        "ordinal": 39,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "completed_seq"
+          }
+        }
+      },
+      {
+        "name": "args_blob_size?",
+        "ordinal": 40,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "args_media_type?",
+        "ordinal": 41,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "args_media_type"
+          }
+        }
+      },
+      {
+        "name": "output_size?",
+        "ordinal": 42,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "output_media_type?",
+        "ordinal": 43,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "output_media_type"
+          }
+        }
+      },
+      {
+        "name": "diff_size?",
+        "ordinal": 44,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "diff_media_type?",
+        "ordinal": 45,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "diff_media_type"
+          }
+        }
+      },
+      {
+        "name": "manifest_size?",
+        "ordinal": 46,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "manifest_media_type?",
+        "ordinal": 47,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "manifest_media_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "bc8e69052bd1d98a77789b5aedd1c2441ee3f275a7cb9ed6d9d3cf920edbc1a1"
+}

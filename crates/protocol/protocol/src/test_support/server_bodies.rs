@@ -248,10 +248,61 @@ pub fn server_bodies() -> Vec<ServerBody> {
                 effects: vec![ToolEffect::new(u16::MAX); 8],
                 args_preview: s(MAX_PREVIEW),
                 args: Some(blob_ref()),
+                args_digest: dig(),
+                args_size: u64::MAX,
+                environment: Some(s(128)),
+                remember_scopes: vec![rule_spec(); 3],
+                requested_seq: u64::MAX,
                 requested_at_ms: ms(),
                 state: ApprovalState::new(u16::MAX),
                 by: Some(actor()),
             }],
+            next: Some(u64::MAX),
+        }
+        .into(),
+        ToolArgs {
+            of: ToolArgsOf::Call(ToolCallId::from_bytes(ID)),
+            digest: dig(),
+            total_size: u64::MAX,
+            offset: u64::MAX - MAX_BLOB_CHUNK_POSTCARD as u64,
+            data: WireBytes::new(vec![0xff; MAX_BLOB_CHUNK_POSTCARD]),
+        }
+        .into(),
+        ChildrenPage {
+            head_seq: u64::MAX,
+            head_hash: hash(),
+            total: u32::MAX,
+            rows: vec![script_row(ToolOriginW::Script {
+                parent: ToolCallId::from_bytes(ID),
+                ordinal: u32::MAX - 2,
+                line_hint: Some(u32::MAX),
+            })],
+            next: Some(ChildCursorW {
+                session_id: SessionId::from_bytes(ID),
+                parent: ToolCallId::from_bytes(ID),
+                high_water: u32::MAX,
+                next_ordinal: u32::MAX - 1,
+            }),
+        }
+        .into(),
+        ScriptsPage {
+            head_seq: u64::MAX,
+            head_hash: hash(),
+            total: u32::MAX,
+            rows: vec![script_row(ToolOriginW::Model {
+                provider_call_id: s(128),
+                ordinal: u32::MAX,
+            })],
+            next: Some(ScriptCursorW {
+                session_id: SessionId::from_bytes(ID),
+                turn: TurnId::from_bytes(ID),
+                high_water: u64::MAX,
+                after: Some(u64::MAX - 1),
+            }),
+        }
+        .into(),
+        OpenScriptPage {
+            open: Some(Box::new(open_script())),
         }
         .into(),
         Subscribed {
@@ -311,6 +362,8 @@ pub fn server_bodies() -> Vec<ServerBody> {
         }
         .into(),
         SessionStatusPush {
+            oldest_approval: Some(ApprovalId::from_bytes(ID)),
+            pending_approvals: u32::MAX,
             status: SessionStatus::new(u16::MAX),
             flags: SessionFlags {
                 archived: Archived::Yes,
@@ -392,4 +445,109 @@ pub fn server_bodies() -> Vec<ServerBody> {
         BlobStored { blob: blob_ref() }.into(),
         PutBlobAborted { upload_id: up() }.into(),
     ]
+}
+
+fn open_script() -> OpenScriptW {
+    let open = |origin, requested_seq| ScriptCallW {
+        status: None,
+        exit_code: None,
+        child_digest: None,
+        requested_seq,
+        ..script_row(origin)
+    };
+    OpenScriptW {
+        head_seq: u64::MAX,
+        head_hash: hash(),
+        script: open(
+            ToolOriginW::Model {
+                provider_call_id: s(128),
+                ordinal: u32::MAX,
+            },
+            u64::MAX - 1,
+        ),
+        total: u32::MAX,
+        rows: vec![open(
+            ToolOriginW::Script {
+                parent: ToolCallId::from_bytes(ID),
+                ordinal: u32::MAX,
+                line_hint: Some(u32::MAX),
+            },
+            u64::MAX,
+        )],
+    }
+}
+
+fn script_row(origin: ToolOriginW) -> ScriptCallW {
+    let model = matches!(origin, ToolOriginW::Model { .. });
+    let mut groups = [ChildGroupCountsW::default(); 6];
+    if let Some(other) = groups.last_mut() {
+        *other = ChildGroupCountsW {
+            admitted: u32::MAX,
+            started: u32::MAX,
+            statuses: [0, u32::MAX, 0, 0, 0, 0, 0, 0, 0, 0],
+            nonzero_exit: u32::MAX,
+        };
+    }
+    ScriptCallW {
+        call_id: ToolCallId::from_bytes(ID),
+        turn_id: TurnId::from_bytes(ID),
+        round: u32::MAX,
+        origin,
+        tool: if model {
+            "run_script".into()
+        } else {
+            s(MAX_NAME)
+        },
+        subject: ToolSubjectW::Paths {
+            paths: vec![s(512); 4],
+            omitted: u32::MAX,
+        },
+        args_digest: dig(),
+        args_size: u64::MAX,
+        args_preview: s(MAX_PREVIEW),
+        args: Some(blob_ref()),
+        started: true,
+        status: Some(ToolStatusW::ERROR),
+        exit_code: Some(i32::MIN),
+        duration_ms: Some(u64::MAX),
+        partial_effects: Effects::POSSIBLE,
+        capture: Some(CaptureW {
+            state: CaptureStateW::Incomplete,
+            retained_start: 0,
+            retained_bytes: 4096,
+            total_bytes: Some(u64::MAX),
+            loss: Some(CaptureLossW::Interrupted),
+            inline: Some(s(4096)),
+        }),
+        output: Some(blob_ref()),
+        diff: Some(blob_ref()),
+        summary: Some(s(4096)),
+        child_digest: model.then(|| ChildDigestW {
+            total: u32::MAX,
+            started: u32::MAX,
+            statuses: [0, u32::MAX, 0, 0, 0, 0, 0, 0, 0, 0],
+            peak_open: u32::MAX,
+            undelivered: u32::MAX,
+            unconsumed_reads: u32::MAX,
+            unreleased_effects: u32::MAX,
+            world_changing_started: true,
+            partial_effects: Effects::POSSIBLE,
+            groups,
+            notable: vec![
+                NotableChildW {
+                    id: ToolCallId::from_bytes(ID),
+                    ordinal: u32::MAX - 1,
+                    group: ChildGroupW::Other,
+                    status: ToolStatusW::ERROR,
+                    exit_code: Some(i32::MIN),
+                    partial_effects: Effects::POSSIBLE
+                };
+                4
+            ],
+            notable_omitted: u32::MAX - 4,
+            nonzero_exit: u32::MAX,
+            unreleased_first_names: vec![s(MAX_NAME); 4],
+        }),
+        requested_seq: u64::MAX - 1,
+    }
 }

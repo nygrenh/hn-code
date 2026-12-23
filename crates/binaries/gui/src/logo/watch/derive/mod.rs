@@ -87,7 +87,9 @@ fn action(tool: &str, args: &str) -> Action {
         ToolKind::Run => Action::Run(Object::program(&subject)),
         ToolKind::Edit => Action::Edit(Object::file(&subject)),
         ToolKind::Write => Action::Write(Object::file(&subject)),
-        ToolKind::Read | ToolKind::Search | ToolKind::Other => Action::Tool(Object::tool(tool)),
+        ToolKind::Read | ToolKind::Search | ToolKind::Script | ToolKind::Other => {
+            Action::Tool(Object::tool(tool))
+        }
     }
 }
 
@@ -101,6 +103,7 @@ pub(super) fn oldest_approval(app: &App) -> Option<(Q<SessionId>, ApprovalId, Pe
                 approval,
                 tool,
                 args_preview,
+                ..
             } = &entry.state
             {
                 Some((entry, *approval, tool, args_preview))

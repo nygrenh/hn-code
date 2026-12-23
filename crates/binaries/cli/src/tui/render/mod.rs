@@ -11,8 +11,8 @@ use client_state::view::{
 };
 use tokio::sync::{mpsc, oneshot};
 use tui_inline::{
-    ApprovalRequest, ChoicePrompt, ComposerAction, ComposerKey, InlineTerminal, PromptAction,
-    PromptKey, QueueAction, QueuePanel, TermSize, TerminalBackend,
+    ApprovalRequest, CallsAction, CallsPanel, ChoicePrompt, ComposerAction, ComposerKey,
+    InlineTerminal, PromptAction, PromptKey, QueueAction, QueuePanel, TermSize, TerminalBackend,
 };
 
 use super::history::{branch_target, last_message, regenerate_target};
@@ -47,6 +47,8 @@ pub(crate) enum RenderMsg {
     Suspend(oneshot::Sender<()>),
     /// Moves the keys to the queue panel or back.
     ToggleQueue,
+    /// The calls panel, while open.
+    Calls(Option<CallsPanel>),
     /// Switches the newest fork to an earlier (`false`) or later sibling.
     Branch(bool),
     /// Regenerates the last turn.
@@ -71,8 +73,14 @@ pub(crate) enum UiEvent {
         decision: ApprovalDecision,
         remember: Option<AllowRule>,
     },
+    /// Show the next waiting approval.
+    NextApproval,
+    /// Deny every waiting call of the script that made this one.
+    DenyScript(ApprovalId),
     /// A queue panel edit.
     Queue(QueueAction),
+    /// A calls panel key.
+    Calls(CallsAction),
     /// Make `leaf` the active branch.
     SwitchBranch(TurnId),
     Regenerate(TurnId),
@@ -167,6 +175,8 @@ fn answer(shown: &Shown, action: PromptAction) -> Option<UiEvent> {
             decision: ApprovalDecision::Deny { reason },
             remember: None,
         }),
+        PromptAction::Next => Some(UiEvent::NextApproval),
+        PromptAction::DenyScript => Some(UiEvent::DenyScript(approval)),
         _ => None,
     }
 }
@@ -181,8 +191,8 @@ fn show_conflict<B: TerminalBackend>(terminal: &mut InlineTerminal<B>, shown: &S
     terminal.set_choice(prompt);
 }
 
-/// Where keys go: the approval prompt, then a conflict, then a focused queue
-/// panel, then the composer.
+/// Where keys go: the approval prompt, then a conflict, then the calls panel,
+/// then a focused queue panel, then the composer.
 fn on_key<B: TerminalBackend>(
     terminal: &mut InlineTerminal<B>,
     shown: &mut Shown,
@@ -201,6 +211,9 @@ fn on_key<B: TerminalBackend>(
         show_conflict(terminal, shown);
         return Some(UiEvent::Resolve { intent, resolution });
     }
+    if terminal.calls().is_some() {
+        return CallsPanel::action(&key).map(UiEvent::Calls);
+    }
     if let Some(panel) = terminal.queue_mut().filter(|panel| panel.focused()) {
         return match panel.apply(&key) {
             QueueAction::Unhandled | QueueAction::Edited => None,
@@ -218,6 +231,7 @@ pub(crate) fn apply<B: TerminalBackend>(
 ) -> Result<Option<UiEvent>, Error> {
     let empty = terminal.composer().is_empty();
     let prompting = terminal.prompt().is_some();
+    let calls = terminal.calls().is_some();
     let panel_focused = terminal.queue().is_some_and(QueuePanel::focused);
     Ok(match message {
         RenderMsg::Key(key) => on_key(terminal, shown, key),
@@ -225,7 +239,7 @@ pub(crate) fn apply<B: TerminalBackend>(
             let action = terminal.prompt_key(PromptKey::Key(ComposerKey::Submit));
             answer(shown, action)
         }
-        RenderMsg::Submit(_) if terminal.choice().is_some() || panel_focused => None,
+        RenderMsg::Submit(_) if terminal.choice().is_some() || calls || panel_focused => None,
         RenderMsg::Submit(delivery) => match terminal.composer_mut().apply(ComposerKey::Submit) {
             ComposerAction::Submitted(text) => Some(match shown.editing.take() {
                 Some(turn) => UiEvent::EditResend { turn, text },
@@ -234,6 +248,7 @@ pub(crate) fn apply<B: TerminalBackend>(
             _ => None,
         },
         RenderMsg::Escape => match terminal.prompt_key(PromptKey::Cancel) {
+            PromptAction::Unhandled if calls => Some(UiEvent::Calls(CallsAction::Close)),
             PromptAction::Unhandled if panel_focused => {
                 if let Some(panel) = terminal.queue_mut() {
                     panel.set_focused(false);
@@ -259,6 +274,10 @@ pub(crate) fn apply<B: TerminalBackend>(
                 panel
             });
             terminal.set_queue(panel);
+            None
+        }
+        RenderMsg::Calls(panel) => {
+            terminal.set_calls(panel);
             None
         }
         RenderMsg::Branch(later) => {

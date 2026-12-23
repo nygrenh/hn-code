@@ -16,7 +16,8 @@ use crate::{
     wire::errors::{catalog_error, internal, local, malformed_request, upload_error},
 };
 
-fn max_chunk(conn: &Conn) -> usize {
+/// Largest byte range one reply carries in the connection's codec.
+pub(super) fn max_chunk(conn: &Conn) -> usize {
     match conn.wire {
         WireCodec::Postcard => protocol::MAX_BLOB_CHUNK_POSTCARD,
         WireCodec::Json => protocol::MAX_BLOB_CHUNK_JSON,

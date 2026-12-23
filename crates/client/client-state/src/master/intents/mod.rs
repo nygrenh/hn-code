@@ -181,8 +181,12 @@ impl MasterState {
             return;
         }
         let deadline = match read {
-            ReadRequest::ReadBlob { .. } => ctx.config.blob_deadline,
-            ReadRequest::ListProjects { .. }
+            ReadRequest::ReadBlob { .. } | ReadRequest::ReadToolArgs { .. } => {
+                ctx.config.blob_deadline
+            }
+            ReadRequest::ReadChildren { .. }
+            | ReadRequest::ReadScripts { .. }
+            | ReadRequest::ListProjects { .. }
             | ReadRequest::ListSessions { .. }
             | ReadRequest::GetSession(..)
             | ReadRequest::ListProfiles(..)
@@ -235,6 +239,11 @@ impl MasterState {
                 ctx.intent(intent, IntentStatus::Failed(IntentFailure::TooLarge));
             }
             Purpose::Outbox(intent) => self.too_large(ctx, intent),
+            Purpose::Ahead {
+                session,
+                generation,
+                ..
+            } => self.ahead_failed(session, generation),
             Purpose::Ping | Purpose::Pair | Purpose::Subscribe(_) | Purpose::Unsubscribe(_) => {
                 self.fail_connection(ctx, None);
             }

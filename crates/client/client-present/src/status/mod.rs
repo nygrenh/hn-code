@@ -179,6 +179,7 @@ pub const fn tool_effect(effect: ToolEffect) -> Wording {
         ToolEffect::WriteWorkspace => "Edit project files",
         ToolEffect::RunProcess => "Run a command",
         ToolEffect::Network | ToolEffect::External => "Use something outside the project",
+        ToolEffect::Delegates => "Run a script",
         ToolEffect::Unknown(_) => "Unknown permission",
     })
 }

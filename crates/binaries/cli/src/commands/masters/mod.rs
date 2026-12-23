@@ -341,11 +341,14 @@ async fn revoke_self(client: &mut Client, master: MasterId) -> Result<(), Error>
         | IntentReply::LocalModels(..)
         | IntentReply::ProbedLocalModels(..)
         | IntentReply::BlobChunk(..)
+        | IntentReply::Children(..)
+        | IntentReply::Scripts(..)
+        | IntentReply::ToolArgs(..)
         | IntentReply::ApprovalResponded(..)
         | IntentReply::QueueItemEdited(..)
         | IntentReply::SessionDeleted(..)
         | IntentReply::Queue { .. }
-        | IntentReply::Approvals(..)
+        | IntentReply::Approvals { .. }
         | IntentReply::Devices(..)
         | IntentReply::Invites(..)
         | IntentReply::InviteCreated(..)

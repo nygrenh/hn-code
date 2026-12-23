@@ -54,7 +54,7 @@ fn pattern(text: &str) -> RulePattern {
 /// The table of S3-1 §2.10 without any rule.
 #[test]
 fn mode_by_effect_table_without_rules() {
-    use Effect::{External, Network, ReadWorkspace, RunProcess, WriteWorkspace};
+    use Effect::{Delegates, External, Network, ReadWorkspace, RunProcess, WriteWorkspace};
     use Mode::{Agent, Ask, Plan};
     use ToolDecision::{AutoAllowed, NeedsApproval, NotPermitted};
     let table = [
@@ -63,16 +63,19 @@ fn mode_by_effect_table_without_rules() {
         (Ask, RunProcess, NotPermitted),
         (Ask, Network, NotPermitted),
         (Ask, External, NotPermitted),
+        (Ask, Delegates, NotPermitted),
         (Plan, ReadWorkspace, AutoAllowed),
         (Plan, WriteWorkspace, NotPermitted),
         (Plan, RunProcess, NotPermitted),
         (Plan, Network, NotPermitted),
         (Plan, External, NotPermitted),
+        (Plan, Delegates, NotPermitted),
         (Agent, ReadWorkspace, AutoAllowed),
         (Agent, WriteWorkspace, NeedsApproval),
         (Agent, RunProcess, NeedsApproval),
         (Agent, Network, NeedsApproval),
         (Agent, External, NeedsApproval),
+        (Agent, Delegates, NotPermitted),
     ];
     assert_eq!(table.len(), Mode::ALL.len() * Effect::ALL.len());
     let policy = Policy::new(Agent, None);
@@ -89,7 +92,7 @@ fn mode_by_effect_table_without_rules() {
 #[test]
 fn mode_by_effect_table_with_a_matching_rule() {
     for effect in Effect::ALL.iter().copied() {
-        if effect == Effect::ReadWorkspace {
+        if matches!(effect, Effect::ReadWorkspace | Effect::Delegates) {
             continue;
         }
         let policy = with_rules(vec![rule("tool", effect, AllowMatcher::Any)]);
@@ -300,7 +303,7 @@ fn a_call_takes_the_most_restrictive_decision_over_its_effects() {
     );
     assert_eq!(
         call(Mode::Ask, EffectSet::default()),
-        ToolDecision::AutoAllowed
+        ToolDecision::NotPermitted
     );
 }
 
@@ -324,7 +327,19 @@ fn an_unknown_effect_bit_counts_as_external() {
 fn the_offered_set_matches_the_table() {
     use event_records::Effect as Code;
     assert!(Policy::offered(Mode::Ask, effects(&[Code::ReadWorkspace])));
-    assert!(Policy::offered(Mode::Plan, EffectSet::default()));
+    assert!(!Policy::offered(Mode::Plan, EffectSet::default()));
+    for mode in Mode::ALL {
+        assert!(Policy::offered(*mode, effects(&[Code::Delegates])));
+        assert_eq!(
+            Policy::new(*mode, None).evaluate_call(
+                *mode,
+                "run_script",
+                effects(&[Code::Delegates]),
+                &NO_ARGS
+            ),
+            ToolDecision::Delegated
+        );
+    }
     assert!(!Policy::offered(
         Mode::Plan,
         effects(&[Code::WriteWorkspace])
@@ -407,4 +422,48 @@ fn removing_a_dead_rule_fails_when_planned() {
         }
     );
     assert_eq!(MAX_LIVE_RULES, 256);
+}
+
+#[test]
+fn a_prefix_pattern_without_words_matches_nothing() {
+    let matcher = AllowMatcher::ArgvPrefix(pattern(" \t"));
+    let policy = with_rules(vec![rule("run", Effect::RunProcess, matcher)]);
+    let argv = ["rm".to_owned()];
+    let args = ToolArgs {
+        argv: Some(&argv),
+        paths: &[],
+    };
+    assert_eq!(
+        policy.evaluate(Mode::Agent, "run", Effect::RunProcess, &args),
+        ToolDecision::NeedsApproval
+    );
+}
+
+proptest::proptest! {
+    /// What the stored prefix allows, the full command allows by the same rule.
+    #[test]
+    fn a_stored_prefix_never_allows_more_than_the_full_command(
+        argv in proptest::collection::vec("[ab]{1,2}", 1..14),
+        wanted in proptest::collection::vec("[ab]{1,2}", 1..12),
+        kept in 1_usize..9,
+    ) {
+        use event_records::{BoundedText, BoundedVec, ToolSubject};
+        let matcher = AllowMatcher::ArgvPrefix(pattern(&wanted.join(" ")));
+        let policy = with_rules(vec![rule("run", Effect::RunProcess, matcher)]);
+        let effects = EffectSet::default().with(event_records::Effect::RunProcess);
+        let kept = kept.min(argv.len());
+        let words = argv[..kept].iter().map(|word| BoundedText::new(word.as_str()).unwrap());
+        let subject = ToolSubject::Argv {
+            words: BoundedVec::new(words.collect()).unwrap(),
+            omitted: (argv.len() - kept) as u32,
+        };
+        let full = ToolArgs { argv: Some(&argv), paths: &[] };
+        let full = policy.evaluate_call(Mode::Agent, "run", effects, &full);
+        let stored = policy.evaluate_subject(Mode::Agent, "run", effects, &subject);
+        if wanted.len() <= kept {
+            proptest::prop_assert_eq!(stored, full);
+        } else {
+            proptest::prop_assert_eq!(stored, ToolDecision::NeedsApproval);
+        }
+    }
 }

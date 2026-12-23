@@ -220,6 +220,7 @@ impl Session {
                 TurnFinished {
                     turn_id,
                     end: TurnEnd::Failed {
+                        effects: work_queue::Effects::None,
                         class: FailureClass::NoProfile,
                         message: None,
                         detail: None,

@@ -13,12 +13,13 @@ use client_state::view::{
 };
 
 use crate::app::{App, Message};
-use crate::approvals::{Answer, ApprovalMsg, Key, MAX_REASON, MatcherKind, resolved_text};
+use crate::approvals::{Answer, ApprovalMsg, Key, MAX_REASON, resolved_text};
 
 use super::{connected, pending_approval};
 
 mod badge;
 mod rule;
+mod script;
 
 fn send(app: &mut App, m: ApprovalMsg) {
     drop(app.update(Message::Approval(m)));
@@ -76,6 +77,7 @@ fn resolved(app: &App, key: Key, by: Actor) -> Arc<crate::model::Model> {
             }
         }
     }
+    view.index_approvals();
     Arc::new(model)
 }
 
@@ -168,7 +170,7 @@ fn deny_reason_is_cut_to_the_master_bound_at_a_char_boundary() {
 }
 
 #[test]
-fn approve_and_remember_sends_the_suggested_path_rule() {
+fn approve_and_remember_sends_the_narrowest_offer() {
     let (mut app, recorder) = connected();
     let key = pending_approval(&app);
     send(&mut app, ApprovalMsg::Remember(key));
@@ -190,63 +192,11 @@ fn approve_and_remember_sends_the_suggested_path_rule() {
 }
 
 #[test]
-fn approve_and_remember_sends_the_edited_matcher() {
-    let (mut app, recorder) = connected();
-    let key = pending_approval(&app);
-    send(&mut app, ApprovalMsg::Remember(key));
-    send(&mut app, ApprovalMsg::MatcherText(key, "crates/**".into()));
-    send(&mut app, ApprovalMsg::Matcher(key, MatcherKind::ArgvPrefix));
-    send(&mut app, ApprovalMsg::ApproveRemembered(key));
-    assert!(
-        recorder.take().is_empty(),
-        "a blank argv prefix sends nothing"
-    );
-    send(
-        &mut app,
-        ApprovalMsg::MatcherText(key, " cargo  fmt ".into()),
-    );
-    send(&mut app, ApprovalMsg::Matcher(key, MatcherKind::PathGlob));
-    send(&mut app, ApprovalMsg::ApproveRemembered(key));
-    let sent = respond(&recorder.take());
-    let [(ApprovalDecision::Approve, Some(rule))] = sent.as_slice() else {
-        panic!("one approve expected");
-    };
-    assert_eq!(rule.matcher, RuleMatcher::PathGlob("crates/**".into()));
-}
-
-#[test]
-fn remembering_a_call_that_cannot_be_narrowed_asks_for_a_pattern_not_everything() {
-    use client_state::view::{ContentView, TranscriptEntry};
-    let (mut app, recorder) = connected();
-    let key = pending_approval(&app);
-    let mut model = (*app.model).clone();
-    let view = Arc::make_mut(model.transcripts.get_mut(&key.0).unwrap());
-    for turn in &mut view.turns {
-        for entry in &mut Arc::make_mut(turn).entries {
-            if let TranscriptEntry::Tool(call) = entry {
-                call.args = ContentView::Inline(r#"{"path":"src/*.rs"}"#.into());
-            }
-        }
-    }
-    drop(app.update(Message::Snapshot(Arc::new(model))));
-    send(&mut app, ApprovalMsg::Remember(key));
-    send(&mut app, ApprovalMsg::ApproveRemembered(key));
-    assert!(recorder.take().is_empty(), "the pattern is still blank");
-    send(&mut app, ApprovalMsg::MatcherText(key, "src/**".into()));
-    send(&mut app, ApprovalMsg::ApproveRemembered(key));
-    let sent = respond(&recorder.take());
-    let [(ApprovalDecision::Approve, Some(rule))] = sent.as_slice() else {
-        panic!("one approve expected");
-    };
-    assert_eq!(rule.matcher, RuleMatcher::PathGlob("src/**".into()));
-}
-
-#[test]
 fn approve_and_remember_with_any_arguments_sends_an_any_rule() {
     let (mut app, recorder) = connected();
     let key = pending_approval(&app);
     send(&mut app, ApprovalMsg::Remember(key));
-    send(&mut app, ApprovalMsg::Matcher(key, MatcherKind::Any));
+    send(&mut app, ApprovalMsg::PickRule(key, 1));
     send(&mut app, ApprovalMsg::ApproveRemembered(key));
     let sent = respond(&recorder.take());
     let [(ApprovalDecision::Approve, Some(rule))] = sent.as_slice() else {

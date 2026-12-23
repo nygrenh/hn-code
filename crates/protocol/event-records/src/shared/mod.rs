@@ -11,8 +11,17 @@ use crate::{
     check::{Check, CheckMode},
 };
 
+mod invocation;
+mod tool;
+pub use invocation::{
+    ApprovalScope, CaptureLoss, CaptureState, ToolCapture, ToolDeadline, ToolSubject,
+};
 pub use names::{AttachmentName, GitRev, MediaType};
 pub use replay::{REPLAY_MEDIA_TYPE, ReplayBody, ReplayContent};
+pub use tool::{
+    ChildDigest, ChildGroup, ChildGroupCounts, NotableChild, RoundAdmission, RoundCutoff,
+    ToolOrigin,
+};
 
 /// Largest blob a [`BlobRef`] may reference, in bytes.
 pub const MAX_BLOB_BYTES: u64 = 64 * 1024 * 1024;

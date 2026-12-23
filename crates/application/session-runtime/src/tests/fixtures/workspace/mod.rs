@@ -10,8 +10,8 @@ use std::{
 };
 
 use agent::{
-    EffectSet, OutputKind, Tool, ToolArgs, ToolContext, ToolDeadlines, ToolDescriptor, ToolName,
-    ToolOutcome, ToolStatus,
+    EffectSet, OperationEnd, OperationKind, OutputKind, Tool, ToolArgs, ToolContext, ToolDeadlines,
+    ToolDescriptor, ToolName, ToolOutcome, ToolStatus,
     re_exports::{BoxFuture, OutputStream},
 };
 use blobs_fs::{FileBlobStore, Spool};
@@ -23,6 +23,7 @@ use folder::{ChangeTracker, Changes, OperationControl, Snapshot, TrackRequest};
 use session::re_exports::ToolCallId;
 use tokio::sync::Semaphore;
 
+use super::WAIT;
 use crate::{SessionSpool, SessionSpools, SpoolKey};
 
 /// Reports the changes a test sets; fails every call once `failing` is set.
@@ -73,12 +74,16 @@ pub(crate) enum Run {
     Exit(Vec<u8>, i32),
     /// Writes the bytes, then waits for cancellation.
     Hang(Vec<u8>),
+    /// Fails to clean up; the test gives the closed notice.
+    Uncleaned,
 }
 
 /// Writes to the spool and progress like a process would.
 pub(crate) struct FakeExecutor {
     pub(crate) run: Mutex<Run>,
     pub(crate) calls: AtomicUsize,
+    /// The notice of the last uncleaned command.
+    pub(crate) closed: Mutex<Option<exec::ClosedNotice>>,
 }
 
 impl Default for FakeExecutor {
@@ -86,6 +91,7 @@ impl Default for FakeExecutor {
         Self {
             run: Mutex::new(Run::Exit(b"ok\n".to_vec(), 0)),
             calls: AtomicUsize::new(0),
+            closed: Mutex::new(None),
         }
     }
 }
@@ -103,6 +109,10 @@ impl CommandExecutor for FakeExecutor {
             let (bytes, code) = match run {
                 Run::Exit(bytes, code) => (bytes, Some(code)),
                 Run::Hang(bytes) => (bytes, None),
+                Run::Uncleaned => {
+                    *self.closed.lock().expect("lock") = io.closed_notice().cloned();
+                    return Err(exec::Error::new(exec::ErrorKind::Cleanup, "still running"));
+                }
             };
             io.spool().append(bytes.clone()).await?;
             io.progress().output(OutputStream::Stdout, &bytes);
@@ -190,8 +200,48 @@ pub(crate) enum Act {
     Reply,
     /// Writes to its spool and live output, then waits for cancellation.
     SpoolAndHang(Vec<u8>),
+    /// Runs like a command: writes to its spool, ends as told and, unless `lost`, publishes.
+    Command(Command),
+    /// Runs a process through the call's executor.
+    Execute,
+    /// Writes to its spool, then ignores cancellation for good.
+    Deaf(Vec<u8>),
     /// Waits for a permit, then returns.
     Gate(Arc<Semaphore>),
+    /// Takes this long, then returns.
+    Take(Duration),
+    /// Blocking work that ignores cancellation until a permit comes.
+    Stuck(Arc<Semaphore>),
+}
+
+/// What a fake command does before it returns.
+#[derive(Clone, Debug)]
+pub(crate) struct Command {
+    pub(crate) status: ToolStatus,
+    /// Written at once.
+    pub(crate) output: Vec<u8>,
+    /// Waits for cancellation, then writes this last.
+    pub(crate) last_words: Option<Vec<u8>>,
+    /// Returns without publishing its spool.
+    pub(crate) lost: bool,
+}
+
+async fn run_command(command: Command, context: &ToolContext<'_>) -> ToolOutcome {
+    context.spool().append(command.output).await.expect("spool");
+    if let Some(bytes) = command.last_words {
+        context.cancellation().cancelled().await;
+        context.spool().append(bytes).await.expect("spool");
+    }
+    let mut outcome = ToolOutcome::new(command.status, "command").with_exit_code(3);
+    if !command.lost {
+        let spooled = context.spool().publish().await.expect("publish");
+        let blob = agent::BlobRef::try_new(spooled.digest(), spooled.size(), "text/plain");
+        outcome = outcome.with_output(blob.expect("blob"));
+        if spooled.truncated() {
+            outcome = outcome.with_truncated_output();
+        }
+    }
+    outcome
 }
 
 /// A registry tool with chosen effects.
@@ -203,13 +253,21 @@ pub(crate) struct FakeTool {
 
 impl FakeTool {
     pub(crate) fn new(name: &str, effects: EffectSet, act: Act) -> Self {
+        Self::with_deadline(name, effects, act, Duration::from_secs(30))
+    }
+
+    pub(crate) fn with_deadline(
+        name: &str,
+        effects: EffectSet,
+        act: Act,
+        deadline: Duration,
+    ) -> Self {
         let descriptor = ToolDescriptor::try_new(
             ToolName::try_new(name).expect("name"),
             "a fake tool",
             "{\"type\":\"object\"}",
             effects,
-            ToolDeadlines::try_new(Duration::from_secs(30), Duration::from_secs(60))
-                .expect("deadlines"),
+            ToolDeadlines::try_new(deadline, Duration::from_secs(60)).expect("deadlines"),
             OutputKind::Text,
         )
         .expect("descriptor");
@@ -241,6 +299,45 @@ impl Tool for FakeTool {
                     context.progress().output(OutputStream::Stdout, &bytes);
                     context.cancellation().cancelled().await;
                     Ok(ToolOutcome::new(ToolStatus::Cancelled, "cancelled"))
+                }
+                Act::Command(command) => Ok(run_command(command, &context).await),
+                Act::Deaf(bytes) => {
+                    context.spool().append(bytes).await.expect("spool");
+                    context.progress().output(OutputStream::Stdout, b"deaf");
+                    std::future::pending().await
+                }
+                Act::Execute => {
+                    let operation = context.begin_operation(OperationKind::Process, "fake")?;
+                    let line = exec::CommandLine::shell("true").expect("line");
+                    let request = CommandRequest::new(line, WAIT).expect("request");
+                    let token = context.cancellation().clone();
+                    let io = ExecutionIo::new(context.spool(), context.progress(), token);
+                    let root = context.workspace().root();
+                    let result = context.executor().execute(root, request, io).await;
+                    operation.finish(match result {
+                        Ok(_) => OperationEnd::Completed,
+                        Err(_) => OperationEnd::Failed,
+                    });
+                    let status = match result {
+                        Ok(_) => ToolStatus::Ok,
+                        Err(error) => ToolStatus::Error {
+                            message: error.to_string(),
+                        },
+                    };
+                    Ok(ToolOutcome::new(status, "executed"))
+                }
+                Act::Take(time) => {
+                    tokio::time::sleep(time).await;
+                    Ok(ToolOutcome::new(ToolStatus::Ok, "done"))
+                }
+                Act::Stuck(gate) => {
+                    let operation = context.begin_operation(OperationKind::Blocking, "stuck")?;
+                    let work = tokio::spawn(async move {
+                        let _released = tokio::time::timeout(WAIT, gate.acquire()).await;
+                        operation.finish(OperationEnd::Completed);
+                    });
+                    work.await.expect("stuck work");
+                    Ok(ToolOutcome::new(ToolStatus::Ok, "done"))
                 }
                 Act::Gate(gate) => {
                     let _permit = gate.acquire().await.expect("gate open");

@@ -209,6 +209,10 @@ pub struct RoundView {
     pub served_model: Option<String>,
     /// Upstream provider that served it, when reported.
     pub served_provider: Option<String>,
+    /// Representable tool intents returned by the model.
+    pub intent_count: u32,
+    /// How many model intents were admitted and why the suffix was cut.
+    pub admission: Option<event_records::RoundAdmission>,
 }
 
 /// How a finished turn ended.
@@ -291,6 +295,7 @@ pub struct TurnView {
     pub rounds: Vec<RoundView>,
     /// Rows in commit order.
     pub entries: Vec<TranscriptEntry>,
+    pub live_children: std::collections::BTreeMap<ToolCallId, ToolCallView>,
 }
 
 impl TurnView {
@@ -312,15 +317,37 @@ impl TurnView {
 
     /// The tool call with `id`, if it belongs to this turn.
     pub fn tool_call(&self, id: ToolCallId) -> Option<&ToolCallView> {
-        self.tool_calls().find(|call| call.id == id)
+        self.live_children
+            .get(&id)
+            .or_else(|| self.tool_calls().find(|call| call.id == id))
     }
 
-    /// The tool calls in request order.
-    pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCallView> {
-        self.entries.iter().filter_map(|entry| match entry {
-            TranscriptEntry::Tool(call) => Some(call.as_ref()),
-            TranscriptEntry::Block(_) | TranscriptEntry::User(_) => None,
+    pub(crate) fn tool_call_mut(&mut self, id: ToolCallId) -> Option<&mut ToolCallView> {
+        if self.live_children.contains_key(&id) {
+            return self.live_children.get_mut(&id);
+        }
+        self.entries.iter_mut().find_map(|entry| match entry {
+            TranscriptEntry::Tool(call) if call.id == id => Some(call.as_mut()),
+            _ => None,
         })
+    }
+
+    /// Live children of one delegated parent.
+    pub fn children(&self, parent: ToolCallId) -> impl Iterator<Item = &ToolCallView> {
+        self.live_children
+            .values()
+            .filter(move |child| child.origin.parent() == Some(parent))
+    }
+
+    /// The model calls and live children.
+    pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCallView> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                TranscriptEntry::Tool(call) => Some(call.as_ref()),
+                TranscriptEntry::Block(_) | TranscriptEntry::User(_) => None,
+            })
+            .chain(self.live_children.values())
     }
 }
 
@@ -389,8 +416,13 @@ pub struct SessionView {
     pub head_seq: u64,
     /// Head the master last reported.
     pub server_head_seq: u64,
+    pub server_pending_approvals: u32,
+    pub oldest_approval: Option<id_base::ApprovalId>,
+    pub pending_approval_index: std::collections::BTreeMap<u64, (usize, ToolCallId)>,
     /// Subscription state.
     pub sync: SyncState,
+    /// Unverified facts beyond `head_seq`, while catching up.
+    pub ahead: Option<Arc<super::AheadView>>,
     /// Whether the projection is still following the chain.
     pub projection: ProjectionState,
     /// Leaf of the active branch.
@@ -417,14 +449,31 @@ impl SessionView {
     pub fn pending_approvals(
         &self,
     ) -> impl Iterator<Item = (&TurnView, &ToolCallView, &ApprovalView)> {
-        self.turns.iter().flat_map(|turn| {
-            turn.tool_calls().filter_map(move |call| {
-                call.approval
+        self.pending_approval_index
+            .values()
+            .filter_map(|(index, id)| {
+                let turn = self.turns.get(*index)?;
+                let call = turn.tool_call(*id)?;
+                let approval = call
+                    .approval
                     .as_ref()
-                    .filter(|approval| approval.is_pending())
-                    .map(|approval| (turn.as_ref(), call, approval))
+                    .filter(|approval| approval.is_pending())?;
+                Some((turn.as_ref(), call, approval))
             })
-        })
+    }
+
+    /// Rebuilds the pending approval index of a view assembled outside the projection.
+    pub fn index_approvals(&mut self) {
+        self.pending_approval_index = self
+            .turns
+            .iter()
+            .enumerate()
+            .flat_map(|(index, turn)| turn.tool_calls().map(move |call| (index, call)))
+            .filter_map(|(index, call)| {
+                let approval = call.approval.as_ref().filter(|a| a.is_pending())?;
+                Some((approval.requested_seq, (index, call.id)))
+            })
+            .collect();
     }
 
     /// The workspace action of `item`.

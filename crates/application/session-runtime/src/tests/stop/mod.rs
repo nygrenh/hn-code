@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{DeltaMode, SessionHandle, StopAccepted, StopRequest, StopTargetState, actor::Faults};
 
-async fn stop(handle: &SessionHandle, scope: StopScope) -> StopAccepted {
+pub(super) async fn stop(handle: &SessionHandle, scope: StopScope) -> StopAccepted {
     stop_with(handle, scope, idempotency_key()).await
 }
 

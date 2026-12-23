@@ -74,6 +74,12 @@ pub enum IntentReply {
     ProbedLocalModels(Box<ProbedLocalModelsView>),
     /// One blob chunk.
     BlobChunk(BlobChunkView),
+    /// Bounded historical child page.
+    Children(crate::view::ScriptPageView<crate::view::ChildCursor>),
+    /// Bounded historical script page.
+    Scripts(crate::view::ScriptPageView<crate::view::ScriptCursor>),
+    /// Exact argument byte range.
+    ToolArgs(crate::view::ToolArgsView),
     /// This client's answer resolved the approval.
     ApprovalResponded(ApprovalRespondedView, Replayed),
     /// A queued item was edited.
@@ -90,7 +96,12 @@ pub enum IntentReply {
         complete: bool,
     },
     /// Approval listing.
-    Approvals(Vec<ApprovalSummaryView>),
+    Approvals {
+        /// Newest request first.
+        approvals: Vec<ApprovalSummaryView>,
+        /// `before` of the next page of one session's listing; `None` at its end.
+        next: Option<u64>,
+    },
     /// Device listing, revoked devices included.
     Devices(Vec<DeviceInfoView>),
     /// A device was renamed or revoked.

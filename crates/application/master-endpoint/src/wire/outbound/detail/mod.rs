@@ -9,8 +9,8 @@ use catalog::SessionIndexEntry;
 use id_base::SessionId;
 use master_runtime::{AttentionItem, AttentionKind, SessionReadout};
 use protocol::{
-    AllowRuleW, ApprovalState, ApprovalSummaryW, AttentionEntryW, BlobRefW, OpenEnum,
-    ResolvedApprovalW, RuleMatcher, ToolEffect, WireDigest, WireEventHash,
+    AllowRuleSpecW, AllowRuleW, ApprovalState, ApprovalSummaryW, AttentionEntryW, BlobRefW,
+    OpenEnum, ResolvedApprovalW, RuleMatcher, ToolEffect, WireDigest, WireEventHash,
 };
 use session::{AllowRule, ApprovalRecord, ApprovalResolution};
 use work_queue::{AllowMatcher, Effect};
@@ -65,6 +65,7 @@ pub(crate) const fn tool_effect(effect: Effect) -> ToolEffect {
         Effect::RunProcess => ToolEffect::RUN_PROCESS,
         Effect::Network => ToolEffect::NETWORK,
         Effect::External => ToolEffect::EXTERNAL,
+        Effect::Delegates => ToolEffect::DELEGATES,
     }
 }
 
@@ -89,11 +90,19 @@ pub(crate) fn approval_summary(session_id: SessionId, record: &ApprovalRecord) -
         tool: record.tool_name.as_str().to_owned(),
         effects,
         args_preview: record.args_preview.as_str().to_owned(),
-        args: record.args.as_ref().map(|blob| BlobRefW {
-            digest: WireDigest::from_bytes(blob.digest.into_bytes()),
-            size: blob.size,
-            media_type: blob.media_type.as_str().to_owned(),
-        }),
+        args: record.args.as_ref().map(blob_ref),
+        args_digest: WireDigest::from_bytes(record.args_digest.into_bytes()),
+        args_size: record.args_size,
+        environment: record
+            .environment
+            .as_ref()
+            .map(|environment| environment.as_str().to_owned()),
+        remember_scopes: record
+            .remember_scopes
+            .iter()
+            .filter_map(|scope| remember_scope(record.tool_name.as_str(), scope))
+            .collect(),
+        requested_seq: record.requested_seq.get(),
         requested_at_ms: millis(record.requested_at),
         state: match &record.resolution {
             None => ApprovalState::PENDING,
@@ -107,16 +116,45 @@ pub(crate) fn approval_summary(session_id: SessionId, record: &ApprovalRecord) -
     }
 }
 
+/// A rule choice the master offers; one this build cannot express is left out.
+fn remember_scope(tool: &str, scope: &event_records::ApprovalScope) -> Option<AllowRuleSpecW> {
+    let pattern = scope.pattern.as_str();
+    let matcher = match scope.matcher {
+        event_records::Matcher::Any => RuleMatcher::Any,
+        event_records::Matcher::ArgvPrefix => {
+            RuleMatcher::ArgvPrefix(pattern.split_whitespace().map(str::to_owned).collect())
+        }
+        event_records::Matcher::PathGlob => RuleMatcher::PathGlob(pattern.to_owned()),
+        event_records::Matcher::Unknown(_) => return None,
+    };
+    Some(AllowRuleSpecW {
+        tool: tool.to_owned(),
+        effect: ToolEffect::new(scope.effect.code()),
+        matcher: matcher.to_open().ok()?,
+    })
+}
+
+/// The wire form of a stored blob reference.
+pub(super) fn blob_ref(blob: &event_records::BlobRef) -> BlobRefW {
+    BlobRefW {
+        digest: WireDigest::from_bytes(blob.digest.into_bytes()),
+        size: blob.size,
+        media_type: blob.media_type.as_str().to_owned(),
+    }
+}
+
 /// One attention entry; `None` when its state cannot be encoded.
 pub(crate) fn attention_entry(item: &AttentionItem) -> Option<AttentionEntryW> {
     let state = match &item.kind {
         AttentionKind::None => protocol::AttentionState::None,
         AttentionKind::AwaitingApproval {
             approval_id,
+            count,
             tool,
             args_preview,
         } => protocol::AttentionState::AwaitingApproval {
             approval_id: *approval_id,
+            count: *count,
             tool: tool.clone(),
             args_preview: truncate(args_preview, 512),
         },

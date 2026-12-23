@@ -1,6 +1,8 @@
 //! Status and index publication (S3-1 §2.3, S3-3 §8.6) and the durable commit notifier.
 use crate::prelude::*;
 
+use std::collections::BTreeMap;
+
 use session::{
     SessionStatus, SessionSummary, TurnEnd,
     re_exports::{ApprovalId, ApprovalOutcome, EventSeq, ItemId, SessionId, ToolCallId, TurnId},
@@ -28,6 +30,10 @@ pub struct StatusView {
     pub head_seq: EventSeq,
     /// The summary version it reflects.
     pub summary_version: u64,
+    /// Number of unresolved approvals.
+    pub pending_approval_count: u32,
+    /// Oldest unresolved approval in request order.
+    pub pending_approval: Option<ApprovalId>,
 }
 
 /// The last turn that ended, for the attention feed.
@@ -48,6 +54,8 @@ pub enum ApprovalNotice {
     Requested {
         /// The approval.
         approval_id: ApprovalId,
+        /// The turn holding the pending call.
+        turn_id: TurnId,
         /// The waiting call.
         tool_call_id: ToolCallId,
         /// The tool.
@@ -76,8 +84,10 @@ pub struct IndexUpdate {
     pub summary: SessionSummary,
     /// The most recent turn end the actor committed, if any since it opened.
     pub last_turn: Option<TurnEndNotice>,
-    /// The most recent approval change the actor committed, if any since it opened.
+    /// The most recent resolution the actor committed, if any; always a Resolved notice.
     pub last_approval: Option<ApprovalNotice>,
+    /// Oldest unresolved approval in request order, always a Requested notice.
+    pub oldest_pending: Option<ApprovalNotice>,
 }
 
 /// Watches the status. Cheap to clone.
@@ -146,6 +156,7 @@ pub(crate) struct Publisher {
     index: watch::Sender<IndexUpdate>,
     last_turn: Option<TurnEndNotice>,
     last_approval: Option<ApprovalNotice>,
+    pending: BTreeMap<ApprovalId, ApprovalNotice>,
 }
 
 impl Publisher {
@@ -166,6 +177,7 @@ impl Publisher {
             summary: summary.clone(),
             last_turn: None,
             last_approval: None,
+            oldest_pending: None,
         });
         Self {
             notices,
@@ -174,6 +186,7 @@ impl Publisher {
             index,
             last_turn: None,
             last_approval: None,
+            pending: BTreeMap::new(),
         }
     }
 
@@ -207,7 +220,7 @@ impl Publisher {
         &mut self,
         summary: &SessionSummary,
         turn: Option<TurnEndNotice>,
-        approval: Option<ApprovalNotice>,
+        approvals: Vec<ApprovalNotice>,
     ) {
         let _no_receivers = self.notices.send(Notice::Committed {
             head: summary.head.seq(),
@@ -215,10 +228,40 @@ impl Publisher {
         if turn.is_some() {
             self.last_turn = turn;
         }
-        let approval_changed = approval.is_some();
-        if approval_changed {
-            self.last_approval = approval;
+        let approval_changed = !approvals.is_empty();
+        // A later request must not hide a resolution the catalog has not read yet.
+        let mut resolved = approvals
+            .iter()
+            .rev()
+            .filter(|notice| matches!(notice, ApprovalNotice::Resolved { .. }));
+        if let Some(notice) = resolved
+            .clone()
+            .find(|notice| {
+                !matches!(
+                    notice,
+                    ApprovalNotice::Resolved {
+                        outcome: ApprovalOutcome::Interrupted,
+                        ..
+                    }
+                )
+            })
+            .or_else(|| resolved.next())
+        {
+            self.last_approval = Some(notice.clone());
         }
+        for approval in approvals {
+            match &approval {
+                ApprovalNotice::Requested { approval_id, .. } => {
+                    self.pending.insert(*approval_id, approval.clone());
+                }
+                ApprovalNotice::Resolved { approval_id, .. } => {
+                    self.pending.remove(approval_id);
+                }
+            }
+        }
+        let oldest_pending = summary
+            .pending_approval
+            .and_then(|id| self.pending.get(&id).cloned());
         self.status.send_if_modified(|current| {
             let next = status_of(summary);
             let changed = *current != next;
@@ -233,6 +276,7 @@ impl Publisher {
                 current.summary = summary.clone();
                 current.last_turn = last_turn;
                 current.last_approval = last_approval;
+                current.oldest_pending = oldest_pending;
             }
             newer || approval_changed
         });
@@ -249,5 +293,7 @@ fn status_of(summary: &SessionSummary) -> StatusView {
         status: summary.status,
         head_seq: summary.head.seq(),
         summary_version: summary.summary_version,
+        pending_approval_count: summary.pending_approval_count,
+        pending_approval: summary.pending_approval,
     }
 }

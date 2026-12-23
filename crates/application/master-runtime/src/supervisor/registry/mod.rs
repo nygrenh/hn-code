@@ -13,7 +13,7 @@ use observe_base::tracing::{info, warn};
 use runtime_base::{CancellationToken, TaskOwner};
 use session_runtime::SessionHandle;
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::mpsc,
     time::{Instant, MissedTickBehavior, interval, sleep_until},
 };
 
@@ -21,6 +21,8 @@ use super::{
     Activated, ActivityLease, ActorContext, CloseMode, Command, Reply,
     task::{Event, actor_task},
 };
+
+use crate::OperationIndex;
 
 mod commands;
 mod events;
@@ -47,7 +49,7 @@ enum Slot {
     Closing {
         generation: u64,
         waiters: Waiters,
-        closed: Vec<oneshot::Sender<()>>,
+        closed: Vec<Reply<()>>,
         mode: CloseMode,
     },
     /// Being deleted: activation is refused.
@@ -124,7 +126,7 @@ impl Registry {
                 () = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => {
                     self.restart_due(&mut actors);
                 }
-                _ = sweep.tick() => self.sweep_idle(),
+                _ = sweep.tick() => { self.sweep_idle(); self.operations().sweep(|session| self.slots.contains_key(session)); },
             }
         }
         self.shutdown(actors).await
@@ -142,12 +144,24 @@ impl Registry {
         let context = Arc::clone(&self.context);
         let events = self.events_tx.clone();
         let actor_token = token.clone();
+        let operations = self.operations().open(session_id);
         actors
             .spawn("session-actor", move |_owner_token| {
-                actor_task(context, session_id, generation, actor_token, events)
+                actor_task(
+                    context,
+                    session_id,
+                    generation,
+                    actor_token,
+                    events,
+                    operations,
+                )
             })
             .map_err(|source| Error::runtime(source, "session actor not started"))?;
         Ok((generation, token))
+    }
+
+    fn operations(&self) -> &OperationIndex {
+        &self.context.shared.ports.operations
     }
 
     fn open_actors(&self) -> usize {
@@ -195,6 +209,16 @@ impl Registry {
         );
         report
             .into_result()
-            .map_err(|source| Error::runtime(source, "session actors did not stop cleanly"))
+            .map_err(|source| Error::runtime(source, "session actors did not stop cleanly"))?;
+        while self.operations().any_active() {
+            if StdInstant::now() >= deadline {
+                return Err(master_runtime_err!(
+                    Busy,
+                    "physical operations did not drain"
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Ok(())
     }
 }

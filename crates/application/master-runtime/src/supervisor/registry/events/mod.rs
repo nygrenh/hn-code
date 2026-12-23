@@ -94,6 +94,16 @@ impl Registry {
             }) => (waiters, closed, Some(mode)),
             _ => (Vec::new(), Vec::new(), None),
         };
+        if mode == Some(CloseMode::Retire) && self.operations().is_active(session_id) {
+            for waiter in closed {
+                let _gone = waiter.send(Err(master_runtime_err!(
+                    Busy,
+                    "session has unresolved physical work"
+                )));
+            }
+            self.on_exit_kind(session_id, exit, waiters, actors).await;
+            return;
+        }
         if mode == Some(CloseMode::Retire) {
             self.slots.insert(session_id, Slot::Retired);
             for waiter in waiters {
@@ -245,9 +255,9 @@ impl Registry {
     }
 }
 
-fn notify(closed: Vec<tokio::sync::oneshot::Sender<()>>) {
+fn notify(closed: Vec<super::Reply<()>>) {
     for waiter in closed {
-        let _gone = waiter.send(());
+        let _gone = waiter.send(Ok(()));
     }
 }
 

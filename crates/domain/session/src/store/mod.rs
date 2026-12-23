@@ -6,7 +6,7 @@ use std::path::Path;
 use base::BoxFuture;
 use event_log::ChainHead;
 use event_records::{BlobRef, EventSeq, StopTarget};
-use id_base::{ApprovalId, ItemId, TurnId};
+use id_base::{ApprovalId, ItemId, ToolCallId, TurnId};
 use integrity_base::BlobDigest;
 use time_base::Timestamp;
 use work_queue::{ItemHistory, WorkItem};
@@ -17,12 +17,23 @@ use crate::{
 };
 
 pub use values::{
-    ActorInstance, EventPage, Fence, Lease, OpenMode, QueueChange, QueueDelta, QueueMeta,
-    QueueRead, QueueSnapshot, RunningRows, SessionMeta, SessionSnapshot, SessionSummary,
-    TitleOrigin,
+    ActiveParentProgress, ActorInstance, EventPage, Fence, Lease, OpenMode, QueueChange,
+    QueueDelta, QueueMeta, QueueRead, QueueSnapshot, RunningRows, RunningToolProgress, SessionMeta,
+    SessionSnapshot, SessionSummary, TitleOrigin,
 };
 
+mod script;
 mod values;
+pub use script::{ChildCursor, ChildPage, OpenChildren, ParentTurn, ScriptCursor, ScriptPage};
+
+/// Which durable approval rows are selected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApprovalListFilter {
+    /// Unresolved approvals only.
+    Pending,
+    /// All approval states.
+    Recent,
+}
 
 /// Opens session databases. An open, object-safe port.
 ///
@@ -200,6 +211,67 @@ pub trait SessionDb: Send + Sync {
         limits: BranchLimits,
     ) -> BoxFuture<'_, Result<BranchView, Error>>;
 
+    /// Reads whole child rows ordered by parent-relative ordinal.
+    ///
+    /// The initial page fixes the high-water mark. Later pages exclude newer admissions;
+    /// open rows may change between snapshots. Completed parents are immutable.
+    ///
+    /// # Errors
+    /// Invalid cursor ownership or a page smaller than the next whole row, unknown parent,
+    /// non-delegated origin, and the common errors.
+    fn read_children(
+        &self,
+        parent: ToolCallId,
+        cursor: Option<ChildCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<ChildPage, Error>>;
+
+    /// Reads the children of `parent` that have not completed, lowest ordinals first,
+    /// with their exact count. Empty for a completed parent. There is no cursor: rows
+    /// left out are counted in the total and are in [`Self::read_children`]'s pages.
+    ///
+    /// # Errors
+    /// A limit smaller than the first whole row, unknown parent, non-delegated origin,
+    /// and the common errors.
+    fn read_open_children(
+        &self,
+        parent: ToolCallId,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<OpenChildren, Error>>;
+
+    /// Reads how the parent of `turn` ended, whatever a branch read would leave out.
+    ///
+    /// # Errors
+    /// `NotFound` for an unknown turn, and the common errors; a root turn is `None`.
+    fn parent_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<ParentTurn>, Error>>;
+
+    /// Reads whole model-origin delegated rows in requested sequence order.
+    ///
+    /// The initial page fixes the high-water mark. Later pages exclude newer admissions.
+    /// # Errors
+    /// Invalid cursor ownership, insufficient byte limit, unknown turn and common errors.
+    fn read_scripts(
+        &self,
+        turn: TurnId,
+        cursor: Option<ScriptCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<ScriptPage, Error>>;
+
+    /// Reads one authoritative tool row by call identity.
+    ///
+    /// # Errors
+    /// Only the common errors; missing calls return `None`.
+    fn tool_call(
+        &self,
+        call: ToolCallId,
+    ) -> BoxFuture<'_, Result<Option<crate::ToolCallRecord>, Error>>;
+
+    /// Reads the current immutable store manifest pointer for a turn.
+    ///
+    /// # Errors
+    /// Unknown turn and common errors.
+    fn store_manifest(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<BlobRef>, Error>>;
+
     /// Reads a turn's user message, for regenerate.
     ///
     /// # Errors
@@ -216,6 +288,18 @@ pub trait SessionDb: Send + Sync {
         &self,
         approval: ApprovalId,
     ) -> BoxFuture<'_, Result<Option<ApprovalRecord>, Error>>;
+
+    /// Reads approvals newest-request-first, optionally before an exclusive request sequence.
+    ///
+    /// The caller sets its deadline. Limits are 1..=256; cancellation leaves no changes.
+    /// # Errors
+    /// Invalid limit/cursor and the common errors.
+    fn list_approvals(
+        &self,
+        filter: ApprovalListFilter,
+        before: Option<EventSeq>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<ApprovalRecord>, Error>>;
 
     /// Reads the `stop_targets` of one Stop.
     ///

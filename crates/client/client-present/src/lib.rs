@@ -3,10 +3,11 @@
 #![deny(clippy::use_debug)]
 
 pub use chat::{
-    ApprovalAnswer, RememberScope, ToolKind, approval_answer, approval_question, args_subject,
-    composer_hint, copy_message, copy_reply, edit_message, file_change_verb, mode_picker,
-    model_picker, more_changed_files, regenerate, remember_heading, session_model, thinking,
-    tool_change, tool_kind, tool_result, tool_subject, tool_verb, turn_changes, working,
+    ApprovalAnswer, ToolKind, approval_answer, approval_question, args_subject, composer_hint,
+    copy_message, copy_reply, edit_message, file_change_verb, mode_picker, model_picker,
+    more_changed_files, regenerate, remember_heading, remember_label, row_subject, session_model,
+    thinking, tool_change, tool_kind, tool_request, tool_result, tool_subject, tool_verb,
+    turn_changes, working,
 };
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
@@ -31,6 +32,13 @@ pub use provider::{
 pub use queue::{
     QueuePhase, delivery, follow_up_sending, follow_up_waiting, item_kind, item_phase, lane_kind,
     outbox_state, queue_phase, queue_preview, queue_row_text,
+};
+pub use script::{
+    ScriptPages, ahead_limits, args_unavailable, call_count, children_finished, deny_all,
+    fetching_args, fetching_source, in_flight, incomplete_args, incomplete_source, latest_child,
+    next_approval, running_ahead, runs_script, script_counts, script_line, script_source,
+    script_title, source_in, source_unavailable, steer_pending, waiting_ahead,
+    waiting_for_approval,
 };
 pub use setup::{
     LaunchStep, StartBlock, address_label, change_model, checking_key, choose_another_folder,
@@ -59,6 +67,7 @@ mod local_server;
 mod permissions;
 mod provider;
 mod queue;
+mod script;
 mod setup;
 mod status;
 mod wording;

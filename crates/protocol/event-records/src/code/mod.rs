@@ -107,7 +107,7 @@ pub struct EffectSet(u32);
 
 impl EffectSet {
     /// Every registered effect bit.
-    pub const KNOWN: Self = Self(0b1_1111);
+    pub const KNOWN: Self = Self(0b11_1111);
 
     /// Wraps stored bits, keeping unknown ones.
     pub const fn from_bits(bits: u32) -> Self {
@@ -176,7 +176,7 @@ impl Effect {
     /// Returns this effect's bit in an [`EffectSet`], if registered.
     pub const fn bit(self) -> Option<u32> {
         match self.code() {
-            code @ 1..=5 => Some(1 << (code - 1)),
+            code @ 1..=6 => Some(1 << (code - 1)),
             _ => None,
         }
     }

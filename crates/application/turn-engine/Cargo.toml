@@ -12,15 +12,17 @@ path = "src/lib.rs"
 [dependencies]
 agent = { workspace = true }
 session = { workspace = true }
+event-records = { workspace = true }
+serde = { workspace = true }
 work-queue = { workspace = true }
 runtime-base = { workspace = true }
 error-base = { workspace = true }
 futures-util = { workspace = true }
+serde_json = { workspace = true }
 # select! and the deadline timers of the round loop.
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["macros", "time", "sync"] }
 
 [dev-dependencies]
-event-records = { workspace = true }
 exec = { workspace = true }
 proptest = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }

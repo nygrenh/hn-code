@@ -34,6 +34,7 @@ impl App {
             ToggleTheme,
             ToggleSidebar,
             Settings,
+            NextApproval,
             Stop,
         ]);
         ids.into_iter()

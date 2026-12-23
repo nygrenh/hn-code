@@ -71,6 +71,18 @@ impl SessionModel {
             EventBody::SteerDelivered(body) => self.steer_delivered(record, *body, changes)?,
             EventBody::TurnFinished(body) => self.turn_finished(record, *body, changes)?,
             EventBody::ModelCallCompleted(body) => self.model_call_completed(seq, &body)?,
+            EventBody::RoundAdmissionClosed(body) => {
+                let turn = self.turn_mut(body.turn_id, seq)?;
+                let round = turn
+                    .rounds
+                    .last_mut()
+                    .filter(|round| round.round == body.round)
+                    .ok_or_else(|| Self::invalid(seq))?;
+                if round.admission.is_some() || body.admission.admitted > round.intent_count {
+                    return Err(Self::invalid(seq));
+                }
+                round.admission = Some(body.admission);
+            }
             EventBody::BlockStarted(body) => self.block_started(seq, &body, changes)?,
             EventBody::BlockCompleted(body) => self.block_completed(seq, *body, changes)?,
             EventBody::BlockAborted(body) => self.block_aborted(seq, &body, changes)?,
@@ -171,6 +183,7 @@ impl SessionModel {
             usage: crate::view::UsageView::default(),
             rounds: Vec::new(),
             entries: Vec::new(),
+            live_children: Default::default(),
         }));
         changes.push(SessionChange::TurnStarted(body.turn_id));
         // A branch start names its leaf in a following `ActiveBranchSet`.
@@ -238,7 +251,7 @@ impl SessionModel {
         let seq = header.seq().get();
         let outcome = TurnOutcome::from_code(body.outcome.code());
         let turn = self.turn_mut(body.turn_id, seq)?;
-        if !matches!(turn.state, TurnState::Running { .. }) {
+        if !matches!(turn.state, TurnState::Running { .. }) || !turn.live_children.is_empty() {
             return Err(Self::invalid(seq));
         }
         turn.usage = usage_view(body.usage);
@@ -283,6 +296,8 @@ impl SessionModel {
         turn.rounds.push(RoundView {
             round: body.round,
             usage,
+            intent_count: body.intent_count,
+            admission: None,
             served_model: body
                 .served_model
                 .as_ref()

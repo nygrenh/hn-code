@@ -29,10 +29,16 @@ enum NotifyKey {
 
 fn notification(entry: &AttentionEntry) -> Option<(NotifyKey, NotifyKind)> {
     Some(match &entry.state {
-        AttentionState::AwaitingApproval { approval, tool, .. } => (
+        AttentionState::AwaitingApproval {
+            approval,
+            tool,
+            count,
+            ..
+        } => (
             NotifyKey::Approval(*approval),
             NotifyKind::AwaitingApproval {
                 approval: *approval,
+                count: *count,
                 tool: tool.clone(),
             },
         ),
@@ -56,6 +62,14 @@ fn notification(entry: &AttentionEntry) -> Option<(NotifyKey, NotifyKind)> {
         ),
         AttentionState::None | AttentionState::Unknown(_) => return None,
     })
+}
+
+/// How many approvals `entry` says wait.
+const fn waiting(entry: &AttentionEntry) -> u32 {
+    match entry.state {
+        AttentionState::AwaitingApproval { count, .. } => count,
+        _ => 0,
+    }
 }
 
 /// Bounded FIFO set of notified items.
@@ -117,6 +131,13 @@ impl AttentionProjection {
 
     /// Notifies `entry` unless it was notified before.
     fn notify(&mut self, entry: &AttentionEntry, out: &mut Vec<Notification>) {
+        // One notification per episode: from no waiting approval to the first.
+        if let AttentionState::AwaitingApproval { count, .. } = entry.state {
+            let before = self.entries.get(entry.session.id()).map_or(0, waiting);
+            if count == 0 || before > 0 {
+                return;
+            }
+        }
         if let Some((key, kind)) = notification(entry)
             && self.notified.insert(key)
         {
@@ -153,7 +174,7 @@ impl AttentionProjection {
         let first = self.snapshots_seen == 0;
         self.snapshots_seen = self.snapshots_seen.saturating_add(1);
         let mut notifications = Vec::new();
-        self.entries.clear();
+        let mut next = BTreeMap::new();
         for entry in buffer {
             let news = !first || matches!(entry.state, AttentionState::AwaitingApproval { .. });
             if news {
@@ -162,9 +183,10 @@ impl AttentionProjection {
                 self.notified.insert(key);
             }
             if entry.state != AttentionState::None {
-                self.entries.insert(*entry.session.id(), entry);
+                next.insert(*entry.session.id(), entry);
             }
         }
+        self.entries = next;
         self.cursor = Some(page.cursor.seq);
         self.loaded = true;
         Ok(Some(notifications))
@@ -194,6 +216,10 @@ impl AttentionProjection {
             applied.push(entry);
         }
         Ok(())
+    }
+
+    pub(crate) fn entry(&self, session: SessionId) -> Option<&AttentionEntry> {
+        self.entries.get(&session)
     }
 
     pub(crate) fn view(&self, followed: bool) -> AttentionView {

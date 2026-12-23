@@ -1,7 +1,8 @@
 //! Explicit boundary exports: the upstream types in this crate's public signatures.
 
 pub use agent::{
-    ModelCatalogSource, ModelDescriptor, ModelParam, ModelProvider, SupportedParams, ToolRegistry,
+    ModelCatalogSource, ModelDescriptor, ModelParam, ModelProvider, SupportedParams,
+    ToolComposition, ToolRegistry,
 };
 pub use base::BoxFuture;
 pub use blobs::{BlobEntry, BlobStore, GcReport, GcRequest};

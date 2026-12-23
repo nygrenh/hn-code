@@ -16,6 +16,7 @@ pub(super) mod harness;
 mod logo;
 mod markdown;
 mod matrix;
+mod script;
 mod sidebar;
 mod toaster;
 mod top_bar;

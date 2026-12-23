@@ -22,6 +22,7 @@ impl SessionActor {
         let TurnFact::RoundCompleted {
             round,
             status,
+            intent_count,
             finish_reason,
             error_class,
             usage,
@@ -42,6 +43,7 @@ impl SessionActor {
             turn_id: turn,
             round,
             status,
+            intent_count,
             finish_reason,
             error_class,
             usage,

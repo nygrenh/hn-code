@@ -58,6 +58,11 @@ pub(crate) fn respond(
     (corr, sub): (Corr, SubId),
     body: &ClientBody,
 ) -> Vec<Reply> {
+    if shared.options.scripts
+        && let Some(replies) = crate::calls_script::respond(shared, (corr, sub), body)
+    {
+        return replies;
+    }
     let reply = |body| vec![(corr, SubId(0), body)];
     match body {
         ClientBody::GetMasterInfo(_) => reply(ServerBody::MasterInfo(protocol::MasterInfo {
@@ -280,20 +285,37 @@ pub(crate) fn respond(
                 replayed: Replayed::No,
             }))
         }
+        ClientBody::ReadToolArgs(read) => {
+            let all = long_args();
+            let start = usize::try_from(read.offset).unwrap().min(all.len());
+            let end = (start + usize::try_from(read.len).unwrap()).min(all.len());
+            reply(ServerBody::ToolArgs(protocol::ToolArgs {
+                of: read.of,
+                digest: args_digest(&all),
+                offset: read.offset,
+                total_size: all.len() as u64,
+                data: WireBytes::new(all.as_bytes()[start..end].to_vec()),
+            }))
+        }
+        ClientBody::ListApprovals(list) if shared.options.long_args => {
+            let all = long_args();
+            let mut approval = pending(list.session_id.unwrap_or(SESSION));
+            approval.args_preview = all.chars().take(20).collect();
+            approval.args_size = all.len() as u64;
+            approval.args_digest = args_digest(&all);
+            approval.args = Some(protocol::BlobRefW {
+                digest: args_digest(&all),
+                size: all.len() as u64,
+                media_type: String::from("application/json"),
+            });
+            reply(ServerBody::ApprovalList(ApprovalList {
+                approvals: vec![approval],
+                next: list.session_id.is_some().then_some(6),
+            }))
+        }
         ClientBody::ListApprovals(list) => reply(ServerBody::ApprovalList(ApprovalList {
-            approvals: vec![ApprovalSummaryW {
-                session_id: list.session_id.unwrap_or(SESSION),
-                approval_id: APPROVAL,
-                turn_id: TURN,
-                tool_call_id: ToolCallId::from_bytes([43; 16]),
-                tool: String::from("run_command"),
-                effects: vec![ToolEffect::RUN_PROCESS],
-                args_preview: String::from("{\"command\":\"cargo test\"}"),
-                args: None,
-                requested_at_ms: UnixMillis(4_000),
-                state: ApprovalState::PENDING,
-                by: None,
-            }],
+            approvals: vec![pending(list.session_id.unwrap_or(SESSION))],
+            next: None,
         })),
         ClientBody::Stop(_) => reply(ServerBody::StopAccepted(StopAccepted {
             stop_item_id: STOP_ITEM,
@@ -362,6 +384,38 @@ pub(crate) fn project() -> ProjectInfo {
     }
 }
 
+/// Arguments longer than one read.
+pub(crate) fn long_args() -> String {
+    format!("{{\"command\":\"echo {}\"}}", "é".repeat(700_000))
+}
+
+fn args_digest(text: &str) -> protocol::WireDigest {
+    let digest = event_records::re_exports::BlobDigest::of(text.as_bytes());
+    protocol::WireDigest::from_bytes(*digest.as_bytes())
+}
+
+/// The one approval this master lists.
+fn pending(session_id: SessionId) -> ApprovalSummaryW {
+    ApprovalSummaryW {
+        session_id,
+        approval_id: APPROVAL,
+        turn_id: TURN,
+        tool_call_id: ToolCallId::from_bytes([43; 16]),
+        tool: String::from("run_command"),
+        effects: vec![ToolEffect::RUN_PROCESS],
+        args_preview: String::from("{\"command\":\"cargo test\"}"),
+        args: None,
+        args_digest: protocol::WireDigest::from_bytes([5; 32]),
+        args_size: 24,
+        environment: None,
+        remember_scopes: Vec::new(),
+        requested_seq: 6,
+        requested_at_ms: UnixMillis(4_000),
+        state: ApprovalState::PENDING,
+        by: None,
+    }
+}
+
 fn archived_project() -> ProjectInfo {
     ProjectInfo {
         project_id: ARCHIVED_PROJECT,
@@ -387,6 +441,7 @@ pub(crate) fn session() -> SessionSummary {
         head_seq: 6,
         queued: 0,
         pending_approvals: 0,
+        oldest_approval: None,
         created_by: WireActor::Master,
         created_at_ms: UnixMillis(1_000),
         ext: Vec::new(),
@@ -502,6 +557,7 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
             served_model: Some(SERVED_MODEL.try_into().unwrap()),
             served_provider: None,
             replay: None,
+            intent_count: 0,
             ext: ExtList::empty(),
         }
         .into(),

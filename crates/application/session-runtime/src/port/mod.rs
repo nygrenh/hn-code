@@ -6,6 +6,7 @@
 use crate::prelude::*;
 
 use std::{
+    collections::BTreeMap,
     fmt,
     future::{Future, poll_fn},
     pin::pin,
@@ -24,7 +25,9 @@ use session::{
     re_exports::{ApprovalId, BlobRef, EffectSet, ItemId, ProfileId, ToolCallId, TurnId},
 };
 use tokio::{sync::mpsc, sync::oneshot, time::timeout};
-use turn_engine::{ApprovalVerdict, TurnDelta, TurnFact, TurnPhase, TurnPort};
+use turn_engine::{
+    ApprovalCancel, ApprovalVerdict, ParentEnd, TurnDelta, TurnFact, TurnPhase, TurnPort,
+};
 use work_queue::ResourceRequest;
 
 use crate::{
@@ -34,8 +37,14 @@ use crate::{
 };
 
 pub(crate) use spool::SpoolHandle;
+use tool::ToolSlot;
+#[cfg(test)]
+pub(crate) use tool::lock_mode;
 
+mod operation;
+mod script;
 mod spool;
+mod tool;
 
 pub(crate) type EngineReply<T> = oneshot::Sender<Result<T, turn_engine::Error>>;
 
@@ -46,6 +55,9 @@ pub(crate) enum ChildRequest {
     PendingSteer(EngineReply<Vec<ItemId>>),
     ReadPolicy(EngineReply<Policy>),
     AwaitApproval(ApprovalId, EngineReply<ApprovalVerdict>),
+    CancelApproval(ApprovalId, ApprovalCancel, EngineReply<()>),
+    ChildDigest(ToolCallId, EngineReply<session::re_exports::ChildDigest>),
+    OnAncestry(TurnId, EngineReply<bool>),
 }
 
 impl fmt::Debug for ChildRequest {
@@ -55,6 +67,13 @@ impl fmt::Debug for ChildRequest {
             Self::DeliverSteer(round, _) => {
                 formatter.debug_tuple("DeliverSteer").field(round).finish()
             }
+            Self::CancelApproval(id, reason, _) => formatter
+                .debug_tuple("CancelApproval")
+                .field(id)
+                .field(reason)
+                .finish(),
+            Self::ChildDigest(id, _) => formatter.debug_tuple("ChildDigest").field(id).finish(),
+            Self::OnAncestry(turn, _) => formatter.debug_tuple("OnAncestry").field(turn).finish(),
             Self::PendingSteer(_) => formatter.write_str("PendingSteer"),
             Self::ReadPolicy(_) => formatter.write_str("ReadPolicy"),
             Self::AwaitApproval(approval, _) => formatter
@@ -72,14 +91,6 @@ pub(crate) struct ChildMessage {
     pub(crate) request: ChildRequest,
 }
 
-/// The current tool call's folder lock, effects and spool.
-#[derive(Default)]
-struct ToolSlot {
-    effects: Option<(ToolCallId, EffectSet)>,
-    guard: Option<FolderGuard>,
-    spool: Option<(ToolCallId, Arc<dyn SessionSpool>)>,
-}
-
 /// The turn's view of its actor.
 pub(crate) struct ActorTurnPort {
     pub(crate) requests: mpsc::Sender<ChildMessage>,
@@ -89,6 +100,7 @@ pub(crate) struct ActorTurnPort {
     pub(crate) item: ItemId,
     pub(crate) profile: ProfileId,
     pub(crate) resources: Arc<dyn MasterResources>,
+    pub(crate) operations: crate::PhysicalOperations,
     pub(crate) folder: FolderLock,
     pub(crate) changes: Arc<ChangeRecorder>,
     pub(crate) spools: Arc<dyn SessionSpools>,
@@ -100,7 +112,9 @@ pub(crate) struct ActorTurnPort {
     model_permit: Mutex<Option<ResourcePermit>>,
     /// The current round, for the wait phases this port reports.
     round: AtomicU32,
-    tool: Mutex<ToolSlot>,
+    tool: Mutex<BTreeMap<ToolCallId, ToolSlot>>,
+    /// The call of each requested approval, until its verdict.
+    approvals: Mutex<BTreeMap<ApprovalId, ToolCallId>>,
 }
 
 /// Builds an [`ActorTurnPort`]; the slots start empty.
@@ -112,6 +126,7 @@ pub(crate) struct TurnPortParts {
     pub(crate) item: ItemId,
     pub(crate) profile: ProfileId,
     pub(crate) resources: Arc<dyn MasterResources>,
+    pub(crate) operations: crate::PhysicalOperations,
     pub(crate) folder: FolderLock,
     pub(crate) changes: Arc<ChangeRecorder>,
     pub(crate) spools: Arc<dyn SessionSpools>,
@@ -130,6 +145,7 @@ impl ActorTurnPort {
             item: parts.item,
             profile: parts.profile,
             resources: parts.resources,
+            operations: parts.operations,
             folder: parts.folder,
             changes: parts.changes,
             spools: parts.spools,
@@ -139,7 +155,8 @@ impl ActorTurnPort {
             resource_wait: parts.resource_wait,
             model_permit: Mutex::new(None),
             round: AtomicU32::new(0),
-            tool: Mutex::new(ToolSlot::default()),
+            tool: Mutex::new(BTreeMap::new()),
+            approvals: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -183,64 +200,14 @@ impl ActorTurnPort {
             .unwrap_or_else(PoisonError::into_inner) = permit;
     }
 
-    // A panic while holding the slot leaves a stale lock or spool that the turn's end drops.
-    fn slot(&self) -> MutexGuard<'_, ToolSlot> {
-        self.tool.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Takes the folder for `tool_call` by its effects, then commits `ToolCallStarted`.
-    async fn start_tool(
-        &self,
-        tool_call: ToolCallId,
-        fact: TurnFact,
-    ) -> Result<(), turn_engine::Error> {
-        let effects = self
-            .slot()
-            .effects
-            .filter(|(call, _)| *call == tool_call)
-            .map(|(_, effects)| effects);
-        let mode = effects.and_then(lock_mode);
-        let guard = match mode {
-            Some(mode) => Some(
-                self.report_wait(self.folder.acquire(mode), TurnPhase::WaitingForWorkspace)
-                    .await
-                    .map_err(|_busy| turn_engine::Error::workspace_busy())?,
-            ),
-            None => None,
-        };
-        if mode == Some(LockMode::Exclusive) {
-            self.changes.before_write(&self.cancel).await;
-        }
-        self.ask(|reply| ChildRequest::Commit(Box::new(fact), reply))
-            .await?;
-        self.slot().guard = guard;
-        Ok(())
-    }
-
-    /// Commits `ToolCallCompleted`, then releases the lock and discards the spool.
-    async fn complete_tool(
-        &self,
-        tool_call: ToolCallId,
-        fact: TurnFact,
-    ) -> Result<(), turn_engine::Error> {
+    /// Commits `fact`. A refusal after the turn was cut off yields once, so the engine
+    /// polls its cancellation before it reads the refusal as a failure.
+    async fn commit_fact(&self, fact: TurnFact) -> Result<(), turn_engine::Error> {
         let committed = self
             .ask(|reply| ChildRequest::Commit(Box::new(fact), reply))
             .await;
-        let spool = {
-            let mut slot = self.slot();
-            slot.guard = None;
-            slot.effects = None;
-            match slot.spool.take() {
-                Some((call, spool)) if call == tool_call && committed.is_ok() => Some(spool),
-                other => {
-                    slot.spool = other;
-                    None
-                }
-            }
-        };
-        if let Some(spool) = spool {
-            // A spool left behind is removed by the next open's cleanup.
-            let _discarded = timeout(self.store_deadline, spool.discard()).await;
+        if committed.is_err() && self.cancel.is_cancelled() {
+            tokio::task::yield_now().await;
         }
         committed
     }
@@ -257,10 +224,51 @@ impl fmt::Debug for ActorTurnPort {
 }
 
 impl TurnPort for ActorTurnPort {
+    fn open_script(
+        &self,
+        parent: ToolCallId,
+    ) -> BoxFuture<'_, Result<Box<dyn turn_engine::ScriptResources>, turn_engine::Error>> {
+        Box::pin(async move {
+            Ok(Box::new(script::Resources::new(self, parent).await?)
+                as Box<dyn turn_engine::ScriptResources>)
+        })
+    }
+
+    fn cancel_approval(
+        &self,
+        approval: ApprovalId,
+        reason: ApprovalCancel,
+    ) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
+        Box::pin(self.ask(move |reply| ChildRequest::CancelApproval(approval, reason, reply)))
+    }
+
+    fn child_digest(
+        &self,
+        parent: ToolCallId,
+    ) -> BoxFuture<'_, Result<session::re_exports::ChildDigest, turn_engine::Error>> {
+        Box::pin(self.ask(move |reply| ChildRequest::ChildDigest(parent, reply)))
+    }
+
+    fn start_child(
+        &self,
+        fact: TurnFact,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
+        Box::pin(async move {
+            let TurnFact::ToolCallStarted { tool_call, .. } = fact else {
+                return Err(port_error("invalid child start"));
+            };
+            self.start_tool(tool_call, fact, &cancel).await
+        })
+    }
+
     fn commit(&self, fact: TurnFact) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
         Box::pin(async move {
             match fact {
                 TurnFact::RoundStarted { round, .. } => {
+                    if self.operations.has_unresolved() {
+                        return Err(port_error("physical cleanup remains unresolved"));
+                    }
                     self.round.store(round, Ordering::Relaxed);
                     let request = ResourceRequest::model(self.profile);
                     let acquire = self.resources.acquire(request);
@@ -272,38 +280,33 @@ impl TurnPort for ActorTurnPort {
                             turn_engine::Error::port("model slot unavailable", source)
                         })?;
                     self.set_permit(Some(permit));
-                    let committed = self
-                        .ask(|reply| ChildRequest::Commit(Box::new(fact), reply))
-                        .await;
+                    let committed = self.commit_fact(fact).await;
                     if committed.is_err() {
                         self.set_permit(None);
                     }
                     committed
                 }
                 TurnFact::RoundCompleted { .. } => {
-                    let committed = self
-                        .ask(|reply| ChildRequest::Commit(Box::new(fact), reply))
-                        .await;
+                    let committed = self.commit_fact(fact).await;
                     self.set_permit(None);
                     committed
                 }
-                TurnFact::ToolCallRequested {
-                    tool_call, effects, ..
+                TurnFact::ToolCallRequested { .. } => self.request_tool(fact).await,
+                TurnFact::ApprovalRequested {
+                    approval,
+                    tool_call,
+                    ..
                 } => {
-                    self.slot().effects = Some((tool_call, effects));
-                    self.ask(|reply| ChildRequest::Commit(Box::new(fact), reply))
-                        .await
+                    self.approval_calls().insert(approval, tool_call);
+                    self.commit_fact(fact).await
                 }
                 TurnFact::ToolCallStarted { tool_call, .. } => {
-                    self.start_tool(tool_call, fact).await
+                    self.start_tool(tool_call, fact, &self.cancel).await
                 }
                 TurnFact::ToolCallCompleted { tool_call, .. } => {
                     self.complete_tool(tool_call, fact).await
                 }
-                fact => {
-                    self.ask(|reply| ChildRequest::Commit(Box::new(fact), reply))
-                        .await
-                }
+                fact => self.commit_fact(fact).await,
             }
         })
     }
@@ -355,7 +358,7 @@ impl TurnPort for ActorTurnPort {
         &self,
         approval: ApprovalId,
     ) -> BoxFuture<'_, Result<ApprovalVerdict, turn_engine::Error>> {
-        Box::pin(self.ask(move |reply| ChildRequest::AwaitApproval(approval, reply)))
+        Box::pin(self.approval_verdict(approval))
     }
 
     fn open_spool(
@@ -368,8 +371,24 @@ impl TurnPort for ActorTurnPort {
                 .map_err(|_elapsed| port_error("spool open timed out"))?
                 .map_err(|source| turn_engine::Error::port("spool open failed", source))?;
             self.live.open_output(SpoolKey::from(tool_call));
-            self.slot().spool = Some((tool_call, Arc::clone(&spool)));
+            self.slot().entry(tool_call).or_default().spool = Some(Arc::clone(&spool));
             Ok(Box::new(SpoolHandle(spool)) as Box<dyn OutputSpool>)
+        })
+    }
+
+    fn parent_end(&self) -> BoxFuture<'_, Result<Option<ParentEnd>, turn_engine::Error>> {
+        Box::pin(async move {
+            let parent = timeout(self.store_deadline, self.db.parent_turn(self.turn))
+                .await
+                .map_err(|_elapsed| port_error("parent turn read timed out"))?
+                .map_err(|source| turn_engine::Error::port("parent turn read failed", source))?;
+            Ok(parent.map(|parent| ParentEnd {
+                turn: parent.turn,
+                state: parent.state,
+                failure_class: parent.failure_class,
+                effects: parent.effects,
+                omitted_calls: parent.omitted_calls,
+            }))
         })
     }
 
@@ -387,17 +406,6 @@ impl TurnPort for ActorTurnPort {
             .map_err(|_elapsed| port_error("blob read timed out"))?
             .map_err(|source| turn_engine::Error::port("blob read failed", source))
         })
-    }
-}
-
-/// The folder mode a tool needs by its effects; `None` when it does not touch it.
-pub(crate) fn lock_mode(effects: EffectSet) -> Option<LockMode> {
-    if effects.contains(Effect::WriteWorkspace) || effects.contains(Effect::RunProcess) {
-        Some(LockMode::Exclusive)
-    } else if effects.contains(Effect::ReadWorkspace) {
-        Some(LockMode::Shared)
-    } else {
-        None
     }
 }
 

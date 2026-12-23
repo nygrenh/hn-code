@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use client_state::re_exports::{SessionId, TurnId};
 use client_state::view::{
-    BlockKind, BlockState, BlockView, BranchPosition, MessageOrigin, Q, TranscriptEntry, TurnView,
-    UserMessageView,
+    BlockKind, BlockState, BlockView, BranchPosition, MessageOrigin, Q, ToolCallView,
+    TranscriptEntry, TurnView, UserMessageView,
 };
 use iced::widget::{Space, column, container, row};
 use iced::{Element, Fill, Length};
@@ -45,6 +45,9 @@ pub(super) struct TranscriptCtx<'a> {
     pub(super) toggled: &'a HashSet<RowKey>,
     /// Approval answers and card editors.
     pub(super) layers: &'a crate::app::LayerStack,
+    pub(super) approvals: &'a crate::approvals::ApprovalsUi,
+    /// The pages of open scripts.
+    pub(super) scripts: &'a super::script::ScriptsUi,
     pub(super) model: &'a crate::model::Model,
     /// Whether intents reach a runtime.
     pub(super) connected: bool,
@@ -240,7 +243,7 @@ pub(super) fn turn<'a>(
         let element = match entry {
             TranscriptEntry::User(m) => user(cx, turn.id, prepared, m),
             TranscriptEntry::Block(b) => block(cx, prepared, b),
-            TranscriptEntry::Tool(t) => tool::view(cx, prepared, t),
+            TranscriptEntry::Tool(t) => tool::view(cx, prepared, turn, t),
         };
         if let Some(id) = row_id(entry) {
             let active = match (cx.layers.inline(), entry) {
@@ -250,10 +253,13 @@ pub(super) fn turn<'a>(
                         && edit.turn == turn.id
                         && user.origin == MessageOrigin::TurnStart
                 }
-                (Some(Layer::ApprovalEditor(edit)), TranscriptEntry::Tool(tool)) => tool
-                    .approval
-                    .as_ref()
-                    .is_some_and(|approval| (cx.session, approval.id) == edit.0),
+                (Some(Layer::ApprovalEditor(edit)), TranscriptEntry::Tool(tool)) => {
+                    let asks = |call: &ToolCallView| {
+                        let approval = call.approval.as_ref();
+                        approval.is_some_and(|a| (cx.session, a.id) == edit.0)
+                    };
+                    asks(tool) || turn.children(tool.id).any(asks)
+                }
                 (Some(_), _) => false,
             };
             let owned = crate::app::layers::item_gate(

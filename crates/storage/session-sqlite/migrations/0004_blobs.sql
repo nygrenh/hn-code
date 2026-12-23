@@ -2,8 +2,8 @@
 CREATE TABLE blobs (
   digest     BLOB PRIMARY KEY NOT NULL CHECK (length(digest) = 32),
   size       INTEGER NOT NULL CHECK (size BETWEEN 0 AND 67108864),
-  media_type TEXT NOT NULL CHECK (length(media_type) BETWEEN 3 AND 127),
-  created_at INTEGER NOT NULL CHECK (created_at >= 0)
+  created_at INTEGER NOT NULL CHECK (created_at >= 0),
+  UNIQUE (digest, size)
 ) STRICT;
 CREATE TABLE blob_refs (
   digest           BLOB NOT NULL REFERENCES blobs(digest),

@@ -158,9 +158,16 @@ fn effect_conversions_round_trip_and_keep_policy_meaning() {
             agent::Effect::RunProcess => event_records::Effect::RunProcess,
             agent::Effect::Network => event_records::Effect::Network,
             agent::Effect::External => event_records::Effect::External,
+            agent::Effect::Delegates => event_records::Effect::Delegates,
         };
         assert!(set.contains(record));
         let offered_in_ask = Policy::offered(Mode::Ask, set);
-        assert_eq!(offered_in_ask, effect == agent::Effect::ReadWorkspace);
+        assert_eq!(
+            offered_in_ask,
+            matches!(
+                effect,
+                agent::Effect::ReadWorkspace | agent::Effect::Delegates
+            )
+        );
     }
 }

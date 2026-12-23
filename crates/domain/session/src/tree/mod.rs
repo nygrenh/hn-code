@@ -1,7 +1,10 @@
 //! The turn tree carried in event payloads, and the active path (S3-3 §5.1).
 use crate::prelude::*;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use id_base::{ItemId, TurnId};
 
@@ -22,10 +25,12 @@ text_enum!(
 );
 
 /// Every turn of the session plus the shared active leaf.
+///
+/// Clones share the maps until a turn changes, so a tool fact never copies history.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TurnTree {
-    turns: BTreeMap<TurnId, TurnRecord>,
-    by_item: BTreeMap<ItemId, TurnId>,
+    turns: Arc<BTreeMap<TurnId, TurnRecord>>,
+    by_item: Arc<BTreeMap<ItemId, TurnId>>,
     active_leaf: Option<TurnId>,
 }
 
@@ -40,6 +45,18 @@ impl TurnTree {
         self.by_item
             .get(&item)
             .and_then(|turn| self.turns.get(turn))
+    }
+
+    /// Whether `ancestor` lies on the actual ancestry path from `leaf`, inclusive.
+    pub fn is_ancestor(&self, ancestor: TurnId, leaf: TurnId) -> bool {
+        let mut next = Some(leaf);
+        while let Some(turn) = next.and_then(|id| self.turns.get(&id)) {
+            if turn.turn_id == ancestor {
+                return true;
+            }
+            next = turn.parent_turn_id;
+        }
+        false
     }
 
     /// Returns every turn by id.
@@ -92,12 +109,12 @@ impl TurnTree {
     }
 
     pub(crate) fn insert(&mut self, turn: TurnRecord) {
-        self.by_item.insert(turn.item_id, turn.turn_id);
-        self.turns.insert(turn.turn_id, turn);
+        Arc::make_mut(&mut self.by_item).insert(turn.item_id, turn.turn_id);
+        Arc::make_mut(&mut self.turns).insert(turn.turn_id, turn);
     }
 
     pub(crate) fn turn_mut(&mut self, turn: TurnId) -> Option<&mut TurnRecord> {
-        self.turns.get_mut(&turn)
+        Arc::make_mut(&mut self.turns).get_mut(&turn)
     }
 
     pub(crate) fn set_active_leaf(&mut self, leaf: Option<TurnId>) {

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE turns SET state = ?1, failure_class = ?2, ending_effects = ?3, rounds = ?4,\n           usage_input = ?5, usage_output = ?6, usage_reasoning = ?7, usage_cache_read = ?8,\n           usage_cache_write = ?9, usage_cost = ?10, usage_upstream_cost = ?11, active_ms = ?12,\n           finished_seq = ?13, finished_at = ?14\n         WHERE turn_id = ?15 AND state = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "54830eecd6a8ffa9bbb15536fdc3577cb8555eb53bcdc6cae84fba9030349e48"
+}

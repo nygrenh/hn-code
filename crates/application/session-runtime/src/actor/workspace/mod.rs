@@ -41,7 +41,7 @@ pub(super) struct WorkspaceJob {
     pub(super) drain_deadline: Option<Instant>,
     pub(super) stop: Option<StopOrigin>,
     // Held for the whole item; dropping it releases the folder.
-    _guard: FolderGuard,
+    _guard: Arc<FolderGuard>,
 }
 
 impl WorkspaceJob {
@@ -163,11 +163,14 @@ impl SessionActor {
         command: ExecuteCommand,
         guard: FolderGuard,
     ) -> Result<(), Error> {
+        let guard = Arc::new(guard);
         let job = Job {
             item,
             command,
             folder: self.ports.project.folder.as_path().to_path_buf(),
             executor: Arc::clone(&self.ports.executor),
+            operations: self.ports.operations.clone(),
+            guard: Arc::clone(&guard),
             spools: Arc::clone(&self.ports.spools),
             live: Arc::clone(&self.live),
             store_deadline: self.config.parts().store_op_deadline,
@@ -200,16 +203,18 @@ impl SessionActor {
             return Ok(());
         };
         let deadline = Instant::now() + self.config.parts().stop_drain_deadline;
-        let _joined = job.owner.shutdown(deadline.into_std()).await;
-        let report = report.unwrap_or_else(|| JobReport {
-            end: session::WorkspaceActionEnd::Failed {
-                class: FailureClass::Internal,
-            },
-            exit_code: None,
-            output: None,
-            preview: String::new(),
-            duration: job.started.elapsed(),
-        });
+        let joined = job.owner.shutdown(deadline.into_std()).await;
+        let report = report
+            .filter(|_| joined.is_clean())
+            .unwrap_or_else(|| JobReport {
+                end: session::WorkspaceActionEnd::Failed {
+                    class: FailureClass::Internal,
+                },
+                exit_code: None,
+                output: None,
+                preview: String::new(),
+                duration: job.started.elapsed(),
+            });
         self.finish_job(&job, report).await
     }
 

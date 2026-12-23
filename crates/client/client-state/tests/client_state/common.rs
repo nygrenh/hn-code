@@ -330,6 +330,7 @@ pub(crate) fn summary(session: SessionId, title: &str, last_activity_ms: i64) ->
         head_seq: 0,
         queued: 0,
         pending_approvals: 0,
+        oldest_approval: None,
         created_by: WireActor::Master,
         created_at_ms: UnixMillis(1),
         ext: Vec::new(),

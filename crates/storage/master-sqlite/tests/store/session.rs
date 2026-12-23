@@ -468,7 +468,10 @@ async fn delete_begin_refuses_busy_sessions_and_writes_nothing() {
             summary(
                 5,
                 3,
-                SessionStatus::AwaitingApproval(ApprovalId::from_bytes([8; 16])),
+                SessionStatus::AwaitingApproval(
+                    ApprovalId::from_bytes([8; 16]),
+                    std::num::NonZeroU32::MIN,
+                ),
             ),
         ))
         .await
@@ -911,10 +914,20 @@ async fn a_stored_session_failing_validation_is_corrupt_for_every_reader() {
     let project = project(&fixture).await;
     fixture.session(project, 5).await;
     let raw = fixture.raw().await;
+    let mut conn = raw.pool().acquire().await.expect("connection");
+    sqlx::query!("PRAGMA ignore_check_constraints = ON")
+        .execute(&mut *conn)
+        .await
+        .expect("pragma");
     sqlx::query!("UPDATE sessions SET pending_approvals = 1")
-        .execute(raw.pool())
+        .execute(&mut *conn)
         .await
         .expect("tamper");
+    sqlx::query!("PRAGMA ignore_check_constraints = OFF")
+        .execute(&mut *conn)
+        .await
+        .expect("pragma");
+    drop(conn);
     let corrupt = ErrorKind::Corrupt {
         entity: CatalogEntity::Session,
         detail: "pending_approvals",

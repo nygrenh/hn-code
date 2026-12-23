@@ -70,11 +70,12 @@ open_code!(
         RunProcess = 3,
         Network = 4,
         External = 5,
+        Delegates = 6,
     }
 );
 open_code!(
     /// Policy decision for a tool call.
-    PolicyDecision { AutoAllowed = 1, RuleAllowed = 2, NeedsApproval = 3, NotPermitted = 4 }
+    PolicyDecision { AutoAllowed = 1, RuleAllowed = 2, NeedsApproval = 3, NotPermitted = 4, Delegated = 5 }
 );
 open_code!(
     /// Outcome of a tool call.

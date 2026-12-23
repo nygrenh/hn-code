@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::{fmt, sync::Arc};
 
-use agent::{ModelProvider, ToolRegistry};
+use agent::{ModelProvider, ToolComposition};
 use base::BoxFuture;
 use blobs::{BlobEntry, GcReport, GcRequest};
 use exec::CommandExecutor;
@@ -16,10 +16,12 @@ use session::{
 use turn_engine::ContextBudget;
 use work_queue::ResourceRequest;
 
+pub use physical::PhysicalOperations;
 pub use project::ProjectWorkspace;
 pub use spool::{SessionSpool, SessionSpools, SpoolKey};
 pub use store_blobs::StoreBlobs;
 
+mod physical;
 mod project;
 mod spool;
 mod store_blobs;
@@ -166,6 +168,18 @@ pub trait SessionBlobs: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// Reads a bounded range of an authorized blob.
+    /// # Errors
+    /// Blob errors leave storage unchanged.
+    fn read_range(
+        &self,
+        _blob: &BlobRef,
+        _offset: u64,
+        _len: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Lists the stored blobs in no particular order; the default lists none.
     ///
     /// # Errors
@@ -193,12 +207,14 @@ pub struct SessionPorts {
     pub store: Arc<dyn SessionStore>,
     /// Master-level resources.
     pub resources: Arc<dyn MasterResources>,
+    /// Retained physical native work across actor replacements.
+    pub operations: PhysicalOperations,
     /// Profiles and providers.
     pub models: Arc<dyn ModelResolver>,
     /// Session blobs.
     pub blobs: Arc<dyn SessionBlobs>,
     /// The tools offered to the model.
-    pub tools: Arc<dyn ToolRegistry>,
+    pub tools: Arc<ToolComposition>,
     /// Records which files of the project folder a turn changed.
     pub tracker: Arc<dyn ChangeTracker>,
     /// Runs `run_command` and `Execute` processes; its slots bound processes.
@@ -215,7 +231,7 @@ impl fmt::Debug for SessionPorts {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SessionPorts")
-            .field("tools", &self.tools.descriptors().len())
+            .field("tools", &self.tools.native_descriptors().len())
             .field("project", &self.project)
             .finish_non_exhaustive()
     }

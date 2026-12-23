@@ -43,13 +43,9 @@ impl AllowRule {
         }
         match &self.matcher {
             AllowMatcher::Any => true,
-            AllowMatcher::ArgvPrefix(pattern) => args.argv.is_some_and(|argv| {
-                let mut argv = argv.iter();
-                pattern
-                    .as_str()
-                    .split_whitespace()
-                    .all(|word| argv.next().is_some_and(|arg| arg == word))
-            }),
+            AllowMatcher::ArgvPrefix(pattern) => args
+                .argv
+                .is_some_and(|argv| starts_with(pattern.as_str(), argv.iter().map(String::as_str))),
             AllowMatcher::PathGlob(pattern) => {
                 !args.paths.is_empty()
                     && args
@@ -59,6 +55,12 @@ impl AllowRule {
             }
         }
     }
+}
+
+/// Whether `argv` starts with the pattern's words. A pattern without words matches nothing.
+pub(super) fn starts_with<'a>(pattern: &str, mut argv: impl Iterator<Item = &'a str>) -> bool {
+    let mut words = pattern.split_whitespace().peekable();
+    words.peek().is_some() && words.all(|word| argv.next() == Some(word))
 }
 
 impl TryFrom<records::AllowRule> for AllowRule {
@@ -126,6 +128,8 @@ pub struct ToolArgs<'a> {
 pub enum ToolDecision {
     /// Allowed by the mode.
     AutoAllowed,
+    /// A delegated model call.
+    Delegated,
     /// Allowed by a live rule.
     RuleAllowed(RuleId),
     /// Waits for a durable approval.
@@ -139,6 +143,7 @@ impl ToolDecision {
     pub const fn code(self) -> PolicyDecision {
         match self {
             Self::AutoAllowed => PolicyDecision::AutoAllowed,
+            Self::Delegated => PolicyDecision::Delegated,
             Self::RuleAllowed(_) => PolicyDecision::RuleAllowed,
             Self::NeedsApproval => PolicyDecision::NeedsApproval,
             Self::NotPermitted => PolicyDecision::NotPermitted,
@@ -159,6 +164,7 @@ impl ToolDecision {
     ) -> Result<Self, Error> {
         match (code, matched_rule) {
             (PolicyDecision::AutoAllowed, None) => Ok(Self::AutoAllowed),
+            (PolicyDecision::Delegated, None) => Ok(Self::Delegated),
             (PolicyDecision::RuleAllowed, Some(rule)) => Ok(Self::RuleAllowed(rule)),
             (PolicyDecision::NeedsApproval, None) => Ok(Self::NeedsApproval),
             (PolicyDecision::NotPermitted, None) => Ok(Self::NotPermitted),

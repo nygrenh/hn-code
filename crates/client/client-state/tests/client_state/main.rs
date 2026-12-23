@@ -6,6 +6,7 @@
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
+mod ahead;
 mod approvals;
 mod attention;
 mod branches;

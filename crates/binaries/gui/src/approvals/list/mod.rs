@@ -31,11 +31,20 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
     let transcript = app.model.transcript(e.session);
     let (headline, detail) = match &e.state {
         AttentionState::AwaitingApproval {
-            tool, args_preview, ..
-        } => (
-            client_present::approval_question(client_present::tool_kind(tool)),
-            Some(client_present::args_subject(tool, args_preview)),
-        ),
+            tool,
+            args_preview,
+            count,
+            ..
+        } => {
+            let subject = client_present::args_subject(tool, args_preview);
+            let more = (*count > 1).then(|| client_present::waiting_for_approval(*count));
+            let parts = [Some(subject), more].into_iter().flatten();
+            let detail: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
+            (
+                client_present::approval_question(client_present::tool_kind(tool)),
+                Some(detail.join(" · ")),
+            )
+        }
         AttentionState::TurnFailed { turn, class } => (
             "Work failed",
             Some(turn_detail(
@@ -89,9 +98,18 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
     ));
     let mut actions = vec![open];
     let (approval, feedback) = match &e.state {
-        AttentionState::AwaitingApproval { approval, .. } => {
+        AttentionState::AwaitingApproval {
+            approval,
+            tool,
+            args_preview,
+            ..
+        } => {
             let key = (e.session, *approval);
-            (Some(*approval), approval_actions(app, key, &mut actions))
+            let shown = !client_present::args_subject(tool, args_preview).is_empty();
+            (
+                Some(*approval),
+                approval_actions(app, key, shown, &mut actions),
+            )
         }
         AttentionState::None
         | AttentionState::TurnFailed { .. }
@@ -173,7 +191,8 @@ fn turn_detail(turn: Option<&TurnView>, lead: Option<String>) -> String {
         .join(" · ")
 }
 
-fn approval_actions(app: &App, key: Key, actions: &mut Vec<Action>) -> Option<String> {
+/// `shown` when the row says what the call acts on; without it only refusing is safe.
+fn approval_actions(app: &App, key: Key, shown: bool, actions: &mut Vec<Action>) -> Option<String> {
     let target = super::target(key);
     if let Some(answer) = super::answer(&app.model, key) {
         return Some(super::answer_text(&app.model, key.0, answer));
@@ -185,7 +204,12 @@ fn approval_actions(app: &App, key: Key, actions: &mut Vec<Action>) -> Option<St
         ("Approve", ActionKind::Primary, ActivityAnswer::Approve),
         ("Deny", ActionKind::Danger, ActivityAnswer::Deny),
     ] {
-        let state = if app.sink.is_some() {
+        let blind = !shown && matches!(answer, ActivityAnswer::Approve);
+        let state = if blind {
+            ActionState::Disabled(client_present::Wording::label(
+                "Open the session to see what it does",
+            ))
+        } else if app.sink.is_some() {
             ActionState::Enabled(Message::Approval(ApprovalMsg::Activity(key, answer)))
         } else {
             ActionState::Disabled(client_present::Wording::label("Connect hn-code to answer"))

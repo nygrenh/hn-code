@@ -19,6 +19,7 @@ mod janitor;
 mod lifecycle;
 mod open_files;
 mod pairing;
+mod physical;
 mod profiles;
 mod projects;
 mod queue;

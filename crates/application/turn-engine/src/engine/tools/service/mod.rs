@@ -1,0 +1,268 @@
+//! Drives one script: serial intake, concurrent children, the budget and one drain deadline.
+use crate::prelude::*;
+
+use agent::{
+    CallableSet, DelegatedTool, ScriptContext, ScriptOptions, ScriptPorts, ScriptSource,
+    ToolOutcome, re_exports::BoxFuture,
+};
+use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
+use session::re_exports::{FailureClass, ToolCallId};
+use tokio::time::{Instant, sleep_until};
+
+use super::{
+    Halt, Run, STEER_CUTOFF, admit,
+    clock::Clock,
+    error_outcome,
+    intake::{AbortReason, Intake, Latch, invalid},
+    native,
+    preview::PreviewOutput,
+};
+use crate::ScriptResources;
+
+async fn wait_deadline(deadline: Option<Instant>) {
+    if let Some(deadline) = deadline {
+        sleep_until(deadline).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
+pub(super) struct ChildService<'a, 'p> {
+    pub(super) run: &'a Run<'p>,
+    pub(super) intake: &'a Intake,
+    pub(super) clock: &'a Clock,
+    pub(super) callables: &'a CallableSet,
+    pub(super) parent: ToolCallId,
+    pub(super) round: u32,
+    pub(super) source: &'a ScriptSource,
+}
+
+/// What a finished script leaves for the parent's completion.
+pub(super) struct ScriptEnd {
+    pub(super) outcome: ToolOutcome,
+    /// A child was refused or denied: the round admits nothing more.
+    pub(super) denied: bool,
+    pub(super) halt: Option<Halt>,
+    pub(super) delivered: u32,
+    pub(super) unconsumed_reads: u32,
+}
+
+/// Runs one started parent until the adapter returned and every child closed.
+///
+/// # Errors
+///
+/// The halt that ends the turn when cleanup outlived the drain deadline: children or
+/// the adapter are then unresolved and the actor closes them from its own state.
+pub(super) async fn run(
+    run: &mut Run<'_>,
+    round: u32,
+    parent: ToolCallId,
+    tool: &dyn DelegatedTool,
+    script: (ScriptSource, ScriptOptions),
+    callables: CallableSet,
+    resources: &dyn ScriptResources,
+) -> Result<ScriptEnd, Halt> {
+    let parts = *run.spec.config.parts();
+    let (intake, mut requests) = Intake::new(
+        parts.max_pending_intent_bytes,
+        parts.max_result_bytes_in_flight,
+    );
+    let clock = Clock::new(run.budget_deadline);
+    let printed = PreviewOutput::new(resources);
+    let grace = parts.stop_drain_deadline;
+    let mut halt = None;
+    // The adapter's return, and the latch it saw.
+    let mut terminal: Option<(Result<ToolOutcome, agent::Error>, Option<Latch>)> = None;
+    let mut drain = None;
+    let resolved = {
+        let service = ChildService {
+            run,
+            intake: &intake,
+            clock: &clock,
+            callables: &callables,
+            parent,
+            round,
+            source: &script.0,
+        };
+        let mut children: FuturesUnordered<BoxFuture<'_, Result<(), Error>>> =
+            FuturesUnordered::new();
+        let mut admission: Option<BoxFuture<'_, Result<Option<admit::Child<'_>>, Error>>> = None;
+        let mut ordinal = 0_u32;
+        let mut keys = std::collections::HashSet::new();
+        let mut open = true;
+        let mut helper_deadline = None;
+        let context = ScriptContext::new(
+            run.spec.session_id,
+            parent,
+            script.0.clone(),
+            script.1,
+            callables.clone(),
+            ScriptPorts {
+                sub_calls: &intake,
+                reads: resources,
+                store: resources,
+                output: &printed,
+            },
+            intake.token.clone(),
+        );
+        let mut invocation = tool.invoke(context);
+        loop {
+            if open && intake.token.is_cancelled() {
+                open = false;
+                clock.close();
+                requests.close();
+            }
+            let idle = children.is_empty() && admission.is_none();
+            if idle && helper_deadline.is_none() && intake.reason() == Some(AbortReason::Steer) {
+                helper_deadline = Some(Instant::now() + grace);
+            }
+            if drain.is_none() && intake.execution_token.is_cancelled() {
+                drain = Some(Instant::now() + grace);
+            }
+            if idle && terminal.is_some() {
+                break true;
+            }
+            // Ends the turn; the first halt stands.
+            let mut fail = |new: Halt| {
+                intake.end_turn(halt.get_or_insert(new));
+            };
+            tokio::select! {
+                biased;
+                () = run.cancel.cancelled(), if !intake.halted() => fail(Halt::Stop),
+                () = wait_deadline(clock.deadline()), if drain.is_none() => fail(Halt::budget()),
+                () = wait_deadline(drain), if drain.is_some() => break false,
+                () = wait_deadline(helper_deadline), if drain.is_none() && terminal.is_none() => {
+                    fail(Halt::fail(FailureClass::Internal, "script did not stop for a steer"));
+                }
+                () = clock.changed(), if drain.is_none() => {}
+                () = intake.token.cancelled(), if open => {}
+                result = &mut invocation, if terminal.is_none() => {
+                    let reason = if result.is_ok() { AbortReason::Ended } else { AbortReason::Failed };
+                    terminal = Some((result, intake.latch()));
+                    intake.abort(reason, "");
+                }
+                Some(result) = children.next(), if !children.is_empty() => {
+                    if let Err(error) = result {
+                        fail(Halt::from_error(error, &run.cancel));
+                    }
+                }
+                admitted = admission_end(&mut admission), if admission.is_some() => {
+                    admission = None;
+                    match admitted {
+                        Ok(Some(child)) => {
+                            match ordinal.checked_add(1) {
+                                Some(next) => ordinal = next,
+                                None => fail(Halt::fail(
+                                    FailureClass::Internal,
+                                    "child ordinals are exhausted",
+                                )),
+                            }
+                            let mut child: BoxFuture<'_, _> =
+                                Box::pin(native::lifecycle(&service, child));
+                            // The first poll takes the folder ticket, so tickets follow
+                            // admission order.
+                            match (&mut child).now_or_never() {
+                                None => children.push(child),
+                                Some(Ok(())) => {}
+                                Some(Err(error)) => fail(Halt::from_error(error, &run.cancel)),
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => fail(Halt::from_error(error, &run.cancel)),
+                    }
+                }
+                Some(request) = requests.recv(), if open && admission.is_none() => {
+                    if keys.insert(request.request.key()) {
+                        admission = Some(Box::pin(admit::admit(&service, ordinal, request)));
+                    } else {
+                        let text = "duplicate child correlation key";
+                        let _gone = request.reply.send(Err(invalid(text)));
+                        intake.abort(AbortReason::Failed, text);
+                    }
+                }
+            }
+        }
+    };
+    let (budget, paused) = clock.finish();
+    run.budget_deadline = budget;
+    run.paused += paused;
+    run.drain_deadline = Some(drain.unwrap_or_else(|| Instant::now() + grace));
+    let Some((result, seen)) = terminal.filter(|_| resolved) else {
+        run.drain_timed_out = true;
+        return Err(halt.unwrap_or_else(|| {
+            Halt::fail(FailureClass::Internal, "script cleanup is unresolved")
+        }));
+    };
+    if run.cancel.is_cancelled() {
+        halt.get_or_insert(Halt::Stop);
+    }
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        // The first reason to end stands; an error after it is part of the cleanup.
+        Err(_after_cutoff) if seen.is_some() => ToolOutcome::new(agent::ToolStatus::Cancelled, ""),
+        Err(error) => {
+            let error = Error::from_agent(error);
+            let outcome = error_outcome(&format!("the script could not run: {}", error.message()));
+            halt.get_or_insert_with(|| Halt::from_error(error, &run.cancel));
+            outcome
+        }
+    };
+    let mut outcome = conclude(outcome, intake.latch());
+    if outcome.output_preview().is_empty() {
+        outcome = outcome.with_preview(printed.text());
+    }
+    Ok(ScriptEnd {
+        outcome,
+        denied: intake.denied(),
+        halt,
+        delivered: intake.delivered(),
+        unconsumed_reads: intake.unconsumed_reads(),
+    })
+}
+
+/// Applies the first abort reason to the adapter's outcome, keeping its text.
+fn conclude(outcome: ToolOutcome, latch: Option<Latch>) -> ToolOutcome {
+    let Some(Latch { reason, detail }) = latch else {
+        return outcome;
+    };
+    let failed = |message: &str| agent::ToolStatus::Error {
+        message: message.to_owned(),
+    };
+    let (status, lead) = match reason {
+        AbortReason::Ended => return outcome,
+        AbortReason::Failed => match outcome.status() {
+            agent::ToolStatus::Ok | agent::ToolStatus::Cancelled => {
+                let lead = if detail.is_empty() {
+                    "script aborted".to_owned()
+                } else {
+                    detail
+                };
+                (failed(&lead), lead)
+            }
+            // The adapter already says how its script failed.
+            agent::ToolStatus::Error { .. } | agent::ToolStatus::TimedOut => return outcome,
+        },
+        AbortReason::Permission => (
+            failed(&detail),
+            format!(
+                "script ended: {detail}. Respect this: do not attempt the same effect another way"
+            ),
+        ),
+        AbortReason::Deadline => (
+            agent::ToolStatus::TimedOut,
+            format!("script ended: {detail}"),
+        ),
+        AbortReason::Halt => (agent::ToolStatus::Cancelled, detail),
+        AbortReason::Steer => (agent::ToolStatus::Cancelled, STEER_CUTOFF.to_owned()),
+    };
+    super::ended_as(outcome, status, &lead)
+}
+
+async fn admission_end<'a>(
+    admission: &mut Option<BoxFuture<'a, Result<Option<admit::Child<'a>>, Error>>>,
+) -> Result<Option<admit::Child<'a>>, Error> {
+    match admission {
+        Some(admission) => admission.await,
+        None => std::future::pending().await,
+    }
+}

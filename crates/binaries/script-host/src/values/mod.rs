@@ -2,7 +2,7 @@ use crate::prelude::*;
 
 use std::collections::BTreeSet;
 
-use frame_protocol::Value;
+use frame_protocol::{MAX_STORED_LEVELS, Value};
 use monty_types::{
     CallArgs, MontyObject, ObjectRef,
     unstable::{self, MontyNode},
@@ -19,11 +19,23 @@ const MAX_ARGS: usize = 4 * 1024 * 1024;
 /// The value budget charges every visited node, including shared subgraphs.
 pub(crate) struct Export {
     remaining: usize,
+    levels: usize,
 }
 
 impl Export {
     pub(crate) const fn new(limit: usize) -> Self {
-        Self { remaining: limit }
+        Self {
+            remaining: limit,
+            levels: MAX_DEPTH,
+        }
+    }
+
+    /// A budget for `store`, whose values may nest less deeply.
+    pub(crate) const fn stored(limit: usize) -> Self {
+        Self {
+            remaining: limit,
+            levels: MAX_STORED_LEVELS,
+        }
     }
 
     fn charge(&mut self, bytes: usize) -> Result<(), Error> {
@@ -39,8 +51,14 @@ impl Export {
     }
 
     fn convert(&mut self, value: ObjectRef<'_>, depth: usize) -> Result<Value, Error> {
-        if depth >= MAX_DEPTH {
-            return Err(host_err!(Value, "value exceeds nesting limit"));
+        if depth >= self.levels {
+            return Err(host_err!(
+                Nesting,
+                format!(
+                    "the value nests deeper than {} levels; flatten it or pass json.dumps(value)",
+                    self.levels
+                )
+            ));
         }
         self.charge(16)?;
         match unstable::node(value) {

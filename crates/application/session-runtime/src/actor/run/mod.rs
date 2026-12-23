@@ -33,10 +33,10 @@ impl SessionActor {
     pub async fn run(mut self) -> Result<(), Error> {
         self.collect_on_open().await;
         match self.drive().await {
-            Ok(waiters) => self.close(waiters).await,
+            Ok(waiters) => Box::pin(self.close(waiters)).await,
             // A cancel racing a step refuses the next child: a shutdown, not a fault.
             Err(error) if self.token.is_cancelled() && error.is_spawn_refused() => {
-                self.close(Vec::new()).await
+                Box::pin(self.close(Vec::new())).await
             }
             Err(error) => self.fail(error).await,
         }
@@ -45,6 +45,8 @@ impl SessionActor {
     /// Returns the shutdown waiters once the actor should close.
     async fn drive(&mut self) -> Result<Vec<tokio::sync::oneshot::Sender<()>>, Error> {
         loop {
+            // Read first: a closure during scheduling must wake the next pass.
+            let closures = self.ports.operations.closures();
             self.schedule().await?;
             let drain = self.turn.as_ref().and_then(|child| child.drain_deadline);
             let job_drain = self.job.as_ref().and_then(|job| job.drain_deadline);
@@ -68,6 +70,11 @@ impl SessionActor {
                 admitted = turn::admitted(self.admission.as_mut()) => {
                     self.on_admitted(admitted).await?;
                 }
+                () = self.ports.operations.closed_since(closures) => {
+                    if self.turn.is_none() && self.job.is_none() && !self.ports.operations.is_active() {
+                        self.discard_spools(&[]).await;
+                    }
+                },
                 () = self.live.spill_wanted() => self.flush_spills().await,
                 () = sleep_until(drain.unwrap_or_else(Instant::now)), if drain.is_some() => {
                     self.on_drain_timeout().await?;

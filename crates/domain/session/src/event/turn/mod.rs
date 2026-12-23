@@ -156,11 +156,15 @@ pub enum TurnEnd {
     Stopped {
         /// The Stop record.
         stop_item_id: Option<ItemId>,
+        /// Whether world-changing work started during the turn.
+        effects: Effects,
     },
     /// Failed.
     Failed {
         /// The class.
         class: FailureClass,
+        /// Whether world-changing work started during the turn.
+        effects: Effects,
         /// A sanitised message without provider secrets.
         message: Option<BoundedText<1024>>,
         /// The provider's own error text: untrusted, shown only as a quote.
@@ -175,17 +179,34 @@ pub enum TurnEnd {
     },
 }
 
+impl TurnEnd {
+    /// Returns effect evidence for an unsuccessful turn.
+    pub const fn ending_effects(&self) -> Option<Effects> {
+        match self {
+            Self::Completed => None,
+            Self::Stopped { effects, .. }
+            | Self::Failed { effects, .. }
+            | Self::Interrupted { effects, .. } => Some(*effects),
+        }
+    }
+}
+
 impl fmt::Debug for TurnEnd {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Completed => formatter.write_str("Completed"),
-            Self::Stopped { stop_item_id } => formatter
+            Self::Stopped {
+                stop_item_id,
+                effects,
+            } => formatter
                 .debug_struct("Stopped")
                 .field("stop_item_id", stop_item_id)
+                .field("effects", effects)
                 .finish(),
-            Self::Failed { class, .. } => formatter
+            Self::Failed { class, effects, .. } => formatter
                 .debug_struct("Failed")
                 .field("class", class)
+                .field("effects", effects)
                 .finish_non_exhaustive(),
             Self::Interrupted { effects, reason } => formatter
                 .debug_struct("Interrupted")
@@ -242,10 +263,12 @@ fn end_from_body(body: &records::TurnFinished) -> Result<TurnEnd, Error> {
         return Err(invalid("failure_class", "class is set exactly when failed"));
     }
     let interrupted = body.outcome == Outcome::Interrupted;
-    if body.effects.is_some() != interrupted || body.interrupt_reason.is_some() != interrupted {
+    if body.effects.is_some() != (body.outcome != Outcome::Completed)
+        || body.interrupt_reason.is_some() != interrupted
+    {
         return Err(invalid(
             "effects",
-            "effects and reason are set exactly when interrupted",
+            "effect evidence is required for unsuccessful turns and reason for interruption",
         ));
     }
     if body.stop_item_id.is_some() && body.outcome != Outcome::Stopped {
@@ -267,10 +290,12 @@ fn end_from_body(body: &records::TurnFinished) -> Result<TurnEnd, Error> {
         body.interrupt_reason,
     ) {
         (Outcome::Completed, ..) => Ok(TurnEnd::Completed),
-        (Outcome::Stopped, ..) => Ok(TurnEnd::Stopped {
+        (Outcome::Stopped, _, Some(effects), _) => Ok(TurnEnd::Stopped {
             stop_item_id: body.stop_item_id,
+            effects: effects_from_record(effects)?,
         }),
-        (Outcome::Failed, Some(class), ..) => Ok(TurnEnd::Failed {
+        (Outcome::Failed, Some(class), Some(effects), _) => Ok(TurnEnd::Failed {
+            effects: effects_from_record(effects)?,
             class: class_from_record(class)?,
             message: body.message.clone(),
             detail: body.provider_detail.clone(),
@@ -306,17 +331,23 @@ impl TryFrom<TurnFinished> for records::TurnFinished {
         };
         match event.end {
             TurnEnd::Completed => {}
-            TurnEnd::Stopped { stop_item_id } => {
+            TurnEnd::Stopped {
+                stop_item_id,
+                effects,
+            } => {
                 body.outcome = records::TurnOutcome::Stopped;
                 body.stop_item_id = stop_item_id;
+                body.effects = Some(effects_to_record(effects));
             }
             TurnEnd::Failed {
                 class,
+                effects,
                 message,
                 detail,
             } => {
                 body.outcome = records::TurnOutcome::Failed;
                 body.failure_class = Some(class_to_record(class));
+                body.effects = Some(effects_to_record(effects));
                 body.message = message;
                 body.provider_detail = detail;
             }
@@ -394,6 +425,8 @@ pub struct ModelCallCompleted {
     pub status: ModelCallStatus,
     /// The provider's finish reason.
     pub finish_reason: Option<FinishReason>,
+    /// Representable tool intents produced by a ToolUse model call.
+    pub intent_count: u32,
     /// The failure class.
     pub error_class: Option<FailureClass>,
     /// The usage.
@@ -419,6 +452,7 @@ impl TryFrom<records::ModelCallCompleted> for ModelCallCompleted {
             round: body.round,
             status: body.status,
             finish_reason: body.finish_reason,
+            intent_count: body.intent_count,
             error_class: body.error_class.map(class_from_record).transpose()?,
             usage: body.usage,
             latency_ms: body.latency_ms,
@@ -439,6 +473,7 @@ impl TryFrom<ModelCallCompleted> for records::ModelCallCompleted {
             round: event.round,
             status: event.status,
             finish_reason: event.finish_reason,
+            intent_count: event.intent_count,
             error_class: event.error_class.map(class_to_record),
             usage: event.usage,
             latency_ms: event.latency_ms,
@@ -450,6 +485,16 @@ impl TryFrom<ModelCallCompleted> for records::ModelCallCompleted {
         })
     }
 }
+
+mirror_event!(
+    /// The admitted prefix of a ToolUse round has closed.
+    RoundAdmissionClosed {
+        turn_id: TurnId,
+        round: u32,
+        admission: records::RoundAdmission,
+    }
+);
+debug_fields!(RoundAdmissionClosed: turn_id, round, admission);
 
 mirror_event!(
     /// A streamed block opened.

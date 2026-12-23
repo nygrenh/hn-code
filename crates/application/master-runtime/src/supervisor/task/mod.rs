@@ -14,8 +14,8 @@ use observe_base::tracing::warn;
 use runtime_base::CancellationToken;
 use session::SessionKey;
 use session_runtime::{
-    IndexWatch, MasterResources, ModelResolver, ProjectWorkspace, SessionActor, SessionHandle,
-    SessionPorts,
+    IndexWatch, MasterResources, ModelResolver, PhysicalOperations, ProjectWorkspace, SessionActor,
+    SessionHandle, SessionPorts,
 };
 use tokio::sync::mpsc;
 
@@ -80,6 +80,7 @@ pub(super) async fn actor_task(
     generation: u64,
     token: CancellationToken,
     events: mpsc::UnboundedSender<Event>,
+    operations: PhysicalOperations,
 ) -> Result<(), Infallible> {
     let mut guard = ExitGuard {
         session_id,
@@ -87,7 +88,12 @@ pub(super) async fn actor_task(
         events: events.clone(),
         exit: None,
     };
-    guard.exit = Some(run(&context, session_id, generation, &token, &events).await);
+    guard.exit = Some(
+        run(
+            &context, session_id, generation, &token, &events, operations,
+        )
+        .await,
+    );
     Ok(())
 }
 
@@ -97,6 +103,7 @@ async fn run(
     generation: u64,
     token: &CancellationToken,
     events: &mpsc::UnboundedSender<Event>,
+    operations: PhysicalOperations,
 ) -> Exit {
     let shared = &context.shared;
     let epoch = shared
@@ -126,6 +133,7 @@ async fn run(
     let ports = SessionPorts {
         store: Arc::clone(&shared.ports.session_store),
         resources: Arc::clone(&context.resources) as Arc<dyn MasterResources>,
+        operations,
         models: Arc::clone(&context.models) as Arc<dyn ModelResolver>,
         blobs,
         tools: Arc::clone(&shared.ports.tools),

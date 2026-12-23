@@ -354,8 +354,9 @@ fn list_approvals_reads_typed_summaries() {
     let mut harness = Harness::ready();
     let (id, effects) = harness.intent(Intent::Read(ReadRequest::ListApprovals {
         master: master(),
-        session: None,
+        session: Some(SESSION),
         filter: ApprovalFilter::Recent,
+        before: Some(40),
         limit: 10,
     }));
     let frame = sends(&effects)
@@ -366,7 +367,8 @@ fn list_approvals_reads_typed_summaries() {
         panic!("matched above");
     };
     assert_eq!(list.state, WireFilter::Recent);
-    assert_eq!(list.session_id, None);
+    assert_eq!(list.session_id, Some(SESSION));
+    assert_eq!(list.before, Some(40));
     let corr = frame.parts.corr;
     let effects = harness.reply(
         corr,
@@ -380,19 +382,107 @@ fn list_approvals_reads_typed_summaries() {
                 effects: vec![protocol::ToolEffect::new(3)],
                 args_preview: String::from("cargo test"),
                 args: None,
+                args_digest: protocol::WireDigest::from_bytes([0; 32]),
+                args_size: 0,
+                environment: None,
+                remember_scopes: Vec::new(),
+                requested_seq: 39,
                 requested_at_ms: UnixMillis(5),
                 state: WireState::TIMED_OUT,
                 by: Some(WireActor::Master),
             }],
+            next: Some(39),
         }),
     );
-    let [IntentStatus::Completed(IntentReply::Approvals(approvals))] =
+    let [IntentStatus::Completed(IntentReply::Approvals { approvals, next })] =
         statuses(&effects, id).as_slice()
     else {
         panic!("approval listing");
     };
+    assert_eq!(*next, Some(39), "the next page starts below the last row");
+    assert_eq!(approvals[0].requested_seq, 39);
     assert_eq!(approvals[0].session, qsession());
     assert_eq!(approvals[0].state, ApprovalState::TimedOut);
     assert_eq!(approvals[0].effects, [ToolEffect::RunProcess]);
     assert_eq!(approvals[0].by, Some(Actor::Master));
+}
+
+#[test]
+fn exact_approval_arguments_are_bound_to_identity_and_full_digest() {
+    use hn_code_client_state::view::{BlobTextStep, ToolArgsOf, ToolArgsText, ToolArgsView};
+    let text = b"{}";
+    let digest = event_records::re_exports::BlobDigest::of(text);
+    let mut reader =
+        ToolArgsText::new(qsession(), ToolArgsOf::Approval(APPROVAL), digest, 2, 1).unwrap();
+    assert!(matches!(
+        reader.start().unwrap(),
+        BlobTextStep::Read(ReadRequest::ReadToolArgs {
+            of: ToolArgsOf::Approval(APPROVAL),
+            offset: 0,
+            len: 1,
+            ..
+        })
+    ));
+    let wrong = ToolArgsView {
+        of: ToolArgsOf::Approval(id_base::ApprovalId::from_bytes([99; 16])),
+        digest,
+        offset: 0,
+        total_size: 2,
+        data: vec![b'{'],
+    };
+    let _refused = reader.push(wrong).unwrap_err();
+    let first = ToolArgsView {
+        of: ToolArgsOf::Approval(APPROVAL),
+        digest,
+        offset: 0,
+        total_size: 2,
+        data: vec![b'{'],
+    };
+    assert!(matches!(
+        reader.push(first).unwrap(),
+        BlobTextStep::Read(ReadRequest::ReadToolArgs {
+            offset: 1,
+            len: 1,
+            ..
+        })
+    ));
+    let last = ToolArgsView {
+        of: ToolArgsOf::Approval(APPROVAL),
+        digest,
+        offset: 1,
+        total_size: 2,
+        data: vec![b']'],
+    };
+    let _forged = reader.push(last).unwrap_err();
+}
+
+#[test]
+fn children_page_at_verified_head_requires_matching_hash() {
+    let (mut harness, _, _) = running_turn();
+    let head = harness.session_view().head_seq;
+    let (id, effects) = harness.intent(Intent::Read(ReadRequest::ReadChildren {
+        session: qsession(),
+        parent: CALL,
+        cursor: None,
+        byte_limit: 4096,
+    }));
+    let frame = sends(&effects)
+        .into_iter()
+        .find(|frame| matches!(frame.body, ClientBody::ReadChildren(_)))
+        .unwrap();
+    let effects = harness.reply(
+        frame.parts.corr,
+        ServerBody::ChildrenPage(protocol::ChildrenPage {
+            head_seq: head,
+            head_hash: protocol::WireEventHash::from_bytes([0; 32]),
+            total: 0,
+            rows: vec![],
+            next: None,
+        }),
+    );
+    assert_eq!(
+        statuses(&effects, id),
+        [&IntentStatus::Failed(IntentFailure::MalformedResponse)]
+    );
+    assert_eq!(harness.session_view().head_seq, head);
 }

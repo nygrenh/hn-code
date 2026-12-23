@@ -32,6 +32,7 @@ fn assemble_view(view: &BranchView, budget: ContextBudget, caps: ProviderCaps) -
         caps,
         budget,
         blob_texts: &BlobTexts::new(),
+        parent: None,
     })
     .expect("assembles")
 }
@@ -171,6 +172,7 @@ fn view_not_ending_with_the_current_turn_is_corrupt() {
         caps: CAPS,
         budget: ContextBudget::default(),
         blob_texts: &BlobTexts::new(),
+        parent: None,
     })
     .expect_err("corrupt view");
     assert_eq!(error.kind(), ErrorKind::CorruptView { field: "turns" });

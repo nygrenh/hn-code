@@ -22,7 +22,7 @@ table_row!(RuleRow,
 
 table_row!(TurnRow,
     "INSERT INTO turns (turn_id, item_id, supersedes_turn_id, origin, depth, state, profile_id, provider_kind,
-       model, mode, failure_class, interrupted_effects, rounds, usage_cost, usage_upstream_cost, active_ms,
+       model, mode, failure_class, ending_effects, rounds, usage_cost, usage_upstream_cost, active_ms,
        started_seq, finished_seq, started_at, finished_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
     { id: Vec<u8>, item: Vec<u8>, supersedes: Option<Vec<u8>>, origin: String, depth: i64, state: String,
@@ -37,7 +37,7 @@ table_row!(MessageRow,
       blob: Option<Vec<u8>>, preview: Option<String>, len: i64, seq: i64 });
 
 table_row!(AttachmentRow,
-    "INSERT INTO message_attachments (message_id, ordinal, digest, name) VALUES (?1, ?2, ?3, ?4)",
+    "INSERT INTO message_attachments (message_id, ordinal, digest, name, media_type) VALUES (?1, ?2, ?3, ?4, 'text/plain')",
     { message: Vec<u8>, ordinal: i64, digest: Vec<u8>, name: String });
 
 table_row!(BlockRow,
@@ -50,8 +50,8 @@ table_row!(BlockRow,
 table_row!(CallRow,
     "INSERT INTO model_calls (turn_id, round, profile_id, model, status, usage_input, usage_cost,
        usage_upstream_cost, latency_ms, first_event_ms, served_model, served_provider, replay_format,
-       replay_inline, replay_blob, context_bytes, started_seq, completed_seq)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+       replay_inline, replay_blob, context_bytes, started_seq, completed_seq, intent_count)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, CASE WHEN ?18 IS NULL THEN NULL ELSE 0 END)",
     { turn: Vec<u8>, round: i64, profile: Vec<u8>, model: String, status: Option<String>, input: Option<i64>,
       cost: Option<i64>, upstream_cost: Option<i64>, latency: Option<i64>, first_event: Option<i64>,
       served_model: Option<String>, served_provider: Option<String>, replay_format: Option<String>,
@@ -59,10 +59,10 @@ table_row!(CallRow,
       completed: Option<i64> });
 
 table_row!(ToolRow,
-    "INSERT INTO tool_calls (tool_call_id, turn_id, round, ordinal, provider_call_id, tool_name, effects, args_inline,
+    "INSERT INTO tool_calls (tool_call_id, turn_id, round, origin, ordinal, provider_call_id, tool_name, effects, args_inline,
        args_blob, args_preview, decision, matched_rule, state, status, summary, output_preview, output_truncated,
-       diff_blob, diff_files, diff_insertions, diff_deletions, duration_ms, requested_seq)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+       diff_blob, diff_files, diff_insertions, diff_deletions, duration_ms, requested_seq, subject, args_digest, args_size)
+     VALUES (?1, ?2, ?3, 'model', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, x'227265667573616c22', zeroblob(32), 2)",
     { id: Vec<u8>, turn: Vec<u8>, round: i64, ordinal: i64, provider: String, tool: String, effects: i64,
       inline: Option<String>, blob: Option<Vec<u8>>, preview: Option<String>, decision: String,
       rule: Option<Vec<u8>>, state: String, status: Option<String>, summary: Option<String>,
@@ -72,7 +72,7 @@ table_row!(ToolRow,
 table_row!(ApprovalRow,
     "INSERT INTO approvals (approval_id, item_id, turn_id, tool_call_id, tool_name, effects, args_preview, state,
        requested_at, timeout_at, requested_seq, resolved_seq, resolved_at, resolved_by_kind, resolved_by_device,
-       deny_reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+       deny_reason, args_digest, args_size, remember_scopes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, zeroblob(32), 2, x'5b5d')",
     { id: Vec<u8>, item: Vec<u8>, turn: Vec<u8>, call: Vec<u8>, tool: String, effects: i64, preview: String,
       state: String, requested_at: i64, timeout_at: Option<i64>, requested: i64, resolved: Option<i64>,
       resolved_at: Option<i64>, kind: Option<String>, device: Option<Vec<u8>>, reason: Option<String> });
@@ -210,10 +210,12 @@ async fn turns_checks_refuse_bad_rows() {
         "provider too long" => |row| row.provider = "x".repeat(33),
         "model too long" => |row| row.model = "x".repeat(129),
         "mode" => |row| row.mode = "yolo".to_owned(),
-        "failed without class" => |row| { row.state = "failed".to_owned(); row.finished = Some(2); },
+        "failed without class" => |row| { row.state = "failed".to_owned(); row.finished = Some(2); row.effects = Some("none".to_owned()); },
+        "failed without effects" => |row| { row.state = "failed".to_owned(); row.finished = Some(2); row.class = Some("internal".to_owned()); },
+        "stopped without effects" => |row| { row.state = "stopped".to_owned(); row.finished = Some(2); },
         "class without failed" => |row| row.class = Some("internal".to_owned()),
         "interrupted without effects" => |row| { row.state = "interrupted".to_owned(); row.finished = Some(2); },
-        "effects without interrupted" => |row| row.effects = Some("none".to_owned()),
+        "effects while running" => |row| row.effects = Some("none".to_owned()),
         "bad effects" => |row| { row.state = "interrupted".to_owned(); row.finished = Some(2); row.effects = Some("maybe".to_owned()); },
         "negative rounds" => |row| row.rounds = -1,
         "negative cost" => |row| row.cost = Some(-1),
@@ -471,15 +473,11 @@ async fn approvals_checks_refuse_bad_rows() {
 }
 
 #[tokio::test]
-async fn two_pending_approvals_for_one_item_are_refused() {
+async fn two_pending_approvals_for_one_item_are_accepted() {
     let (db, _dir) = empty_database().await;
     let mut tx = begin_deferred(&db).await;
     approval_row(1).insert(&mut tx).await.expect("first");
-    assert_code(
-        approval_row(2).insert(&mut tx).await,
-        CONSTRAINT_UNIQUE,
-        "second pending approval",
-    );
+    approval_row(2).insert(&mut tx).await.expect("second");
     tx.rollback().await.expect("rollback");
 }
 

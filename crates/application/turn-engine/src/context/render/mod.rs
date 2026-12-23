@@ -9,27 +9,49 @@ use agent::{
 };
 use session::{
     BlockRecord, BlockState, BranchTurn, MessageRecord, ToolCallRecord,
-    re_exports::{ArgsContent, Content, ReplayBody, ReplayContent, ToolStatus},
+    re_exports::{ArgsContent, Content, ReplayBody, ReplayContent, ToolOrigin},
 };
 
 use super::BlobTexts;
 use crate::convert::block_kind_from_record;
 
+mod result;
+
+/// A rendered turn, or why it has no usable rendering.
+pub(super) enum Rendered {
+    Messages(Vec<ChatMessage>),
+    /// Larger than the room given; rendering stopped there.
+    TooLarge,
+    /// The provider needs replay state that no longer matches the sent tool calls.
+    Unreplayable,
+}
+
 /// Per round: its user or steer messages, the assistant message, then the results.
+/// Stops at the round that passes `room` bytes.
 pub(super) fn render_turn(
     turn: &BranchTurn,
     caps: ProviderCaps,
     texts: &BlobTexts,
-) -> Result<Vec<ChatMessage>, Error> {
+    room: u64,
+) -> Result<Rendered, Error> {
     let rounds: BTreeSet<u32> = turn
         .messages
         .iter()
         .map(|message| message.before_round)
         .chain(turn.blocks.iter().map(|block| block.round))
         .chain(turn.tool_calls.iter().map(|call| call.round))
+        .chain(turn.rounds.iter().map(|record| record.round))
         .collect();
     let mut messages = Vec::new();
+    let mut used = 0_u64;
+    let mut counted = 0;
     for round in rounds {
+        let added = messages.get(counted..).map_or(0, super::rendered_bytes);
+        used = used.saturating_add(added);
+        counted = messages.len();
+        if used > room {
+            return Ok(Rendered::TooLarge);
+        }
         let user = turn.messages.iter().filter(|m| m.before_round == round);
         messages.extend(user.filter_map(|message| user_message(message, texts)));
         let mut blocks: Vec<&BlockRecord> = turn
@@ -45,10 +67,24 @@ pub(super) fn render_turn(
         let mut calls: Vec<&ToolCallRecord> = turn
             .tool_calls
             .iter()
-            .filter(|call| call.round == round)
+            .filter(|call| call.round == round && call.origin.parent().is_none())
             .collect();
-        calls.sort_by_key(|call| call.ordinal);
+        calls.sort_by_key(|call| call.origin.ordinal());
+        let omitted = turn
+            .rounds
+            .iter()
+            .find(|record| record.round == round)
+            .and_then(|record| record.admission)
+            .is_some_and(|admission| admission.cutoff.is_some());
+        let sanitized = calls
+            .iter()
+            .any(|call| call.decision != session::ToolDecision::Delegated);
         if blocks.is_empty() && calls.is_empty() {
+            if omitted {
+                messages.push(ChatMessage::User {
+                    text: "[Unadmitted tool calls were omitted and never ran.]".to_owned(),
+                });
+            }
             continue;
         }
         let requests = calls
@@ -60,17 +96,36 @@ pub(super) fn render_turn(
             .zip(&calls)
             .map(|(request, call)| ChatMessage::ToolResult {
                 call_id: request.id().clone(),
-                content: tool_result(call),
+                content: result::tool_result(call, texts),
             })
             .collect();
         messages.push(ChatMessage::Assistant {
             blocks,
             tool_calls: requests,
-            replay: round_replay(turn, round, caps.replay_format, texts)?,
+            replay: if omitted || sanitized {
+                if caps.reasoning_replay == ReasoningReplay::Required
+                    && caps.replay_format.is_some()
+                {
+                    return Ok(Rendered::Unreplayable);
+                }
+                None
+            } else {
+                round_replay(turn, round, caps.replay_format, texts)?
+            },
         });
         messages.extend(results);
+        if omitted {
+            messages.push(ChatMessage::User {
+                text: "[Unadmitted suffix of the preceding tool calls was omitted and never ran.]"
+                    .to_owned(),
+            });
+        }
     }
-    Ok(messages)
+    let last = messages.get(counted..).map_or(0, super::rendered_bytes);
+    if used.saturating_add(last) > room {
+        return Ok(Rendered::TooLarge);
+    }
+    Ok(Rendered::Messages(messages))
 }
 
 /// The same measure `ChatRequest::input_bytes` uses.
@@ -197,43 +252,22 @@ fn tool_call(call: &ToolCallRecord) -> Result<ToolCallRequest, Error> {
             )
         }
     };
-    let args = match &call.args {
-        ArgsContent::Inline(text) => text.as_str(),
-        ArgsContent::Blob { preview, .. } => preview.as_str(),
+    let ToolOrigin::Model {
+        provider_call_id, ..
+    } = &call.origin
+    else {
+        return Err(turn_engine_err!(
+            CorruptView { field: "origin" },
+            "child in model replay"
+        ));
+    };
+    let args = match (&call.args, call.decision) {
+        (ArgsContent::Inline(text), session::ToolDecision::Delegated) => text.as_str(),
+        _ => r##"{"code":"# refused invocation omitted"}"##,
     };
     Ok(ToolCallRequest::new(
-        ProviderCallId::try_new(call.provider_call_id.as_str())
-            .map_err(corrupt("provider_call_id"))?,
-        ToolName::try_new(call.tool_name.as_str()).map_err(corrupt("tool_name"))?,
+        ProviderCallId::try_new(provider_call_id.as_str()).map_err(corrupt("provider_call_id"))?,
+        ToolName::try_new(agent::RUN_SCRIPT_NAME).map_err(corrupt("tool_name"))?,
         ToolArgs::try_new(args).map_err(corrupt("args"))?,
     ))
-}
-
-// Every call gets a result; one without a recorded end gets a synthesized one.
-fn tool_result(call: &ToolCallRecord) -> String {
-    let lead = match call.status {
-        Some(ToolStatus::Ok) => None,
-        None | Some(ToolStatus::Interrupted) => Some("tool call was interrupted and has no result"),
-        Some(ToolStatus::Cancelled) => Some("tool call was cancelled"),
-        Some(ToolStatus::Error) => Some("tool call failed"),
-        Some(ToolStatus::TimedOut) => Some("tool call timed out"),
-        Some(ToolStatus::NotPermitted) => Some("tool call is not permitted"),
-        Some(ToolStatus::Denied) => Some("tool call was denied"),
-        Some(ToolStatus::ApprovalTimedOut) => Some("tool call approval timed out"),
-        Some(ToolStatus::WorkspaceBusy) => Some("tool call failed: the workspace stayed busy"),
-        Some(ToolStatus::ResourceBusy) => Some("tool call failed: a resource stayed busy"),
-        Some(ToolStatus::Unknown(_)) => Some("tool call ended with an unknown status"),
-    };
-    let mut parts: Vec<&str> = lead.into_iter().collect();
-    parts.extend(
-        call.summary
-            .iter()
-            .chain(&call.output_preview)
-            .map(|text| text.as_str())
-            .filter(|text| !text.is_empty()),
-    );
-    if call.output_truncated || call.output.is_some() {
-        parts.push("[truncated: the full output is stored separately]");
-    }
-    parts.join("\n")
 }

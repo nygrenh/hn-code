@@ -114,6 +114,7 @@ async fn a_provider_failure_records_its_detail_apart_from_the_message() {
         class,
         message,
         detail,
+        ..
     }) = finished(&events).first().map(|end| end.end.clone())
     else {
         panic!("expected a failed turn");

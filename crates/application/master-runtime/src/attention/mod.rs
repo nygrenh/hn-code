@@ -30,6 +30,8 @@ pub enum AttentionKind {
     AwaitingApproval {
         /// The approval.
         approval_id: ApprovalId,
+        /// Number of pending approvals.
+        count: u32,
         /// The tool.
         tool: String,
         /// The arguments, at most 512 bytes.
@@ -80,9 +82,11 @@ impl AttentionItem {
         let kind = match entry.record.state {
             AttentionState::None => AttentionKind::None,
             AttentionState::AwaitingApproval { approval_id, .. } => {
-                let [tool, args_preview] = detail.texts()?;
+                let [tool, args_preview, count] = detail.texts()?;
+                let count = count.parse::<u32>().ok().filter(|count| *count != 0)?;
                 AttentionKind::AwaitingApproval {
                     approval_id,
+                    count,
                     tool,
                     args_preview,
                 }
@@ -123,8 +127,7 @@ impl AttentionItem {
 pub(crate) struct Seen {
     status: SessionStatus,
     last_turn: Option<TurnId>,
-    /// The last approval and whether it was resolved.
-    approval: Option<(ApprovalId, bool)>,
+    last_resolved: Option<ApprovalId>,
 }
 
 impl Seen {
@@ -134,7 +137,7 @@ impl Seen {
         Self {
             status,
             last_turn: None,
-            approval: None,
+            last_resolved: None,
         }
     }
 
@@ -149,19 +152,11 @@ impl Seen {
             AttentionState::Interrupted { turn_id } => turn_id,
             AttentionState::None | AttentionState::AwaitingApproval { .. } => None,
         });
-        let resolved = parts.last_resolved.map(|resolved| resolved.approval_id);
-        let approval = match state {
-            Some(AttentionState::AwaitingApproval { approval_id, .. })
-                if resolved != Some(approval_id) =>
-            {
-                Some((approval_id, false))
-            }
-            _ => resolved.map(|approval| (approval, true)),
-        };
+        let last_resolved = parts.last_resolved.map(|resolved| resolved.approval_id);
         Self {
             status: parts.summary.status,
             last_turn,
-            approval,
+            last_resolved,
         }
     }
 }
@@ -184,59 +179,80 @@ pub(crate) fn transition(
     status: SessionStatus,
     last_turn: Option<&TurnEndNotice>,
     last_approval: Option<&ApprovalNotice>,
+    oldest_pending: Option<&ApprovalNotice>,
     at: Timestamp,
 ) -> Result<Transition, Error> {
     let turn = last_turn.filter(|notice| seen.last_turn != Some(notice.turn_id));
     let turn_state = turn.and_then(turn_end_state);
-    let mut next = Seen {
-        status,
-        last_turn: last_turn.map(|notice| notice.turn_id).or(seen.last_turn),
-        approval: seen.approval,
-    };
-    let (state, detail, resolved) = match last_approval {
-        Some(ApprovalNotice::Requested {
-            approval_id,
-            tool_name,
-            args_preview,
-            ..
-        }) if seen.approval.is_none_or(|(seen, _)| seen != *approval_id)
-            && status == SessionStatus::AwaitingApproval(*approval_id) =>
-        {
-            next.approval = Some((*approval_id, false));
-            let detail = Detail::texts_of(
-                false,
-                &[
-                    truncate(tool_name, MAX_TOOL),
-                    truncate(args_preview, MAX_PREVIEW),
-                ],
-            );
-            let state = AttentionState::AwaitingApproval {
-                approval_id: *approval_id,
-                turn_id: None,
-            };
-            (Some(state), Some(detail), None)
-        }
+    let resolved = match last_approval {
         Some(ApprovalNotice::Resolved {
             approval_id,
             outcome,
             by,
-        }) if seen.approval != Some((*approval_id, true)) => {
-            next.approval = Some((*approval_id, true));
-            let resolved = ResolvedApproval {
-                approval_id: *approval_id,
-                outcome: approval_outcome(*outcome),
-                by: crate::convert::catalog_actor(*by),
+        }) if seen.last_resolved != Some(*approval_id) => Some(ResolvedApproval {
+            approval_id: *approval_id,
+            outcome: approval_outcome(*outcome),
+            by: crate::convert::catalog_actor(*by),
+        }),
+        _ => None,
+    };
+    let next = Seen {
+        status,
+        last_turn: last_turn.map(|notice| notice.turn_id).or(seen.last_turn),
+        last_resolved: resolved
+            .map(|resolution| resolution.approval_id)
+            .or(seen.last_resolved),
+    };
+    let (state, detail) = if let SessionStatus::AwaitingApproval(oldest, count) = status {
+        if seen.status != status || resolved.is_some() {
+            let Some(ApprovalNotice::Requested {
+                approval_id,
+                turn_id,
+                tool_name,
+                args_preview,
+                ..
+            }) = oldest_pending
+            else {
+                return Err(master_runtime_err!(
+                    Internal,
+                    "pending approval detail is missing"
+                ));
             };
-            let (state, detail) = match turn_state {
-                Some((state, detail)) => (state, detail.resolving()),
-                None => (AttentionState::None, Detail::empty(true)),
+            if *approval_id != oldest {
+                return Err(master_runtime_err!(
+                    Internal,
+                    "pending approval identity mismatch"
+                ));
+            }
+            let state = AttentionState::AwaitingApproval {
+                approval_id: oldest,
+                turn_id: Some(*turn_id),
             };
-            (Some(state), Some(detail), Some(resolved))
+            let detail = Detail::texts_of(
+                resolved.is_some(),
+                &[
+                    truncate(tool_name, MAX_TOOL),
+                    truncate(args_preview, MAX_PREVIEW),
+                    count.get().to_string(),
+                ],
+            );
+            (Some(state), Some(detail))
+        } else {
+            (None, None)
         }
-        _ => match turn_state {
-            Some((state, detail)) => (Some(state), Some(detail), None),
-            None => (None, None, None),
-        },
+    } else if let Some((state, detail)) = turn_state {
+        (
+            Some(state),
+            Some(if resolved.is_some() {
+                detail.resolving()
+            } else {
+                detail
+            }),
+        )
+    } else if resolved.is_some() {
+        (Some(AttentionState::None), Some(Detail::empty(true)))
+    } else {
+        (None, None)
     };
     let change = match state {
         Some(state) => AttentionChange::Set {

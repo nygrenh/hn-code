@@ -2,15 +2,18 @@
 use crate::prelude::*;
 
 use agent::{
-    ChatMessage, ChatRequest, ChatRequestParts, ModelCallRef, ProviderCaps, ToolDescriptor,
+    ChatMessage, ChatRequest, ChatRequestParts, MAX_CHAT_REQUEST_BYTES, ModelCallRef, ProviderCaps,
+    ToolDescriptor,
 };
 use session::BranchView;
 
-use render::{message_bytes, render_turn};
+use render::{Rendered, message_bytes, render_turn};
 
+pub use parent::ParentEnd;
 pub use texts::BlobTexts;
 pub(crate) use texts::decode_prefix;
 
+mod parent;
 mod render;
 mod texts;
 
@@ -94,6 +97,8 @@ pub struct ContextInput<'a> {
     pub budget: ContextBudget,
     /// Loaded texts of blob user messages; others render as their preview.
     pub blob_texts: &'a BlobTexts,
+    /// How the parent turn ended. `None` reads it from `view`, which may have dropped it.
+    pub parent: Option<ParentEnd>,
 }
 
 /// An assembled request and what selection did.
@@ -110,13 +115,17 @@ pub struct AssembledContext {
 /// Assembles a request: the current turn always whole, then older turns, newest
 /// first, until the next one no longer fits. System prompt and tools count too.
 ///
+/// A failed or interrupted parent adds a note, whose bytes are reserved first. A turn
+/// that failed with `ContextTooLarge` is left out with everything before it.
+///
 /// No side effects.
 ///
 /// # Errors
 ///
 /// [`ErrorKind::CorruptView`] when the view does not end with the current turn or a
 /// stored value is unusable. [`ErrorKind::Agent`] when the request fails validation,
-/// with `ContextTooLarge` when the current turn alone exceeds the request bound.
+/// with `ContextTooLarge` when the current turn alone exceeds the request bound, and
+/// `InvalidRequest` when the provider needs reasoning replay that no longer matches.
 pub fn assemble(input: ContextInput<'_>) -> Result<AssembledContext, Error> {
     let ContextInput {
         call,
@@ -126,6 +135,7 @@ pub fn assemble(input: ContextInput<'_>) -> Result<AssembledContext, Error> {
         caps,
         budget,
         blob_texts,
+        parent,
     } = input;
     let (current, older) = view
         .turns
@@ -143,20 +153,51 @@ pub fn assemble(input: ContextInput<'_>) -> Result<AssembledContext, Error> {
             tool.name().as_str().len() + tool.description().len() + tool.input_schema().len()
         })
         .sum();
-    let overhead = byte_count(system.map_or(0, str::len).saturating_add(tool_bytes));
-    let current = render_turn(current, caps, blob_texts)?;
-    let mut used = overhead.saturating_add(rendered_bytes(&current));
+    let base = byte_count(system.map_or(0, str::len).saturating_add(tool_bytes));
+    let parent = parent.or_else(|| {
+        older
+            .last()
+            .filter(|turn| current.turn.parent_turn_id == Some(turn.turn.turn_id))
+            .map(ParentEnd::of)
+    });
+    let note = parent
+        .and_then(|parent| parent.note(!tools.is_empty()))
+        .map(|text| ChatMessage::User { text });
+    let mut newest: Vec<ChatMessage> = note.into_iter().collect();
+    let overhead = base.saturating_add(rendered_bytes(&newest));
+    let bound = byte_count(MAX_CHAT_REQUEST_BYTES);
+    let refuse = |kind, text: &str| Error::from_agent(agent::Error::new(kind, text));
+    match render_turn(current, caps, blob_texts, bound.saturating_sub(overhead))? {
+        Rendered::Messages(messages) => newest.extend(messages),
+        Rendered::TooLarge => {
+            return Err(refuse(
+                agent::ErrorKind::ContextTooLarge,
+                "the turn no longer fits in one request; continue in a new turn",
+            ));
+        }
+        Rendered::Unreplayable => {
+            return Err(refuse(
+                agent::ErrorKind::InvalidRequest,
+                "the model needs its exact tool calls replayed, but some were refused or left \
+                 out; continue in a new turn",
+            ));
+        }
+    }
+    let mut used = base.saturating_add(rendered_bytes(&newest));
     let limit = budget.effective_bytes();
-    let mut selected: Vec<Vec<ChatMessage>> = vec![current];
+    let mut selected: Vec<Vec<ChatMessage>> = vec![newest];
     let mut trimmed = view.truncated;
     for turn in older.iter().rev() {
-        let messages = render_turn(turn, caps, blob_texts)?;
-        let next = used.saturating_add(rendered_bytes(&messages));
-        if next > limit {
+        if parent::is_cutoff(turn) {
             trimmed = true;
             break;
         }
-        used = next;
+        let room = limit.min(bound).saturating_sub(used);
+        let Rendered::Messages(messages) = render_turn(turn, caps, blob_texts, room)? else {
+            trimmed = true;
+            break;
+        };
+        used = used.saturating_add(rendered_bytes(&messages));
         selected.push(messages);
     }
     let turns = u32::try_from(selected.len()).unwrap_or(u32::MAX);

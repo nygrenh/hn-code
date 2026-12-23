@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use protocol::{Corr, Kind, SubId};
 
+use crate::session::AheadRead;
 use crate::view::IntentId;
 
 /// Why a request was sent, which decides what its reply does.
@@ -23,6 +24,78 @@ pub(crate) enum Purpose {
     Direct(IntentId),
     Subscribe(SubId),
     Unsubscribe(SubId),
+    /// What waits beyond the verified head of a session that catches up.
+    Ahead {
+        session: id_base::SessionId,
+        generation: u32,
+        read: AheadRead,
+    },
+}
+
+/// Binds a script read to the identity and cursor in its request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScriptRead {
+    Children(protocol::ReadChildren),
+    Scripts(protocol::ReadScripts),
+    Args(protocol::ReadToolArgs),
+    Open(protocol::ReadOpenScript),
+}
+
+impl ScriptRead {
+    pub(crate) fn from_body(body: &protocol::ClientBody) -> Option<Self> {
+        match body {
+            protocol::ClientBody::ReadChildren(read) => Some(Self::Children(*read)),
+            protocol::ClientBody::ReadScripts(read) => Some(Self::Scripts(*read)),
+            protocol::ClientBody::ReadToolArgs(read) => Some(Self::Args(*read)),
+            protocol::ClientBody::ReadOpenScript(read) => Some(Self::Open(*read)),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn session(self) -> id_base::SessionId {
+        match self {
+            Self::Children(read) => read.session_id,
+            Self::Scripts(read) => read.session_id,
+            Self::Args(read) => read.session_id,
+            Self::Open(read) => read.session_id,
+        }
+    }
+
+    pub(crate) fn matches(self, reply: &protocol::ServerBody) -> bool {
+        match (self, reply) {
+            (Self::Children(read), protocol::ServerBody::ChildrenPage(page)) => {
+                let first = read.cursor.map_or(0, |cursor| cursor.next_ordinal);
+                read.cursor.is_none_or(|cursor| cursor.high_water == page.total)
+                    && page.rows.iter().enumerate().all(|(index, row)| {
+                        matches!(row.origin, protocol::ToolOriginW::Script { parent, ordinal, .. }
+                            if parent == read.parent && u32::try_from(index).ok().and_then(|index| first.checked_add(index)) == Some(ordinal))
+                    })
+                    && page.next.is_none_or(|cursor| cursor.session_id == read.session_id && cursor.parent == read.parent)
+            }
+            (Self::Scripts(read), protocol::ServerBody::ScriptsPage(page)) => {
+                page.rows.iter().all(|row| {
+                    row.turn_id == read.turn
+                        && read.cursor.is_none_or(|cursor| {
+                            cursor.after.is_none_or(|after| row.requested_seq > after)
+                                && row.requested_seq <= cursor.high_water
+                        })
+                }) && page.next.is_none_or(|cursor| {
+                    cursor.session_id == read.session_id
+                        && cursor.turn == read.turn
+                        && read
+                            .cursor
+                            .is_none_or(|request| request.high_water == cursor.high_water)
+                })
+            }
+            (Self::Open(_), protocol::ServerBody::OpenScriptPage(_)) => true,
+            (Self::Args(read), protocol::ServerBody::ToolArgs(args)) => {
+                args.of == read.of
+                    && args.offset == read.offset
+                    && args.data.len() <= read.len as usize
+            }
+            _ => false,
+        }
+    }
 }
 
 /// One in-flight request.
@@ -31,6 +104,7 @@ pub(crate) struct Pending {
     pub(crate) expected: Kind,
     pub(crate) purpose: Purpose,
     pub(crate) deadline: Instant,
+    pub(crate) script_read: Option<ScriptRead>,
 }
 
 /// Per-connection correlation table. A `corr` is never reused while in flight.

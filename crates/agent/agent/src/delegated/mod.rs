@@ -15,7 +15,14 @@ pub use data::{
     BranchReads, ByteRange, MAX_RANGE_BYTES, MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES,
     OutputWrite, RangeRead, ScriptOutput, ScriptStore, StoreKey, StoreOp, StoreValue,
 };
-pub use source::{MAX_SCRIPT_SOURCE_BYTES, ScriptOptions, ScriptSource};
+pub use pages::{
+    CallPage, CallRow, CallState, CaptureState, MAX_PAGE_CURSOR_BYTES, OutputCapture, PageCursor,
+};
+pub use report::ScriptReport;
+pub use source::{
+    MAX_SCRIPT_OUTPUT_BYTES, MAX_SCRIPT_SOURCE_BYTES, MAX_SCRIPT_TIMEOUT, ScriptOptions,
+    ScriptSource,
+};
 pub use subcalls::{
     CancelReason, CorrelationKey, SourceSpan, SubCallOutcome, SubCallRequest, SubCallStatus,
     SubCallTicket, SubCalls,
@@ -25,6 +32,8 @@ mod callable;
 mod compose;
 mod context;
 mod data;
+mod pages;
+mod report;
 mod source;
 mod subcalls;
 
@@ -36,6 +45,19 @@ pub trait DelegatedTool: Send + Sync {
     /// Returns the fixed provider descriptor; its class is
     /// [`crate::ToolClass::Delegated`] and its name [`crate::RUN_SCRIPT_NAME`].
     fn descriptor(&self) -> &ToolDescriptor;
+
+    /// Returns the system prompt text that teaches scripts to call `callables`.
+    ///
+    /// Deterministic: equal sets give identical bytes. The default is empty,
+    /// for a tool whose descriptor says everything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] when the set cannot be rendered. No side effects.
+    fn prompt_fragment(&self, callables: &CallableSet) -> Result<String, Error> {
+        let _unused = callables;
+        Ok(String::new())
+    }
 
     /// Runs one validated script.
     ///

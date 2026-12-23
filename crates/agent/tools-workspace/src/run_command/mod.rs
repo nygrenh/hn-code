@@ -219,10 +219,13 @@ impl Tool for RunCommandTool {
     }
 
     fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {
-        parse::<Args>(args)
-            .ok()
-            .and_then(|args| self.shell.argv(&args.command))
-            .map_or_else(PolicySubject::opaque, PolicySubject::from_argv)
+        let Ok(args) = parse::<Args>(args) else {
+            return PolicySubject::opaque();
+        };
+        match self.shell.argv(&args.command) {
+            Some(argv) => PolicySubject::from_argv(argv),
+            None => PolicySubject::from_opaque_command(args.command),
+        }
     }
 
     fn requested_deadline(&self, args: &ToolArgs) -> Option<Duration> {

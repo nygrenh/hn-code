@@ -15,7 +15,11 @@ fn approval() -> ApprovalId {
 fn awaiting(version: i64) -> IndexUpdate {
     IndexUpdate::new(
         session_id(5),
-        summary(5, version, SessionStatus::AwaitingApproval(approval())),
+        summary(
+            5,
+            version,
+            SessionStatus::AwaitingApproval(approval(), std::num::NonZeroU32::MIN),
+        ),
         AttentionChange::Set {
             state: AttentionState::AwaitingApproval {
                 approval_id: approval(),
@@ -211,7 +215,11 @@ async fn keep_leaves_attention_and_its_seq_alone() {
     let before = feed(&fixture, FeedCursor::MIN).await;
     let keep = IndexUpdate::new(
         session_id(5),
-        summary(5, 3, SessionStatus::AwaitingApproval(approval())),
+        summary(
+            5,
+            3,
+            SessionStatus::AwaitingApproval(approval(), std::num::NonZeroU32::MIN),
+        ),
         AttentionChange::Keep,
         None,
     )

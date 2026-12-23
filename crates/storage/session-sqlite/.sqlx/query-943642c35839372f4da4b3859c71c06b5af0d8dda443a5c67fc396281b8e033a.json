@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT parent_turn_id FROM turns WHERE turn_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "parent_turn_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "parent_turn_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [true]
+  },
+  "hash": "943642c35839372f4da4b3859c71c06b5af0d8dda443a5c67fc396281b8e033a"
+}

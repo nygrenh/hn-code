@@ -23,6 +23,8 @@ pub enum AttentionState {
     AwaitingApproval {
         /// The approval.
         approval_id: ApprovalId,
+        /// Number of pending approvals in this episode.
+        count: u32,
         /// Tool name, at most 64 bytes.
         tool: String,
         /// Argument preview, at most 512 bytes.
@@ -60,9 +62,10 @@ impl AttentionState {
             Self::None => OpenEnum::pack(0, &()),
             Self::AwaitingApproval {
                 approval_id,
+                count,
                 tool,
                 args_preview,
-            } => OpenEnum::pack(1, &(approval_id, tool, args_preview)),
+            } => OpenEnum::pack(1, &(approval_id, count, tool, args_preview)),
             Self::TurnFinished { turn_id } => OpenEnum::pack(2, turn_id),
             Self::TurnFailed { turn_id, class } => OpenEnum::pack(3, &(turn_id, class)),
             Self::Interrupted { item_id, effects } => OpenEnum::pack(4, &(item_id, effects)),
@@ -81,9 +84,10 @@ impl AttentionState {
                 Self::None
             }
             1 => {
-                let (approval_id, tool, args_preview) = open.unpack()?;
+                let (approval_id, count, tool, args_preview) = open.unpack()?;
                 Self::AwaitingApproval {
                     approval_id,
+                    count,
                     tool,
                     args_preview,
                 }
@@ -108,8 +112,14 @@ impl Validate for AttentionState {
     fn validate(&self) -> Result<(), Error> {
         match self {
             Self::AwaitingApproval {
-                tool, args_preview, ..
+                count,
+                tool,
+                args_preview,
+                ..
             } => {
+                if *count == 0 {
+                    return Err(bound("state.count", BoundReason::OutOfRange));
+                }
                 text("state.tool", tool, 1, MAX_NAME)?;
                 text("state.args_preview", args_preview, 0, MAX_ATTENTION_PREVIEW)
             }

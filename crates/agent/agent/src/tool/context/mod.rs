@@ -194,9 +194,12 @@ impl<'a> ToolContext<'a> {
         self.ports.blocking
     }
 
-    /// Returns the process executor.
-    pub const fn executor(&self) -> &'a dyn CommandExecutor {
-        self.ports.executor
+    /// Returns the process executor, bound to this call's operation supervisor.
+    pub fn executor(&self) -> CallExecutor<'a> {
+        CallExecutor::new(
+            self.ports.executor,
+            self.ports.operations.closed_notice(self.call_id),
+        )
     }
 
     /// Returns the blob port.

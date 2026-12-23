@@ -18,7 +18,7 @@ use super::fixtures::{
 };
 use crate::{EnqueueRequest, ErrorKind, SessionHandle};
 
-fn turn_lane(payload: TurnPayload) -> EnqueueCommand {
+pub(super) fn turn_lane(payload: TurnPayload) -> EnqueueCommand {
     EnqueueCommand::new(
         Lane::Turn,
         ItemPayload::Turn(payload),
@@ -28,7 +28,10 @@ fn turn_lane(payload: TurnPayload) -> EnqueueCommand {
     .expect("turn-lane command")
 }
 
-async fn try_submit(handle: &SessionHandle, command: EnqueueCommand) -> Result<ItemId, Error> {
+pub(super) async fn try_submit(
+    handle: &SessionHandle,
+    command: EnqueueCommand,
+) -> Result<ItemId, Error> {
     timeout(
         WAIT,
         handle.enqueue(EnqueueRequest {

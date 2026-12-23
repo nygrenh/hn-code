@@ -25,7 +25,7 @@ use crate::{
     supervisor::{ActivityLease, ActorContext, Supervisor},
 };
 
-pub use approvals::{ApprovalListing, ListedApproval, SessionReadout};
+pub use approvals::{ApprovalListing, ArgsRead, ListedApproval, SessionReadout};
 pub use queue::SessionQueueFeed;
 
 mod api;
@@ -218,13 +218,13 @@ impl MasterRuntime {
         self.shared.config.capacities()
     }
 
-    /// The tools offered to models, in registry order, for `MasterInfo`.
+    /// The native tools in registry order, then the script tool, for `MasterInfo`.
     pub fn offered_tools(&self) -> Vec<OfferedTool> {
-        self.shared
-            .ports
-            .tools
-            .descriptors()
+        let tools = &self.shared.ports.tools;
+        tools
+            .native_descriptors()
             .iter()
+            .chain(tools.advertised())
             .map(|descriptor| OfferedTool {
                 name: descriptor.name().as_str().to_owned(),
                 description: descriptor.description().to_owned(),
@@ -237,6 +237,7 @@ impl MasterRuntime {
                         agent::Effect::RunProcess => work_queue::Effect::RunProcess,
                         agent::Effect::Network => work_queue::Effect::Network,
                         agent::Effect::External => work_queue::Effect::External,
+                        agent::Effect::Delegates => work_queue::Effect::Delegates,
                     })
                     .collect(),
             })
@@ -390,6 +391,11 @@ impl SessionSubscription {
     /// The status at registration.
     pub const fn status(&self) -> StatusView {
         self.inner.status()
+    }
+
+    /// Whether committed events are known that `next` has not returned yet.
+    pub const fn is_behind(&self) -> bool {
+        self.inner.is_behind()
     }
 }
 

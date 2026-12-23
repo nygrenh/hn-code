@@ -14,12 +14,14 @@ use money_base::PicoUsd;
 use time_base::Timestamp;
 
 use crate::{
-    AllowRule, ApprovalOutcome, ArgsContent, AttachmentName, AttachmentRef, BlobRef,
-    BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, Content, DiffFile,
-    DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FinishReason, GitRev,
-    InterruptReason, ItemState, MAX_BLOB_BYTES, Matcher, MediaType, Mode, ModelCallStatus,
-    PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, StopResult, StopScope, StopTarget,
-    TitleSource, ToolStatus, TurnOrigin, TurnOutcome, Usage, WorkspaceOutcome,
+    AllowRule, ApprovalOutcome, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef, BlobRef,
+    BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, CaptureLoss, CaptureState,
+    ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile, DiffSummary, Effect, EffectSet,
+    Effects, FailureClass, FileChange, FinishReason, GitRev, InterruptReason, ItemState,
+    MAX_BLOB_BYTES, Matcher, MediaType, Mode, ModelCallStatus, NotableChild, PolicyDecision,
+    RecoveryReason, ReplayBody, ReplayContent, RoundAdmission, RoundCutoff, StopResult, StopScope,
+    StopTarget, TitleSource, ToolCapture, ToolDeadline, ToolOrigin, ToolStatus, ToolSubject,
+    TurnOrigin, TurnOutcome, Usage, WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -57,6 +59,7 @@ max_value!(
     u32 => u32::MAX,
     u64 => u64::MAX,
     i32 => i32::MIN,
+    BlobDigest => BlobDigest::from_bytes([0xff; 32]),
     MasterId => MasterId::from_bytes([0xff; 32]),
     Timestamp => Timestamp::MAX,
     EffectSet => EffectSet::KNOWN,
@@ -75,6 +78,13 @@ max_value!(
         size: MAX_BLOB_BYTES,
         media_type: MediaType::new(format!("a/{}", "b".repeat(125))).expect("valid media type"),
     },
+    ToolSubject => ToolSubject::Paths { paths: MaxInstance::max_instance(), omitted: u32::MAX },
+    ToolDeadline => ToolDeadline::TurnBudget,
+    ApprovalScope => ApprovalScope { effect: Effect::External, matcher: Matcher::ArgvPrefix, pattern: MaxInstance::max_instance() },
+    ToolCapture => ToolCapture { state: CaptureState::Incomplete, retained_start: u64::MAX - 4096, retained_bytes: 4096, total_bytes: Some(u64::MAX), loss: Some(CaptureLoss::Interrupted), inline: Some(MaxInstance::max_instance()) },
+    RoundAdmission => RoundAdmission { admitted: u32::MAX, cutoff: Some(RoundCutoff::Budget) },
+    ToolOrigin => ToolOrigin::Model { provider_call_id: MaxInstance::max_instance(), ordinal: u32::MAX },
+    ChildDigest => ChildDigest { total: u32::MAX, started: u32::MAX, error: u32::MAX, peak_open: u32::MAX, undelivered: u32::MAX, unconsumed_reads: u32::MAX, unreleased_effects: u32::MAX, world_changing_started: true, partial_effects: Effects::Possible, groups: [ChildGroupCounts { admitted: u32::MAX, started: u32::MAX, statuses: [0,u32::MAX,0,0,0,0,0,0,0,0], nonzero_exit:u32::MAX }, ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default()], nonzero_exit: u32::MAX, notable: BoundedVec::new((0..4).map(|ordinal| NotableChild { id: MaxInstance::max_instance(), ordinal, group: ChildGroup::ReadFile, status: ToolStatus::Error, exit_code: Some(i32::MIN), partial_effects: Effects::Possible }).collect()).expect("bounded notable"), notable_omitted: u32::MAX-4, unreleased_first_names: MaxInstance::max_instance(), ..ChildDigest::default() },
     Content => Content::Inline(MaxInstance::max_instance()),
     ArgsContent => ArgsContent::Inline(MaxInstance::max_instance()),
     ReplayContent => ReplayContent {
@@ -166,4 +176,14 @@ where
     fn max_instance() -> Self {
         Some(T::max_instance())
     }
+}
+
+#[test]
+fn child_digest_bound_fits_one_kibibyte() {
+    let digest = ChildDigest::max_instance();
+    let size = serde_base::encode(&digest).unwrap().len();
+    assert!(size <= 1024);
+    // Every count may use at most five bytes, every bounded notable and name is counted.
+    let all_counts_bound = size + 6 * 13 * 4;
+    assert!(all_counts_bound <= 1024);
 }

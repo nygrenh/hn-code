@@ -63,6 +63,7 @@ async fn attention_notifies_the_embedder_once_across_a_reconnect() {
             kind,
             NotifyKind::AwaitingApproval {
                 approval: APPROVAL,
+                count: 1,
                 tool: String::from("run_command"),
             }
         );

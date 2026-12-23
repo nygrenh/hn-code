@@ -14,6 +14,9 @@ pub(crate) struct Counters {
     pub(crate) prepared_misses: u64,
     /// Transcript rows constructed.
     pub(crate) rows_built: u64,
+    pub(crate) approval_cards: u64,
+    /// Script calls listed: chips and history rows.
+    pub(crate) script_rows: u64,
     pub(crate) panes_built: u64,
     pub(crate) snapshots_applied: u64,
     /// `Line` texts shaped.
@@ -46,6 +49,8 @@ impl Counters {
             markdown_parses: self.markdown_parses.saturating_sub(earlier.markdown_parses),
             prepared_misses: self.prepared_misses.saturating_sub(earlier.prepared_misses),
             rows_built: self.rows_built.saturating_sub(earlier.rows_built),
+            approval_cards: self.approval_cards.saturating_sub(earlier.approval_cards),
+            script_rows: self.script_rows.saturating_sub(earlier.script_rows),
             panes_built: self.panes_built.saturating_sub(earlier.panes_built),
             snapshots_applied: self
                 .snapshots_applied

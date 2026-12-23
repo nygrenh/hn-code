@@ -28,10 +28,13 @@ fn blob_payload(byte: u8) -> ItemPayload {
         blob.digest,
         work_queue::ContentPreview::new("pre").unwrap(),
         blob.size,
+        work_queue::UploadMediaType::new("text/plain").unwrap(),
     )
     .unwrap();
     let attachment = Attachment {
         digest: blob_ref(byte + 1).digest,
+        size: blob_ref(byte + 1).size,
+        media_type: work_queue::UploadMediaType::new("text/plain").unwrap(),
         name: work_queue::AttachmentName::new("a.txt").unwrap(),
     };
     ItemPayload::Turn(TurnPayload::Turn(
@@ -80,7 +83,7 @@ async fn an_unreferenced_digest_is_not_authorised() {
     // Registered but held by nothing.
     let item = enqueue_blobs(&mut fixture, 10).await;
     let raw = fixture.raw().await;
-    sqlx::query!("INSERT INTO blobs (digest, size, media_type, created_at) VALUES (zeroblob(32), 1, 'a/b', 0)")
+    sqlx::query!("INSERT INTO blobs (digest, size, created_at) VALUES (zeroblob(32), 1, 0)")
         .execute(raw.pool())
         .await
         .expect("register");
@@ -135,7 +138,10 @@ async fn replacing_a_payload_releases_its_item_held_blobs_and_rows() {
     );
     assert_eq!(
         fixture.db.blob(blob_ref(10).digest).await.unwrap(),
-        Some(blob_ref(10)),
+        Some(BlobRef {
+            media_type: MediaType::new("application/octet-stream").unwrap(),
+            ..blob_ref(10)
+        }),
         "the registry row stays until GC"
     );
     assert_eq!(
@@ -245,7 +251,19 @@ async fn transcript_rows_read_their_blobs_back_through_branch_view() {
         .await;
     fixture.start_tool(turn, call, 2).await;
     let mut completed = tool_completed(turn, call, ToolStatus::Ok);
-    completed.output = Some(blob_ref(13));
+    let output = BlobRef {
+        media_type: MediaType::new("application/json").unwrap(),
+        ..blob_ref(12)
+    };
+    completed.output = Some(output.clone());
+    completed.capture = Some(event_records::ToolCapture {
+        state: event_records::CaptureState::Complete,
+        retained_start: 0,
+        retained_bytes: output.size,
+        total_bytes: Some(output.size),
+        loss: None,
+        inline: None,
+    });
     completed.diff = Some(DiffSummary {
         blob: blob_ref(14),
         files: BoundedVec::empty(),
@@ -254,9 +272,7 @@ async fn transcript_rows_read_their_blobs_back_through_branch_view() {
         deletions: 5,
     });
     fixture.event(completed).await;
-    fixture
-        .close_round(turn, round, event_records::FinishReason::EndTurn)
-        .await;
+    fixture.finish_parent(turn).await;
     fixture.assert_reloads().await;
 
     let view = fixture
@@ -280,8 +296,27 @@ async fn transcript_rows_read_their_blobs_back_through_branch_view() {
     assert_eq!(blob, &blob_ref(10));
     assert_eq!(stored.messages[0].attachments[0].blob, blob_ref(11));
     assert_eq!(stored.blocks.len(), 1);
-    let tool = &stored.tool_calls[0];
-    assert_eq!(tool.output, Some(blob_ref(13)));
+    let children = fixture
+        .db
+        .read_children(stored.tool_calls[0].tool_call_id, None, 60 * 1024)
+        .await
+        .unwrap();
+    let tool = &children.rows[0];
+    assert_eq!(tool.output, Some(output.clone()));
+    assert!(
+        matches!(&stored.blocks[0].content, Some(Content::Blob { blob, .. }) if blob == &blob_ref(12))
+    );
+    assert_eq!(
+        fixture
+            .db
+            .blob(output.digest)
+            .await
+            .unwrap()
+            .unwrap()
+            .media_type
+            .as_str(),
+        "application/octet-stream"
+    );
     assert_eq!(tool.exit_code, Some(3));
     assert_eq!(tool.summary.as_ref().unwrap().as_str(), "done");
     let diff = tool.diff.as_ref().unwrap();
@@ -293,13 +328,7 @@ async fn transcript_rows_read_their_blobs_back_through_branch_view() {
     let user = fixture.db.user_message(turn).await.unwrap().unwrap();
     assert_eq!(user.message_id, stored.messages[0].message_id);
 
-    assert!(
-        fixture
-            .db
-            .blob_authorised(blob_ref(13).digest)
-            .await
-            .unwrap()
-    );
+    assert!(fixture.db.blob_authorised(output.digest).await.unwrap());
 }
 
 #[tokio::test]
@@ -327,4 +356,52 @@ async fn branch_view_walks_parents_newest_first_within_its_limits() {
     let ids: Vec<_> = view.turns.iter().map(|t| t.turn.turn_id).collect();
     assert_eq!(ids, turns[1..], "older turns are cut");
     assert!(view.truncated);
+}
+
+#[tokio::test]
+async fn successful_script_manifest_is_inherited_by_the_next_turn_and_rebuild() {
+    let mut fixture = Fixture::new().await;
+    let (item, turn) = fixture.start_turn().await;
+    let round = fixture.open_round(turn).await;
+    let call = fixture
+        .request_tool(turn, round, 7, read_effects(), ToolDecision::AutoAllowed)
+        .await;
+    fixture.start_tool(turn, call, 7).await;
+    fixture.finish_tool(turn, call, ToolStatus::Ok).await;
+    let (parent, digest) = fixture
+        .session
+        .state()
+        .running()
+        .unwrap()
+        .tools()
+        .iter()
+        .find(|(_, tool)| tool.parent.is_none())
+        .map(|(id, tool)| (*id, tool.digest.clone()))
+        .unwrap();
+    let mut completed = tool_completed(turn, parent, ToolStatus::Ok);
+    let manifest = BlobRef {
+        media_type: MediaType::new("application/json").unwrap(),
+        ..blob_ref(33)
+    };
+    completed.child_digest = Some(digest);
+    completed.store_manifest = Some(manifest.clone());
+    fixture.event(completed).await;
+    fixture
+        .complete(item, session::CompletionPath::Completed)
+        .await;
+    assert_eq!(
+        fixture.db.store_manifest(turn).await.unwrap(),
+        Some(manifest.clone())
+    );
+    let (_, next) = fixture.start_turn().await;
+    assert_eq!(
+        fixture.db.store_manifest(next).await.unwrap(),
+        Some(manifest.clone())
+    );
+    fixture.assert_reloads().await;
+    crate::rebuild::assert_rebuild_matches(&fixture).await;
+    assert_eq!(
+        fixture.db.store_manifest(next).await.unwrap(),
+        Some(manifest)
+    );
 }

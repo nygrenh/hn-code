@@ -2,11 +2,13 @@
 use crate::prelude::*;
 
 use id_base::{ApprovalId, AttemptId, RuleId, ToolCallId, TurnId};
+use integrity_base::BlobDigest;
 use time_base::Timestamp;
 
 use crate::{
-    ApprovalOutcome, ArgsContent, BlobRef, BoundedText, DiffSummary, EffectSet, Effects,
-    PolicyDecision, ToolStatus,
+    ApprovalOutcome, ApprovalScope, ArgsContent, BlobRef, BoundedText, BoundedVec, ChildDigest,
+    DiffSummary, EffectSet, Effects, PolicyDecision, ToolCapture, ToolDeadline, ToolOrigin,
+    ToolStatus, ToolSubject,
 };
 
 event_body!(
@@ -15,11 +17,15 @@ event_body!(
         turn_id: TurnId,
         tool_call_id: ToolCallId,
         round: u32,
-        ordinal: u32,
-        provider_call_id: BoundedText<128>,
+        origin: ToolOrigin,
         tool_name: BoundedText<64>,
         effects: EffectSet,
         args: ArgsContent,
+        subject: ToolSubject,
+        #[serde(with = "crate::serde_with::blob_digest")]
+        args_digest: BlobDigest,
+        args_size: u64,
+        environment: Option<BoundedText<128>>,
         decision: PolicyDecision,
         matched_rule: Option<RuleId>,
     }
@@ -32,6 +38,7 @@ event_body!(
         tool_call_id: ToolCallId,
         attempt_id: AttemptId,
         deadline_ms: u64,
+        deadline_class: ToolDeadline,
     }
 );
 
@@ -49,6 +56,9 @@ event_body!(
         diff: Option<DiffSummary>,
         duration_ms: Option<u64>,
         partial_effects: Effects,
+        child_digest: Option<ChildDigest>,
+        capture: Option<ToolCapture>,
+        store_manifest: Option<BlobRef>,
     }
 );
 
@@ -62,6 +72,11 @@ event_body!(
         effects: EffectSet,
         args_preview: BoundedText<2048>,
         args: Option<BlobRef>,
+        #[serde(with = "crate::serde_with::blob_digest")]
+        args_digest: BlobDigest,
+        args_size: u64,
+        environment: Option<BoundedText<128>>,
+        remember_scopes: BoundedVec<ApprovalScope, 3>,
         #[serde(with = "crate::serde_with::option_timestamp")]
         timeout_at: Option<Timestamp>,
     }

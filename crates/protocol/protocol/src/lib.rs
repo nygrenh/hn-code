@@ -55,6 +55,7 @@ pub use msg::pairing::*;
 pub use msg::profile::*;
 pub use msg::push::*;
 pub use msg::queue::*;
+pub use msg::script::*;
 pub use msg::subscribe::*;
 pub use msg::work::*;
 pub use secret::{InviteUri, MAX_INVITE_URI, MAX_SECRET, PairingCode, WriteOnlySecret};

@@ -3,7 +3,8 @@
 //! Each command runs in its own process tree. On timeout, cancellation or a spool
 //! failure the tree is stopped; the direct child is always reaped and the pipes
 //! drained before a result returns, and no descendant outlives the call. Dropping an
-//! execution future kills the tree, and Tokio reaps the child.
+//! execution future kills the tree; with [`LocalExecutor::with_reaper`] its end is also
+//! confirmed through [`exec::ExecutionIo::with_closed_notice`].
 //! [`ProcessSlots`] bounds concurrent processes: it is the master's `process` resource.
 //!
 //! On Unix the tree is a process group: it gets SIGTERM, then SIGKILL after the kill

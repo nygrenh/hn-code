@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE approvals SET args_digest = zeroblob(32)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "84a2ec92904ddcb2c64ec88504fecd92123b045c90b2d7a613f65dd08fb407a3"
+}

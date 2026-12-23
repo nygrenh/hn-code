@@ -70,17 +70,23 @@ CREATE INDEX work_items_last_terminal ON work_items(lane_kind, finished_at) WHER
 CREATE TABLE payload_turn (
   item_id         BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
   content_inline  TEXT NULL CHECK (length(CAST(content_inline AS BLOB)) <= 24576),
-  content_blob    BLOB NULL REFERENCES blobs(digest),
+  content_blob    BLOB NULL,
+  content_media_type TEXT NULL CHECK (length(content_media_type) BETWEEN 3 AND 127),
   content_preview TEXT NULL CHECK (length(CAST(content_preview AS BLOB)) <= 2048),
   content_len     INTEGER NOT NULL CHECK (content_len BETWEEN 0 AND 67108864),
   CHECK ((content_inline IS NULL) <> (content_blob IS NULL)),
-  CHECK ((content_blob IS NULL) = (content_preview IS NULL))
+  CHECK ((content_blob IS NULL) = (content_preview IS NULL)),
+  CHECK ((content_blob IS NULL) = (content_media_type IS NULL)),
+  FOREIGN KEY (content_blob, content_len) REFERENCES blobs(digest, size)
 ) STRICT;
 CREATE TABLE payload_attachments (
   item_id  BLOB NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
   ordinal  INTEGER NOT NULL CHECK (ordinal BETWEEN 0 AND 15),
-  digest   BLOB NOT NULL REFERENCES blobs(digest),
+  digest   BLOB NOT NULL,
+  size     INTEGER NOT NULL CHECK (size BETWEEN 0 AND 67108864),
+  media_type TEXT NOT NULL CHECK (length(media_type) BETWEEN 3 AND 127),
   name     TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 255),
+  FOREIGN KEY (digest, size) REFERENCES blobs(digest, size),
   PRIMARY KEY (item_id, ordinal)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE payload_regenerate (
@@ -91,11 +97,14 @@ CREATE TABLE payload_edit_and_resend (
   item_id         BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
   turn_id         BLOB NOT NULL REFERENCES turns(turn_id),
   content_inline  TEXT NULL CHECK (length(CAST(content_inline AS BLOB)) <= 24576),
-  content_blob    BLOB NULL REFERENCES blobs(digest),
+  content_blob    BLOB NULL,
+  content_media_type TEXT NULL CHECK (length(content_media_type) BETWEEN 3 AND 127),
   content_preview TEXT NULL CHECK (length(CAST(content_preview AS BLOB)) <= 2048),
   content_len     INTEGER NOT NULL CHECK (content_len BETWEEN 0 AND 67108864),
   CHECK ((content_inline IS NULL) <> (content_blob IS NULL)),
-  CHECK ((content_blob IS NULL) = (content_preview IS NULL))
+  CHECK ((content_blob IS NULL) = (content_preview IS NULL)),
+  CHECK ((content_blob IS NULL) = (content_media_type IS NULL)),
+  FOREIGN KEY (content_blob, content_len) REFERENCES blobs(digest, size)
 ) STRICT;
 CREATE TABLE payload_set_policy (
   item_id             BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,

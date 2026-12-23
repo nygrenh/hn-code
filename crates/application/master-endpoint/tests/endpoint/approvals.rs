@@ -22,17 +22,22 @@ use crate::{
 const ATTENTION: SubId = SubId(11);
 const EVENTS: SubId = SubId(12);
 
-/// A round that calls `run_command` once.
+/// A round whose script runs `make test` once.
 pub(crate) fn tool_round(id: &str) -> Vec<Step> {
+    script_round(id, &["make test"])
+}
+
+/// A round whose script runs every command concurrently.
+pub(crate) fn script_round(id: &str, commands: &[&str]) -> Vec<Step> {
     let call_id = ProviderCallId::try_new(id).unwrap();
     vec![
         Step::Event(ModelEvent::ToolCallStart {
             call_id: call_id.clone(),
-            name: ToolName::try_new("run_command").unwrap(),
+            name: ToolName::try_new("run_script").unwrap(),
         }),
         Step::Event(ModelEvent::ToolArgsDelta {
             call_id: call_id.clone(),
-            json: String::from("{\"command\":\"make test\"}"),
+            json: format!("{{\"code\":\"{}\"}}", commands.join("\\n")),
         }),
         Step::Event(ModelEvent::ToolCallEnd { call_id }),
         Step::Event(ModelEvent::Finish {
@@ -165,6 +170,7 @@ async fn the_first_answer_wins_every_client_learns_it_and_a_late_answer_is_refus
             .request(ClientBody::ListApprovals(ListApprovals {
                 session_id: None,
                 state: ApprovalFilter::Pending,
+                before: None,
                 limit: 10,
             }))
             .await
@@ -301,6 +307,7 @@ async fn a_restart_resolves_a_pending_approval_as_interrupted() {
             .request(ClientBody::ListApprovals(ListApprovals {
                 session_id: Some(session),
                 state: ApprovalFilter::Recent,
+                before: None,
                 limit: 10,
             }))
             .await
@@ -314,6 +321,7 @@ async fn a_restart_resolves_a_pending_approval_as_interrupted() {
             .request(ClientBody::ListApprovals(ListApprovals {
                 session_id: None,
                 state: ApprovalFilter::Pending,
+                before: None,
                 limit: 10,
             }))
             .await

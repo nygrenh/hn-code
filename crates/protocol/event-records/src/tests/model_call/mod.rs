@@ -25,6 +25,7 @@ fn completed(replay: Option<ReplayContent>) -> ModelCallCompleted {
         round: 2,
         status: ModelCallStatus::Ok,
         finish_reason: None,
+        intent_count: 0,
         error_class: None,
         usage: Usage {
             input: 10,

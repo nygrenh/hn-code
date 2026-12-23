@@ -59,7 +59,7 @@ async fn pending_approval(handle: &SessionHandle) -> ApprovalId {
         .expect("requested")
 }
 
-fn approve(approval: ApprovalId, by: Actor) -> RespondApprovalRequest {
+pub(super) fn approve(approval: ApprovalId, by: Actor) -> RespondApprovalRequest {
     RespondApprovalRequest {
         approval,
         decision: ApprovalDecision::Approve { remember: None },
@@ -210,6 +210,20 @@ async fn restart_while_pending_resolves_interrupted_and_reconnect_replays_both_e
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_while_pending_resolves_interrupted_not_stopped() {
+    let mut harness = writing(vec![text_round("never")]).await;
+    let (handle, _exit) = harness.start().await;
+    let item = enqueue(&handle, "edit").await;
+    let _approval = pending_approval(&handle).await;
+    super::turn::timeout_shutdown(&handle).await;
+    let (handle, _exit) = harness.start().await;
+    let row = harness.item(item).await;
+    assert_eq!(row.state().kind(), StateKind::Interrupted);
+    let outcomes = resolutions(&events(&handle).await);
+    assert_eq!(outcomes, vec![ApprovalOutcome::Interrupted]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn session_approval_timeout_denies_the_call_and_the_turn_continues() {
     let mut harness = writing(vec![text_round("after")]).await;
     let faults = Faults {
@@ -295,7 +309,9 @@ async fn remembered_rule_is_added_and_allows_the_next_call() {
     let decisions: Vec<ToolDecision> = events
         .iter()
         .filter_map(|event| match event {
-            SessionEvent::ToolCallRequested(requested) => Some(requested.decision),
+            SessionEvent::ToolCallRequested(requested) if requested.origin.parent().is_some() => {
+                Some(requested.decision)
+            }
             _ => None,
         })
         .collect();
@@ -323,4 +339,60 @@ async fn answer_to_an_unknown_approval_is_not_found() {
             entity: crate::RuntimeEntity::Approval
         }
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resolving_one_of_two_approvals_preserves_the_oldest_pending_notice() {
+    let scripts = vec![
+        super::fixtures::script_round(
+            "two",
+            serde_json::json!([["write", "{\"path\":\"a\"}"], ["write", "{\"path\":\"b\"}"]]),
+        ),
+        text_round("done"),
+    ];
+    let mut harness = Harness::new(scripts, config(|_| {})).await;
+    harness.with_tools(vec![Arc::new(FakeTool::new(
+        "write",
+        EffectSet::from(Effect::WriteWorkspace),
+        Act::Reply,
+    ))]);
+    let (handle, _exit) = harness.start().await;
+    let item = enqueue(&handle, "write twice").await;
+    let events = wait_events(&handle, |events| {
+        events
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::ApprovalRequested(_)))
+            .count()
+            == 2
+    })
+    .await;
+    let requests: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::ApprovalRequested(request) => Some(request.approval_id),
+            _ => None,
+        })
+        .collect();
+    let index = handle.index_updates();
+    assert_eq!(index.current().summary.pending_approval_count, 2);
+    handle
+        .respond_approval(approve(requests[1], device()))
+        .await
+        .expect("second approval");
+    let current = index.current();
+    assert_eq!(current.summary.pending_approval_count, 1);
+    assert!(
+        matches!(current.oldest_pending, Some(crate::ApprovalNotice::Requested { approval_id, .. }) if approval_id == requests[0])
+    );
+    handle
+        .stop(StopRequest {
+            scope: StopScope::Item(item),
+            by: device(),
+            key: idempotency_key(),
+        })
+        .await
+        .expect("stop");
+    harness.wait_item(item, ItemState::is_terminal).await;
+    assert_eq!(index.current().summary.pending_approval_count, 0);
+    assert!(index.current().oldest_pending.is_none());
 }

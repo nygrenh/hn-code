@@ -194,9 +194,11 @@ fn session_title(note: &Notification, model: &Model) -> String {
 pub(crate) fn desktop_text(note: &Notification, model: &Model) -> Option<String> {
     let title = session_title(note, model);
     match &note.kind {
-        NotifyKind::AwaitingApproval { tool, .. } => {
-            Some(format!("{title}: needs approval for {tool}"))
-        }
+        NotifyKind::AwaitingApproval { tool, count, .. } => Some(if *count > 1 {
+            format!("{title}: {}", client_present::waiting_for_approval(*count))
+        } else {
+            format!("{title}: needs approval for {tool}")
+        }),
         NotifyKind::TurnFinished { .. } => Some(format!("{title} finished")),
         NotifyKind::TurnFailed { .. } => {
             let reason = client_present::notification(note).headline(client_present::Case::Lower);

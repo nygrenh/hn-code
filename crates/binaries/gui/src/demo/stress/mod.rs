@@ -5,14 +5,15 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use client_state::view::{
-    BlockKind, BlockState, OpenBlock, StreamState, TurnFinish, TurnOutcome, TurnState, TurnView,
+    BlockKind, BlockState, OpenBlock, StreamState, TranscriptEntry, TurnFinish, TurnOutcome,
+    TurnState, TurnView,
 };
 
 use crate::live::prepare::Preparer;
 use crate::model::Model;
 
 use super::transcript::{block, tool_row, turn, user};
-use super::{at, text, tools};
+use super::{at, script, text, tools};
 
 /// How big the session is. Every text is non-ASCII, so its shaping is traced.
 #[derive(Clone, Copy, Debug)]
@@ -21,6 +22,8 @@ pub(crate) struct Spec {
     pub(crate) code_lines: u32,
     pub(crate) table_rows: u32,
     pub(crate) output_lines: u32,
+    /// Calls in flight under a script in the last turn; 0 leaves the script out.
+    pub(crate) children: u32,
 }
 
 impl Default for Spec {
@@ -30,6 +33,7 @@ impl Default for Spec {
             code_lines: 40,
             table_rows: 8,
             output_lines: 30,
+            children: 50,
         }
     }
 }
@@ -102,13 +106,21 @@ fn exchange(n: u32, spec: Spec) -> Result<TurnView, Error> {
             last_delta_seq: 3,
             stream: StreamState::Live,
         });
+        let mut children = Vec::new();
+        if spec.children > 0 {
+            let (script, live) = script::gather(spec.children)?;
+            entries.push(TranscriptEntry::Tool(Box::new(script)));
+            children = live;
+        }
         entries.push(block(n, BlockKind::Text, 2, open));
         let running = TurnState::Running {
             phase: None,
             round: 1,
             since: at(-1)?,
         };
-        turn(n, parent, running, entries)
+        let mut turn = turn(n, parent, running, entries)?;
+        turn.live_children = children.into_iter().map(|call| (call.id, call)).collect();
+        Ok(turn)
     }
 }
 
@@ -130,6 +142,7 @@ pub(crate) fn stress(spec: Spec) -> Result<Model, Error> {
     view.active_path = turns.iter().map(|turn| turn.id).collect();
     view.active_leaf = view.active_path.last().copied();
     view.turns = turns;
+    view.index_approvals();
     model.prepared = Preparer::default().prepare(&model);
     Ok(model)
 }

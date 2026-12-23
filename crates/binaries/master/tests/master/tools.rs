@@ -1,5 +1,5 @@
-//! P4 end to end: a mock OpenAI server asks for `run_command` in Agent mode, the call
-//! waits for approval, `hn-code approve` lets it run in the project folder, the turn
+//! P4 end to end: a mock OpenAI server runs a script that calls `run_command` in Agent
+//! mode, the call waits for approval, `hn-code approve` lets it run in the project folder, the turn
 //! completes and records the change; then `hn-code exec` runs there too. Archive refuses
 //! work until unarchive; delete removes the session directory and leaves the folder.
 
@@ -18,11 +18,12 @@ const MARKER: &str = "made-by-tool";
 /// Bound of each poll below.
 const POLL: Duration = Duration::from_secs(60);
 
-/// One `run_command` call that creates the marker file.
+/// One script whose `run_command` creates the marker file.
 fn sse_tool_call() -> String {
-    let arguments = format!("{{\\\"command\\\":\\\"touch {MARKER}\\\"}}");
+    let arguments =
+        format!("{{\\\"code\\\":\\\"await tools.run_command(command='touch {MARKER}')\\\"}}");
     format!(
-        "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"tool_calls\":[{{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{{\"name\":\"run_command\",\"arguments\":\"{arguments}\"}}}}]}}}}]}}\n\n\
+        "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"tool_calls\":[{{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{{\"name\":\"run_script\",\"arguments\":\"{arguments}\"}}}}]}}}}]}}\n\n\
          data: {{\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\n\
          data: [DONE]\n\n"
     )
@@ -37,7 +38,7 @@ fn sse_text() -> String {
 }
 
 /// A real git repository on branch `trunk` with one commit.
-fn git_repo(dirs: &Dirs) -> PathBuf {
+pub(crate) fn git_repo(dirs: &Dirs) -> PathBuf {
     let repo = dirs.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "trunk"]);
@@ -97,7 +98,7 @@ async fn pair(dirs: &Dirs) {
     assert!(output.status.success(), "pairing failed: {output:?}");
 }
 
-fn text(value: &serde_json::Value, path: &[&str]) -> String {
+pub(crate) fn text(value: &serde_json::Value, path: &[&str]) -> String {
     let mut value = value;
     for key in path {
         value = &value[*key];
@@ -147,6 +148,7 @@ async fn an_approved_run_command_runs_in_the_project_folder_and_exec_follows() {
                 .body(sse_text());
         })
         .await;
+    crate::common::helper_exe();
     let dirs = Dirs::new();
     let master = dirs.start_master("tools").await;
     pair(&dirs).await;

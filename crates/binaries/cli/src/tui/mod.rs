@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::{SessionId, Timestamp};
+use client_state::re_exports::{ApprovalId, SessionId, Timestamp};
 use client_state::view::{
     ClientEvent, DeltaPreference, FollowMode, Intent, IntentFailure, IntentId, IntentReply,
-    IntentStatus, Notification, Q, TurnOverrides,
+    IntentStatus, Notification, Q, SessionChange, TurnOverrides,
 };
 use crossterm::event::{Event, EventStream};
 use futures_util::StreamExt;
@@ -33,13 +33,15 @@ use keys::{KeyAction, map_key};
 use render::{RenderMsg, UiEvent, render_loop};
 
 mod actions;
+pub(crate) mod args;
 pub(crate) mod attention;
+pub(crate) mod calls;
 pub(crate) mod commands;
 pub(crate) mod history;
 pub(crate) mod hook;
 pub(crate) mod keys;
 pub(crate) mod render;
-mod status;
+pub(crate) mod status;
 
 /// Coalesced redraws: at most about 60 per second.
 const FRAME: Duration = Duration::from_millis(16);
@@ -111,11 +113,14 @@ async fn profile_names(
             | IntentReply::LocalModels(..)
             | IntentReply::ProbedLocalModels(..)
             | IntentReply::BlobChunk(..)
+            | IntentReply::Children(..)
+            | IntentReply::Scripts(..)
+            | IntentReply::ToolArgs(..)
             | IntentReply::ApprovalResponded(..)
             | IntentReply::QueueItemEdited(..)
             | IntentReply::SessionDeleted(..)
             | IntentReply::Queue { .. }
-            | IntentReply::Approvals(..)
+            | IntentReply::Approvals { .. }
             | IntentReply::Devices(..)
             | IntentReply::Device(..)
             | IntentReply::Invites(..)
@@ -166,6 +171,10 @@ async fn interactive(
         render,
         pending: HashSet::new(),
         answers: HashSet::new(),
+        denied_together: HashSet::new(),
+        selected: None,
+        args: None,
+        calls: None,
         lookups: HashMap::new(),
         next: TurnOverrides::default(),
         guard: Some(guard),
@@ -217,6 +226,14 @@ struct Ui<'a> {
     pending: HashSet<IntentId>,
     /// Approval answers among `pending`; a failed one asks again.
     answers: HashSet<IntentId>,
+    /// Answers of one "deny all"; losing a race on one of them needs no notice.
+    denied_together: HashSet<IntentId>,
+    /// The approval the user moved to; the oldest when unset or answered.
+    selected: Option<ApprovalId>,
+    /// The exact arguments of the prompt's approval.
+    args: Option<args::ArgsRead>,
+    /// The open calls panel.
+    calls: Option<calls::Calls>,
     /// Profile listings asked for by `/model NAME`, with the name.
     lookups: HashMap<IntentId, String>,
     /// Overrides for the next turn, set by `/mode` and `/model`.
@@ -235,6 +252,8 @@ impl Ui<'_> {
             status::CLOCK_INTERVAL,
         );
         clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut refresh = tokio::time::interval(calls::REFRESH);
+        refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut dirty = true;
         loop {
             tokio::select! {
@@ -269,6 +288,7 @@ impl Ui<'_> {
                     self.clock = status::Clock::sample().await;
                     dirty = true;
                 }
+                _ = refresh.tick(), if self.calls.is_some() => dirty = true,
                 _ = frame.tick(), if dirty => {
                     dirty = false;
                     self.paint().await?;
@@ -293,7 +313,11 @@ impl Ui<'_> {
                 KeyAction::Interrupt => self.send(RenderMsg::Interrupt).await,
                 KeyAction::Eof => self.send(RenderMsg::Eof).await,
                 KeyAction::Suspend => self.suspend().await,
-                KeyAction::ToggleQueue => self.send(RenderMsg::ToggleQueue).await,
+                KeyAction::ToggleQueue => {
+                    self.close_calls().await?;
+                    self.send(RenderMsg::ToggleQueue).await
+                }
+                KeyAction::ToggleCalls => self.toggle_calls().await,
                 KeyAction::Branch(later) => self.send(RenderMsg::Branch(later)).await,
                 KeyAction::Regenerate => self.send(RenderMsg::Regenerate).await,
                 KeyAction::EditLast => self.send(RenderMsg::EditLast).await,
@@ -320,6 +344,10 @@ impl Ui<'_> {
             }
             self.on_lookup(&name, status).await?;
         }
+        if let ClientEvent::Intent { id, status, .. } = event {
+            self.on_args(*id, status);
+            self.on_calls(*id, status).await?;
+        }
         if let ClientEvent::Intent { id, status, .. } = event
             && self.pending.contains(id)
         {
@@ -337,12 +365,16 @@ impl Ui<'_> {
                 IntentStatus::Failed(IntentFailure::ApprovalResolved { state, by }) => {
                     self.pending.remove(id);
                     self.answers.remove(id);
+                    if self.denied_together.remove(id) {
+                        return Ok(());
+                    }
                     let own = self.client.own_device(self.master);
                     self.send(RenderMsg::Notice(resolved_message(*state, *by, own)))
                         .await?;
                 }
                 IntentStatus::Failed(failure) => {
                     self.pending.remove(id);
+                    self.denied_together.remove(id);
                     self.send(RenderMsg::Notice(crate::error::intent_message(
                         failure,
                         Some(self.master),
@@ -355,12 +387,23 @@ impl Ui<'_> {
                 IntentStatus::Completed(_) => {
                     self.pending.remove(id);
                     self.answers.remove(id);
+                    self.denied_together.remove(id);
                 }
                 IntentStatus::Queued | IntentStatus::Uncertain => {}
             }
         }
         if let ClientEvent::Notify(notification) = event {
             self.notify(notification).await?;
+        }
+        // A read that failed with the connection is tried again once the session is live.
+        if let ClientEvent::Session {
+            session,
+            change: SessionChange::CaughtUp,
+        } = event
+            && *session == self.session
+            && self.args.as_ref().is_some_and(args::ArgsRead::failed)
+        {
+            self.args = None;
         }
         if let Err(error) = session_failure(self.session, event) {
             self.send(RenderMsg::Notice(error.message().to_owned()))
@@ -394,10 +437,19 @@ impl Ui<'_> {
             line.push_str(&commands::next_text(&self.next));
         }
         let view = snapshot.session(self.session).cloned();
-        let approval = view.as_deref().and_then(attention::pending_approval);
+        if let Some(view) = view.as_deref() {
+            self.follow_args(view);
+            self.follow_calls(view);
+        }
+        let approval = view
+            .as_deref()
+            .and_then(|view| attention::pending_approval(view, self.selected, self.args.as_ref()));
+        let calls = self.calls.as_ref().zip(view.as_deref());
+        let calls = calls.and_then(|(calls, view)| calls.panel(view));
         let queue = snapshot.queue(self.session).cloned();
         self.send(RenderMsg::View(view)).await?;
         self.send(RenderMsg::Queue(queue)).await?;
+        self.send(RenderMsg::Calls(calls)).await?;
         self.send(RenderMsg::Approval(approval)).await?;
         self.send(RenderMsg::Status(Some(line))).await
     }

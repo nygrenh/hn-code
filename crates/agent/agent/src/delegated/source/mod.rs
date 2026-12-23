@@ -5,6 +5,10 @@ use std::{fmt, time::Duration};
 
 /// Largest script source, in bytes.
 pub const MAX_SCRIPT_SOURCE_BYTES: usize = 12 * 1024;
+/// Longest script-active clock allowance.
+pub const MAX_SCRIPT_TIMEOUT: Duration = Duration::from_secs(120);
+/// Largest retained script output.
+pub const MAX_SCRIPT_OUTPUT_BYTES: u32 = 8 * 1024 * 1024;
 
 /// Script source that passed the size and character checks.
 #[derive(Clone, Eq, PartialEq)]
@@ -50,23 +54,37 @@ impl fmt::Debug for ScriptSource {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ScriptOptions {
     timeout: Option<Duration>,
+    max_output_bytes: Option<u32>,
 }
 
 impl ScriptOptions {
-    /// Options with `timeout` capping only the script-active clock.
+    /// Options with `timeout` capping only script-active time and a lowered output bound.
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidRequest`] for a zero timeout. No side effects.
-    pub fn try_new(timeout: Option<Duration>) -> Result<Self, Error> {
-        if timeout.is_some_and(|timeout| timeout.is_zero()) {
-            return Err(agent_err!(InvalidRequest, "script timeout is invalid"));
+    /// Returns [`ErrorKind::InvalidRequest`] for zero or above-host-cap values. No side effects.
+    pub fn try_new(
+        timeout: Option<Duration>,
+        max_output_bytes: Option<u32>,
+    ) -> Result<Self, Error> {
+        if timeout.is_some_and(|timeout| timeout.is_zero() || timeout > MAX_SCRIPT_TIMEOUT)
+            || max_output_bytes.is_some_and(|bytes| bytes == 0 || bytes > MAX_SCRIPT_OUTPUT_BYTES)
+        {
+            return Err(agent_err!(InvalidRequest, "script options are invalid"));
         }
-        Ok(Self { timeout })
+        Ok(Self {
+            timeout,
+            max_output_bytes,
+        })
     }
 
     /// Returns the cap on the script-active clock, if any.
     pub const fn timeout(self) -> Option<Duration> {
         self.timeout
+    }
+
+    /// Returns the optional lowered output cap.
+    pub const fn max_output_bytes(self) -> Option<u32> {
+        self.max_output_bytes
     }
 }

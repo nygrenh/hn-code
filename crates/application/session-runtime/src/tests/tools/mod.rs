@@ -28,7 +28,9 @@ fn tool_statuses(events: &[SessionEvent]) -> Vec<ToolStatus> {
     events
         .iter()
         .filter_map(|event| match event {
-            SessionEvent::ToolCallCompleted(completed) => Some(completed.status),
+            SessionEvent::ToolCallCompleted(completed) if completed.child_digest.is_none() => {
+                Some(completed.status)
+            }
             _ => None,
         })
         .collect()
@@ -43,7 +45,7 @@ fn reader(act: Act) -> Arc<dyn agent::Tool> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn crash_after_tool_call_started_is_interrupted_possible_with_the_spool_attached() {
+async fn crash_after_read_started_is_interrupted_without_effects_and_with_spool() {
     let scripts = vec![tool_round("c1", "read", "{}")];
     let mut harness = Harness::new(scripts, config(|_| {})).await;
     harness.with_tools(vec![reader(Act::SpoolAndHang(b"half of it".to_vec()))]);
@@ -63,7 +65,7 @@ async fn crash_after_tool_call_started_is_interrupted_possible_with_the_spool_at
         matches!(
             state,
             ItemState::Interrupted {
-                effects: Effects::Possible,
+                effects: Effects::None,
                 ..
             }
         ),
@@ -73,12 +75,14 @@ async fn crash_after_tool_call_started_is_interrupted_possible_with_the_spool_at
     let completed = events
         .iter()
         .find_map(|event| match event {
-            SessionEvent::ToolCallCompleted(completed) => Some(completed.clone()),
+            SessionEvent::ToolCallCompleted(completed) if completed.child_digest.is_none() => {
+                Some(completed.clone())
+            }
             _ => None,
         })
         .expect("completed");
     assert_eq!(completed.status, ToolStatus::Interrupted);
-    assert_eq!(completed.partial_effects, Effects::Possible);
+    assert_eq!(completed.partial_effects, Effects::None);
     assert!(completed.output_truncated);
     let output = completed.output.expect("spool attached as output");
     assert_eq!(output.size, 10);
@@ -137,7 +141,7 @@ async fn workspace_item_waiting_past_resource_wait_max_fails_workspace_busy() {
     wait_events(&handle, |events| {
         events
             .iter()
-            .any(|event| matches!(event, SessionEvent::ToolCallStarted(_)))
+            .any(|event| matches!(event, SessionEvent::ToolCallStarted(started) if started.deadline_class == event_records::ToolDeadline::Native))
     })
     .await;
     let job = submit(&handle, execute()).await;
@@ -214,8 +218,84 @@ async fn tool_argument_deltas_are_forwarded_numbered_per_call() {
             break (delta_seq, json_text);
         }
     };
-    assert_eq!((seq, json.as_str()), (1, "{\"path\":\"x\"}"));
+    assert_eq!(
+        (seq, json),
+        (1, super::fixtures::script_args("read", "{\"path\":\"x\"}"))
+    );
     harness
         .wait_item(item, |state| state == &ItemState::Succeeded)
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_reads_share_the_folder_and_close_independently() {
+    let scripts = vec![
+        super::fixtures::script_round("two", serde_json::json!([["read", "{}"], ["read", "{}"]])),
+        text_round("done"),
+    ];
+    let mut harness = Harness::new(scripts, config(|_| {})).await;
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let tool = Arc::new(FakeTool::new(
+        "read",
+        EffectSet::from(Effect::ReadWorkspace),
+        Act::Gate(gate.clone()),
+    ));
+    harness.with_tools(vec![tool.clone()]);
+    let (handle, _exit) = harness.start().await;
+    let item = enqueue(&handle, "two reads").await;
+    timeout(WAIT, async {
+        while tool.invoked.load(std::sync::atomic::Ordering::SeqCst) != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both reads started");
+    gate.add_permits(2);
+    harness
+        .wait_item(item, |state| state == &ItemState::Succeeded)
+        .await;
+    let events = events(&handle).await;
+    assert_eq!(tool_statuses(&events), [ToolStatus::Ok, ToolStatus::Ok]);
+    assert!(events.iter().any(|event| matches!(event, SessionEvent::ToolCallCompleted(completed) if completed.child_digest.as_ref().is_some_and(|digest| digest.total == 2 && digest.peak_open == 2))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn script_store_success_is_inherited_and_failed_updates_are_discarded() {
+    let scripts = vec![
+        super::fixtures::script_round("put", serde_json::json!({"put":"one"})),
+        super::fixtures::script_round("failed", serde_json::json!({"put":"two", "fail":true})),
+        text_round("first"),
+        super::fixtures::script_round("load", serde_json::json!({"load":"one"})),
+        text_round("second"),
+    ];
+    let mut harness = Harness::new(scripts, config(|_| {})).await;
+    let (handle, _exit) = harness.start().await;
+    let first = enqueue(&handle, "store it").await;
+    harness
+        .wait_item(first, |state| state == &ItemState::Succeeded)
+        .await;
+    let second = enqueue(&handle, "load it").await;
+    harness
+        .wait_item(second, |state| state == &ItemState::Succeeded)
+        .await;
+    let events = events(&handle).await;
+    let parents: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::ToolCallCompleted(completed) if completed.child_digest.is_some() => {
+                Some(completed)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(parents.len(), 3);
+    assert!(parents[0].store_manifest.is_some());
+    assert!(parents[1].store_manifest.is_none());
+    assert_eq!(parents[2].status, ToolStatus::Ok);
+    assert_eq!(
+        parents[2].capture.as_ref().expect("capture").retained_bytes,
+        14
+    );
+    let output = parents[2].output.as_ref().expect("output");
+    assert_eq!(output.size, 14);
 }

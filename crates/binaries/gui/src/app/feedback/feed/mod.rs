@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use client_runtime::LocalStoreOperation;
 use client_state::re_exports::{MasterId, SessionId, Timestamp};
-use client_state::view::{ApprovalCardState, MutationKind, NotifyKind, Q, Target};
+use client_state::view::{AttentionState, MutationKind, NotifyKind, Q, Target};
 
 use crate::app::Severity;
 use crate::model::Model;
@@ -123,6 +123,8 @@ pub(crate) struct Card {
     pub(crate) count: Count,
     pub(crate) place: Option<Place>,
     pub(crate) at: Option<Timestamp>,
+    /// Whether a model showed what the card asks for still waiting.
+    waited: bool,
 }
 
 impl Card {
@@ -189,6 +191,7 @@ impl Feed {
             count,
             place: draft.place,
             at: Timestamp::now().ok(),
+            waited: false,
         });
         while self.cards.len() > MAX_CARDS {
             let at = self
@@ -227,7 +230,7 @@ impl Feed {
 
     /// Drops cards whose place the user sees or whose ask `model` shows answered.
     pub(crate) fn reconcile(&mut self, viewer: &Viewer, model: &Model) {
-        self.cards.retain(|card| {
+        self.cards.retain_mut(|card| {
             let seen = card.place.is_some_and(|place| viewer.sees(place));
             !seen && !(card.lifetime == Lifetime::UntilResolved && answered(card, model))
         });
@@ -281,21 +284,34 @@ impl Feed {
     }
 }
 
-/// Whether `card` asks for an approval that `model` shows resolved.
-fn answered(card: &Card, model: &Model) -> bool {
+/// Whether `card` asks for approvals that `model` shows answered; one card stands for
+/// every approval waiting in its session.
+fn answered(card: &mut Card, model: &Model) -> bool {
     let Event::Attention(note) = &card.event else {
         return false;
     };
     let NotifyKind::AwaitingApproval { approval, .. } = &note.kind else {
         return false;
     };
-    model.transcript(note.session).is_some_and(|view| {
-        view.turns.iter().any(|turn| {
-            turn.tool_calls().any(|call| {
-                call.approval.as_ref().is_some_and(|a| {
-                    a.id == *approval && matches!(a.state, ApprovalCardState::Resolved(_))
-                })
-            })
+    let entry = model
+        .attention
+        .entries
+        .iter()
+        .find(|entry| entry.session == note.session);
+    let view = model.transcript(note.session);
+    if entry.is_some_and(|e| matches!(e.state, AttentionState::AwaitingApproval { .. }))
+        || view.is_some_and(|view| view.pending_approvals().next().is_some())
+    {
+        card.waited = true;
+        return false;
+    }
+    // A model older than the ask shows nothing waiting either, so it needs a sign.
+    card.waited
+        || entry.is_some_and(|e| e.resolved.is_some_and(|r| r.approval == *approval))
+        || view.is_some_and(|view| {
+            view.turns
+                .iter()
+                .flat_map(|turn| turn.tool_calls())
+                .any(|call| call.approval.as_ref().is_some_and(|a| a.id == *approval))
         })
-    })
 }

@@ -275,6 +275,15 @@ impl MasterState {
             }
             RpcCode::PreconditionFailed => {
                 // A lost approval race is an outcome of its own, not a rebase.
+                if let RpcFailureDetail::Precondition(PreconditionView::ApprovalResolved { .. }) =
+                    failure.detail
+                    && let Some(Mutation::RespondApproval {
+                        session, approval, ..
+                    }) = self.outbox.get(intent).map(|entry| &entry.mutation)
+                {
+                    let (session, approval) = (*session.id(), *approval);
+                    self.approval_answered(ctx, session, approval);
+                }
                 let failure = match failure.detail {
                     RpcFailureDetail::Precondition(PreconditionView::ApprovalResolved {
                         state,

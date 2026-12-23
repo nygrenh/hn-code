@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tool_calls SET state = 'completed', status = ?1, exit_code = ?2, summary = ?3,\n           output_blob = ?4, output_preview = ?5, output_truncated = ?6, diff_blob = ?7,\n           diff_files = ?8, diff_insertions = ?9, diff_deletions = ?10, duration_ms = ?11,\n           completed_seq = ?12, partial_effects = ?13, child_digest = ?14, store_manifest = ?15, capture = ?16, output_media_type = ?17, diff_media_type = ?18, manifest_media_type = ?19\n         WHERE tool_call_id = ?20 AND state <> 'completed'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 20
+    },
+    "nullable": []
+  },
+  "hash": "ca17579a9cd24496d88377713fd1a75e2ac20a73b4513a79f9fb35ab1e1e4c4c"
+}

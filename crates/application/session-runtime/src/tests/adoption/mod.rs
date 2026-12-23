@@ -51,6 +51,7 @@ fn blob_payload(digest: BlobDigest, len: u64) -> ItemPayload {
         digest,
         ContentPreview::new("the preview").expect("preview"),
         len,
+        work_queue::UploadMediaType::new("text/markdown").expect("media type"),
     )
     .expect("content");
     ItemPayload::Turn(TurnPayload::Turn(
@@ -133,7 +134,14 @@ async fn an_enqueue_adopts_a_finished_upload_and_the_model_reads_its_full_text()
         .blob(blob.digest)
         .await
         .expect("blob read");
-    assert_eq!(row, Some(blob.clone()), "the commit registered the upload");
+    assert_eq!(
+        row,
+        Some(BlobRef {
+            media_type: MediaType::new("application/octet-stream").expect("media type"),
+            ..blob.clone()
+        }),
+        "the commit registered the upload"
+    );
 
     // After a restart the row is still there: the digest needs no upload any more.
     harness.crash().await;
@@ -220,5 +228,11 @@ async fn a_replacement_adopts_a_finished_upload() {
         .blob(blob.digest)
         .await
         .expect("read");
-    assert_eq!(row, Some(blob));
+    assert_eq!(
+        row,
+        Some(BlobRef {
+            media_type: MediaType::new("application/octet-stream").expect("media type"),
+            ..blob
+        })
+    );
 }

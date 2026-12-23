@@ -175,11 +175,167 @@ async fn a_remembered_rule_commits_with_the_approval_that_names_it() {
     fixture.start_tool(turn, call, 1).await;
     fixture.assert_reloads().await;
     fixture.finish_tool(turn, call, ToolStatus::Ok).await;
-    fixture
-        .close_round(turn, round, event_records::FinishReason::ToolUse)
-        .await;
+    fixture.finish_parent(turn).await;
     fixture
         .complete(item, session::CompletionPath::Completed)
         .await;
     fixture.assert_reloads().await;
+}
+
+#[tokio::test]
+async fn sibling_approvals_and_child_pages_survive_restore_and_rebuild() {
+    let mut fixture = Fixture::new().await;
+    let (_, turn) = fixture.start_turn().await;
+    let round = fixture.open_round(turn).await;
+    let first = fixture.pending_approval(turn, round, 9).await;
+    let second = fixture.pending_approval(turn, round, 2).await;
+    let parent = fixture
+        .db
+        .read_scripts(turn, None, 60 * 1024)
+        .await
+        .unwrap()
+        .rows[0]
+        .tool_call_id;
+    let first_page = fixture.db.read_children(parent, None, 6000).await.unwrap();
+    assert_eq!(first_page.total, 2);
+    assert_eq!(first_page.rows.len(), 1);
+    let cursor = first_page.next.unwrap();
+    let third = fixture.pending_approval(turn, round, 3).await;
+    fixture.assert_reloads().await;
+    let next = fixture
+        .db
+        .read_children(parent, Some(cursor), 6000)
+        .await
+        .unwrap();
+    assert_eq!(next.total, 2);
+    assert_eq!(next.rows.len(), 1);
+    assert!(next.next.is_none());
+    assert_eq!(
+        fixture
+            .db
+            .read_children(parent, None, 60 * 1024)
+            .await
+            .unwrap()
+            .total,
+        3
+    );
+    assert_eq!(
+        fixture
+            .db
+            .read_children(parent, None, 1)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidValue {
+            field: "byte_limit"
+        },
+    );
+    let mut invalid_cursor = cursor;
+    invalid_cursor.parent = session::re_exports::ToolCallId::from_bytes([99; 16]);
+    assert_eq!(
+        fixture
+            .db
+            .read_children(parent, Some(invalid_cursor), 6000)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidValue { field: "cursor" },
+    );
+
+    let summary = fixture.db.load().await.unwrap().summary;
+    assert_eq!(summary.pending_approval, Some(first));
+    assert_eq!(summary.pending_approval_count, 3);
+    let by = fixture.by();
+    let plan = fixture
+        .session
+        .respond_approval(second, &APPROVE, by, None, &mut fixture.ids)
+        .unwrap();
+    fixture.commit(plan).await;
+    let summary = fixture.db.load().await.unwrap().summary;
+    assert_eq!(summary.pending_approval, Some(first));
+    assert_eq!(summary.pending_approval_count, 2);
+    let children = fixture
+        .db
+        .read_children(parent, None, 60 * 1024)
+        .await
+        .unwrap();
+    fixture
+        .db
+        .rebuild_projections(&fixture.lease)
+        .await
+        .unwrap();
+    let rebuilt = fixture
+        .db
+        .read_children(parent, None, 60 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(children, rebuilt);
+    assert_eq!(
+        fixture
+            .db
+            .load()
+            .await
+            .unwrap()
+            .summary
+            .pending_approval_count,
+        2
+    );
+    assert!(
+        fixture
+            .db
+            .approval(third)
+            .await
+            .unwrap()
+            .unwrap()
+            .resolution
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn tampered_argument_identities_are_corrupt_and_rebuild_restores_them() {
+    let mut fixture = Fixture::new().await;
+    let (_, turn) = fixture.start_turn().await;
+    let round = fixture.open_round(turn).await;
+    let approval = fixture.pending_approval(turn, round, 1).await;
+    let parent = fixture
+        .db
+        .read_scripts(turn, None, 60 * 1024)
+        .await
+        .unwrap()
+        .rows[0]
+        .tool_call_id;
+    let children = fixture
+        .db
+        .read_children(parent, None, 60 * 1024)
+        .await
+        .unwrap();
+    let raw = fixture.raw().await;
+    sqlx::query!("UPDATE tool_calls SET args_digest = zeroblob(32) WHERE origin = 'script'")
+        .execute(raw.pool())
+        .await
+        .unwrap();
+    sqlx::query!("UPDATE approvals SET args_digest = zeroblob(32)")
+        .execute(raw.pool())
+        .await
+        .unwrap();
+    crate::support::assert_corrupt(
+        fixture.db.read_children(parent, None, 60 * 1024).await,
+        SessionEntity::ToolCall,
+    );
+    crate::support::assert_corrupt(fixture.db.approval(approval).await, SessionEntity::Approval);
+    fixture
+        .db
+        .rebuild_projections(&fixture.lease)
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .db
+            .read_children(parent, None, 60 * 1024)
+            .await
+            .unwrap(),
+        children
+    );
+    assert!(fixture.db.approval(approval).await.unwrap().is_some());
 }

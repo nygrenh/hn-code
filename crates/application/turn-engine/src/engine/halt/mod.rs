@@ -27,6 +27,14 @@ impl Halt {
         )
     }
 
+    /// The two ends that cancel pending approvals as a Stop does.
+    pub(super) fn is_stop_or_budget(&self) -> bool {
+        match self {
+            Self::Stop => true,
+            Self::Fail(failure) => failure.class == FailureClass::TurnBudgetExceeded,
+        }
+    }
+
     pub(super) fn invalid_response(message: &str) -> Self {
         Self::fail(FailureClass::ProviderInvalidResponse, message)
     }

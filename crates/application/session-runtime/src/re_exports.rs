@@ -1,6 +1,6 @@
 //! Explicit boundary exports: the upstream types in this crate's public signatures.
 
-pub use agent::{ModelProvider, ToolRegistry};
+pub use agent::{ModelProvider, ToolComposition};
 pub use base::BoxFuture;
 pub use blobs::BlobStore;
 pub use exec::{CommandExecutor, OutputSpool, OutputStream, SpooledOutput};

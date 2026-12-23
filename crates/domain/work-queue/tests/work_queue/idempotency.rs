@@ -102,14 +102,26 @@ fn distinct_commands() -> Vec<WorkCommand> {
         ),
         turn_message(
             TurnMessage::new(
-                MessageContent::blob(blob_digest(1), ContentPreview::new("a").unwrap(), 9).unwrap(),
+                MessageContent::blob(
+                    blob_digest(1),
+                    ContentPreview::new("a").unwrap(),
+                    9,
+                    hn_code_work_queue::UploadMediaType::new("text/plain").unwrap(),
+                )
+                .unwrap(),
                 Vec::new(),
             )
             .unwrap(),
         ),
         turn_message(
             TurnMessage::new(
-                MessageContent::blob(blob_digest(2), ContentPreview::new("a").unwrap(), 9).unwrap(),
+                MessageContent::blob(
+                    blob_digest(2),
+                    ContentPreview::new("a").unwrap(),
+                    9,
+                    hn_code_work_queue::UploadMediaType::new("text/plain").unwrap(),
+                )
+                .unwrap(),
                 Vec::new(),
             )
             .unwrap(),
@@ -120,6 +132,8 @@ fn distinct_commands() -> Vec<WorkCommand> {
                 vec![Attachment {
                     digest: blob_digest(1),
                     name: AttachmentName::new("a.txt").unwrap(),
+                    size: 9,
+                    media_type: hn_code_work_queue::UploadMediaType::new("text/plain").unwrap(),
                 }],
             )
             .unwrap(),

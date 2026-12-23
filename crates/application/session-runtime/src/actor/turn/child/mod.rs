@@ -15,42 +15,10 @@ use crate::{
     project_folder::{ChangeRecorder, LazyHandle, SessionBlobSink},
 };
 
-use super::{ChildReport, SessionActor, TurnChild};
-
-/// The system prompt of every regular turn: the mode text below, the project
-/// folder and the model's name appended. The title job keeps its own prompt.
-fn system_prompt(folder: &str, model: &str) -> String {
-    format!(
-        "You are {model}, a coding agent.\n\
-         \n\
-         Help the user understand, develop, and maintain software using the \
-         available tools.\n\
-         \n\
-         Architecture:\n\
-         - You run as part of hn-code, a distributed coding-agent system. \
-         A master daemon on the user's machine hosts the agent loop: it runs \
-         you, and your turns execute directly against the user's git \
-         repositories.\n\
-         - A shared work queue is the control surface. Clients — terminal, \
-         desktop app, or other devices — write to the queue (queueing work, \
-         answering approvals, steering), and the master reads the queue to \
-         decide what it works on next. You never run outside this loop.\n\
-         - Every client sees the same queue and session state. Treat the \
-         queue as the single source of truth; do not assume you are the \
-         only actor.\n\
-         \n\
-         Guidelines:\n\
-         - Read and follow applicable AGENTS.md files, if available.\n\
-         - Inspect relevant code before making changes.\n\
-         - Follow existing project conventions.\n\
-         - Prefer simple, focused solutions.\n\
-         - Preserve unrelated user changes.\n\
-         - Verify your work when practical.\n\
-         - Communicate concisely and reference relevant file paths.\n\
-         \n\
-         Current working directory: {folder}\n",
-    )
-}
+use super::{
+    ChildReport, SessionActor, TurnChild,
+    prompt::{script_fragment, system_prompt},
+};
 
 impl SessionActor {
     /// Spawns the engine for a claimed turn; nothing is detached.
@@ -78,6 +46,7 @@ impl SessionActor {
                     .to_string_lossy()
                     .as_ref(),
                 model.choice.model.as_ref(),
+                &script_fragment(&self.ports.tools, running.mode()),
             )),
             budget: model.budget,
             config: parts.turn,
@@ -90,6 +59,7 @@ impl SessionActor {
             item: running.item_id(),
             profile: model.choice.profile_id,
             resources: Arc::clone(&self.ports.resources),
+            operations: self.ports.operations.clone(),
             folder: self.folder.clone(),
             changes: Arc::clone(&changes),
             spools: Arc::clone(&self.ports.spools),
@@ -115,16 +85,15 @@ impl SessionActor {
         owner
             .spawn("turn", move |cancel| async move {
                 let port = ActorTurnPort::new(port_parts, cancel.clone());
-                let operations = agent::OperationLedger::new();
                 let ports = TurnPorts {
                     provider: &*provider,
-                    tools: &*tools,
+                    tools: &tools,
                     tool_ports: ToolPorts {
                         workspace: handle,
                         blocking: &blocking,
                         executor: &*executor,
                         blobs: &sink,
-                        operations: &operations,
+                        operations: &port,
                     },
                     port: &port,
                 };
@@ -133,7 +102,14 @@ impl SessionActor {
                 if hang {
                     std::future::pending::<()>().await;
                 }
-                let changes = changes.finish().await;
+                let changes = if port.has_active_tool_operations() {
+                    observe_base::tracing::warn!(
+                        "folder comparison unavailable while physical work remains"
+                    );
+                    None
+                } else {
+                    changes.finish().await
+                };
                 // The actor may already have given up on this turn.
                 let _gone = report_tx.send(ChildReport {
                     turn: report,

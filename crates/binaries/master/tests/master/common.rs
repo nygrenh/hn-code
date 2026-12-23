@@ -115,7 +115,12 @@ impl Dirs {
 
     /// Starts `hn-code-master` listening on `listen`.
     pub(crate) async fn start_master_on(&self, name: &str, listen: &str) -> MasterProcess {
-        let mut command = tokio::process::Command::new(MASTER_EXE);
+        self.start_exe_on(Path::new(MASTER_EXE), name, listen).await
+    }
+
+    /// Starts the master executable at `exe`, which finds its helper beside itself.
+    pub(crate) async fn start_exe_on(&self, exe: &Path, name: &str, listen: &str) -> MasterProcess {
+        let mut command = tokio::process::Command::new(exe);
         self.master_env(&mut command);
         let stderr =
             std::fs::File::create(self.root.path().join(format!("{name}.stderr.log"))).unwrap();
@@ -145,6 +150,15 @@ pub(crate) struct MasterProcess {
 }
 
 impl MasterProcess {
+    /// Kills the master without any cleanup.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn crash(mut self) {
+        tokio::time::timeout(MASTER_BOUND, self.child.kill())
+            .await
+            .expect("master died in time")
+            .unwrap();
+    }
+
     /// Sends SIGTERM and waits for the exit.
     pub(crate) async fn terminate(mut self) -> ExitStatus {
         let pid = self.child.id().unwrap().to_string();
@@ -182,19 +196,32 @@ pub(crate) async fn run(mut command: tokio::process::Command, stdin: &str) -> Ru
     }
 }
 
-/// Upper bound of the `hn-code` build that keeps the CLI binary fresh.
+/// Upper bound of the build that keeps the sibling binaries fresh.
 const CLI_BUILD_BOUND: Duration = Duration::from_secs(600);
 
-/// The `hn-code` binary of the same build, rebuilt once per test process so it is never stale.
+/// The `hn-code` binary of the same build.
 pub(crate) fn cli_exe() -> PathBuf {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(build_cli).clone()
+    sibling("hn-code")
 }
 
-/// Runs `cargo build -p hn-code-cli` into the profile directory of `hn-code-master`; a no-op when fresh.
-fn build_cli() -> PathBuf {
+/// The script helper of the same build.
+pub(crate) fn helper_exe() -> PathBuf {
+    sibling("hn-code-script-host")
+}
+
+/// A binary beside `hn-code-master`, rebuilt once per test process so it is never stale.
+fn sibling(name: &str) -> PathBuf {
+    static BUILT: OnceLock<()> = OnceLock::new();
+    BUILT.get_or_init(build_siblings);
+    let exe =
+        Path::new(MASTER_EXE).with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    assert!(exe.exists(), "binary missing at {}", exe.display());
+    exe
+}
+
+/// Builds the CLI and the helper into the profile directory of `hn-code-master`; a no-op when fresh.
+fn build_siblings() {
     let master = Path::new(MASTER_EXE);
-    let exe = master.with_file_name(format!("hn-code{}", std::env::consts::EXE_SUFFIX));
     let profile_dir = master.parent().expect("profile directory");
     let target_dir = profile_dir.parent().expect("target directory");
     let profile = match profile_dir.file_name().and_then(|name| name.to_str()) {
@@ -208,8 +235,8 @@ fn build_cli() -> PathBuf {
             "--quiet",
             "-p",
             "hn-code-cli",
-            "--bin",
-            "hn-code",
+            "-p",
+            "hn-code-script-host",
             "--profile",
             profile,
         ])
@@ -225,13 +252,11 @@ fn build_cli() -> PathBuf {
         if Instant::now() >= deadline {
             child.kill().unwrap();
             child.wait().unwrap();
-            panic!("hn-code was not built in time");
+            panic!("sibling binaries were not built in time");
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    assert!(status.success(), "hn-code was not built");
-    assert!(exe.exists(), "hn-code binary missing at {}", exe.display());
-    exe
+    assert!(status.success(), "sibling binaries were not built");
 }
 
 /// A git-shaped repository the master accepts as a project.

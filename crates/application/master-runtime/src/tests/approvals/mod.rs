@@ -13,7 +13,7 @@ use work_queue::{Mode, Title};
 
 use super::fixtures::{
     Env, ProcessTool, WAIT, add_profile, config, create_command, device, enqueue, key, register,
-    shutdown, text_round, tool_round, wait_for,
+    script_round, shutdown, text_round, tool_round, wait_for,
 };
 use crate::{ApprovalListing, MasterRuntime};
 
@@ -30,7 +30,7 @@ async fn status(runtime: &MasterRuntime, session_id: SessionId) -> SessionStatus
 async fn awaiting(runtime: &MasterRuntime, session_id: SessionId) -> ApprovalId {
     wait_for("a pending approval", || async {
         match status(runtime, session_id).await {
-            SessionStatus::AwaitingApproval(approval) => Some(approval),
+            SessionStatus::AwaitingApproval(approval, _) => Some(approval),
             _ => None,
         }
     })
@@ -113,7 +113,7 @@ async fn an_approval_wait_in_one_session_does_not_block_a_turn_in_another() {
     idle_after_turn(&runtime, second).await;
     assert_eq!(
         status(&runtime, first).await,
-        SessionStatus::AwaitingApproval(approval),
+        SessionStatus::AwaitingApproval(approval, std::num::NonZeroU32::MIN),
         "the first session still waits"
     );
     assert_eq!(tool.invoked.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -168,5 +168,99 @@ async fn recent_approvals_without_a_session_include_resolved_ones_of_every_sessi
     .expect("listed in time")
     .expect("listed");
     assert_eq!(one.len(), 1, "the limit applies across sessions");
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_approvals_are_paged_and_their_arguments_are_read_exactly() {
+    let long = "x".repeat(40_000);
+    let tool = Arc::new(ProcessTool::new());
+    let env = Env::new(vec![
+        script_round("call-1", &["one", "two", "x*40000"]),
+        text_round("done"),
+    ])
+    .with_tool(Arc::clone(&tool) as Arc<dyn agent::Tool>);
+    let (runtime, session_id, _second) = two_sessions(&env).await;
+    enqueue(&runtime, session_id, "run them").await;
+    wait_for("three pending approvals", || async {
+        match status(&runtime, session_id).await {
+            SessionStatus::AwaitingApproval(_, count) if count.get() == 3 => Some(()),
+            _ => None,
+        }
+    })
+    .await;
+
+    let mut rows = Vec::new();
+    let mut before = None;
+    loop {
+        let page = runtime
+            .approval_page(session_id, ApprovalListing::Pending, before, 2)
+            .await
+            .expect("page");
+        assert!(page.len() <= 2);
+        let Some(last) = page.last() else { break };
+        before = Some(last.approval.requested_seq);
+        rows.extend(page);
+    }
+    assert_eq!(rows.len(), 3);
+    assert!(rows.is_sorted_by(|newer, older| {
+        newer.approval.requested_seq > older.approval.requested_seq
+    }));
+    let oldest = &rows.last().expect("three rows").approval;
+    assert_eq!(awaiting(&runtime, session_id).await, oldest.approval_id);
+
+    let exact = format!("{{\"command\":\"{long}\"}}");
+    let row = rows
+        .iter()
+        .find(|row| row.approval.args.is_some())
+        .expect("a blob-backed request");
+    let id = row.approval.approval_id;
+    assert_eq!(row.approval.args_size, exact.len() as u64);
+    let mut read = Vec::new();
+    while read.len() < exact.len() {
+        let part = runtime
+            .read_approval_args(session_id, id, read.len() as u64, 30_000)
+            .await
+            .expect("range");
+        assert_eq!(part.digest, row.approval.args_digest);
+        assert_eq!(part.total_size, exact.len() as u64);
+        read.extend(part.data);
+    }
+    assert_eq!(read, exact.as_bytes());
+    let inline = runtime
+        .read_approval_args(session_id, oldest.approval_id, 2, 7)
+        .await
+        .expect("inline range");
+    assert_eq!(inline.data, b"command");
+
+    for (id, offset, len) in [
+        (id, 0, 0),
+        (id, 0, 48 * 1024 + 1),
+        (id, exact.len() as u64 + 1, 1),
+        (id, u64::MAX, 1),
+    ] {
+        let error = runtime
+            .read_approval_args(session_id, id, offset, len)
+            .await
+            .expect_err("invalid range");
+        assert_eq!(error.kind(), ErrorKind::Invalid { field: "range" });
+    }
+    let missing = ApprovalId::random().expect("entropy");
+    let error = runtime
+        .read_approval_args(session_id, missing, 0, 1)
+        .await
+        .expect_err("unknown approval");
+    assert!(matches!(
+        error.kind(),
+        ErrorKind::SessionStore {
+            kind: session::ErrorKind::NotFound { .. }
+        }
+    ));
+
+    for row in &rows {
+        approve(&runtime, session_id, row.approval.approval_id).await;
+    }
+    idle_after_turn(&runtime, session_id).await;
+    assert_eq!(tool.invoked.load(std::sync::atomic::Ordering::SeqCst), 3);
     shutdown(runtime).await;
 }

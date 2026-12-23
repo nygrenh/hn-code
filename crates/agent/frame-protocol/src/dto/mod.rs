@@ -3,12 +3,14 @@ use crate::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
-pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-2");
+pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-3");
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 32 * 1024;
 pub const MAX_TEXT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_PRINT_BYTES: u32 = 8 * 1024 * 1024;
 pub const MAX_SOURCE_BYTES: usize = 12 * 1024;
+/// Levels of a storable value, the innermost scalar included; its stored form nests three times as deep.
+pub const MAX_STORED_LEVELS: usize = 40;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ScriptId(pub [u8; 16]);
@@ -32,6 +34,10 @@ impl SourceRange {
             return Err(frame_err!(InvalidRange, "invalid source range"));
         }
         Ok(self)
+    }
+    /// Returns whether `other` lies inside this range.
+    pub const fn contains(self, other: Self) -> bool {
+        self.start <= other.start && other.end <= self.end
     }
     /// Validates byte bounds and UTF-8 endpoints against the actual source.
     ///
@@ -99,15 +105,12 @@ pub enum Message {
     ComputeStart {
         lease_ms: u32,
     },
-    Resume {
-        lease_ms: u32,
-    },
+    Resume,
     Call {
         call_id: u64,
         name: String,
         args: Vec<u8>,
-        eager: bool,
-        direct_await: bool,
+        site: CallSite,
         range: SourceRange,
     },
     Blocked {
@@ -136,13 +139,27 @@ pub enum Message {
     Terminal {
         status: TerminalStatus,
         diagnostic: Option<String>,
-        result: Option<Value>,
     },
     TerminalAck,
     Abort {
         reason: AbortReason,
     },
     AbortAck,
+}
+
+/// How the source consumes the value of one tool call, as the helper read it from the syntax tree.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum CallSite {
+    /// Nothing proves the call is awaited.
+    Unproven,
+    /// The call is the direct operand of an `await`.
+    Awaited,
+    /// The call is a direct argument of the `asyncio.gather` that `await_range` awaits.
+    Gathered {
+        await_range: SourceRange,
+        /// One evaluation of the gather may issue the call many times.
+        repeats: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -186,6 +203,14 @@ pub struct CallResult {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SafeError {
-    pub code: u16,
+    pub kind: RaisedKind,
     pub message: String,
+}
+
+/// The catchable Python exception a failed request raises.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum RaisedKind {
+    Runtime,
+    Type,
+    Value,
 }

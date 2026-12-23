@@ -1,6 +1,8 @@
 //! Mirrored session status and availability values.
 use crate::prelude::*;
 
+use std::num::NonZeroU32;
+
 use id_base::ApprovalId;
 
 text_newtype!(
@@ -36,8 +38,8 @@ pub enum SessionStatus {
     Queued,
     /// An item is running or stopping.
     Running,
-    /// This approval is pending.
-    AwaitingApproval(ApprovalId),
+    /// The oldest pending approval and total number of pending approvals.
+    AwaitingApproval(ApprovalId, NonZeroU32),
     /// The last terminal item failed or was interrupted.
     Error(SessionErrorReason),
 }
@@ -110,11 +112,20 @@ impl TryFrom<u16> for QueuedCount {
 }
 
 impl SessionStatus {
-    /// Returns the `pending_approvals` counter; at most one approval pends in v10.
+    /// Returns the oldest pending approval, if any.
     #[must_use]
-    pub const fn pending_approvals(self) -> u16 {
+    pub const fn oldest_approval(self) -> Option<ApprovalId> {
         match self {
-            Self::AwaitingApproval(_) => 1,
+            Self::AwaitingApproval(id, _) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Returns the number of pending approvals.
+    #[must_use]
+    pub const fn pending_approvals(self) -> u32 {
+        match self {
+            Self::AwaitingApproval(_, count) => count.get(),
             Self::Idle | Self::Queued | Self::Running | Self::Error(_) => 0,
         }
     }

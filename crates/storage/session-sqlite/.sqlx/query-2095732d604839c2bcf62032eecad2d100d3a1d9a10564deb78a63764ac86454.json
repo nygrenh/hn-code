@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT tool_call_id FROM tool_calls",
+  "describe": {
+    "columns": [
+      {
+        "name": "tool_call_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "tool_call_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "2095732d604839c2bcf62032eecad2d100d3a1d9a10564deb78a63764ac86454"
+}

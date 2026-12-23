@@ -1,7 +1,7 @@
 //! Fake provider, tools and actor port, plus a turn runner.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -14,8 +14,8 @@ use agent::{
     re_exports::{BoxFuture, BoxStream, CancellationToken, OutputSpool, OutputStream},
 };
 use hn_code_turn_engine::{
-    ApprovalVerdict, ContextBudget, Error, ErrorKind, TurnConfig, TurnConfigParts, TurnDelta,
-    TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec, run_turn,
+    ApprovalCancel, ApprovalVerdict, ContextBudget, Error, ErrorKind, TurnConfig, TurnConfigParts,
+    TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec, run_turn,
 };
 use session::{
     BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, MessageOrigin, MessageRecord,
@@ -54,7 +54,8 @@ pub fn turn_record(turn_id: TurnId) -> TurnRecord {
         model: BoundedText::new("fake-model").expect("fits"),
         mode: Mode::Agent,
         failure_class: None,
-        interrupted_effects: None,
+        ending_effects: None,
+        store_manifest: None,
         rounds: 0,
         usage: Usage::default(),
         active_ms: None,
@@ -126,12 +127,20 @@ pub fn tool_record(
         tool_call_id: session::re_exports::ToolCallId::from_bytes([ordinal as u8 + 30; 16]),
         turn_id,
         round,
-        ordinal,
-        provider_call_id: BoundedText::new(call_id).expect("fits"),
+        origin: event_records::ToolOrigin::Model {
+            ordinal,
+            provider_call_id: BoundedText::new(call_id).expect("fits"),
+        },
         tool_name: BoundedText::new("read").expect("fits"),
         effects: event_records::EffectSet::default(),
         args: ArgsContent::Inline(BoundedText::new("{}").expect("fits")),
-        decision: session::ToolDecision::AutoAllowed,
+        subject: event_records::ToolSubject::Delegated,
+        args_digest: BlobDigest::of(b"{}"),
+        args_size: 2,
+        environment: None,
+        deadline_class: None,
+        deadline_ms: None,
+        decision: session::ToolDecision::Delegated,
         state: if status.is_some() {
             ToolCallState::Completed
         } else {
@@ -145,6 +154,10 @@ pub fn tool_record(
         output_truncated: false,
         diff: None,
         duration_ms: None,
+        partial_effects: session::re_exports::Effects::None,
+        child_digest: None,
+        capture: None,
+        store_manifest: None,
         requested_seq: seq(),
         started_seq: None,
         completed_seq: None,
@@ -217,8 +230,14 @@ pub fn tool_steps(id: &str, name: &str, args: &str) -> Vec<Step> {
     ]
 }
 
+pub fn script_steps(id: &str, calls: &[(&str, &str)]) -> Vec<Step> {
+    let source = serde_json::to_string(calls).expect("source");
+    let args = serde_json::json!({"code": source}).to_string();
+    tool_steps(id, "run_script", &args)
+}
+
 pub fn tool_round(id: &str, name: &str) -> Vec<Step> {
-    let mut steps = tool_steps(id, name, "{}");
+    let mut steps = script_steps(id, &[(name, "{}")]);
     steps.push(finish(FinishReason::ToolUse));
     steps
 }
@@ -305,6 +324,11 @@ pub enum Behavior {
     Emit(Vec<Vec<u8>>),
     /// Waits for its context deadline and reports a timeout.
     HonourDeadline,
+    SleepReply(Duration),
+    /// Finishes after the delay and ignores cancellation.
+    Stubborn(Duration),
+    /// Replies with a typed text result of this many bytes.
+    Bytes(usize),
 }
 
 pub struct FakeTool {
@@ -361,6 +385,21 @@ impl FakeTool {
         self
     }
 
+    /// Replaces the input schema.
+    pub fn with_schema(mut self, schema: &str) -> Self {
+        let old = &self.descriptor;
+        self.descriptor = ToolDescriptor::try_new(
+            old.name().clone(),
+            old.description(),
+            schema,
+            old.effects(),
+            old.deadlines(),
+            OutputKind::Text,
+        )
+        .expect("valid descriptor");
+        self
+    }
+
     pub fn invocations(&self) -> usize {
         self.invoked.lock().expect("lock").len()
     }
@@ -401,6 +440,21 @@ impl Tool for FakeTool {
                     }
                     Ok(ToolOutcome::new(AgentToolStatus::Ok, "emitted"))
                 }
+                Behavior::SleepReply(delay) => {
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => Ok(ToolOutcome::new(AgentToolStatus::Ok, "finished")),
+                        () = context.cancellation().cancelled() => Ok(ToolOutcome::new(AgentToolStatus::Cancelled, "cancelled")),
+                    }
+                }
+                Behavior::Stubborn(delay) => {
+                    tokio::time::sleep(delay).await;
+                    Ok(ToolOutcome::new(AgentToolStatus::Ok, "finished"))
+                }
+                Behavior::Bytes(size) => {
+                    let result = agent::ScriptResult::new(agent::Truncation::Complete)
+                        .with_text("x".repeat(size))?;
+                    Ok(ToolOutcome::new(AgentToolStatus::Ok, "bytes").with_result(result))
+                }
                 Behavior::HonourDeadline => {
                     tokio::time::sleep(remaining).await;
                     Ok(ToolOutcome::new(AgentToolStatus::TimedOut, "timed out"))
@@ -438,8 +492,19 @@ pub struct PortState {
     pub older: Vec<BranchTurn>,
     pub current: Option<BranchTurn>,
     pub steer: Vec<Steer>,
+    pub steer_after_native_start: Option<Steer>,
     pub boundaries: Vec<u32>,
     pub approval: Option<(Duration, ApprovalVerdict)>,
+    /// Verdicts by tool name; they win over `approval`.
+    pub tool_approvals: HashMap<&'static str, (Duration, ApprovalVerdict)>,
+    /// Approvals the engine resolved.
+    pub cancelled_approvals: HashMap<ApprovalId, ApprovalCancel>,
+    /// Durable child requests in flight now, and the most ever.
+    pub requests_in_flight: (usize, usize),
+    /// What `parent_end` answers.
+    pub parent_end: Option<hn_code_turn_engine::ParentEnd>,
+    /// How long `ApprovalRequested` takes to commit.
+    pub approval_commit_delay: Duration,
     /// Approvals awaited, in order.
     pub approvals: Vec<ApprovalId>,
     /// Replaces the policy once an approval is answered, as `remember` would.
@@ -527,8 +592,8 @@ impl FakePort {
             TurnFact::ToolCallRequested {
                 tool_call,
                 round,
-                ordinal,
-                provider_call_id,
+                origin,
+                subject,
                 tool_name,
                 effects,
                 args,
@@ -538,11 +603,16 @@ impl FakePort {
                     tool_call_id: *tool_call,
                     turn_id: TURN,
                     round: *round,
-                    ordinal: *ordinal,
-                    provider_call_id: BoundedText::new(provider_call_id.as_str()).expect("fits"),
+                    origin: origin.clone(),
                     tool_name: BoundedText::new(tool_name.as_str()).expect("fits"),
                     effects: *effects,
                     args: ArgsContent::Inline(BoundedText::truncated(args.as_str())),
+                    subject: subject.clone(),
+                    args_digest: BlobDigest::of(args.as_str().as_bytes()),
+                    args_size: args.as_str().len() as u64,
+                    environment: None,
+                    deadline_class: None,
+                    deadline_ms: None,
                     decision: *decision,
                     state: ToolCallState::Requested,
                     status: None,
@@ -553,6 +623,10 @@ impl FakePort {
                     output_truncated: false,
                     diff: None,
                     duration_ms: None,
+                    partial_effects: session::re_exports::Effects::None,
+                    child_digest: None,
+                    capture: None,
+                    store_manifest: None,
                     requested_seq: seq(),
                     started_seq: None,
                     completed_seq: None,
@@ -562,6 +636,7 @@ impl FakePort {
                 tool_call,
                 status,
                 outcome,
+                child_digest,
                 ..
             } => {
                 if let Some(record) = current
@@ -572,16 +647,32 @@ impl FakePort {
                     record.state = ToolCallState::Completed;
                     record.status = Some(*status);
                     record.summary = Some(BoundedText::truncated(outcome.summary()));
+                    record.output_preview = Some(outcome.output_preview())
+                        .filter(|text| !text.is_empty())
+                        .map(BoundedText::truncated);
+                    record.child_digest = child_digest.clone();
                 }
             }
-            TurnFact::RoundCompleted { round, replay, .. } => {
+            TurnFact::RoundCompleted {
+                round,
+                replay,
+                intent_count,
+                ..
+            } => {
                 current.rounds.push(RoundRecord {
                     round: *round,
+                    intent_count: *intent_count,
+                    admission: None,
                     replay: replay.as_ref().map(|state| ReplayContent {
                         format: BoundedText::new(state.format().as_str()).expect("fits"),
                         body: ReplayBody::Inline(BoundedText::new(state.json()).expect("fits")),
                     }),
                 });
+            }
+            TurnFact::RoundAdmissionClosed { round, admission } => {
+                if let Some(record) = current.rounds.iter_mut().find(|row| row.round == *round) {
+                    record.admission = Some(*admission);
+                }
             }
             _ => {}
         }
@@ -593,13 +684,135 @@ fn port_error() -> Error {
 }
 
 impl TurnPort for FakePort {
+    fn open_script(
+        &self,
+        _: ToolCallId,
+    ) -> BoxFuture<'_, Result<Box<dyn hn_code_turn_engine::ScriptResources>, Error>> {
+        Box::pin(async {
+            Ok(Box::new(FakeResources) as Box<dyn hn_code_turn_engine::ScriptResources>)
+        })
+    }
+    fn cancel_approval(
+        &self,
+        approval: ApprovalId,
+        reason: ApprovalCancel,
+    ) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            self.edit(|state| {
+                state.cancelled_approvals.insert(approval, reason);
+            });
+            Ok(())
+        })
+    }
+    fn parent_end(&self) -> BoxFuture<'_, Result<Option<hn_code_turn_engine::ParentEnd>, Error>> {
+        Box::pin(async { Ok(self.state.lock().expect("lock").parent_end) })
+    }
+    fn child_digest(
+        &self,
+        parent: ToolCallId,
+    ) -> BoxFuture<'_, Result<event_records::ChildDigest, Error>> {
+        Box::pin(async move {
+            let facts = self.facts();
+            let mut digest = event_records::ChildDigest::default();
+            for fact in &facts {
+                let TurnFact::ToolCallRequested {
+                    tool_call,
+                    origin: event_records::ToolOrigin::Script { parent: owner, .. },
+                    tool_name,
+                    effects,
+                    ..
+                } = fact
+                else {
+                    continue;
+                };
+                if *owner != parent {
+                    continue;
+                }
+                digest.total += 1;
+                let group = event_records::ChildGroup::from_name(tool_name.as_str());
+                digest.group_mut(group).admitted += 1;
+                if facts.iter().any(|fact| matches!(fact, TurnFact::ToolCallStarted { tool_call: call, .. } if call == tool_call)) {
+                    digest.started += 1;
+                    digest.group_mut(group).started += 1;
+                    digest.world_changing_started |= effects.bits() & !1 != 0;
+                }
+                let result = facts
+                    .iter()
+                    .find_map(|fact| match fact {
+                        TurnFact::ToolCallCompleted {
+                            tool_call: call,
+                            status,
+                            partial_effects,
+                            ..
+                        } if call == tool_call => Some((*status, *partial_effects)),
+                        _ => None,
+                    })
+                    .expect("all children closed before parent digest");
+                let status = result.0;
+                digest.group_mut(group).statuses[usize::from(status.code()) - 1] += 1;
+                match status {
+                    ToolStatus::Ok => digest.ok += 1,
+                    ToolStatus::Error => digest.error += 1,
+                    ToolStatus::TimedOut => digest.timed_out += 1,
+                    ToolStatus::Cancelled => digest.cancelled += 1,
+                    ToolStatus::Interrupted => digest.interrupted += 1,
+                    ToolStatus::NotPermitted => digest.not_permitted += 1,
+                    ToolStatus::Denied => digest.denied += 1,
+                    ToolStatus::ApprovalTimedOut => digest.approval_timed_out += 1,
+                    ToolStatus::WorkspaceBusy => digest.workspace_busy += 1,
+                    ToolStatus::ResourceBusy => digest.resource_busy += 1,
+                    ToolStatus::Unknown(_) => panic!("unknown test status"),
+                }
+                if result.1 == session::re_exports::Effects::Possible {
+                    digest.partial_effects = event_records::Effects::Possible;
+                }
+            }
+            digest.peak_open = digest.total;
+            assert!(digest.counts_consistent(0));
+            Ok(digest)
+        })
+    }
+    fn start_child(
+        &self,
+        fact: TurnFact,
+        _: CancellationToken,
+    ) -> BoxFuture<'_, Result<(), Error>> {
+        self.commit(fact)
+    }
+
     fn commit(&self, fact: TurnFact) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move {
+            if matches!(
+                &fact,
+                TurnFact::ToolCallRequested {
+                    origin: event_records::ToolOrigin::Script { .. },
+                    ..
+                }
+            ) {
+                self.edit(|state| {
+                    let (now, peak) = state.requests_in_flight;
+                    state.requests_in_flight = (now + 1, peak.max(now + 1));
+                });
+                // Lets a second admission overlap if the engine allowed one.
+                tokio::task::yield_now().await;
+                self.edit(|state| state.requests_in_flight.0 -= 1);
+            }
+            if matches!(fact, TurnFact::ApprovalRequested { .. }) {
+                let delay = self.state.lock().expect("lock").approval_commit_delay;
+                tokio::time::sleep(delay).await;
+            }
             let mut state = self.state.lock().expect("lock");
             if state.fail_commit.is_some_and(|fails| fails(&fact)) {
                 return Err(port_error());
             }
-            if let (TurnFact::ToolCallStarted { .. }, Some(kind)) = (&fact, state.busy.clone()) {
+            if let (
+                TurnFact::ToolCallStarted {
+                    deadline_class: event_records::ToolDeadline::Native,
+                    ..
+                },
+                Some(kind),
+            ) = (&fact, state.busy.clone())
+            {
                 return Err(match kind {
                     ErrorKind::WorkspaceBusy => Error::workspace_busy(),
                     _ => Error::resource_busy(),
@@ -642,14 +855,20 @@ impl TurnPort for FakePort {
 
     fn pending_steer(&self) -> BoxFuture<'_, Result<Vec<ItemId>, Error>> {
         Box::pin(async move {
-            Ok(self
-                .state
-                .lock()
-                .expect("lock")
-                .steer
-                .iter()
-                .map(|s| s.item)
-                .collect())
+            let mut state = self.state.lock().expect("lock");
+            if state.facts.iter().any(|fact| {
+                matches!(
+                    fact,
+                    TurnFact::ToolCallStarted {
+                        deadline_class: event_records::ToolDeadline::Native,
+                        ..
+                    }
+                )
+            }) && let Some(steer) = state.steer_after_native_start.take()
+            {
+                state.steer.push(steer);
+            }
+            Ok(state.steer.iter().map(|s| s.item).collect())
         })
     }
 
@@ -677,7 +896,22 @@ impl TurnPort for FakePort {
             let configured = {
                 let mut state = self.state.lock().expect("lock");
                 state.approvals.push(approval);
-                state.approval.clone()
+                match state.cancelled_approvals.get(&approval) {
+                    Some(ApprovalCancel::ParentAbort) => return Ok(ApprovalVerdict::Interrupted),
+                    Some(ApprovalCancel::TurnHalt) => return Ok(ApprovalVerdict::CancelledByStop),
+                    None => {}
+                }
+                let tool = state.facts.iter().find_map(|fact| match fact {
+                    TurnFact::ApprovalRequested {
+                        approval: id,
+                        tool_name,
+                        ..
+                    } if *id == approval => Some(tool_name.as_str()),
+                    _ => None,
+                });
+                tool.and_then(|tool| state.tool_approvals.get(tool))
+                    .or(state.approval.as_ref())
+                    .cloned()
             };
             let (delay, verdict) =
                 configured.unwrap_or((Duration::ZERO, ApprovalVerdict::Denied { reason: None }));
@@ -749,7 +983,7 @@ pub async fn run(
     spec: TurnSpec,
     cancel: CancellationToken,
 ) -> TurnReport {
-    let registry = StaticToolRegistry::try_new(tools).expect("distinct tools");
+    let registry = composition(tools);
     let tool_ports = Ports::new();
     let ports = TurnPorts {
         provider,
@@ -792,7 +1026,11 @@ pub fn completed_statuses(port: &FakePort) -> Vec<ToolStatus> {
     port.facts()
         .iter()
         .filter_map(|fact| match fact {
-            TurnFact::ToolCallCompleted { status, .. } => Some(*status),
+            TurnFact::ToolCallCompleted {
+                status,
+                child_digest: None,
+                ..
+            } => Some(*status),
             _ => None,
         })
         .collect()
@@ -803,7 +1041,11 @@ pub fn decisions(port: &FakePort) -> Vec<session::ToolDecision> {
     port.facts()
         .iter()
         .filter_map(|fact| match fact {
-            TurnFact::ToolCallRequested { decision, .. } => Some(*decision),
+            TurnFact::ToolCallRequested {
+                decision,
+                origin: event_records::ToolOrigin::Script { .. },
+                ..
+            } => Some(*decision),
             _ => None,
         })
         .collect()
@@ -813,8 +1055,172 @@ pub fn started_deadlines(port: &FakePort) -> Vec<Duration> {
     port.facts()
         .iter()
         .filter_map(|fact| match fact {
-            TurnFact::ToolCallStarted { deadline, .. } => Some(*deadline),
+            TurnFact::ToolCallStarted {
+                deadline,
+                deadline_class: event_records::ToolDeadline::Native,
+                ..
+            } => Some(*deadline),
             _ => None,
         })
         .collect()
+}
+
+struct FakeResources;
+impl agent::BranchReads for FakeResources {
+    fn read_range(
+        &self,
+        _: agent::OutputHandle,
+        _: agent::ByteRange,
+    ) -> BoxFuture<'_, Result<agent::RangeRead, agent::Error>> {
+        Box::pin(async { Ok(agent::RangeRead::new(Vec::new(), 0)) })
+    }
+
+    fn read_calls<'a>(
+        &'a self,
+        _parent: agent::OutputHandle,
+        _cursor: Option<&'a agent::PageCursor>,
+        _byte_limit: u32,
+    ) -> BoxFuture<'a, Result<agent::CallPage, agent::Error>> {
+        Box::pin(async {
+            Err(agent::Error::new(
+                agent::ErrorKind::InvalidRequest,
+                "not granted",
+            ))
+        })
+    }
+
+    fn read_scripts<'a>(
+        &'a self,
+        _turn: agent::re_exports::TurnId,
+        _cursor: Option<&'a agent::PageCursor>,
+        _byte_limit: u32,
+    ) -> BoxFuture<'a, Result<agent::CallPage, agent::Error>> {
+        Box::pin(async {
+            Err(agent::Error::new(
+                agent::ErrorKind::InvalidRequest,
+                "not granted",
+            ))
+        })
+    }
+}
+impl agent::ScriptStore for FakeResources {
+    fn load<'a>(
+        &'a self,
+        _: &'a agent::StoreKey,
+    ) -> BoxFuture<'a, Result<Option<agent::StoreValue>, agent::Error>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn stage(&self, _: agent::StoreOp) -> Result<(), agent::Error> {
+        Ok(())
+    }
+}
+impl agent::ScriptOutput for FakeResources {
+    fn print(&self, _: &str) -> agent::OutputWrite {
+        agent::OutputWrite::Accepted
+    }
+}
+impl hn_code_turn_engine::ScriptResources for FakeResources {
+    fn seal(&self, _: bool) -> BoxFuture<'_, Result<hn_code_turn_engine::ScriptSeal, Error>> {
+        Box::pin(async {
+            Ok(hn_code_turn_engine::ScriptSeal {
+                capture: None,
+                output: None,
+                manifest: None,
+            })
+        })
+    }
+}
+struct FakeScript(ToolDescriptor);
+impl agent::DelegatedTool for FakeScript {
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.0
+    }
+    fn invoke<'a>(
+        &'a self,
+        context: agent::ScriptContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
+        Box::pin(async move {
+            let source = context.source().as_str();
+            if source == "report" {
+                let report = agent::ScriptReport::try_new(0, 0, 1, vec!["write".to_owned()])?;
+                return Ok(ToolOutcome::new(AgentToolStatus::Ok, "done").with_script_report(report));
+            }
+            if let Some(source) = source.strip_prefix("log:") {
+                let calls = serde_json::from_str(source).expect("log source");
+                return log_script(&context, calls).await;
+            }
+            if let Some(count) = source.strip_prefix("repeat:") {
+                let count = count.parse().expect("repeat count");
+                let calls = vec![("read".to_owned(), "{}".to_owned()); count];
+                return log_script(&context, calls).await;
+            }
+            let (source, abandon) = source
+                .strip_prefix("abandon:")
+                .map_or((source, false), |body| (body, true));
+            let calls: Vec<(String, String)> = serde_json::from_str(source).unwrap_or_default();
+            let mut tickets = Vec::new();
+            for (index, (name, args)) in calls.into_iter().enumerate() {
+                let request = agent::SubCallRequest::new(
+                    ToolName::try_new(name)?,
+                    ToolArgs::try_new(args)?,
+                    None,
+                    agent::CorrelationKey::new(index as u64),
+                );
+                match context.sub_calls().submit(request).await {
+                    Ok(ticket) => tickets.push(ticket),
+                    Err(_) => break,
+                }
+            }
+            if abandon {
+                return Ok(ToolOutcome::new(AgentToolStatus::Ok, "abandoned"));
+            }
+            let mut output = String::new();
+            for ticket in tickets {
+                let result = ticket.outcome().await;
+                output.push_str(result.diagnostic());
+            }
+            Ok(ToolOutcome::new(AgentToolStatus::Ok, output))
+        })
+    }
+}
+/// Submits every call, then reports refusals and results in the order they arrive.
+async fn log_script(
+    context: &agent::ScriptContext<'_>,
+    calls: Vec<(String, String)>,
+) -> Result<ToolOutcome, agent::Error> {
+    use futures_util::StreamExt;
+    context.output().print("printed\n");
+    let mut tickets = futures_util::stream::FuturesUnordered::new();
+    let mut log = Vec::new();
+    for (index, (name, args)) in calls.into_iter().enumerate() {
+        let request = agent::SubCallRequest::new(
+            ToolName::try_new(name)?,
+            ToolArgs::try_new(args)?,
+            None,
+            agent::CorrelationKey::new(index as u64),
+        );
+        match context.sub_calls().submit(request).await {
+            Ok(ticket) => tickets.push(async move {
+                let ordinal = ticket.ordinal();
+                (ordinal, ticket.outcome().await)
+            }),
+            Err(error) => log.push(format!("refused {:?}: {}", error.kind(), error.message())),
+        }
+    }
+    while let Some((ordinal, outcome)) = tickets.next().await {
+        log.push(format!("#{ordinal} {:?}", outcome.status()));
+    }
+    Ok(ToolOutcome::new(AgentToolStatus::Ok, log.join("\n")))
+}
+pub fn composition(tools: Vec<Arc<dyn Tool>>) -> agent::ToolComposition {
+    let registry = StaticToolRegistry::try_new(tools).expect("distinct tools");
+    let script = FakeScript(
+        ToolDescriptor::try_new_delegated(
+            ToolName::try_new("run_script").expect("name"),
+            "fake script",
+            r#"{"type":"object"}"#,
+        )
+        .expect("descriptor"),
+    );
+    agent::ToolComposition::try_new(Arc::new(registry), Arc::new(script)).expect("composition")
 }

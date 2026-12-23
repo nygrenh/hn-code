@@ -61,7 +61,8 @@ pub struct SessionRow {
     /// Queued items.
     pub queued: u16,
     /// Pending approvals.
-    pub pending_approvals: u16,
+    pub pending_approvals: u32,
+    pub oldest_approval: Option<ApprovalId>,
     /// Who created it.
     pub created_by: Actor,
     /// When.
@@ -321,6 +322,12 @@ pub struct ApprovalSummaryView {
     pub args_preview: String,
     /// Full arguments when they did not fit inline.
     pub args: Option<BlobRefView>,
+    pub args_digest: BlobDigest,
+    pub args_size: u64,
+    pub environment: Option<String>,
+    pub remember_scopes: Vec<super::intent::AllowRule>,
+    /// Sequence of the request, the listing order.
+    pub requested_seq: u64,
     /// When it was requested.
     pub requested_at: Timestamp,
     /// State.

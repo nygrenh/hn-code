@@ -74,6 +74,13 @@ fn queue_view(session: Q<SessionId>, entries: Vec<QueueEntry>) -> QueueView {
     }
 }
 
+/// A queue whose one message is to join the running turn.
+pub(in crate::tests) fn steering(session: Q<SessionId>) -> QueueView {
+    let mut waiting = item(session, 1, ItemState::Queued, 1);
+    waiting.delivery = Some(Delivery::Steer);
+    queue_view(session, vec![entry(waiting)])
+}
+
 /// Three queued turns, revisions 3, 5 and 1.
 fn three(session: Q<SessionId>) -> QueueView {
     queue_view(

@@ -5,12 +5,11 @@ use crate::prelude::*;
 
 use event_records::{BranchCause, ItemState as StoredState, ToolStatus};
 use id_base::TurnId;
-use work_queue::{Effect, FailureClass};
+use work_queue::FailureClass;
 
 use crate::{
     ApprovalResolution, ApprovalState, Policy, SessionEvent as Event, SessionState, ToolDecision,
     ToolPhase, TurnEnd, TurnLineage, TurnStarted,
-    convert::effect_to_record,
     failure::violated,
     state::{FollowUp, RunningTurn},
 };
@@ -46,6 +45,17 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             if !remembered {
                 return Err(violated(ValidationRule::UnrememberedRule));
             }
+            let approval = event
+                .approval_id
+                .and_then(|id| state.approval(id))
+                .ok_or_else(|| violated(ValidationRule::UnrememberedRule))?;
+            let tool = state
+                .running()
+                .and_then(|run| run.tools().get(&approval.tool_call_id))
+                .ok_or_else(|| violated(ValidationRule::UnrememberedRule))?;
+            if !crate::policy::remember_matches(tool, &event.rule) {
+                return Err(violated(ValidationRule::UnrememberedRule));
+            }
             state.policy().check_add(&event.rule)
         }
         Event::ActiveBranchSet(event) => {
@@ -58,6 +68,8 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         Event::SteerDelivered(event) => {
             let running = running(state, event.turn_id)?;
             if running.open_round.is_some()
+                || !running.admission_closed
+                || !running.tools.is_empty()
                 || Some(event.before_round) != running.rounds.checked_add(1)
             {
                 return Err(violated(ValidationRule::InvalidSteerRound));
@@ -69,18 +81,22 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             if !running.open_blocks.is_empty() {
                 return Err(violated(ValidationRule::OpenBlockLeft));
             }
-            if running.pending_approval.is_some() {
+            if running.pending_approval().is_some() {
                 return Err(violated(ValidationRule::PendingApprovalLeft));
             }
-            if running
-                .tools
-                .values()
-                .any(|tool| tool.phase != ToolPhase::Completed)
-            {
+            if !running.tools.is_empty() {
                 return Err(violated(ValidationRule::ToolCallLeft));
             }
             if running.open_round.is_some() {
                 return Err(violated(ValidationRule::ModelCallLeft));
+            }
+            if !running.admission_closed {
+                return Err(violated(ValidationRule::RoundAdmissionLeft));
+            }
+            if let Some(effects) = event.end.ending_effects()
+                && (effects == work_queue::Effects::Possible) != running.world_changing_started()
+            {
+                return Err(violated(ValidationRule::TurnEffectsMismatch));
             }
             if running.rounds != event.rounds {
                 return Err(violated(ValidationRule::RoundsMismatch));
@@ -89,7 +105,11 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         }
         Event::ModelCallStarted(event) => {
             let running = running(state, event.turn_id)?;
-            if running.open_round.is_some() || Some(event.round) != running.rounds.checked_add(1) {
+            if running.open_round.is_some()
+                || !running.admission_closed
+                || !running.tools.is_empty()
+                || Some(event.round) != running.rounds.checked_add(1)
+            {
                 return Err(violated(ValidationRule::InvalidRound));
             }
             Ok(())
@@ -97,6 +117,31 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         Event::ModelCallCompleted(event) => {
             if running(state, event.turn_id)?.open_round != Some(event.round) {
                 return Err(violated(ValidationRule::NoOpenModelCall));
+            }
+            let tool_use = event.finish_reason == Some(event_records::FinishReason::ToolUse);
+            if tool_use != (event.intent_count > 0)
+                || (tool_use && event.status != event_records::ModelCallStatus::Ok)
+            {
+                return Err(violated(ValidationRule::InvalidRoundAdmission));
+            }
+            Ok(())
+        }
+        Event::RoundAdmissionClosed(event) => {
+            let running = running(state, event.turn_id)?;
+            if running.rounds != event.round
+                || running.open_round.is_some()
+                || running.admission_closed
+                || !running.tools.is_empty()
+                || event.admission.admitted != running.next_model_ordinal
+                || event.admission.admitted > running.intent_count
+                || (event.admission.admitted < running.intent_count
+                    && (event.admission.cutoff
+                        == Some(event_records::RoundCutoff::PermissionDenied))
+                        != running.permission_cutoff)
+                || (event.admission.cutoff.is_some()
+                    != (event.admission.admitted < running.intent_count))
+            {
+                return Err(violated(ValidationRule::InvalidRoundAdmission));
             }
             Ok(())
         }
@@ -117,29 +162,91 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         Event::BlockAborted(event) => check_block_open(state, event.turn_id, event.block_id),
         Event::ToolCallRequested(event) => {
             let running = running(state, event.turn_id)?;
-            if running.tools.contains_key(&event.tool_call_id) {
+            if state.tool_seen(event.tool_call_id) {
                 return Err(violated(ValidationRule::DuplicateToolCall));
             }
-            let in_round = running.open_round == Some(event.round)
-                || (running.rounds == event.round
-                    && running.open_round.is_none()
-                    && running.last_finish == Some(event_records::FinishReason::ToolUse));
-            let used = running
-                .tools
-                .values()
-                .any(|tool| tool.round == event.round && tool.ordinal == event.ordinal);
-            if !in_round || used {
+            let valid = match &event.origin {
+                event_records::ToolOrigin::Model { ordinal, .. } => {
+                    running.rounds == event.round
+                        && running.open_round.is_none()
+                        && running.last_finish == Some(event_records::FinishReason::ToolUse)
+                        && running.tools.is_empty()
+                        && !running.admission_closed
+                        && !running.permission_cutoff
+                        && running.next_model_ordinal == *ordinal
+                        && *ordinal < running.intent_count
+                }
+                event_records::ToolOrigin::Script {
+                    parent, ordinal, ..
+                } => running.tools.get(parent).is_some_and(|parent| {
+                    parent.parent.is_none()
+                        && parent.round == event.round
+                        && parent.phase == ToolPhase::Running
+                        && parent.decision == ToolDecision::Delegated
+                        && !parent.aborted
+                        && parent.digest.total == *ordinal
+                        && *ordinal < u32::MAX
+                }),
+            };
+            if !valid {
                 return Err(violated(ValidationRule::InvalidToolCallOrder));
             }
-            check_decision(state.policy(), running, event.effects, event.decision)
+            let identity = crate::state::args_identity(&event.args);
+            if identity != (event.args_digest, event.args_size) {
+                return Err(violated(ValidationRule::DecisionMismatch));
+            }
+            let delegated = event.effects.contains(event_records::Effect::Delegates);
+            if delegated || event.decision == ToolDecision::Delegated {
+                if event.origin.parent().is_none()
+                    && event.tool_name.as_str() == "run_script"
+                    && event.effects
+                        == event_records::EffectSet::default()
+                            .with(event_records::Effect::Delegates)
+                    && event.decision == ToolDecision::Delegated
+                    && event.subject == event_records::ToolSubject::Delegated
+                {
+                    return Ok(());
+                }
+                return Err(violated(ValidationRule::DecisionMismatch));
+            }
+            if event.origin.parent().is_none()
+                && (event.decision != ToolDecision::NotPermitted || event.effects.bits() != 0)
+            {
+                return Err(violated(ValidationRule::DecisionMismatch));
+            }
+            if event.subject == event_records::ToolSubject::Delegated
+                || (event.subject == event_records::ToolSubject::Refusal)
+                    != (event.decision == ToolDecision::NotPermitted && event.effects.bits() == 0)
+            {
+                return Err(violated(ValidationRule::DecisionMismatch));
+            }
+            check_decision(state.policy(), running, event)
         }
         Event::ToolCallStarted(event) => {
-            let tool = tool(running(state, event.turn_id)?, event.tool_call_id)?;
+            let running = running(state, event.turn_id)?;
+            let tool = tool(running, event.tool_call_id)?;
+            if tool
+                .parent
+                .and_then(|id| running.tools.get(&id))
+                .is_some_and(|parent| parent.aborted)
+            {
+                return Err(violated(ValidationRule::InvalidToolCallState));
+            }
+            let deadline = if tool.decision == ToolDecision::Delegated {
+                event_records::ToolDeadline::TurnBudget
+            } else {
+                event_records::ToolDeadline::Native
+            };
+            if event.deadline_class != deadline || event.deadline_ms == 0 {
+                return Err(violated(ValidationRule::InvalidToolCallState));
+            }
             let allowed = match tool.phase {
                 ToolPhase::Approved => true,
                 ToolPhase::Requested => matches!(
                     tool.decision,
-                    ToolDecision::AutoAllowed | ToolDecision::RuleAllowed(_)
+                    ToolDecision::AutoAllowed
+                        | ToolDecision::RuleAllowed(_)
+                        | ToolDecision::Delegated
                 ),
                 _ => false,
             };
@@ -149,20 +256,86 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             Ok(())
         }
         Event::ToolCallCompleted(event) => {
+            use ToolStatus as S;
             let tool = tool(running(state, event.turn_id)?, event.tool_call_id)?;
+            if tool.open_children != 0
+                || (event.store_manifest.is_some()
+                    && (tool.decision != ToolDecision::Delegated || event.status != ToolStatus::Ok))
+            {
+                return Err(violated(ValidationRule::InvalidToolCallState));
+            }
+            if tool.decision == ToolDecision::Delegated {
+                let mut expected = tool.digest.clone();
+                if let Some(actual) = &event.child_digest {
+                    expected.undelivered = actual.undelivered;
+                    expected.unconsumed_reads = actual.unconsumed_reads;
+                    expected.unreleased_effects = actual.unreleased_effects;
+                    expected.unreleased_first_names = actual.unreleased_first_names.clone();
+                }
+                if event.child_digest.as_ref() != Some(&expected)
+                    || expected.undelivered > expected.total
+                {
+                    return Err(violated(ValidationRule::InvalidToolCallState));
+                }
+            } else if event.child_digest.is_some() {
+                return Err(violated(ValidationRule::InvalidToolCallState));
+            }
+            let expected_effects = if tool.decision == ToolDecision::Delegated {
+                if tool.aborted && event.status == ToolStatus::Ok {
+                    return Err(violated(ValidationRule::InvalidToolCallState));
+                }
+                tool.digest.partial_effects == event_records::Effects::Possible
+                    || (event.status != ToolStatus::Ok && tool.digest.world_changing_started)
+            } else {
+                tool.phase == ToolPhase::Running
+                    && tool.effects.bits() & !1 != 0
+                    && event.status != ToolStatus::Ok
+            };
+            if (event.partial_effects == work_queue::Effects::Possible) != expected_effects {
+                return Err(violated(ValidationRule::InvalidToolCallState));
+            }
+            if let Some(capture) = &event.capture {
+                if event.output.is_some() && capture.inline.is_some()
+                    || event
+                        .output
+                        .as_ref()
+                        .is_some_and(|blob| blob.size != capture.retained_bytes)
+                    || (capture.retained_bytes != 0
+                        && event.output.is_none()
+                        && capture.inline.is_none())
+                {
+                    return Err(violated(ValidationRule::InvalidToolCallState));
+                }
+            } else if event.output.is_some() {
+                return Err(violated(ValidationRule::InvalidToolCallState));
+            }
+            if event.exit_code.is_some() && tool.phase != ToolPhase::Running {
+                return Err(violated(ValidationRule::InvalidToolCallState));
+            }
+            let prestart_failure = matches!(
+                event.status,
+                S::Cancelled | S::Interrupted | S::WorkspaceBusy | S::ResourceBusy | S::Error
+            );
             let allowed = match tool.phase {
-                ToolPhase::Running => true,
-                ToolPhase::Requested | ToolPhase::Approved | ToolPhase::Refused => matches!(
+                ToolPhase::Running => matches!(
                     event.status,
-                    ToolStatus::NotPermitted
-                        | ToolStatus::Denied
-                        | ToolStatus::ApprovalTimedOut
-                        | ToolStatus::Cancelled
-                        | ToolStatus::Interrupted
-                        | ToolStatus::WorkspaceBusy
-                        | ToolStatus::ResourceBusy
+                    S::Ok | S::Error | S::TimedOut | S::Cancelled | S::Interrupted
                 ),
-                ToolPhase::AwaitingApproval | ToolPhase::Completed => false,
+                ToolPhase::Requested if tool.decision == ToolDecision::NotPermitted => matches!(
+                    event.status,
+                    S::NotPermitted | S::Error | S::Cancelled | S::Interrupted
+                ),
+                ToolPhase::Requested | ToolPhase::Approved => prestart_failure,
+                ToolPhase::Refused => match tool.resolution {
+                    Some(ApprovalResolution::Denied) => event.status == S::Denied,
+                    Some(ApprovalResolution::TimedOut) => event.status == S::ApprovalTimedOut,
+                    Some(ApprovalResolution::CancelledByStop) => event.status == S::Cancelled,
+                    Some(ApprovalResolution::Interrupted) => {
+                        matches!(event.status, S::Interrupted | S::Cancelled)
+                    }
+                    _ => false,
+                },
+                ToolPhase::AwaitingApproval => false,
             };
             if !allowed {
                 return Err(violated(ValidationRule::InvalidToolCallState));
@@ -171,14 +344,37 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         }
         Event::ApprovalRequested(event) => {
             let running = running(state, event.turn_id)?;
-            if state.approval(event.approval_id).is_some() {
+            if state.approval_seen(event.approval_id) {
                 return Err(violated(ValidationRule::DuplicateApproval));
             }
             let tool = tool(running, event.tool_call_id)?;
-            if running.pending_approval.is_some()
-                || tool.phase != ToolPhase::Requested
+            if tool.phase != ToolPhase::Requested
                 || tool.decision != ToolDecision::NeedsApproval
                 || tool.effects != event.effects
+                || event.environment != tool.environment
+                || (event.args_digest, event.args_size) != (tool.args_digest, tool.args_size)
+                || event
+                    .remember_scopes
+                    .iter()
+                    .any(|scope| !crate::policy::scope_matches(scope, &tool.subject, tool.effects))
+                || tool.name_digest
+                    != integrity_base::BlobDigest::of(event.tool_name.as_str().as_bytes())
+                || (tool.args_digest, tool.args_size)
+                    != event.args.as_ref().map_or_else(
+                        || {
+                            (
+                                integrity_base::BlobDigest::of(
+                                    event.args_preview.as_str().as_bytes(),
+                                ),
+                                event.args_preview.as_str().len() as u64,
+                            )
+                        },
+                        |blob| (blob.digest, blob.size),
+                    )
+                || tool
+                    .parent
+                    .and_then(|id| running.tools.get(&id))
+                    .is_some_and(|parent| parent.aborted)
             {
                 return Err(violated(ValidationRule::InvalidApprovalRequest));
             }
@@ -189,6 +385,21 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
                 .approval(event.approval_id)
                 .ok_or_else(|| violated(ValidationRule::ApprovalMismatch))?;
             approval.ensure_pending()?;
+            let running = running(state, event.turn_id)?;
+            let child = tool(running, event.tool_call_id)?;
+            if child
+                .parent
+                .and_then(|id| running.tools.get(&id))
+                .is_some_and(|parent| parent.aborted)
+                && matches!(
+                    event.resolution,
+                    ApprovalResolution::Approved { .. }
+                        | ApprovalResolution::Denied
+                        | ApprovalResolution::TimedOut
+                )
+            {
+                return Err(violated(ValidationRule::ApprovalMismatch));
+            }
             if approval.turn_id != event.turn_id || approval.tool_call_id != event.tool_call_id {
                 return Err(violated(ValidationRule::ApprovalMismatch));
             }
@@ -303,27 +514,21 @@ fn check_turn_started(state: &SessionState, event: &TurnStarted) -> Result<(), E
 fn check_decision(
     policy: &Policy,
     running: &RunningTurn,
-    effects: event_records::EffectSet,
-    decision: ToolDecision,
+    event: &crate::ToolCallRequested,
 ) -> Result<(), Error> {
-    let offered = Policy::offered(running.mode(), effects);
-    let reads_only = effects.bits()
-        & !event_records::EffectSet::default()
-            .with(effect_to_record(Effect::ReadWorkspace))
-            .bits()
-        == 0;
-    let consistent = match decision {
-        ToolDecision::NotPermitted => true,
-        ToolDecision::AutoAllowed => reads_only,
-        ToolDecision::NeedsApproval => offered,
-        ToolDecision::RuleAllowed(rule) => {
-            offered
-                && policy
-                    .is_live(rule)
-                    .is_some_and(|rule| effects.contains(effect_to_record(rule.effect)))
-        }
-    };
-    if consistent {
+    if event.decision == ToolDecision::NotPermitted {
+        return Ok(());
+    }
+    let decision = policy.evaluate_subject(
+        running.mode(),
+        event.tool_name.as_str(),
+        event.effects,
+        &event.subject,
+    );
+    // A rule remembered after the engine decided leaves the stricter decision valid.
+    let stricter = event.decision == ToolDecision::NeedsApproval
+        && matches!(decision, ToolDecision::RuleAllowed(_));
+    if event.decision == decision || stricter {
         Ok(())
     } else {
         Err(violated(ValidationRule::DecisionMismatch))
@@ -348,10 +553,9 @@ fn running(state: &SessionState, turn: TurnId) -> Result<&RunningTurn, Error> {
         .ok_or_else(|| violated(ValidationRule::TurnNotRunning))
 }
 
-fn tool(running: &RunningTurn, call: id_base::ToolCallId) -> Result<crate::ToolRun, Error> {
+fn tool(running: &RunningTurn, call: id_base::ToolCallId) -> Result<&crate::ToolRun, Error> {
     running
         .tools()
         .get(&call)
-        .copied()
         .ok_or_else(|| violated(ValidationRule::InvalidToolCallState))
 }

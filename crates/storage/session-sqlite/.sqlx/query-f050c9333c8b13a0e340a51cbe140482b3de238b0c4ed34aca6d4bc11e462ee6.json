@@ -1,0 +1,362 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,\n                profile_id, provider_kind, model, mode, failure_class, ending_effects, rounds,\n                usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,\n                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,\n                b.size AS \"manifest_size?\", turns.manifest_media_type AS \"manifest_media_type?\"\n         FROM turns LEFT JOIN blobs b ON b.digest = turns.store_manifest WHERE turn_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "turn_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "name": "item_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "name": "parent_turn_id",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "parent_turn_id"
+          }
+        }
+      },
+      {
+        "name": "supersedes_turn_id",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "supersedes_turn_id"
+          }
+        }
+      },
+      {
+        "name": "origin",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "origin"
+          }
+        }
+      },
+      {
+        "name": "depth",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "depth"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "profile_id",
+        "ordinal": 7,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "profile_id"
+          }
+        }
+      },
+      {
+        "name": "provider_kind",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "provider_kind"
+          }
+        }
+      },
+      {
+        "name": "model",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "name": "mode",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "name": "failure_class",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "failure_class"
+          }
+        }
+      },
+      {
+        "name": "ending_effects",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "ending_effects"
+          }
+        }
+      },
+      {
+        "name": "rounds",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "rounds"
+          }
+        }
+      },
+      {
+        "name": "usage_input",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_input"
+          }
+        }
+      },
+      {
+        "name": "usage_output",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_output"
+          }
+        }
+      },
+      {
+        "name": "usage_reasoning",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_reasoning"
+          }
+        }
+      },
+      {
+        "name": "usage_cache_read",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_cache_read"
+          }
+        }
+      },
+      {
+        "name": "usage_cache_write",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_cache_write"
+          }
+        }
+      },
+      {
+        "name": "usage_cost",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_cost"
+          }
+        }
+      },
+      {
+        "name": "usage_upstream_cost",
+        "ordinal": 20,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "usage_upstream_cost"
+          }
+        }
+      },
+      {
+        "name": "active_ms",
+        "ordinal": 21,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "active_ms"
+          }
+        }
+      },
+      {
+        "name": "started_seq",
+        "ordinal": 22,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "started_seq"
+          }
+        }
+      },
+      {
+        "name": "finished_seq",
+        "ordinal": 23,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "finished_seq"
+          }
+        }
+      },
+      {
+        "name": "started_at",
+        "ordinal": 24,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "name": "finished_at",
+        "ordinal": 25,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "name": "store_manifest",
+        "ordinal": 26,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "store_manifest"
+          }
+        }
+      },
+      {
+        "name": "manifest_size?",
+        "ordinal": 27,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "manifest_media_type?",
+        "ordinal": 28,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "manifest_media_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f050c9333c8b13a0e340a51cbe140482b3de238b0c4ed34aca6d4bc11e462ee6"
+}

@@ -13,8 +13,12 @@ use client_state::view::{
 use crate::ui::{Doc, parse_markdown};
 
 pub(crate) use estimate::Estimate;
+#[cfg(test)]
+pub(crate) use script::MAX_RUNNING;
+pub(crate) use script::{RunningChild, ScriptFacts, WaitingChild, cut};
 
 mod estimate;
+mod script;
 
 /// Which markdown text of a turn.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -39,6 +43,7 @@ pub(crate) struct PreparedTurn {
     texts: HashMap<TextKey, PreparedText>,
     /// What opens under each finished tool call.
     outputs: HashMap<ToolCallId, Arc<str>>,
+    scripts: HashMap<ToolCallId, Arc<ScriptFacts>>,
     estimate: Estimate,
     /// The non-ASCII characters of those texts.
     unusual: HashSet<char>,
@@ -48,6 +53,7 @@ impl PreparedTurn {
     fn new(turn: &Arc<TurnView>) -> Self {
         let mut texts = HashMap::new();
         let mut outputs = HashMap::new();
+        let mut scripts = HashMap::new();
         let mut unusual = HashSet::new();
         let mut note = |text: &str| unusual.extend(text.chars().filter(|c| !c.is_ascii()));
         for entry in &turn.entries {
@@ -76,6 +82,11 @@ impl PreparedTurn {
                 }
                 TranscriptEntry::Block(_) => {}
                 TranscriptEntry::Tool(call) => {
+                    if client_present::tool_kind(&call.tool) == client_present::ToolKind::Script {
+                        let facts = ScriptFacts::of(turn, call);
+                        note(&facts.source);
+                        scripts.insert(call.id, Arc::new(facts));
+                    }
                     if let ToolCallState::Completed(result) = &call.state {
                         note(tool_output(result));
                         outputs.insert(call.id, tool_output(result).into());
@@ -87,6 +98,7 @@ impl PreparedTurn {
             source: Arc::clone(turn),
             texts,
             outputs,
+            scripts,
             estimate: Estimate::of(turn),
             unusual,
         }
@@ -98,6 +110,10 @@ impl PreparedTurn {
 
     pub(crate) fn text(&self, key: TextKey) -> Option<&PreparedText> {
         self.texts.get(&key)
+    }
+
+    pub(crate) fn script(&self, call: ToolCallId) -> Option<&Arc<ScriptFacts>> {
+        self.scripts.get(&call)
     }
 
     pub(crate) fn output(&self, call: ToolCallId) -> Option<&Arc<str>> {

@@ -44,6 +44,7 @@ pub(crate) struct ContentColumns {
     pub(crate) inline: Option<String>,
     pub(crate) blob: Option<Vec<u8>>,
     pub(crate) preview: Option<String>,
+    pub(crate) media_type: Option<String>,
     pub(crate) len: Option<i64>,
 }
 
@@ -56,12 +57,14 @@ impl TryFrom<Option<&Content>> for ContentColumns {
                 inline: None,
                 blob: None,
                 preview: None,
+                media_type: None,
                 len: None,
             },
             Some(Content::Inline(text)) => Self {
                 inline: Some(text.as_str().to_owned()),
                 blob: None,
                 preview: None,
+                media_type: None,
                 len: Some(int(text.len() as u64, "content_len")?),
             },
             Some(Content::Blob {
@@ -71,6 +74,7 @@ impl TryFrom<Option<&Content>> for ContentColumns {
                 inline: None,
                 blob: Some(blob(&stored.digest)),
                 preview: Some(preview.as_str().to_owned()),
+                media_type: Some(stored.media_type.as_str().to_owned()),
                 len: Some(int(stored.size, "content_len")?),
             },
         })
@@ -106,6 +110,7 @@ pub(crate) struct ArgsColumns {
     pub(crate) inline: Option<String>,
     pub(crate) blob: Option<Vec<u8>>,
     pub(crate) preview: Option<String>,
+    pub(crate) media_type: Option<String>,
 }
 
 impl From<&ArgsContent> for ArgsColumns {
@@ -115,6 +120,7 @@ impl From<&ArgsContent> for ArgsColumns {
                 inline: Some(text.as_str().to_owned()),
                 blob: None,
                 preview: None,
+                media_type: None,
             },
             ArgsContent::Blob {
                 blob: stored,
@@ -123,6 +129,7 @@ impl From<&ArgsContent> for ArgsColumns {
                 inline: None,
                 blob: Some(blob(&stored.digest)),
                 preview: Some(preview.as_str().to_owned()),
+                media_type: Some(stored.media_type.as_str().to_owned()),
             },
         }
     }
@@ -149,6 +156,7 @@ pub(crate) fn args_from(
 
 /// The `replay_*` columns of a model call.
 pub(crate) struct ReplayColumns {
+    pub(crate) media_type: Option<String>,
     pub(crate) format: Option<String>,
     pub(crate) inline: Option<String>,
     pub(crate) blob: Option<Vec<u8>>,
@@ -159,6 +167,7 @@ impl From<Option<&ReplayContent>> for ReplayColumns {
         let Some(replay) = replay else {
             return Self {
                 format: None,
+                media_type: None,
                 inline: None,
                 blob: None,
             };
@@ -168,6 +177,10 @@ impl From<Option<&ReplayContent>> for ReplayColumns {
             ReplayBody::Blob(stored) => (None, Some(blob(&stored.digest))),
         };
         Self {
+            media_type: match &replay.body {
+                ReplayBody::Blob(stored) => Some(stored.media_type.as_str().to_owned()),
+                ReplayBody::Inline(_) => None,
+            },
             format: Some(replay.format.as_str().to_owned()),
             inline,
             blob: stored,
@@ -206,6 +219,7 @@ pub(crate) fn replay_from(
 /// The `diff_*` columns: the row keeps the blob and the counts.
 pub(crate) struct DiffColumns {
     pub(crate) blob: Option<Vec<u8>>,
+    pub(crate) media_type: Option<String>,
     pub(crate) files: Option<i64>,
     pub(crate) insertions: Option<i64>,
     pub(crate) deletions: Option<i64>,
@@ -215,6 +229,7 @@ impl From<Option<&DiffSummary>> for DiffColumns {
     fn from(diff: Option<&DiffSummary>) -> Self {
         Self {
             blob: diff.map(|diff| blob(&diff.blob.digest)),
+            media_type: diff.map(|diff| diff.blob.media_type.as_str().to_owned()),
             files: diff.map(|diff| i64::from(diff.files_total)),
             insertions: diff.map(|diff| i64::from(diff.insertions)),
             deletions: diff.map(|diff| i64::from(diff.deletions)),

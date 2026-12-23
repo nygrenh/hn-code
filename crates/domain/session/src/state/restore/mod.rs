@@ -70,6 +70,20 @@ impl SessionState {
             tree,
             running,
             approvals,
+            seen_approvals: {
+                let mut set = super::identity_set::IdentitySet::default();
+                for id in &snapshot.seen_approvals {
+                    set.insert(id.as_bytes());
+                }
+                set
+            },
+            seen_tool_ids: {
+                let mut set = super::identity_set::IdentitySet::default();
+                for id in &snapshot.seen_tool_ids {
+                    set.insert(id.as_bytes());
+                }
+                set
+            },
             open_actions: snapshot
                 .open_actions
                 .iter()
@@ -100,19 +114,100 @@ fn restore_running(
     };
     let turn = tree.turns().find(|turn| turn.state == TurnState::Running);
     let (turn, rows) = match (turn, &snapshot.running) {
-        (None, None) => return Ok(None),
+        (None, None) if snapshot.approvals.is_empty() => return Ok(None),
         (Some(turn), Some(rows)) => (turn, rows),
         _ => return Err(corrupt("running_rows")),
     };
     let mut running = RunningTurn::started(turn);
     running.rounds = turn.rounds;
     restore_progress(&mut running, rows);
-    running.tools = restore_tools(snapshot, rows);
-    running.pending_approval = snapshot
+    running.tools = restore_tools(snapshot, rows, turn)?;
+    running.apply_progress(&rows.tool_progress);
+    if running.next_model_ordinal > running.intent_count
+        || rows.model_calls.iter().any(|call| {
+            let tool_use = call.finish_reason == Some(event_records::FinishReason::ToolUse);
+            if call.status.is_none() {
+                return call.intent_count.is_some()
+                    || call.admission.is_some()
+                    || call.admission_closed_seq.is_some();
+            }
+            let Some(intents) = call.intent_count else {
+                return true;
+            };
+            (tool_use != (intents > 0))
+                || call.admission.is_some() != call.admission_closed_seq.is_some()
+                || (!tool_use && call.admission.is_some())
+                || (tool_use && call.round < running.rounds && call.admission.is_none())
+                || call.admission.is_some_and(|admission| {
+                    admission.admitted > intents
+                        || (admission.cutoff.is_some() != (admission.admitted < intents))
+                        || (call.round == running.rounds
+                            && (admission.admitted != running.next_model_ordinal
+                                || (admission.admitted < intents
+                                    && (admission.cutoff
+                                        == Some(event_records::RoundCutoff::PermissionDenied))
+                                        != running.permission_cutoff)))
+                })
+        })
+    {
+        return Err(corrupt("round_admission"));
+    }
+
+    if running.tools.len() != rows.tool_calls.len()
+        || !running
+            .tools
+            .keys()
+            .all(|id| snapshot.seen_tool_ids.contains(id))
+    {
+        return Err(corrupt("tool_ids"));
+    }
+    match &rows.tool_progress.active_parent {
+        None if !running.tools.is_empty() => return Err(corrupt("active_parent")),
+        Some(parent) => {
+            let tool = running
+                .tools
+                .get(&parent.parent)
+                .ok_or_else(|| corrupt("active_parent"))?;
+            if tool.parent.is_some()
+                || parent.open_children as usize + 1 != running.tools.len()
+                || !parent.digest.counts_consistent(parent.open_children)
+                || parent.digest.world_changing_started
+                    && !rows.tool_progress.world_changing_started
+                || (parent.open_children != 0
+                    && (tool.decision != crate::ToolDecision::Delegated
+                        || tool.phase != ToolPhase::Running))
+                || tool.round != running.rounds
+                || tool.ordinal.checked_add(1) != Some(running.next_model_ordinal)
+                || running.tools.values().any(|tool| {
+                    tool.parent.is_some_and(|id| {
+                        id != parent.parent
+                            || tool.round != running.rounds
+                            || tool.ordinal >= parent.digest.total
+                    })
+                })
+            {
+                return Err(corrupt("active_parent"));
+            }
+        }
+        _ => {}
+    }
+    running.pending_approvals = snapshot
         .approvals
         .iter()
-        .find(|approval| approval.turn_id == turn.turn_id && approval.resolution.is_none())
-        .map(|approval| approval.approval_id);
+        .filter(|approval| approval.turn_id == turn.turn_id && approval.resolution.is_none())
+        .map(|approval| (approval.requested_seq, approval.approval_id))
+        .collect();
+    if running.pending_approval() != snapshot.summary.pending_approval
+        || u32::try_from(running.pending_approval_count()).ok()
+            != Some(snapshot.summary.pending_approval_count)
+    {
+        return Err(corrupt("pending_approvals"));
+    }
+    running.approval_requests = running
+        .pending_approvals
+        .iter()
+        .map(|(seq, id)| (*id, *seq))
+        .collect();
     Ok(Some(running))
 }
 
@@ -122,6 +217,10 @@ fn restore_progress(running: &mut RunningTurn, rows: &RunningRows) {
             running.open_round = Some(call.round);
         } else if call.round == running.rounds {
             running.last_finish = call.finish_reason;
+            running.intent_count = call.intent_count.unwrap_or_default();
+            running.admission_closed = call.finish_reason
+                != Some(event_records::FinishReason::ToolUse)
+                || call.admission.is_some();
         }
     }
     running.seen_blocks = rows.blocks.iter().map(|block| block.block_id).collect();
@@ -139,48 +238,153 @@ fn restore_progress(running: &mut RunningTurn, rows: &RunningRows) {
         .unwrap_or(0);
 }
 
-fn restore_tools(snapshot: &SessionSnapshot, rows: &RunningRows) -> BTreeMap<ToolCallId, ToolRun> {
-    let attempt_of = |call: ToolCallId| {
-        snapshot
-            .attempts
-            .iter()
-            .find(|attempt| {
-                attempt.state == AttemptState::Started
-                    && attempt.action == AttemptAction::Tool(call)
-            })
-            .map(|attempt| attempt.id)
+fn restore_tools(
+    snapshot: &SessionSnapshot,
+    rows: &RunningRows,
+    turn: &crate::TurnRecord,
+) -> Result<BTreeMap<ToolCallId, ToolRun>, Error> {
+    let corrupt = |detail| {
+        session_err!(
+            Corrupt {
+                entity: SessionEntity::Projection,
+                detail
+            },
+            "stored active tool is inconsistent"
+        )
     };
-    rows.tool_calls
-        .iter()
-        .map(|call| {
-            let answered = snapshot
-                .approvals
-                .iter()
-                .find(|approval| approval.tool_call_id == call.tool_call_id)
-                .and_then(|approval| approval.resolution);
-            let phase = match (call.state, answered) {
-                (ToolCallState::AwaitingApproval, _) => ToolPhase::AwaitingApproval,
-                (ToolCallState::Running, _) => ToolPhase::Running,
-                (ToolCallState::Completed, _) => ToolPhase::Completed,
-                (ToolCallState::Requested, None) => ToolPhase::Requested,
-                (ToolCallState::Requested, Some(ApprovalResolution::Approved { .. })) => {
-                    ToolPhase::Approved
-                }
-                (ToolCallState::Requested, Some(_)) => ToolPhase::Refused,
-            };
-            let run = ToolRun {
-                round: call.round,
-                ordinal: call.ordinal,
-                effects: call.effects,
-                decision: call.decision,
-                phase,
-                attempt: if phase == ToolPhase::Running {
-                    attempt_of(call.tool_call_id)
-                } else {
-                    None
-                },
-            };
-            (call.tool_call_id, run)
-        })
-        .collect()
+    let mut approvals = BTreeMap::new();
+    for approval in &snapshot.approvals {
+        if approval.item_id != turn.item_id
+            || approval.turn_id != turn.turn_id
+            || !snapshot.seen_approvals.contains(&approval.approval_id)
+            || approvals.insert(approval.tool_call_id, approval).is_some()
+        {
+            return Err(corrupt("approval_identity"));
+        }
+    }
+    let mut attempts = BTreeMap::new();
+    for attempt in &snapshot.attempts {
+        if let AttemptAction::Tool(call) = attempt.action
+            && (attempt.item != turn.item_id
+                || attempt.state != AttemptState::Started
+                || attempts.insert(call, attempt.id).is_some())
+        {
+            return Err(corrupt("attempt_identity"));
+        }
+    }
+    let mut tools = BTreeMap::new();
+    let mut child_ordinals = BTreeSet::new();
+    for call in &rows.tool_calls {
+        let approval = approvals.remove(&call.tool_call_id);
+        let answered = approval.and_then(|approval| approval.resolution);
+        let phase = match (call.state, answered) {
+            (ToolCallState::AwaitingApproval, None) if approval.is_some() => {
+                ToolPhase::AwaitingApproval
+            }
+            (ToolCallState::Running, _) => ToolPhase::Running,
+            (ToolCallState::Requested, None) if approval.is_none() => ToolPhase::Requested,
+            (ToolCallState::Requested, Some(ApprovalResolution::Approved { .. })) => {
+                ToolPhase::Approved
+            }
+            (ToolCallState::Requested, Some(_)) => ToolPhase::Refused,
+            _ => return Err(corrupt("tool_phase")),
+        };
+        let attempt = attempts.remove(&call.tool_call_id);
+        let started = phase == ToolPhase::Running;
+        let delegated = call.decision == crate::ToolDecision::Delegated;
+        let deadline = if delegated {
+            event_records::ToolDeadline::TurnBudget
+        } else {
+            event_records::ToolDeadline::Native
+        };
+        if call.turn_id != turn.turn_id
+            || call.round != turn.rounds
+            || call.completed_seq.is_some()
+            || call.status.is_some()
+            || call.child_digest.is_some()
+            || call.capture.is_some()
+            || call.store_manifest.is_some()
+            || call.output.is_some()
+            || call.partial_effects != work_queue::Effects::None
+            || started != attempt.is_some()
+            || started != call.started_seq.is_some()
+            || (started
+                && (call.deadline_class != Some(deadline)
+                    || call.deadline_ms.is_none_or(|ms| ms == 0)))
+            || (!started && (call.deadline_class.is_some() || call.deadline_ms.is_some()))
+            || super::running::args_identity(&call.args) != (call.args_digest, call.args_size)
+            || (approval.is_some() && call.decision != crate::ToolDecision::NeedsApproval)
+            || (started
+                && !matches!(
+                    call.decision,
+                    crate::ToolDecision::Delegated
+                        | crate::ToolDecision::AutoAllowed
+                        | crate::ToolDecision::RuleAllowed(_)
+                )
+                && !matches!(answered, Some(ApprovalResolution::Approved { .. })))
+        {
+            return Err(corrupt("active_tool"));
+        }
+        if call.origin.parent().is_some() {
+            if !child_ordinals.insert(call.origin.ordinal())
+                || delegated
+                || call.effects.contains(event_records::Effect::Delegates)
+            {
+                return Err(corrupt("child_origin"));
+            }
+        } else if delegated {
+            if call.tool_name.as_str() != "run_script"
+                || call.subject != event_records::ToolSubject::Delegated
+                || call.effects
+                    != event_records::EffectSet::default().with(event_records::Effect::Delegates)
+            {
+                return Err(corrupt("parent_origin"));
+            }
+        } else if call.decision != crate::ToolDecision::NotPermitted || call.effects.bits() != 0 {
+            return Err(corrupt("parent_origin"));
+        }
+        if let Some(approval) = approval
+            && (approval.tool_name != call.tool_name
+                || approval.effects != call.effects
+                || approval.args_digest != call.args_digest
+                || approval.args_size != call.args_size
+                || approval.environment != call.environment
+                || approval
+                    .remember_scopes
+                    .iter()
+                    .any(|scope| !crate::policy::scope_matches(scope, &call.subject, call.effects)))
+        {
+            return Err(corrupt("approval_request"));
+        }
+        let run = ToolRun {
+            round: call.round,
+            ordinal: call.origin.ordinal(),
+            parent: call.origin.parent(),
+            digest: event_records::ChildDigest::default(),
+            open_children: 0,
+            name_digest: integrity_base::BlobDigest::of(call.tool_name.as_str().as_bytes()),
+            args_digest: call.args_digest,
+            args_size: call.args_size,
+            aborted: false,
+            resolution: answered,
+            approval_id: approval.map(|approval| approval.approval_id),
+            subject: call.subject.clone(),
+            group: event_records::ChildGroup::from_name(call.tool_name.as_str()),
+            environment: call.environment.clone(),
+            remember_scopes: approval.map_or_else(event_records::BoundedVec::default, |approval| {
+                approval.remember_scopes.clone()
+            }),
+            effects: call.effects,
+            decision: call.decision,
+            phase,
+            attempt,
+        };
+        if tools.insert(call.tool_call_id, run).is_some() {
+            return Err(corrupt("tool_ids"));
+        }
+    }
+    if !approvals.is_empty() || !attempts.is_empty() {
+        return Err(corrupt("orphan_tool_rows"));
+    }
+    Ok(tools)
 }

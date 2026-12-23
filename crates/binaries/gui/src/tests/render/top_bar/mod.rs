@@ -63,6 +63,7 @@ fn with_waiting(mut app: App, waiting: u8) -> App {
                 approval: ApprovalId::from_bytes([n + 1; 16]),
                 tool: "run_command".into(),
                 args_preview: "{}".into(),
+                count: 1,
             },
             resolved: None,
         });

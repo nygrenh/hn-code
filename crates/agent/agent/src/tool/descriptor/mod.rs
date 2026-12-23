@@ -18,16 +18,19 @@ pub enum Effect {
     Network,
     /// Anything else outside hn-code's control; the default for MCP tools.
     External,
+    /// Delegates governance of script children to the engine.
+    Delegates,
 }
 
 impl Effect {
     /// Every effect, in bit order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ReadWorkspace,
         Self::WriteWorkspace,
         Self::RunProcess,
         Self::Network,
         Self::External,
+        Self::Delegates,
     ];
 
     const fn bit(self) -> u32 {
@@ -37,6 +40,7 @@ impl Effect {
             Self::RunProcess => 1 << 2,
             Self::Network => 1 << 3,
             Self::External => 1 << 4,
+            Self::Delegates => 1 << 5,
         }
     }
 }
@@ -203,7 +207,7 @@ impl ToolDescriptor {
     /// # Errors
     ///
     /// Returns [`ErrorKind::InvalidRequest`] when `description` or
-    /// `input_schema` is empty or too large. Schema syntax is checked by the
+    /// `input_schema` is empty or too large, or effects/deadlines are not native. Schema syntax is checked by the
     /// adapter that sends it. No side effects.
     pub fn try_new(
         name: ToolName,
@@ -213,8 +217,35 @@ impl ToolDescriptor {
         deadlines: ToolDeadlines,
         output: OutputKind,
     ) -> Result<Self, Error> {
-        let description = description.into();
-        let input_schema = input_schema.into();
+        if effects == EffectSet::EMPTY
+            || effects.contains(Effect::Delegates)
+            || deadlines == ToolDeadlines::TURN_BUDGET
+        {
+            return Err(agent_err!(
+                InvalidRequest,
+                "native tool effects or deadlines are invalid"
+            ));
+        }
+        Self::new_descriptor(
+            ToolClass::Native,
+            name,
+            description.into(),
+            input_schema.into(),
+            effects,
+            deadlines,
+            output,
+        )
+    }
+
+    fn new_descriptor(
+        class: ToolClass,
+        name: ToolName,
+        description: String,
+        input_schema: String,
+        effects: EffectSet,
+        deadlines: ToolDeadlines,
+        output: OutputKind,
+    ) -> Result<Self, Error> {
         if description.is_empty() || description.len() > MAX_DESCRIPTION_BYTES {
             return Err(agent_err!(InvalidRequest, "tool description is invalid"));
         }
@@ -222,7 +253,7 @@ impl ToolDescriptor {
             return Err(agent_err!(InvalidRequest, "tool input schema is invalid"));
         }
         Ok(Self {
-            class: ToolClass::Native,
+            class,
             signature: None,
             name,
             description,
@@ -235,7 +266,7 @@ impl ToolDescriptor {
 
     /// Validates the descriptor of the delegated tool.
     ///
-    /// It has no effects of its own and [`ToolDeadlines::TURN_BUDGET`] as its
+    /// It has the sole [`Effect::Delegates`] effect and [`ToolDeadlines::TURN_BUDGET`] as its
     /// deadlines: only the turn budget bounds it.
     ///
     /// # Errors
@@ -250,16 +281,15 @@ impl ToolDescriptor {
         if name.as_str() != RUN_SCRIPT_NAME {
             return Err(agent_err!(InvalidRequest, "delegated tool name is invalid"));
         }
-        let mut descriptor = Self::try_new(
+        Self::new_descriptor(
+            ToolClass::Delegated,
             name,
-            description,
-            input_schema,
-            EffectSet::EMPTY,
+            description.into(),
+            input_schema.into(),
+            Effect::Delegates.into(),
             ToolDeadlines::TURN_BUDGET,
             OutputKind::Text,
-        )?;
-        descriptor.class = ToolClass::Delegated;
-        Ok(descriptor)
+        )
     }
 
     /// Declares typed input and result shapes for scripts.

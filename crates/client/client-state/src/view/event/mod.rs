@@ -305,7 +305,7 @@ pub enum AttentionChange {
     /// A snapshot replaced the feed: redraw it.
     Replaced,
     /// One session transitioned; `resolved` names an approval it settled.
-    Entry(AttentionEntry),
+    Entry(Box<AttentionEntry>),
 }
 
 /// Something a UI may want to react to. Current state is always available from

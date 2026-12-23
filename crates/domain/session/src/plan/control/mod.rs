@@ -116,6 +116,9 @@ impl Session {
         let mut builder = self.begin(by.at);
         let event = self.resolved_event(approval, resolution, reason)?;
         builder.event(ids.event_id()?, by.by, event)?;
+        if resolution == ApprovalResolution::Denied {
+            interrupt_pending_siblings(&mut builder, ids)?;
+        }
         if let Some(rule) = rule {
             builder.event(
                 ids.event_id()?,
@@ -146,6 +149,7 @@ impl Session {
         let mut builder = self.begin(at);
         let event = self.resolved_event(approval, ApprovalResolution::TimedOut, None)?;
         builder.event(ids.event_id()?, Actor::Master, event)?;
+        interrupt_pending_siblings(&mut builder, ids)?;
         builder.finish()
     }
 
@@ -288,7 +292,10 @@ impl Session {
                 target.item == running.item_id() && target.result == StateKind::Stopping
             })
         });
-        if let Some(approval) = stopped_turn.and_then(|running| running.pending_approval()) {
+        for approval in stopped_turn
+            .into_iter()
+            .flat_map(|running| running.pending_approvals())
+        {
             let event = self.resolved_event(approval, ApprovalResolution::CancelledByStop, None)?;
             builder.event(ids.event_id()?, by.by, event)?;
         }
@@ -363,4 +370,25 @@ fn wrong_kind() -> Error {
         InvalidValue { field: "item_kind" },
         "this plan does not fit the item's kind"
     )
+}
+
+fn interrupt_pending_siblings(
+    builder: &mut crate::CommitBuilder<'_>,
+    ids: &mut dyn IdSource,
+) -> Result<(), Error> {
+    let pending: Vec<_> = builder
+        .session()
+        .state()
+        .running()
+        .into_iter()
+        .flat_map(|running| running.pending_approvals())
+        .collect();
+    for approval in pending {
+        let event =
+            builder
+                .session()
+                .resolved_event(approval, ApprovalResolution::Interrupted, None)?;
+        builder.event(ids.event_id()?, Actor::Master, event)?;
+    }
+    Ok(())
 }

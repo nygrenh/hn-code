@@ -1,9 +1,13 @@
 //! `approvals`.
 use crate::prelude::*;
 
+use std::collections::BTreeSet;
+
 use event_records::{ApprovalOutcome, EffectSet, EventSeq};
 use id_base::ApprovalId;
-use session::{ApprovalRecord, ApprovalResolution, ApprovalResolved, ConflictCurrent};
+use session::{
+    ApprovalListFilter, ApprovalRecord, ApprovalResolution, ApprovalResolved, ConflictCurrent,
+};
 use work_queue::Actor;
 
 use crate::{
@@ -24,6 +28,10 @@ struct ApprovalRow {
     tool_call_id: Vec<u8>,
     tool_name: String,
     effects: i64,
+    args_digest: Vec<u8>,
+    args_size: i64,
+    environment: Option<String>,
+    remember_scopes: Vec<u8>,
     args_preview: String,
     args_blob: Option<Vec<u8>>,
     state: String,
@@ -74,13 +82,18 @@ impl TryFrom<ApprovalRow> for ApprovalRecord {
             size: row.blob_size,
             media_type: row.blob_media_type,
         };
-        Ok(Self {
+        let record = Self {
             approval_id: bytes_from(&row.approval_id, ENTITY, "approval_id")?,
             item_id: bytes_from(&row.item_id, ENTITY, "item_id")?,
             turn_id: bytes_from(&row.turn_id, ENTITY, "turn_id")?,
             tool_call_id: bytes_from(&row.tool_call_id, ENTITY, "tool_call_id")?,
             tool_name: bounded(row.tool_name, ENTITY, "tool_name")?,
             effects: EffectSet::from_bits(int_from(row.effects, ENTITY, "effects")?),
+            args_digest: bytes_from(&row.args_digest, ENTITY, "args_digest")?,
+            args_size: int_from(row.args_size, ENTITY, "args_size")?,
+            environment: optional_bounded(row.environment, ENTITY, "environment")?,
+            remember_scopes: serde_base::decode_strict(&row.remember_scopes)
+                .stored(ENTITY, "remember_scopes")?,
             args_preview: bounded(row.args_preview, ENTITY, "args_preview")?,
             args: args.into_ref(ENTITY, "args_blob")?,
             resolution: resolution_from(&row.state, row.remember_rule_id.as_deref())?,
@@ -96,7 +109,20 @@ impl TryFrom<ApprovalRow> for ApprovalRecord {
                 "resolved_by",
             )?,
             deny_reason: optional_bounded(row.deny_reason, ENTITY, "deny_reason")?,
-        })
+        };
+        let (digest, size) = record.args.as_ref().map_or_else(
+            || {
+                (
+                    integrity_base::BlobDigest::of(record.args_preview.as_str().as_bytes()),
+                    record.args_preview.len() as u64,
+                )
+            },
+            |blob| (blob.digest, blob.size),
+        );
+        if (record.args_digest, record.args_size) != (digest, size) {
+            return Err(corrupt(ENTITY, "args_identity"));
+        }
+        Ok(record)
     }
 }
 
@@ -112,6 +138,10 @@ pub(super) async fn insert(
     let effects = i64::from(approval.effects.bits());
     let preview = approval.args_preview.as_str();
     let args = approval.args.as_ref().map(|args| blob(&args.digest));
+    let args_media = approval
+        .args
+        .as_ref()
+        .map(|value| value.media_type.as_str());
     let state = state_text(approval.resolution);
     let requested_at = approval.requested_at.unix_millis();
     let timeout_at = approval.timeout_at.map(Timestamp::unix_millis);
@@ -119,12 +149,17 @@ pub(super) async fn insert(
     let resolved = optional_seq(approval.resolved_seq)?;
     let resolved_at = approval.resolved_at.map(Timestamp::unix_millis);
     let actor = ActorColumns::from(approval.resolved_by);
+    let args_digest = blob(&approval.args_digest);
+    let args_size = crate::columns::int(approval.args_size, "args_size")?;
+    let environment = approval.environment.as_ref().map(|value| value.as_str());
+    let remember_scopes =
+        serde_base::encode(&approval.remember_scopes).stored(ENTITY, "remember_scopes")?;
     sqlx::query!(
         "INSERT INTO approvals
            (approval_id, item_id, turn_id, tool_call_id, tool_name, effects, args_preview, args_blob,
             state, requested_at, timeout_at, requested_seq, resolved_seq, resolved_at,
-            resolved_by_kind, resolved_by_device)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            resolved_by_kind, resolved_by_device, args_digest, args_size, environment, remember_scopes, args_media_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         id,
         item,
         turn,
@@ -141,6 +176,11 @@ pub(super) async fn insert(
         resolved_at,
         actor.kind,
         actor.device,
+        args_digest,
+        args_size,
+        environment,
+        remember_scopes,
+        args_media,
     )
     .execute(&mut *conn)
     .await
@@ -210,10 +250,10 @@ pub(crate) async fn select_approval(
     let row = sqlx::query_as!(
         ApprovalRow,
         r#"SELECT p.approval_id, p.item_id, p.turn_id, p.tool_call_id, p.tool_name, p.effects,
-                  p.args_preview, p.args_blob, p.state, p.requested_at, p.timeout_at,
+                  p.args_digest, p.args_size, p.environment, p.remember_scopes, p.args_preview, p.args_blob, p.state, p.requested_at, p.timeout_at,
                   p.requested_seq, p.resolved_seq, p.resolved_at, p.resolved_by_kind,
                   p.resolved_by_device, p.deny_reason, p.remember_rule_id,
-                  b.size AS "blob_size?", b.media_type AS "blob_media_type?"
+                  b.size AS "blob_size?", p.args_media_type AS "blob_media_type?"
            FROM approvals p LEFT JOIN blobs b ON b.digest = p.args_blob
            WHERE p.approval_id = ?1"#,
         id,
@@ -224,11 +264,38 @@ pub(crate) async fn select_approval(
     row.map(ApprovalRecord::try_from).transpose()
 }
 
-/// Reads every approval in id order.
-pub(crate) async fn read_all_approvals(
+/// Reads a bounded page in requested-sequence order using the matching index.
+pub(crate) async fn list_approvals(
+    conn: &mut SqliteConnection,
+    filter: ApprovalListFilter,
+    before: Option<EventSeq>,
+    limit: u32,
+) -> StoreResult<Vec<ApprovalRecord>> {
+    if !(1..=256).contains(&limit) {
+        return Err(crate::error::invalid("approval_limit"));
+    }
+    let before = before.map(seq).transpose()?.map_or(i64::MAX, |seq| seq - 1);
+    let limit = i64::from(limit);
+    let ids = match filter {
+        ApprovalListFilter::Pending => sqlx::query_scalar!("SELECT approval_id FROM approvals WHERE state = 'pending' AND requested_seq <= ?1 ORDER BY requested_seq DESC LIMIT ?2", before, limit).fetch_all(&mut *conn).await.sql(ENTITY)?,
+        ApprovalListFilter::Recent => sqlx::query_scalar!("SELECT approval_id FROM approvals WHERE requested_seq <= ?1 ORDER BY requested_seq DESC LIMIT ?2", before, limit).fetch_all(&mut *conn).await.sql(ENTITY)?,
+    };
+    let mut rows = Vec::with_capacity(ids.len());
+    for id in ids {
+        let id = bytes_from(&id, ENTITY, "approval_id")?;
+        let row = select_approval(conn, id)
+            .await?
+            .ok_or_else(|| corrupt(ENTITY, "approval_id"))?;
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// Reads approvals belonging to open calls in id order.
+pub(crate) async fn read_active_approvals(
     conn: &mut SqliteConnection,
 ) -> StoreResult<Vec<ApprovalRecord>> {
-    let ids = sqlx::query_scalar!("SELECT approval_id FROM approvals ORDER BY approval_id")
+    let ids = sqlx::query_scalar!("SELECT a.approval_id FROM tool_calls t INDEXED BY tool_calls_active CROSS JOIN approvals a ON t.tool_call_id = a.tool_call_id WHERE t.state <> 'completed' ORDER BY a.approval_id")
         .fetch_all(&mut *conn)
         .await
         .sql(ENTITY)?;
@@ -238,4 +305,16 @@ pub(crate) async fn read_all_approvals(
         approvals.extend(select_approval(conn, id).await?);
     }
     Ok(approvals)
+}
+
+pub(crate) async fn seen_approval_ids(
+    conn: &mut SqliteConnection,
+) -> StoreResult<BTreeSet<ApprovalId>> {
+    let ids = sqlx::query_scalar!("SELECT approval_id FROM approvals")
+        .fetch_all(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    ids.iter()
+        .map(|id| bytes_from(id, ENTITY, "approval_id"))
+        .collect()
 }

@@ -169,7 +169,7 @@ CREATE TABLE sessions (
   last_resolved_approval_id BLOB NULL CHECK (last_resolved_approval_id IS NULL OR length(last_resolved_approval_id) = 16),
   last_resolved_outcome TEXT NULL CHECK (last_resolved_outcome IN ('approved','denied','timed_out','cancelled_by_stop','interrupted')),
   last_resolved_by     BLOB NULL,
-  pending_approvals    INTEGER NOT NULL DEFAULT 0 CHECK (pending_approvals BETWEEN 0 AND 1),
+  pending_approvals    INTEGER NOT NULL DEFAULT 0 CHECK (pending_approvals BETWEEN 0 AND 4294967295),
   last_activity_at     INTEGER NOT NULL CHECK (last_activity_at >= 0),
   indexed_through_seq  INTEGER NOT NULL CHECK (indexed_through_seq >= 1),
   summary_version      INTEGER NOT NULL CHECK (summary_version >= 1),
@@ -187,6 +187,7 @@ CREATE TABLE sessions (
   CHECK ((availability = 'ok') = (availability_reason IS NULL)),
   CHECK ((status = 'error') = (error_reason IS NOT NULL)),
   CHECK ((status = 'awaiting_approval') = (pending_approval_id IS NOT NULL)),
+  CHECK ((status = 'awaiting_approval') = (pending_approvals > 0)),
   -- A cleared attention keeps its seq only to announce a resolved approval.
   CHECK (attention_kind <> 'none' OR attention_seq IS NULL OR last_resolved_approval_id IS NOT NULL),
   CHECK (attention_kind = 'none' OR attention_seq IS NOT NULL),

@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT turn_id FROM tool_calls WHERE tool_call_id = ?1 AND origin = 'model' AND tool_name = 'run_script'",
+  "describe": {
+    "columns": [
+      {
+        "name": "turn_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "turn_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "4501fbc2b57a917abcd6729c8cbbaa0f3dcf9b030189265493a87d8af57120d7"
+}

@@ -6,7 +6,9 @@ use std::fmt;
 use event_records::{
     self as records, ArgsContent, BlobRef, BoundedText, DiffSummary, EffectSet, ToolStatus,
 };
+use event_records::{ApprovalScope, BoundedVec, ToolCapture, ToolDeadline, ToolSubject};
 use id_base::{ApprovalId, AttemptId, RuleId, ToolCallId, TurnId};
+use integrity_base::BlobDigest;
 use time_base::Timestamp;
 
 use work_queue::Effects;
@@ -26,21 +28,23 @@ pub struct ToolCallRequested {
     pub tool_call_id: ToolCallId,
     /// The round.
     pub round: u32,
-    /// The ordinal within the round.
-    pub ordinal: u32,
-    /// The provider's call id.
-    pub provider_call_id: BoundedText<128>,
+    /// Model or script origin.
+    pub origin: event_records::ToolOrigin,
     /// The tool.
     pub tool_name: BoundedText<64>,
     /// The tool's declared effects.
     pub effects: EffectSet,
     /// The arguments.
     pub args: ArgsContent,
+    pub subject: ToolSubject,
+    pub args_digest: BlobDigest,
+    pub args_size: u64,
+    pub environment: Option<BoundedText<128>>,
     /// The policy decision.
     pub decision: ToolDecision,
 }
 
-debug_fields!(ToolCallRequested: turn_id, tool_call_id, round, ordinal, tool_name, effects, decision);
+debug_fields!(ToolCallRequested: turn_id, tool_call_id, round, origin, tool_name, effects, decision);
 
 impl TryFrom<records::ToolCallRequested> for ToolCallRequested {
     type Error = Error;
@@ -51,11 +55,14 @@ impl TryFrom<records::ToolCallRequested> for ToolCallRequested {
             turn_id: body.turn_id,
             tool_call_id: body.tool_call_id,
             round: body.round,
-            ordinal: body.ordinal,
-            provider_call_id: body.provider_call_id,
+            origin: body.origin,
             tool_name: body.tool_name,
             effects: body.effects,
             args: body.args,
+            subject: body.subject,
+            args_digest: body.args_digest,
+            args_size: body.args_size,
+            environment: body.environment,
             decision,
         })
     }
@@ -69,11 +76,14 @@ impl TryFrom<ToolCallRequested> for records::ToolCallRequested {
             turn_id: event.turn_id,
             tool_call_id: event.tool_call_id,
             round: event.round,
-            ordinal: event.ordinal,
-            provider_call_id: event.provider_call_id,
+            origin: event.origin,
             tool_name: event.tool_name,
             effects: event.effects,
             args: event.args,
+            subject: event.subject,
+            args_digest: event.args_digest,
+            args_size: event.args_size,
+            environment: event.environment,
             decision: event.decision.code(),
             matched_rule: event.decision.matched_rule(),
             ext: empty_ext(),
@@ -92,6 +102,7 @@ mirror_event!(
         attempt_id: AttemptId,
         /// The tool's deadline.
         deadline_ms: u64,
+        deadline_class: ToolDeadline,
     }
 );
 debug_fields!(ToolCallStarted: turn_id, tool_call_id, attempt_id, deadline_ms);
@@ -121,6 +132,9 @@ pub struct ToolCallCompleted {
     pub duration_ms: Option<u64>,
     /// `Possible` when an effectful call ended early, so some effects may have landed.
     pub partial_effects: Effects,
+    pub child_digest: Option<event_records::ChildDigest>,
+    pub capture: Option<ToolCapture>,
+    pub store_manifest: Option<BlobRef>,
 }
 debug_fields!(ToolCallCompleted: turn_id, tool_call_id, status, exit_code, duration_ms, partial_effects);
 
@@ -140,6 +154,9 @@ impl TryFrom<records::ToolCallCompleted> for ToolCallCompleted {
             diff: body.diff,
             duration_ms: body.duration_ms,
             partial_effects: effects_from_record(body.partial_effects)?,
+            child_digest: body.child_digest,
+            capture: body.capture,
+            store_manifest: body.store_manifest,
         })
     }
 }
@@ -160,6 +177,9 @@ impl TryFrom<ToolCallCompleted> for records::ToolCallCompleted {
             diff: event.diff,
             duration_ms: event.duration_ms,
             partial_effects: effects_to_record(event.partial_effects),
+            child_digest: event.child_digest,
+            capture: event.capture,
+            store_manifest: event.store_manifest,
             ext: records::ExtList::empty(),
         })
     }
@@ -182,6 +202,10 @@ mirror_event!(
         args_preview: BoundedText<2048>,
         /// The full arguments.
         args: Option<BlobRef>,
+        args_digest: BlobDigest,
+        args_size: u64,
+        environment: Option<BoundedText<128>>,
+        remember_scopes: BoundedVec<ApprovalScope, 3>,
         /// When the optional per-session timeout ends the wait.
         timeout_at: Option<Timestamp>,
     }

@@ -12,6 +12,7 @@
 
 mod approvals;
 mod completion;
+mod concurrent;
 mod contracts;
 mod conversions;
 mod fixtures;

@@ -5,7 +5,7 @@ use protocol::{Decision, RuleMatcher};
 
 use crate::common::Env;
 use crate::fake::{FakeMaster, Options};
-use crate::script::{APPROVAL, LATE_APPROVAL, SESSION, WINNER};
+use crate::script::{APPROVAL, LATE_APPROVAL, SESSION, WINNER, long_args};
 
 async fn paired() -> (Env, FakeMaster) {
     let fake = FakeMaster::start(Options::default()).await;
@@ -33,6 +33,35 @@ async fn approvals_lists_pending_approvals_as_json_and_text() {
     assert_eq!(text.code, 0, "{text:?}");
     assert!(text.stdout.contains(&APPROVAL.to_string()), "{text:?}");
     assert!(text.stdout.contains("run_command"), "{text:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approvals_mark_a_preview_and_full_reads_the_exact_arguments() {
+    let fake = FakeMaster::start(Options {
+        long_args: true,
+        ..Options::default()
+    })
+    .await;
+    let env = Env::new();
+    env.pair(&fake).await;
+    let text = env.run(&["approvals"], "").await;
+    assert!(
+        text.stdout.contains("incomplete preview of the arguments"),
+        "{text:?}"
+    );
+    let listed = env.run(&["--json", "approvals"], "").await.json();
+    assert_eq!(listed["approvals"][0]["args_complete"], false);
+    assert!(listed["approvals"][0]["args"].is_null());
+    let session = SESSION.to_string();
+    let full = env
+        .run(
+            &["--json", "approvals", "--session", &session, "--full"],
+            "",
+        )
+        .await
+        .json();
+    assert_eq!(full["approvals"][0]["args"], long_args());
+    assert_eq!(full["next"], 6, "the next page of the session");
 }
 
 #[tokio::test(flavor = "multi_thread")]

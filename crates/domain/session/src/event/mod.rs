@@ -14,7 +14,8 @@ pub use tool::{
 };
 pub use turn::{
     BlockAborted, BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted,
-    SteerDelivered, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage,
+    RoundAdmissionClosed, SteerDelivered, TurnEnd, TurnFinished, TurnLineage, TurnStarted,
+    UserMessage,
 };
 pub use workspace::{WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted};
 
@@ -144,6 +145,7 @@ session_events!(
     TurnFinished,
     ModelCallStarted,
     ModelCallCompleted,
+    RoundAdmissionClosed,
     BlockStarted,
     BlockCompleted,
     BlockAborted,
@@ -169,6 +171,7 @@ impl SessionEvent {
             Self::TurnFinished(event) => Some(event.turn_id),
             Self::ModelCallStarted(event) => Some(event.turn_id),
             Self::ModelCallCompleted(event) => Some(event.turn_id),
+            Self::RoundAdmissionClosed(event) => Some(event.turn_id),
             Self::BlockStarted(event) => Some(event.turn_id),
             Self::BlockCompleted(event) => Some(event.turn_id),
             Self::BlockAborted(event) => Some(event.turn_id),

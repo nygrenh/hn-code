@@ -47,6 +47,7 @@ fn asking() -> App {
                 approval: ApprovalId::from_bytes([5; 16]),
                 tool: "run_command".into(),
                 args_preview: r#"{"command":"TOKEN=hunter2 /usr/bin/cargo test"}"#.into(),
+                count: 1,
             },
             resolved: None,
         });

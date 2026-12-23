@@ -5,6 +5,7 @@ use id_base::{ItemId, TurnId};
 
 pub use content::{
     Attachment, AttachmentName, ContentPreview, InlineText, MessageContent, TurnMessage,
+    UploadMediaType,
 };
 pub use policy::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Effect, PolicyRuleChange,

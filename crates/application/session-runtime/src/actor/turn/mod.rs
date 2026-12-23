@@ -24,6 +24,7 @@ pub(super) use resolve::message_digests;
 
 mod child;
 mod complete;
+mod prompt;
 mod resolve;
 
 /// What an admission task got.
@@ -84,6 +85,9 @@ impl SessionActor {
     /// Starts lane heads: the turn lane first (instant items apply at once, turns wait
     /// for admission), then the workspace lane, then the background lane.
     pub(super) async fn schedule(&mut self) -> Result<(), Error> {
+        if self.physical_admission_fenced() {
+            return Ok(());
+        }
         while self.accepting && self.admission.is_none() {
             if let Some(head) = self.turn.is_none().then(|| self.runnable_turn()).flatten() {
                 match head.payload() {
@@ -109,6 +113,18 @@ impl SessionActor {
             }
         }
         Ok(())
+    }
+
+    fn physical_admission_fenced(&self) -> bool {
+        self.ports.operations.has_unresolved()
+            || (self.turn.is_none() && self.has_turn_operations())
+    }
+
+    /// Whether physical work other than the workspace job's has yet to end.
+    pub(super) fn has_turn_operations(&self) -> bool {
+        self.ports
+            .operations
+            .has_other_than(self.job_key().map(crate::SpoolKey::as_tool_call))
     }
 
     /// The scheduler's grant in the turn lane, against this session's own resources.
@@ -234,6 +250,10 @@ impl SessionActor {
         let Some(admission) = self.admission.take() else {
             return Ok(());
         };
+        if self.physical_admission_fenced() {
+            self.release_idle();
+            return Ok(());
+        }
         let result = match admitted? {
             Admitted::Turn(turn) => self.on_turn_admitted(admission.item, turn).await,
             Admitted::Workspace(workspace) => {

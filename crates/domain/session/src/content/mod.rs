@@ -110,8 +110,9 @@ impl ResolvedMessage {
                 digest,
                 preview,
                 len,
+                media_type,
             } => {
-                let blob = find(digest)?;
+                let mut blob = find(digest)?;
                 if blob.size != *len {
                     return Err(session_err!(
                         Corrupt {
@@ -121,6 +122,8 @@ impl ResolvedMessage {
                         "registered blob size disagrees with the payload"
                     ));
                 }
+                blob.media_type =
+                    event_records::MediaType::new(media_type.as_str()).map_err(record_error)?;
                 Content::Blob {
                     blob,
                     preview: BoundedText::new(preview.as_str()).map_err(record_error)?,
@@ -132,10 +135,19 @@ impl ResolvedMessage {
             .iter()
             .map(|attachment| {
                 let name = attachment.name.as_str().try_into().map_err(record_error)?;
-                Ok(AttachmentRef {
-                    blob: find(&attachment.digest)?,
-                    name,
-                })
+                let mut blob = find(&attachment.digest)?;
+                if blob.size != attachment.size {
+                    return Err(session_err!(
+                        Corrupt {
+                            entity: SessionEntity::Blob,
+                            detail: "size"
+                        },
+                        "registered blob size disagrees with attachment"
+                    ));
+                }
+                blob.media_type = event_records::MediaType::new(attachment.media_type.as_str())
+                    .map_err(record_error)?;
+                Ok(AttachmentRef { blob, name })
             })
             .collect::<Result<Vec<_>, Error>>()?;
         Ok(Self {

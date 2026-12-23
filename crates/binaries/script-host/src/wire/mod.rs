@@ -19,6 +19,7 @@ pub(crate) struct Wire<R, W> {
     conversation: Conversation,
     next: u64,
     transfer_id: u64,
+    waited: Duration,
 }
 
 impl<R: Read, W: Write> Wire<R, W> {
@@ -36,6 +37,7 @@ impl<R: Read, W: Write> Wire<R, W> {
             conversation,
             next: 0,
             transfer_id: 0,
+            waited: Duration::ZERO,
         };
         wire.send(Message::HelloAck {
             protocol: frame::PROTOCOL_VERSION,
@@ -83,7 +85,6 @@ impl<R: Read, W: Write> Wire<R, W> {
                 let kind = match envelope.message {
                     Message::Call { .. } | Message::Blocked { .. } => TransferKind::Args,
                     Message::State { .. } => TransferKind::State,
-                    Message::Terminal { .. } => TransferKind::Result,
                     _ => return Err(protocol(error)),
                 };
                 self.send_transferred(kind, envelope.message)
@@ -174,7 +175,15 @@ impl<R: Read, W: Write> Wire<R, W> {
     }
 
     fn read(&mut self) -> Result<Envelope, Error> {
-        frame::read_frame(&mut self.reader).map_err(protocol)
+        let started = Instant::now();
+        let frame = frame::read_frame(&mut self.reader).map_err(protocol);
+        self.waited += started.elapsed();
+        frame
+    }
+
+    /// Returns the total time spent waiting for the master.
+    pub(crate) const fn waited(&self) -> Duration {
+        self.waited
     }
 
     fn accept(&mut self, envelope: Envelope) -> Result<Message, Error> {

@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT digest, size FROM blobs WHERE digest = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "digest",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "name": "size",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false]
+  },
+  "hash": "7f4343c2bf9d000c430d53bde756bb2fd571d2642631d34a1e7a73ed0fc2a8d1"
+}

@@ -135,6 +135,24 @@ impl SessionModel {
                 Some(TranscriptEntry::Block(_) | TranscriptEntry::User(_)) | None => None,
             });
         }
+        if let Some(index) = self.child_index.get(&call).copied() {
+            let turn = self.view.turns.get_mut(index).ok_or(UnknownCall(call))?;
+            let source = OutputSource::Tool {
+                turn: turn.id,
+                call,
+            };
+            let child = Arc::make_mut(turn)
+                .live_children
+                .get_mut(&call)
+                .ok_or(UnknownCall(call))?;
+            return Ok(match &mut child.state {
+                ToolCallState::Running { output, .. } => Some((source, output)),
+                _ => None,
+            });
+        }
+        if self.tool_ids.contains(&call) {
+            return Ok(None);
+        }
         // Workspace actions stream under their item id (S3-3 §6.3).
         let item = ItemId::from_bytes(call.into_bytes());
         let index = *self.action_index.get(&item).ok_or(UnknownCall(call))?;
@@ -182,7 +200,7 @@ impl SessionModel {
 
     /// The live stream ended: running outputs wait for a new delta or completion.
     pub(crate) fn freeze_outputs(&mut self) {
-        let calls: Vec<ToolCallId> = self.tool_index.keys().copied().collect();
+        let calls: Vec<ToolCallId> = self.running_tools.iter().copied().collect();
         for call in calls {
             if let Ok(Some((_, output))) = self.live_output(call) {
                 output.stream = StreamState::Frozen;

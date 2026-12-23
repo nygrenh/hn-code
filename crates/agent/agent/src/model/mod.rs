@@ -116,6 +116,9 @@ pub enum ModelEvent {
         /// Call that ended.
         call_id: ProviderCallId,
     },
+    /// A tool call was cut off before its id and name arrived. Only before
+    /// [`FinishReason::MaxTokens`] or [`FinishReason::ContentFilter`].
+    ToolCallCut,
     /// The model and upstream provider that actually served the round.
     Served {
         /// Model that served the round.

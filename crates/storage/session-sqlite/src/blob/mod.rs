@@ -20,27 +20,22 @@ pub(crate) async fn register_blob(
 ) -> StoreResult<()> {
     let digest = blob(&registration.digest);
     let size = int(registration.size, "size")?;
-    let media_type = registration.media_type.as_str();
     let at = registration.at.unix_millis();
     sqlx::query!(
-        "INSERT INTO blobs (digest, size, media_type, created_at) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO blobs (digest, size, created_at) VALUES (?1, ?2, ?3)
          ON CONFLICT (digest) DO NOTHING",
         digest,
         size,
-        media_type,
         at,
     )
     .execute(&mut *conn)
     .await
     .sql(ENTITY)?;
-    let stored = sqlx::query!(
-        "SELECT size, media_type FROM blobs WHERE digest = ?1",
-        digest
-    )
-    .fetch_one(&mut *conn)
-    .await
-    .sql(ENTITY)?;
-    if stored.size == size && stored.media_type == media_type {
+    let stored = sqlx::query!("SELECT size FROM blobs WHERE digest = ?1", digest)
+        .fetch_one(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    if stored.size == size {
         Ok(())
     } else {
         Err(corrupt(ENTITY, "registration"))
@@ -102,18 +97,16 @@ impl SqliteSessionDb {
     pub(crate) async fn read_blob(&self, digest: BlobDigest) -> StoreResult<Option<BlobRef>> {
         let mut tx = self.begin_read().await?;
         let column = blob(&digest);
-        let row = sqlx::query!(
-            "SELECT digest, size, media_type FROM blobs WHERE digest = ?1",
-            column
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .sql(ENTITY)?;
+        let row = sqlx::query!("SELECT digest, size FROM blobs WHERE digest = ?1", column)
+            .fetch_optional(&mut *tx)
+            .await
+            .sql(ENTITY)?;
         row.map(|row| {
             Ok(BlobRef {
                 digest: bytes_from(&row.digest, ENTITY, "digest")?,
                 size: int_from(row.size, ENTITY, "size")?,
-                media_type: MediaType::new(row.media_type).stored(ENTITY, "media_type")?,
+                media_type: MediaType::new("application/octet-stream")
+                    .stored(ENTITY, "media_type")?,
             })
         })
         .transpose()

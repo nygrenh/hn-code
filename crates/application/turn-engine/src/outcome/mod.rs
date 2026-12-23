@@ -3,9 +3,7 @@ use crate::prelude::*;
 
 use std::{fmt, time::Duration};
 
-use session::re_exports::{
-    BlockId, Effects, FailureClass, FailureMessage, FinishReason, ItemId, ToolCallId,
-};
+use session::re_exports::{BlockId, FailureClass, FailureMessage, FinishReason, ItemId};
 
 /// An open block's text when the turn ended, kept as `BlockCompleted{partial: true}`.
 #[derive(Clone, Eq, PartialEq)]
@@ -77,17 +75,6 @@ pub enum Outcome {
     },
 }
 
-/// A tool call the engine requested but could not complete durably.
-///
-/// The actor's completion closes it `cancelled`, or `interrupted` on recovery.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct OpenToolCall {
-    /// The call.
-    pub tool_call: ToolCallId,
-    /// `Possible` when an effectful tool was invoked and its future was dropped.
-    pub partial_effects: Effects,
-}
-
 /// What [`run_turn`](crate::run_turn) returns.
 #[derive(Debug)]
 pub struct TurnReport {
@@ -103,6 +90,6 @@ pub struct TurnReport {
     pub delivered_steer: Vec<ItemId>,
     /// Steer items pending when no boundary was left; completion reverts them.
     pub undelivered_steer: Vec<ItemId>,
-    /// The call left without a committed `ToolCallCompleted`, if any.
-    pub open_tool: Option<OpenToolCall>,
+    /// Cleanup could not be confirmed before the shared drain deadline.
+    pub drain_timed_out: bool,
 }

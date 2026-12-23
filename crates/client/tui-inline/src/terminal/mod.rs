@@ -5,6 +5,7 @@ use client_state::view::SessionView;
 
 use crate::approval::{ApprovalPrompt, ApprovalRequest, PromptAction, PromptKey};
 use crate::backend::TerminalBackend;
+use crate::calls::CallsPanel;
 use crate::choice::ChoicePrompt;
 use crate::committer::Committer;
 use crate::composer::Composer;
@@ -89,6 +90,7 @@ pub struct InlineTerminal<B: TerminalBackend> {
     prompt: Option<ApprovalPrompt>,
     choice: Option<ChoicePrompt>,
     queue: Option<QueuePanel>,
+    calls: Option<CallsPanel>,
     notices: Vec<Row>,
     finished: bool,
 }
@@ -111,6 +113,7 @@ impl<B: TerminalBackend> InlineTerminal<B> {
             prompt: None,
             choice: None,
             queue: None,
+            calls: None,
             notices: Vec::new(),
             finished: false,
         })
@@ -177,6 +180,16 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     /// The queue panel, for refreshing it and applying keys.
     pub const fn queue_mut(&mut self) -> Option<&mut QueuePanel> {
         self.queue.as_mut()
+    }
+
+    /// Shows `panel` where the queue panel goes, or gives the place back to it.
+    pub fn set_calls(&mut self, panel: Option<CallsPanel>) {
+        self.calls = panel;
+    }
+
+    /// The calls panel, while shown.
+    pub const fn calls(&self) -> Option<&CallsPanel> {
+        self.calls.as_ref()
     }
 
     /// Rings the terminal bell unless [`BellPolicy::Off`]. BEL moves nothing,
@@ -249,11 +262,11 @@ impl<B: TerminalBackend> InlineTerminal<B> {
         };
         let room = self.live.focus_budget(size, focus);
         // The panel gets at most half of the rows the input and status leave.
-        let panel = self
-            .queue
-            .as_ref()
-            .map(|panel| panel.layout(size.cols(), room / 2))
-            .unwrap_or_default();
+        let panel = match (&self.calls, &self.queue) {
+            (Some(calls), _) => calls.layout(size.cols(), room / 2),
+            (None, Some(queue)) => queue.layout(size.cols(), room / 2),
+            (None, None) => Vec::new(),
+        };
         let budget = room - panel.len();
         let advance = self
             .committer
@@ -320,6 +333,7 @@ impl<B: TerminalBackend> std::fmt::Debug for InlineTerminal<B> {
             .field("prompt", &self.prompt.as_ref().map(ApprovalPrompt::request))
             .field("choice", &self.choice.as_ref().map(ChoicePrompt::question))
             .field("queue", &self.queue)
+            .field("calls", &self.calls)
             .finish_non_exhaustive()
     }
 }

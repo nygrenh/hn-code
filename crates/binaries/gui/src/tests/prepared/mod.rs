@@ -15,6 +15,7 @@ const SPEC: Spec = Spec {
     code_lines: 3,
     table_rows: 2,
     output_lines: 2,
+    children: 0,
 };
 
 /// Markdown pieces whose joins change what the whole parses to.

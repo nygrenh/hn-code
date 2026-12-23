@@ -23,6 +23,7 @@ fn completed(
         round,
         status: ModelCallStatus::Ok,
         finish_reason: Some(FinishReason::ToolUse),
+        intent_count: 1,
         error_class: None,
         usage: Usage {
             input: 10,
@@ -77,6 +78,16 @@ async fn costed_turn(fixture: &mut Fixture) -> (TurnId, Vec<ModelCallCompleted>)
     for call in &calls {
         fixture.open_round(turn).await;
         fixture.event(call.clone()).await;
+        fixture
+            .event(session::RoundAdmissionClosed {
+                turn_id: turn,
+                round: call.round,
+                admission: event_records::RoundAdmission {
+                    admitted: 0,
+                    cutoff: Some(event_records::RoundCutoff::Steer),
+                },
+            })
+            .await;
     }
     fixture.complete(item, CompletionPath::Completed).await;
     (turn, calls)
@@ -132,6 +143,16 @@ async fn an_open_round_has_no_round_record_and_its_row_reloads() {
             None,
             Some(ReplayBody::Blob(replay_blob())),
         ))
+        .await;
+    fixture
+        .event(session::RoundAdmissionClosed {
+            turn_id: turn,
+            round: 1,
+            admission: event_records::RoundAdmission {
+                admitted: 0,
+                cutoff: Some(event_records::RoundCutoff::Steer),
+            },
+        })
         .await;
     fixture.open_round(turn).await;
     let view = fixture.db.branch_view(turn, limits()).await.unwrap();
@@ -205,12 +226,60 @@ async fn tampered_replay_columns_read_as_corrupt() {
         .execute(raw.pool())
         .await
         .expect("restore");
-    sqlx::query!("UPDATE blobs SET media_type = 'text/plain'")
-        .execute(raw.pool())
-        .await
-        .expect("tamper");
+    sqlx::query!(
+        "UPDATE model_calls SET replay_media_type = 'text/plain' WHERE replay_blob IS NOT NULL"
+    )
+    .execute(raw.pool())
+    .await
+    .expect("tamper");
     assert_corrupt(
         fixture.db.branch_view(turn, limits()).await,
         SessionEntity::Turn,
     );
+}
+
+#[tokio::test]
+async fn permission_cutoff_survives_reload_and_rebuild() {
+    use event_records::{RoundAdmission, RoundCutoff, ToolStatus};
+    use session::ApprovalDecision;
+
+    let mut fixture = Fixture::new().await;
+    let (item, turn) = fixture.start_turn().await;
+    let round = fixture.open_round(turn).await;
+    let mut call = completed(turn, round, None, None);
+    call.intent_count = 3;
+    fixture.event(call).await;
+    let id = fixture.fresh();
+    let approval = fixture.pending_approval(turn, round, id).await;
+    let by = fixture.by();
+    let plan = fixture
+        .session
+        .respond_approval(
+            approval,
+            &ApprovalDecision::Deny { reason: None },
+            by,
+            None,
+            &mut fixture.ids,
+        )
+        .unwrap();
+    fixture.commit(plan).await;
+    fixture.assert_reloads().await;
+    let mut end = crate::support::tool_completed(
+        turn,
+        id_base::ToolCallId::from_bytes([id; 16]),
+        ToolStatus::Denied,
+    );
+    end.exit_code = None;
+    fixture.event(end).await;
+    fixture.complete(item, CompletionPath::Completed).await;
+    fixture.assert_reloads().await;
+    let view = fixture.db.branch_view(turn, limits()).await.unwrap();
+    assert_eq!(
+        view.turns[0].rounds[0].admission,
+        Some(RoundAdmission {
+            admitted: 1,
+            cutoff: Some(RoundCutoff::PermissionDenied),
+        })
+    );
+    crate::rebuild::assert_rebuild_matches(&fixture).await;
 }

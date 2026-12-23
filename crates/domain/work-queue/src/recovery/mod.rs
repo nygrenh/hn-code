@@ -145,10 +145,28 @@ impl WorkQueue {
         reason: InterruptReason,
         by: Attribution,
     ) -> Result<RecoveryPlan, Error> {
+        self.plan_recovery_with_turn_effects(attempts, reason, by, None)
+    }
+
+    /// Plans recovery with the session's derived effect evidence for its running turn.
+    ///
+    /// # Errors
+    /// Returns the same errors as `plan_recovery`.
+    pub fn plan_recovery_with_turn_effects(
+        &self,
+        attempts: &[ExecutionAttempt],
+        reason: InterruptReason,
+        by: Attribution,
+        turn_effects: Option<(ItemId, Effects)>,
+    ) -> Result<RecoveryPlan, Error> {
         let mut items = Vec::new();
         let mut mutations = Vec::new();
         for item in self.items().filter(|item| item.state().is_executing()) {
-            let interruption = classify_interruption(item, attempts)?;
+            let mut interruption = classify_interruption(item, attempts)?;
+            if let Some((id, effects)) = turn_effects.filter(|(id, _)| *id == item.id()) {
+                let _ = id;
+                interruption.effects = effects;
+            }
             let interrupted = item.transitioned(
                 &Transition::Interrupt {
                     effects: interruption.effects,

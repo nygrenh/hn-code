@@ -8,8 +8,13 @@ use crate::{effects, failure_class};
 /// Describe an attention notification without choosing whether to show it or ring.
 pub fn notification(notification: &Notification) -> Wording {
     match &notification.kind {
-        NotifyKind::AwaitingApproval { tool, .. } => {
-            Wording::label("Waiting for approval").with_detail(format!("Requested tool: {tool}"))
+        NotifyKind::AwaitingApproval { tool, count, .. } => {
+            let detail = if *count > 1 {
+                crate::waiting_for_approval(*count)
+            } else {
+                format!("Requested tool: {tool}")
+            };
+            Wording::label("Waiting for approval").with_detail(detail)
         }
         NotifyKind::TurnFinished { .. } => Wording::label("Finished"),
         NotifyKind::TurnFailed { class, .. } => failure_class(*class, None),

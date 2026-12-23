@@ -58,6 +58,7 @@ pub struct ToolOutcome {
     diff: Option<(StructuredDiff, DiffSummary)>,
     truncated: bool,
     result: Option<ScriptResult>,
+    script_report: Option<crate::ScriptReport>,
 }
 
 impl ToolOutcome {
@@ -80,7 +81,27 @@ impl ToolOutcome {
             diff: None,
             truncated,
             result: None,
+            script_report: None,
         }
+    }
+
+    /// Replaces how the execution ended; the engine uses it when it ends a script.
+    #[must_use]
+    pub fn with_status(mut self, mut status: ToolStatus) -> Self {
+        if let ToolStatus::Error { message } = &mut status {
+            self.truncated |= truncate_utf8(message, MAX_TOOL_ERROR_MESSAGE_BYTES);
+        }
+        self.status = status;
+        self
+    }
+
+    /// Replaces the text the model reads.
+    #[must_use]
+    pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
+        let mut summary = summary.into();
+        self.truncated |= truncate_utf8(&mut summary, MAX_TOOL_SUMMARY_BYTES);
+        self.summary = summary;
+        self
     }
 
     /// Adds a process exit code.
@@ -126,6 +147,18 @@ impl ToolOutcome {
     pub fn with_result(mut self, result: ScriptResult) -> Self {
         self.result = Some(result);
         self
+    }
+
+    /// Adds script adapter delivery and discarded-intent evidence.
+    #[must_use]
+    pub fn with_script_report(mut self, report: crate::ScriptReport) -> Self {
+        self.script_report = Some(report);
+        self
+    }
+
+    /// Returns the delegated script report, when provided.
+    pub const fn script_report(&self) -> Option<&crate::ScriptReport> {
+        self.script_report.as_ref()
     }
 
     /// Returns how the execution ended.

@@ -387,6 +387,20 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
                 |cli| matches!(&cli.command, Some(Command::Approvals(list)) if list.recent && list.limit == 5 && list.session.is_some()),
             ),
         ),
+        (
+            vec!["scripts", "--session", UUID, "--full", "--after", "5"],
+            Parses(
+                |cli| matches!(&cli.command, Some(Command::Scripts(list)) if list.full && list.after == Some(5)),
+            ),
+        ),
+        (
+            vec!["calls", "--session", UUID, UUID, "--from", "3"],
+            Parses(|cli| matches!(&cli.command, Some(Command::Calls(calls)) if calls.from == 3)),
+        ),
+        (
+            vec!["calls", "--session", UUID, UUID, "--from", "0"],
+            FailsAny,
+        ),
         (vec!["approvals", "--recent"], FailsAny),
         (vec!["approvals", "--limit", "65"], FailsAny),
         (

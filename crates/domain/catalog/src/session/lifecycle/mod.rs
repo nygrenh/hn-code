@@ -119,7 +119,7 @@ impl SessionActivity {
         Self {
             queued_items: queued.get(),
             running_or_stopping: matches!(status, SessionStatus::Running),
-            pending_approval: matches!(status, SessionStatus::AwaitingApproval(_)),
+            pending_approval: matches!(status, SessionStatus::AwaitingApproval(..)),
         }
     }
 

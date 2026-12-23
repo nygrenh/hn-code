@@ -222,6 +222,12 @@ package = "hn-code-agent-openai"
 [workspace.dependencies.agent-openrouter]
 path = "crates/agent/agent-openrouter"
 package = "hn-code-agent-openrouter"
+[workspace.dependencies.agent-script]
+path = "crates/agent/agent-script"
+package = "hn-code-agent-script"
+[workspace.dependencies.frame-protocol]
+path = "crates/agent/frame-protocol"
+package = "hn-code-agent-frame-protocol"
 [workspace.dependencies.tools-workspace]
 path = "crates/agent/tools-workspace"
 package = "hn-code-tools-workspace"

@@ -61,12 +61,13 @@ pub use feeds::FeedWatch;
 pub use models::{LocalModelsReport, LocalModelsStatus};
 pub use pairing::LocalRevocation;
 pub use ports::{
-    MasterPorts, ModelProviderFactory, SessionBlobsFactory, SessionSpoolsFactory, StoreBlobsFactory,
+    MasterPorts, ModelProviderFactory, OperationIndex, SessionBlobsFactory, SessionSpoolsFactory,
+    StoreBlobsFactory,
 };
 pub use projects::{RepoPathProblem, expand_home};
 pub use runtime::{
-    ApprovalListing, ListedApproval, MasterRuntime, OfferedTool, SessionQueueFeed, SessionReadout,
-    SessionSubscription,
+    ApprovalListing, ArgsRead, ListedApproval, MasterRuntime, OfferedTool, SessionQueueFeed,
+    SessionReadout, SessionSubscription,
 };
 
 mod attention;

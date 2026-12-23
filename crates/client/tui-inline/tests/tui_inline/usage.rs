@@ -31,6 +31,8 @@ fn round(served: &str) -> RoundView {
         usage: UsageView::default(),
         served_model: Some(served.to_owned()),
         served_provider: None,
+        intent_count: 0,
+        admission: None,
     }
 }
 

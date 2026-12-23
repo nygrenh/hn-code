@@ -1,6 +1,6 @@
 //! `hn-code-master serve`: run until SIGINT or SIGTERM (Ctrl-C, close or shutdown on Windows),
-//! then drain the endpoint and the
-//! runtime in that order (S3-1 §5.3).
+//! then drain the endpoint, the
+//! runtime and the process reaper in that order (S3-1 §5.3).
 use crate::prelude::*;
 
 use std::{
@@ -16,7 +16,7 @@ use master_runtime::MasterRuntime;
 use observe_base::tracing::{info, warn};
 
 use crate::{
-    compose::{self, Pool},
+    compose::{self, Pool, Reaper},
     config::Settings,
     providers,
 };
@@ -38,12 +38,21 @@ const ADMIN_STOP_DEADLINE: Duration = Duration::from_secs(5);
 pub(crate) async fn serve(settings: Settings) -> Result<(), Error> {
     info!(pid = std::process::id(), "master starting");
     let pool = Pool::new();
-    let result = run(&pool, &settings).await;
+    let result = supervised(&pool, &settings).await;
     pool.close().await;
-    result
+    result?;
+    info!("master stopped");
+    Ok(())
 }
 
-async fn run(pool: &Pool, settings: &Settings) -> Result<(), Error> {
+/// Runs the master over a process reaper that outlives every actor.
+async fn supervised(pool: &Pool, settings: &Settings) -> Result<(), Error> {
+    let mut reaper = Reaper::start()?;
+    let served = run(pool, settings, &mut reaper).await;
+    served.and(reaper.stop().await)
+}
+
+async fn run(pool: &Pool, settings: &Settings, reaper: &mut Reaper) -> Result<(), Error> {
     // Installed first, so a signal during startup still stops the master.
     let mut signals = Signals::install()?;
     crate::control::check_admin_path(settings.data_dir()).await?;
@@ -52,16 +61,20 @@ async fn run(pool: &Pool, settings: &Settings) -> Result<(), Error> {
     let root = dir.root().to_path_buf();
     crate::control::clear_stop_request(&root);
     crate::control::clear_listen(&root);
-    let runtime = Arc::new(compose::start(pool, dir, settings).await?);
+    let runtime = Arc::new(compose::start(pool, dir, settings, reaper.handle()).await?);
     let served = match Services::start(pool, settings, &root, &runtime, first_start).await {
         Ok(services) => {
-            tokio::select! {
-                () = signals.wait() => {}
-                () = crate::control::stop_requested(&root) => info!("stop requested"),
-            }
+            let ended = tokio::select! {
+                () = signals.wait() => Ok(()),
+                () = crate::control::stop_requested(&root) => {
+                    info!("stop requested");
+                    Ok(())
+                }
+                failed = reaper.failed() => Err(failed),
+            };
             info!("shutting down");
             crate::control::clear_listen(&root);
-            services.stop().await
+            ended.and(services.stop().await)
         }
         Err(error) => Err(error),
     };
@@ -72,9 +85,7 @@ async fn run(pool: &Pool, settings: &Settings) -> Result<(), Error> {
             "master runtime still in use at shutdown"
         )),
     };
-    served.and(stopped)?;
-    info!("master stopped");
-    Ok(())
+    served.and(stopped)
 }
 
 /// The endpoint and the admin socket.

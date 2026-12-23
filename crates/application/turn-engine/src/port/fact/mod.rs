@@ -7,14 +7,13 @@ use crate::prelude::*;
 
 use std::{fmt, time::Duration};
 
-use agent::{
-    ProviderCallId, ReplayState, ServedModel, ServedProvider, ToolArgs, ToolName, ToolOutcome,
-};
+use agent::{ReplayState, ServedModel, ServedProvider, ToolArgs, ToolName, ToolOutcome};
 use session::{
     ToolDecision,
     re_exports::{
-        ApprovalId, AttemptId, BlockId, BlockKind, EffectSet, Effects, FailureClass, FinishReason,
-        ModelCallStatus, ToolCallId, ToolStatus, Usage,
+        ApprovalId, ApprovalScope, AttemptId, BlobRef, BlockId, BlockKind, BoundedVec, ChildDigest,
+        EffectSet, Effects, FailureClass, FinishReason, ModelCallStatus, RoundAdmission,
+        ToolCallId, ToolCapture, ToolDeadline, ToolOrigin, ToolStatus, ToolSubject, Usage,
     },
 };
 
@@ -22,6 +21,10 @@ use session::{
 ///
 /// The actor adds the turn id, places long text in blobs, and commits one transaction.
 #[derive(Clone)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "bounded child digest in the actor fact channel"
+)]
 pub enum TurnFact {
     /// `ModelCallStarted`; the pre-effect record of a provider call.
     RoundStarted {
@@ -50,17 +53,16 @@ pub enum TurnFact {
         /// The full text; the actor makes a blob when it does not fit inline.
         text: String,
     },
-    /// `ToolCallRequested`, committed right before the call is handled, after the
-    /// previous call of the round completed.
+    /// `ToolCallRequested`, committed serially at each parent or child admission.
     ToolCallRequested {
         /// The call.
         tool_call: ToolCallId,
         /// The round.
         round: u32,
-        /// The ordinal within the round.
-        ordinal: u32,
-        /// The provider's id.
-        provider_call_id: ProviderCallId,
+        /// Model or script origin.
+        origin: ToolOrigin,
+        /// The immutable policy subject.
+        subject: ToolSubject,
         /// The tool.
         tool_name: ToolName,
         /// The declared effects; `External` for a tool not in the registry.
@@ -84,6 +86,8 @@ pub enum TurnFact {
         effects: EffectSet,
         /// The provider's exact argument text.
         args: ToolArgs,
+        /// Explicit allowed remember scopes.
+        remember_scopes: BoundedVec<ApprovalScope, 3>,
     },
     /// `ToolCallStarted`; the pre-effect record of a tool execution.
     ToolCallStarted {
@@ -93,6 +97,8 @@ pub enum TurnFact {
         attempt: AttemptId,
         /// The tool's deadline.
         deadline: Duration,
+        /// Which clock bounds the invocation.
+        deadline_class: ToolDeadline,
     },
     /// `ToolCallCompleted`.
     ToolCallCompleted {
@@ -107,6 +113,17 @@ pub enum TurnFact {
         /// `Possible` when an effectful tool ended early (timed out, cancelled or
         /// failed), so some of its effects may have landed.
         partial_effects: Effects,
+        /// Domain-derived child summary.
+        child_digest: Option<ChildDigest>,
+        /// Capture evidence.
+        capture: Option<ToolCapture>,
+        /// Published branch store manifest.
+        store_manifest: Option<BlobRef>,
+    },
+    /// Closes the admitted prefix of a provider round.
+    RoundAdmissionClosed {
+        round: u32,
+        admission: RoundAdmission,
     },
     /// `ModelCallCompleted`. Not sent after a Stop or a spent budget: completion closes it.
     RoundCompleted {
@@ -114,6 +131,8 @@ pub enum TurnFact {
         round: u32,
         /// How the call ended.
         status: ModelCallStatus,
+        /// Representable model call intents.
+        intent_count: u32,
         /// The provider's finish reason.
         finish_reason: Option<FinishReason>,
         /// The failure class of a failed call.
@@ -191,6 +210,11 @@ impl fmt::Debug for TurnFact {
                 .field("status", status)
                 .field("partial_effects", partial_effects)
                 .finish_non_exhaustive(),
+            Self::RoundAdmissionClosed { round, admission } => formatter
+                .debug_struct("RoundAdmissionClosed")
+                .field("round", round)
+                .field("admission", admission)
+                .finish(),
             Self::RoundCompleted {
                 round,
                 status,

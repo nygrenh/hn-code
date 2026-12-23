@@ -43,7 +43,15 @@ ensure_client() {
 master_pane() {
 	cd -- "${repo_root}"
 	export HN_CODE_LOG_FILE="${HN_CODE_DATA_DIR}/logs/master.log"
-	exec nix develop --command watchexec --no-process-group "${watch_arguments[@]}" -- cargo run -p hn-code-master
+	exec nix develop --command watchexec --no-process-group "${watch_arguments[@]}" -- bash "${script_path}" __master-run
+}
+
+# The master runs scripts in the helper beside its own executable, so both are rebuilt.
+# exec keeps one process, which the restart signal of watchexec must reach.
+master_run() {
+	cd -- "${repo_root}"
+	cargo build -p hn-code-script-host
+	exec cargo run -p hn-code-master
 }
 
 client_chat() {
@@ -63,6 +71,9 @@ client_pane() {
 case "${1:-}" in
 __master)
 	master_pane
+	;;
+__master-run)
+	master_run
 	;;
 __client)
 	client_pane

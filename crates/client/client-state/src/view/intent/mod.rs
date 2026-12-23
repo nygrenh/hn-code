@@ -105,6 +105,27 @@ pub enum ReadRequest {
         /// Length; at most the master's chunk limit.
         len: u32,
     },
+    /// Reads a bounded page of a script's children.
+    ReadChildren {
+        session: Q<SessionId>,
+        parent: id_base::ToolCallId,
+        cursor: Option<crate::view::ChildCursor>,
+        byte_limit: u32,
+    },
+    /// Reads a bounded page of model-origin scripts.
+    ReadScripts {
+        session: Q<SessionId>,
+        turn: id_base::TurnId,
+        cursor: Option<crate::view::ScriptCursor>,
+        byte_limit: u32,
+    },
+    /// Reads a range of exact committed argument bytes.
+    ReadToolArgs {
+        session: Q<SessionId>,
+        of: crate::view::ToolArgsOf,
+        offset: u64,
+        len: u32,
+    },
     /// Searches session titles.
     SearchSessions {
         /// The master.
@@ -142,6 +163,8 @@ pub enum ReadRequest {
         session: Option<SessionId>,
         /// Which approvals.
         filter: ApprovalFilter,
+        /// Continues one session's listing below this `requested_seq`.
+        before: Option<u64>,
         /// Result count, 1..64.
         limit: u16,
     },
@@ -173,6 +196,9 @@ impl ReadRequest {
             | Self::ListInvites(master) => *master,
             Self::GetSession(session)
             | Self::ReadBlob { session, .. }
+            | Self::ReadChildren { session, .. }
+            | Self::ReadScripts { session, .. }
+            | Self::ReadToolArgs { session, .. }
             | Self::ListQueue { session, .. }
             | Self::GetWorkItem { session, .. } => session.master(),
         }

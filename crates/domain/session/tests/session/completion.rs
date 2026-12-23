@@ -104,7 +104,8 @@ fn close_costed_round(
         turn_id: turn,
         round,
         status: ModelCallStatus::Ok,
-        finish_reason: Some(FinishReason::ToolUse),
+        finish_reason: Some(FinishReason::EndTurn),
+        intent_count: 0,
         error_class: None,
         usage: Usage {
             input: u64::MAX,
@@ -195,9 +196,11 @@ fn stopped_path_closes_everything_and_records_stop_applied() {
             block: kept,
             content: Content::Inline(BoundedText::new("partial").unwrap()),
         }],
+        spools: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
         changes: None,
+        cleanup_incomplete: false,
         at: harness.now(),
     };
     let plan = harness
@@ -212,7 +215,8 @@ fn stopped_path_closes_everything_and_records_stop_applied() {
             EventKind::BLOCK_COMPLETED,
             EventKind::BLOCK_ABORTED,
             EventKind::TOOL_CALL_COMPLETED,
-            EventKind::MODEL_CALL_COMPLETED,
+            EventKind::TOOL_CALL_COMPLETED,
+            EventKind::ROUND_ADMISSION_CLOSED,
             EventKind::TURN_FINISHED,
             EventKind::STOP_APPLIED,
         ]
@@ -221,6 +225,7 @@ fn stopped_path_closes_everything_and_records_stop_applied() {
     assert_eq!(
         finished.end,
         TurnEnd::Stopped {
+            effects: work_queue::Effects::None,
             stop_item_id: Some(origin.stop_item)
         }
     );
@@ -240,7 +245,7 @@ fn stopped_path_closes_everything_and_records_stop_applied() {
         AttemptState::Finished
     );
     assert_eq!(
-        commit.events()[4].record.record().actor(),
+        commit.events()[5].record.record().actor(),
         event_records::Actor::Device(match device() {
             Actor::Device(id) => id,
             Actor::Master => unreachable!(),
@@ -261,9 +266,11 @@ fn drain_timeout_path_records_incomplete_cleanup() {
         },
         stop: Some(origin),
         open_blocks: Vec::new(),
+        spools: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
         changes: None,
+        cleanup_incomplete: false,
         at: harness.now(),
     };
     let plan = harness
@@ -295,9 +302,11 @@ fn natural_completion_racing_a_stop_keeps_the_real_outcome() {
         path: CompletionPath::Completed,
         stop: Some(origin),
         open_blocks: Vec::new(),
+        spools: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
         changes: None,
+        cleanup_incomplete: false,
         at: harness.now(),
     };
     let plan = harness
@@ -325,9 +334,11 @@ fn a_stopping_item_cannot_complete_without_its_stop() {
         path: CompletionPath::Completed,
         stop: None,
         open_blocks: Vec::new(),
+        spools: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
         changes: None,
+        cleanup_incomplete: false,
         at: harness.now(),
     };
     assert!(
@@ -353,9 +364,11 @@ fn a_stopped_path_needs_a_stopping_item() {
         },
         stop: Some(origin),
         open_blocks: Vec::new(),
+        spools: Vec::new(),
         active_ms: 1,
         wall_ms: 2,
         changes: None,
+        cleanup_incomplete: false,
         at: harness.now(),
     };
     assert!(
@@ -367,7 +380,7 @@ fn a_stopped_path_needs_a_stopping_item() {
 }
 
 #[test]
-fn interrupted_path_with_a_running_tool_reports_possible_effects() {
+fn interrupted_path_with_a_running_read_reports_no_effects() {
     let mut harness = Harness::new();
     let (item, turn) = harness.start_turn();
     let round = harness.open_round(turn);
@@ -404,7 +417,7 @@ fn interrupted_path_with_a_running_tool_reports_possible_effects() {
     assert_eq!(
         turn_end(&commit).end,
         TurnEnd::Interrupted {
-            effects: Effects::Possible,
+            effects: Effects::None,
             reason: InterruptReason::Crash,
         }
     );
@@ -435,14 +448,14 @@ fn interrupted_path_with_a_running_tool_reports_possible_effects() {
             _ => None,
         })
         .expect("ToolCallCompleted");
-    assert_eq!(completed.partial_effects, Effects::Possible);
+    assert_eq!(completed.partial_effects, Effects::None);
     assert_eq!(completed.output, Some(output.clone()));
     let finishes = commit
         .attempts()
         .iter()
         .filter(|change| matches!(change, hn_code_session::AttemptChange::Finished { .. }))
         .count();
-    assert_eq!(finishes, 1, "the attempt closes once");
+    assert_eq!(finishes, 2, "both attempts close once");
 }
 
 #[test]
@@ -503,6 +516,33 @@ fn recovery_resolves_a_pending_approval_as_interrupted() {
 }
 
 #[test]
+fn only_a_spent_budget_cancels_a_pending_approval_as_a_stop_does() {
+    use hn_code_session::ApprovalResolution as Resolution;
+    for (class, resolution) in [
+        (
+            FailureClass::TurnBudgetExceeded,
+            Resolution::CancelledByStop,
+        ),
+        (FailureClass::Internal, Resolution::Interrupted),
+    ] {
+        let mut harness = Harness::new();
+        let (item, turn) = harness.start_turn();
+        let round = harness.open_round(turn);
+        let approval: ApprovalId = harness.pending_approval(turn, round, 1);
+        let path = CompletionPath::Failed {
+            class,
+            message: None,
+            detail: None,
+        };
+        harness.complete(item, path);
+        assert_eq!(
+            harness.rows.approvals[&approval].resolution,
+            Some(resolution)
+        );
+    }
+}
+
+#[test]
 fn pre_effect_failure_at_claim_is_one_commit_with_a_visible_turn() {
     let mut harness = Harness::new();
     let item = harness.enqueue(turn_payload());
@@ -535,6 +575,7 @@ fn pre_effect_failure_at_claim_is_one_commit_with_a_visible_turn() {
     assert!(matches!(
         turn_end(&commit).end,
         TurnEnd::Failed {
+            effects: work_queue::Effects::None,
             class: FailureClass::NoProfile,
             ..
         }
@@ -606,6 +647,7 @@ fn a_turn_outcome_that_disagrees_with_the_item_state_is_refused() {
             TurnFinished {
                 turn_id: turn,
                 end: TurnEnd::Failed {
+                    effects: work_queue::Effects::None,
                     class: FailureClass::Internal,
                     message: None,
                     detail: None,

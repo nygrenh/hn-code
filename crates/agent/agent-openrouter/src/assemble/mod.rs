@@ -338,6 +338,16 @@ impl EventAssembler {
     fn end_open_calls(&mut self, out: &mut VecDeque<ModelEvent>) -> Result<(), Error> {
         self.by_index.clear();
         for call in std::mem::take(&mut self.calls).into_iter().flatten() {
+            // Length or a filter may cut a call before it can be named.
+            if call.started.is_none()
+                && matches!(
+                    self.finish,
+                    Some(FinishReason::MaxTokens | FinishReason::ContentFilter)
+                )
+            {
+                out.push_back(ModelEvent::ToolCallCut);
+                continue;
+            }
             end_call(call, out)?;
         }
         Ok(())

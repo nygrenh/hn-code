@@ -186,13 +186,12 @@ pub(crate) fn validate_kind(kind: TransferKind, message: &Message) -> Result<(),
         (
             TransferKind::Args,
             Message::Call { .. } | Message::Blocked { .. }
-        ) | (
-            TransferKind::Result,
-            Message::Results { .. } | Message::Terminal { .. }
-        ) | (
-            TransferKind::State,
-            Message::State { .. } | Message::StateResult { .. }
-        ) | (TransferKind::Output, Message::Print { .. })
+        ) | (TransferKind::Result, Message::Results { .. })
+            | (
+                TransferKind::State,
+                Message::State { .. } | Message::StateResult { .. }
+            )
+            | (TransferKind::Output, Message::Print { .. })
     ) {
         Ok(())
     } else {

@@ -87,8 +87,8 @@ pub(super) async fn insert(
     sqlx::query!(
         "INSERT INTO messages
            (message_id, turn_id, item_id, origin, before_round, content_inline, content_blob,
-            content_preview, content_len, seq)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            content_preview, content_len, seq, content_media_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         id,
         turn,
         item,
@@ -99,6 +99,7 @@ pub(super) async fn insert(
         content.preview,
         content.len,
         seq_column,
+        content.media_type,
     )
     .execute(&mut *conn)
     .await
@@ -107,13 +108,15 @@ pub(super) async fn insert(
         let ordinal = i64::try_from(ordinal).map_err(|_range| corrupt(ENTITY, "ordinal"))?;
         let digest = blob(&attachment.blob.digest);
         let name = attachment.name.as_str();
+        let media_type = attachment.blob.media_type.as_str();
         sqlx::query!(
-            "INSERT INTO message_attachments (message_id, ordinal, digest, name)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO message_attachments (message_id, ordinal, digest, name, media_type)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             id,
             ordinal,
             digest,
             name,
+            media_type,
         )
         .execute(&mut *conn)
         .await
@@ -128,7 +131,7 @@ async fn read_attachments(
 ) -> StoreResult<Vec<AttachmentRef>> {
     let rows = sqlx::query_as!(
         AttachmentRow,
-        r#"SELECT a.digest, a.name, b.size AS "size?", b.media_type AS "media_type?"
+        r#"SELECT a.digest, a.name, b.size AS "size?", a.media_type AS "media_type?"
            FROM message_attachments a LEFT JOIN blobs b ON b.digest = a.digest
            WHERE a.message_id = ?1 ORDER BY a.ordinal"#,
         message,
@@ -149,7 +152,7 @@ pub(crate) async fn read_messages(
         MessageRow,
         r#"SELECT m.message_id, m.turn_id, m.item_id, m.origin, m.before_round, m.content_inline,
                   m.content_blob, m.content_preview, m.seq,
-                  b.size AS "blob_size?", b.media_type AS "blob_media_type?"
+                  b.size AS "blob_size?", m.content_media_type AS "blob_media_type?"
            FROM messages m LEFT JOIN blobs b ON b.digest = m.content_blob
            WHERE m.turn_id = ?1 ORDER BY m.seq"#,
         id,

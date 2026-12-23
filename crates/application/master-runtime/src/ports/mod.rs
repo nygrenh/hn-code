@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::{fmt, path::Path, sync::Arc};
 
-use agent::{LocalModel, ModelProvider, ToolRegistry};
+use agent::{LocalModel, ModelProvider, ToolComposition};
 use base::{BoxError, BoxFuture};
 use blobs::BlobStore;
 use catalog::{BaseUrl, MasterStore, ModelProfile};
@@ -15,6 +15,10 @@ use session::SessionStore;
 use session_runtime::{SessionBlobs, SessionSpools, StoreBlobs};
 
 use crate::ModelCatalogs;
+
+pub use operations::OperationIndex;
+
+mod operations;
 
 /// Builds a provider from profile metadata and its secret (S3-1 §2.11).
 ///
@@ -170,11 +174,13 @@ pub struct MasterPorts {
     /// Model catalogue sources by provider kind.
     pub catalogs: ModelCatalogs,
     /// The tools offered to models.
-    pub tools: Arc<dyn ToolRegistry>,
+    pub tools: Arc<ToolComposition>,
     /// Records which files each turn changed.
     pub tracker: Arc<dyn ChangeTracker>,
     /// Runs processes; its slots are the master's only process bound (E-P4-1).
     pub executor: Arc<dyn CommandExecutor>,
+    /// Each session's physical operations; the script tool registers its helpers here.
+    pub operations: OperationIndex,
     /// Opens each session's output spools.
     pub spools: Arc<dyn SessionSpoolsFactory>,
     /// Runs key-store, filesystem and reconcile work off the executor.
@@ -187,7 +193,7 @@ impl fmt::Debug for MasterPorts {
             .debug_struct("MasterPorts")
             .field("keys", &self.keys)
             .field("catalogs", &self.catalogs)
-            .field("tools", &self.tools.descriptors().len())
+            .field("tools", &self.tools.advertised().len())
             .finish_non_exhaustive()
     }
 }

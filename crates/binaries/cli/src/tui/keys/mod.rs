@@ -5,14 +5,16 @@
 //! running turn, Ctrl-C clears the input or quits when it is empty, Ctrl-D
 //! quits on empty input, Ctrl-Z suspends. While an approval prompt shows, `a`
 //! approves, `r` approves and remembers the shown rule, `d` opens the deny
-//! reason editor, and Esc leaves that editor before it stops the turn.
+//! reason editor, and Esc leaves that editor before it stops the turn. Tab shows
+//! the next waiting approval and `x` denies all waiting calls of the same script.
 //!
 //! Ctrl-O moves the keys to the queue panel and back (see
 //! [`tui_inline::QueuePanel::apply`]); Esc also leaves it. Alt-← and Alt-→
 //! switch the newest fork of the active branch to the previous or next
 //! sibling, Ctrl-R regenerates the last turn and Alt-E loads its message into
 //! the composer, where Enter resends it as a new branch. A conflicted change
-//! asks `r` rebase or `d` discard.
+//! asks `r` rebase or `d` discard. Ctrl-T opens the calls of the newest script (see
+//! [`tui_inline::CallsPanel::action`]) and closes them again, as does Esc.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -40,6 +42,8 @@ pub(crate) enum KeyAction {
     Suspend,
     /// Moves the keys to the queue panel or back (Ctrl-O).
     ToggleQueue,
+    /// Opens the newest script's calls or closes them (Ctrl-T).
+    ToggleCalls,
     /// Switches the newest fork to an earlier (`false`) or later sibling.
     Branch(bool),
     /// Regenerates the last turn (Ctrl-R).
@@ -68,6 +72,7 @@ pub(crate) fn map_key(event: &KeyEvent) -> KeyAction {
         KeyCode::Char('d') if control => KeyAction::Eof,
         KeyCode::Char('z') if control => KeyAction::Suspend,
         KeyCode::Char('o') if control => KeyAction::ToggleQueue,
+        KeyCode::Char('t') if control => KeyAction::ToggleCalls,
         KeyCode::Char('r') if control => KeyAction::Regenerate,
         KeyCode::Char('e') if alt => KeyAction::EditLast,
         KeyCode::Left if alt => KeyAction::Branch(false),

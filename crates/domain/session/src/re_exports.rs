@@ -5,11 +5,14 @@
 
 pub use event_log::ChainHead;
 pub use event_records::{
-    ApprovalOutcome, ArgsContent, AttachmentName, AttachmentRef, BlobRef, BlockAbortReason,
-    BlockKind, BoundedText, BoundedVec, BranchCause, Content, DiffFile, DiffSummary, EffectSet,
-    EncodedRecord, EventHash, EventKind, EventRecord, EventSeq, FinishReason, MediaType,
-    ModelCallStatus, REPLAY_MEDIA_TYPE, RecoveryReason, ReplayBody, ReplayContent, StopResult,
-    StopScope as StoredStopScope, StopTarget, ToolStatus, Usage, re_exports::PicoUsd,
+    ApprovalOutcome, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef, BlobRef,
+    BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, CaptureLoss, CaptureState,
+    ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile, DiffSummary, EffectSet,
+    Effects as RecordEffects, EncodedRecord, EventHash, EventKind, EventRecord, EventSeq,
+    FinishReason, MediaType, ModelCallStatus, NotableChild, REPLAY_MEDIA_TYPE, RecoveryReason,
+    ReplayBody, ReplayContent, RoundAdmission, RoundCutoff, StopResult,
+    StopScope as StoredStopScope, StopTarget, ToolCapture, ToolDeadline, ToolOrigin, ToolStatus,
+    ToolSubject, Usage, re_exports::PicoUsd,
 };
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, DeviceId, EventId, IdempotencyKey, ItemId, MasterId, MessageId,
@@ -21,5 +24,5 @@ pub use work_queue::{
     Actor, AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Attribution, CommandDigest,
     CommandKind, Effect, Effects, ExecutionAttempt, FailureClass, FailureMessage, InterruptReason,
     ItemRevision, ItemState, Mode, QueueConfig, QueueLimits, QueueMutation, RulePattern, SetPolicy,
-    StopScope, Title, WorkItem, WorkQueue,
+    StopScope, Title, UploadMediaType, WorkItem, WorkQueue,
 };

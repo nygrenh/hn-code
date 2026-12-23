@@ -23,7 +23,7 @@ use work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, Argv, Attachment, AttachmentName, ContentPreview,
     Delivery, Effect, EnqueueCommand, ExecuteCommand, ExecuteTimeout, ItemPayload, Lane,
     MessageContent, Mode, RulePattern, StopScope, Title, TurnMessage, TurnOverrides, TurnPayload,
-    WorkingDir,
+    UploadMediaType, WorkingDir,
 };
 
 use crate::wire::errors::malformed_request;
@@ -32,11 +32,13 @@ pub(crate) use models::{MODEL_TOKEN_LEN, ModelsRequest, list_models};
 pub(crate) use profile::{
     add_profile, probe_local_models, provider_kind, provider_secret, update_profile,
 };
+pub(crate) use script::{approval_before, child_cursor, script_cursor};
 pub(crate) use work::{edit_and_resend, generate_title, regenerate, set_active_branch, set_policy};
 
 mod models;
 mod profile;
 pub(crate) mod queue;
+mod script;
 mod work;
 
 fn check<T, E>(field: &'static str, value: Result<T, E>) -> Result<T, WireError> {
@@ -171,6 +173,7 @@ pub(crate) fn turn_message(
                 integrity_base::BlobDigest::from_bytes(blob.digest.into_bytes()),
                 check("preview", ContentPreview::new(preview.as_str()))?,
                 blob.size,
+                media_type(blob)?,
             ),
         )?,
     };
@@ -180,10 +183,16 @@ pub(crate) fn turn_message(
             Ok(Attachment {
                 digest: integrity_base::BlobDigest::from_bytes(attachment.blob.digest.into_bytes()),
                 name: check("attachments", AttachmentName::new(attachment.name.as_str()))?,
+                size: attachment.blob.size,
+                media_type: media_type(&attachment.blob)?,
             })
         })
         .collect::<Result<Vec<_>, WireError>>()?;
     check("content", TurnMessage::new(content, attachments))
+}
+
+fn media_type(blob: &protocol::BlobRefW) -> Result<UploadMediaType, WireError> {
+    check("media_type", UploadMediaType::new(blob.media_type.as_str()))
 }
 
 pub(crate) fn overrides(wire: protocol::TurnOverrides) -> Result<TurnOverrides, WireError> {

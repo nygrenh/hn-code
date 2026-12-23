@@ -59,6 +59,8 @@ struct Stream {
     by_id: HashMap<ProviderCallId, usize>,
     call_bytes: usize,
     args_bytes: usize,
+    // Calls cut off before their id and name.
+    cut_calls: usize,
     usage: Usage,
     usage_seen: bool,
     served: Option<(ServedModel, Option<ServedProvider>)>,
@@ -102,6 +104,7 @@ impl Run<'_> {
             by_id: HashMap::new(),
             call_bytes: 0,
             args_bytes: 0,
+            cut_calls: 0,
             usage: Usage::default(),
             usage_seen: false,
             served: None,
@@ -161,10 +164,16 @@ impl Run<'_> {
         };
         drop(stream);
         let reason = finish_to_record(finish);
+        if reason != FinishReason::ToolUse {
+            self.note_dropped_calls(&mut state, reason).await?;
+        }
         let calls = Self::take_calls(&mut state, reason)?;
         self.commit(TurnFact::RoundCompleted {
             round,
             status: ModelCallStatus::Ok,
+            intent_count: u32::try_from(calls.len()).map_err(|_error| {
+                Halt::invalid_response("too many representable provider intents")
+            })?,
             finish_reason: Some(reason),
             error_class: None,
             usage: state.usage,
@@ -202,6 +211,7 @@ impl Run<'_> {
         self.commit_closing(TurnFact::RoundCompleted {
             round: state.round,
             status,
+            intent_count: 0,
             finish_reason: None,
             error_class: Some(failure.class),
             usage: state.usage,
@@ -256,6 +266,10 @@ impl Run<'_> {
                 }
             }
             ModelEvent::ToolCallEnd { call_id } => open_call(state, &call_id)?.ended = true,
+            ModelEvent::ToolCallCut => {
+                self.close_block().await?;
+                state.cut_calls = state.cut_calls.saturating_add(1);
+            }
             ModelEvent::Served { model, provider } => {
                 if state.served.is_some() || state.usage_seen {
                     return Err(Halt::invalid_response(
@@ -287,7 +301,11 @@ impl Run<'_> {
             }
             ModelEvent::Finish { reason } => {
                 self.close_block().await?;
-                if state.calls.iter().any(|call| !call.ended) {
+                let cut = matches!(
+                    reason,
+                    agent::FinishReason::MaxTokens | agent::FinishReason::ContentFilter
+                );
+                if !cut && (state.cut_calls > 0 || state.calls.iter().any(|call| !call.ended)) {
                     return Err(Halt::invalid_response("provider left a tool call open"));
                 }
                 if reason == agent::FinishReason::ToolUse && state.calls.is_empty() {
@@ -299,6 +317,32 @@ impl Run<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// Tells the user and the model that the round's tool calls never ran.
+    async fn note_dropped_calls(
+        &mut self,
+        state: &mut Stream,
+        reason: FinishReason,
+    ) -> Result<(), Halt> {
+        let dropped = state.calls.len().saturating_add(state.cut_calls);
+        if dropped == 0 {
+            return Ok(());
+        }
+        // Replay state of dropped calls would not match the stored round.
+        state.replay = None;
+        let why = match reason {
+            FinishReason::MaxTokens => "the response reached its output limit",
+            FinishReason::ContentFilter => "the provider's content filter stopped the response",
+            _ => "the response ended without asking to run them",
+        };
+        let text = format!("[Tool calls dropped: {dropped}. Nothing ran, because {why}.]");
+        let index = agent::BlockIndex::new(0);
+        self.open_block(state.round, index, agent::BlockKind::Text)
+            .await?;
+        self.append(state.round, index, agent::BlockKind::Text, &text)
+            .await?;
+        self.close_block().await
     }
 
     fn start_call(

@@ -5,16 +5,17 @@ use std::{path::Path, time::Duration};
 
 use base::BoxFuture;
 use event_records::{BlobRef, EventSeq, StopTarget};
-use id_base::{ApprovalId, ItemId, TurnId};
+use id_base::{ApprovalId, ItemId, ToolCallId, TurnId};
 use integrity_base::BlobDigest;
 use protocol::{
     ClientBody, ErrorCode, ErrorDetail, GetMasterInfo, ListQueue, Ping, ServerBody, TimeoutOp,
     WireCodec,
 };
 use session::{
-    ActorInstance, ApprovalRecord, BranchLimits, BranchView, CommitReceipt, EventPage,
-    IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenMode, QueueRead, QueueSnapshot,
-    SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary,
+    ActorInstance, ApprovalListFilter, ApprovalRecord, BranchLimits, BranchView, ChildCursor,
+    ChildPage, CommitReceipt, EventPage, IdempotencyRecord, IdempotencyRef, Lease, MessageRecord,
+    OpenMode, QueueRead, QueueSnapshot, ScriptCursor, ScriptPage, SessionCommit, SessionDb,
+    SessionMeta, SessionSnapshot, SessionStore, SessionSummary, ToolCallRecord,
     re_exports::{ChainHead, WorkItem},
 };
 use time_base::Timestamp;
@@ -75,6 +76,53 @@ struct GatedDb {
 type Result<T> = std::result::Result<T, session::Error>;
 
 impl SessionDb for GatedDb {
+    fn read_children(
+        &self,
+        parent: ToolCallId,
+        cursor: Option<ChildCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<ChildPage>> {
+        self.inner.read_children(parent, cursor, byte_limit)
+    }
+
+    fn read_open_children(
+        &self,
+        parent: ToolCallId,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<session::OpenChildren>> {
+        self.inner.read_open_children(parent, byte_limit)
+    }
+
+    fn parent_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<session::ParentTurn>>> {
+        self.inner.parent_turn(turn)
+    }
+
+    fn read_scripts(
+        &self,
+        turn: TurnId,
+        cursor: Option<ScriptCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'_, Result<ScriptPage>> {
+        self.inner.read_scripts(turn, cursor, byte_limit)
+    }
+
+    fn tool_call(&self, call: ToolCallId) -> BoxFuture<'_, Result<Option<ToolCallRecord>>> {
+        self.inner.tool_call(call)
+    }
+
+    fn store_manifest(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<BlobRef>>> {
+        self.inner.store_manifest(turn)
+    }
+
+    fn list_approvals(
+        &self,
+        filter: ApprovalListFilter,
+        before: Option<EventSeq>,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<ApprovalRecord>>> {
+        self.inner.list_approvals(filter, before, limit)
+    }
+
     fn meta(&self) -> BoxFuture<'_, Result<SessionMeta>> {
         self.inner.meta()
     }

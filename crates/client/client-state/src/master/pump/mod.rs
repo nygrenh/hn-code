@@ -14,7 +14,7 @@ use super::{Ctx, MasterState};
 use crate::correlation::Purpose;
 use crate::session::SessionModel;
 use crate::subscriptions::{Target, Wanted};
-use crate::view::{DeltaPreference, FollowMode, IntentStatus, MasterPhase, SyncState};
+use crate::view::{DeltaPreference, FollowMode, IntentStatus, MasterPhase};
 
 impl MasterState {
     /// Sends what is due: subscriptions from their cursors, then the outbox.
@@ -35,6 +35,7 @@ impl MasterState {
         for (target, wanted) in self.subs.due(ctx.now, sub_room.min(inflight_room)) {
             self.subscribe(ctx, target, wanted);
         }
+        self.pump_ahead(ctx, max_inflight);
         // A sent entry stops holding back its scope, so repeat until nothing is due.
         loop {
             let due = self.outbox.sendable(ctx.now);
@@ -93,7 +94,7 @@ impl MasterState {
                     .sessions
                     .entry(session)
                     .or_insert_with(|| SessionModel::new(self.id, session));
-                model.set_sync(SyncState::CatchingUp);
+                model.catching_up();
                 let granted = |name: &str| {
                     self.negotiated.as_ref().is_some_and(|negotiated| {
                         negotiated

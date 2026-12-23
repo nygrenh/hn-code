@@ -69,8 +69,8 @@ pub(super) async fn insert(conn: &mut SqliteConnection, block: &BlockRecord) -> 
     sqlx::query!(
         "INSERT INTO blocks
            (block_id, turn_id, round, ordinal, kind, state, partial, content_inline, content_blob,
-            content_preview, content_len, started_seq, ended_seq)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            content_preview, content_len, started_seq, ended_seq, content_media_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         id,
         turn,
         round,
@@ -84,6 +84,7 @@ pub(super) async fn insert(conn: &mut SqliteConnection, block: &BlockRecord) -> 
         content.len,
         started,
         ended,
+        content.media_type,
     )
     .execute(&mut *conn)
     .await
@@ -106,8 +107,8 @@ pub(super) async fn end(
     let ended = seq(ended)?;
     let changed = sqlx::query!(
         "UPDATE blocks SET state = ?1, partial = ?2, content_inline = ?3, content_blob = ?4,
-           content_preview = ?5, content_len = ?6, ended_seq = ?7
-         WHERE block_id = ?8 AND state = 'open'",
+           content_preview = ?5, content_len = ?6, ended_seq = ?7, content_media_type = ?8
+         WHERE block_id = ?9 AND state = 'open'",
         state,
         partial,
         content.inline,
@@ -115,6 +116,7 @@ pub(super) async fn end(
         content.preview,
         content.len,
         ended,
+        content.media_type,
         id,
     )
     .execute(&mut *conn)
@@ -134,7 +136,7 @@ pub(crate) async fn read_blocks(
         BlockRow,
         r#"SELECT k.block_id, k.turn_id, k.round, k.ordinal, k.kind, k.state, k.partial,
                   k.content_inline, k.content_blob, k.content_preview, k.started_seq, k.ended_seq,
-                  b.size AS "blob_size?", b.media_type AS "blob_media_type?"
+                  b.size AS "blob_size?", k.content_media_type AS "blob_media_type?"
            FROM blocks k LEFT JOIN blobs b ON b.digest = k.content_blob
            WHERE k.turn_id = ?1 ORDER BY k.ordinal"#,
         id,

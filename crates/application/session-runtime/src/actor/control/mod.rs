@@ -44,6 +44,7 @@ impl SessionActor {
                 let result = self.approval_row(approval).await;
                 respond(reply, result)
             }
+            Control::OpenScript(reply) => respond(reply, Ok(self.open_script())),
             Control::Edit(request, reply) => {
                 let result = self.edit(*request).await;
                 respond(reply, result)

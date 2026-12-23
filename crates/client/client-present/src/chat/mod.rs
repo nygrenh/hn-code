@@ -1,7 +1,11 @@
 //! Chat wording: tool rows, approval questions, the working line and the composer.
 use crate::prelude::*;
 
-use client_state::view::{FileChange, ToolCallView, ToolStatus, TurnPhase};
+use client_state::re_exports::ToolSubject;
+use client_state::view::{
+    AllowRule, ContentView, FileChange, RuleMatcher, ScriptRowView, ToolCallView, ToolStatus,
+    TurnPhase, json_str_field, subject_text,
+};
 
 /// What a tool call does, as far as the row's wording is concerned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,6 +20,8 @@ pub enum ToolKind {
     Write,
     /// Runs a command.
     Run,
+    /// Runs a script that makes the other calls.
+    Script,
     /// Anything else.
     Other,
 }
@@ -28,6 +34,7 @@ pub fn tool_kind(name: &str) -> ToolKind {
         "edit" => ToolKind::Edit,
         "write" => ToolKind::Write,
         "run_command" => ToolKind::Run,
+        "run_script" => ToolKind::Script,
         _ => ToolKind::Other,
     }
 }
@@ -45,8 +52,23 @@ pub const fn tool_verb(kind: ToolKind, done: bool) -> &'static str {
         (ToolKind::Write, false) => "Writing",
         (ToolKind::Run, true) => "Ran",
         (ToolKind::Run, false) => "Running",
+        (ToolKind::Script, true) => "Ran script",
+        (ToolKind::Script, false) => "Running script",
         (ToolKind::Other, true) => "Used",
         (ToolKind::Other, false) => "Using",
+    }
+}
+
+/// The verb for a call that has not started.
+pub const fn tool_request(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::Read => "Read",
+        ToolKind::Search => "Search",
+        ToolKind::Edit => "Edit",
+        ToolKind::Write => "Write",
+        ToolKind::Run => "Run",
+        ToolKind::Script => "Run script",
+        ToolKind::Other => "Use",
     }
 }
 
@@ -56,24 +78,49 @@ const fn subject_field(kind: ToolKind) -> Option<&'static str> {
         ToolKind::Run => Some("command"),
         ToolKind::Search => Some("pattern"),
         ToolKind::Read | ToolKind::Edit | ToolKind::Write => Some("path"),
+        ToolKind::Script => Some("code"),
         ToolKind::Other => None,
     }
 }
 
-/// What a call acts on: the command, the path or the search text.
+/// What a call acts on: the command, the path, the search text or a script's first line.
 pub fn tool_subject(call: &ToolCallView) -> String {
-    match subject_field(tool_kind(&call.tool)) {
-        Some(field) => call.arg_str(field).unwrap_or_default(),
-        None => call.tool.clone(),
+    let args = match &call.args {
+        ContentView::Inline(text) => Some(text.as_str()),
+        ContentView::Blob { .. } => None,
+    };
+    subject(&call.tool, &call.subject, args).unwrap_or_default()
+}
+
+/// What a finished child acted on.
+pub fn row_subject(row: &ScriptRowView) -> String {
+    subject(&row.tool, &row.subject, Some(&row.args_preview)).unwrap_or_default()
+}
+
+/// Whole paths come from the master, normalized; other subjects read best from complete arguments.
+fn subject(tool: &str, subject: &ToolSubject, args: Option<&str>) -> Option<String> {
+    let derived = subject_text(subject);
+    let kind = tool_kind(tool);
+    if matches!(subject, ToolSubject::Paths { omitted: 0, .. })
+        && kind != ToolKind::Search
+        && derived.is_some()
+    {
+        return derived;
+    }
+    let Some(field) = subject_field(kind) else {
+        return Some(tool.to_owned());
+    };
+    let named = args.and_then(|args| json_str_field(args, field));
+    match kind {
+        ToolKind::Script => named.map(|source| crate::script_title(&source)),
+        // The generic text of an unnamed subject says nothing.
+        _ => named.or(derived.filter(|_| !matches!(subject, ToolSubject::Other(_)))),
     }
 }
 
 /// What a call acts on, read from its JSON argument text; empty when unreadable.
 pub fn args_subject(tool: &str, args: &str) -> String {
-    match subject_field(tool_kind(tool)) {
-        Some(field) => client_state::view::json_str_field(args, field).unwrap_or_default(),
-        None => tool.to_owned(),
-    }
+    subject(tool, &ToolSubject::Refusal, Some(args)).unwrap_or_default()
 }
 
 /// The text an edit or a write replaces and the text it leaves.
@@ -81,14 +128,16 @@ pub fn tool_change(call: &ToolCallView) -> Option<(String, String)> {
     match tool_kind(&call.tool) {
         ToolKind::Edit => Some((call.arg_str("old")?, call.arg_str("new")?)),
         ToolKind::Write => Some((String::new(), call.arg_str("content")?)),
-        ToolKind::Read | ToolKind::Search | ToolKind::Run | ToolKind::Other => None,
+        ToolKind::Read | ToolKind::Search | ToolKind::Run | ToolKind::Script | ToolKind::Other => {
+            None
+        }
     }
 }
 
 /// The fact at the end of a finished row; `None` when success needs no words.
 pub fn tool_result(kind: ToolKind, status: ToolStatus, exit_code: Option<i32>) -> Option<Wording> {
     match (status, kind, exit_code) {
-        (ToolStatus::Ok, ToolKind::Run, _) => Some(Wording::label("Done")),
+        (ToolStatus::Ok, ToolKind::Run | ToolKind::Script, _) => Some(Wording::label("Done")),
         (ToolStatus::Ok, ..) => None,
         (ToolStatus::Error, ToolKind::Run, Some(_)) => Some(Wording::label("Failed")),
         (other, ..) => Some(crate::tool_status(other)),
@@ -103,6 +152,7 @@ pub const fn approval_question(kind: ToolKind) -> &'static str {
         ToolKind::Edit => "Let hn-code edit this file?",
         ToolKind::Write => "Let hn-code write this file?",
         ToolKind::Run => "Let hn-code run this command?",
+        ToolKind::Script => "Let hn-code run this script?",
         ToolKind::Other => "Let hn-code use this tool?",
     }
 }
@@ -127,45 +177,17 @@ pub const fn approval_answer(answer: ApprovalAnswer) -> &'static str {
     }
 }
 
-/// How far a remembered approval reaches, narrowest first.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RememberScope {
-    /// Commands that start with the same words.
-    CommandStart,
-    /// Files matching a path pattern.
-    FilePattern,
-    /// Everything this tool does.
-    Everything,
-}
-
-impl RememberScope {
-    /// The scopes that make sense for `kind`, narrowest first.
-    pub const fn offered(kind: ToolKind) -> &'static [Self] {
-        match kind {
-            ToolKind::Run => &[Self::CommandStart, Self::Everything],
-            ToolKind::Edit | ToolKind::Write => &[Self::FilePattern, Self::Everything],
-            _ => &[Self::Everything],
+/// What an offered rule allows, naming its command words or path.
+pub fn remember_label(rule: &AllowRule) -> String {
+    match (&rule.matcher, tool_kind(&rule.tool)) {
+        (RuleMatcher::ArgvPrefix(argv), _) => {
+            format!("Commands starting with \u{201c}{}\u{201d}", argv.join(" "))
         }
-    }
-
-    /// The choice's label for a call of `kind`.
-    pub const fn label(self, kind: ToolKind) -> &'static str {
-        match (self, kind) {
-            (Self::CommandStart, _) => "Commands starting with…",
-            (Self::FilePattern, _) => "Files matching…",
-            (Self::Everything, ToolKind::Run) => "Every command",
-            (Self::Everything, ToolKind::Edit | ToolKind::Write) => "Every file change",
-            (Self::Everything, _) => "Everything this tool does",
-        }
-    }
-
-    /// The label above the text the scope needs; `None` when it needs none.
-    pub const fn field(self) -> Option<&'static str> {
-        match self {
-            Self::CommandStart => Some("Command starts with"),
-            Self::FilePattern => Some("File path (* matches any part)"),
-            Self::Everything => None,
-        }
+        (RuleMatcher::PathGlob(path), _) => format!("Changes to {path}"),
+        (RuleMatcher::Any, ToolKind::Run) => "Every command".into(),
+        (RuleMatcher::Any, ToolKind::Edit) => "Every edit".into(),
+        (RuleMatcher::Any, ToolKind::Write) => "Every file write".into(),
+        (RuleMatcher::Any, _) => "Everything this tool does".into(),
     }
 }
 
@@ -280,6 +302,16 @@ mod tests {
             id: client_state::re_exports::ToolCallId::from_bytes([1; 16]),
             round: 1,
             ordinal: 0,
+            origin: client_state::re_exports::ToolOrigin::Model {
+                provider_call_id: "call".try_into().expect("short id"),
+                ordinal: 0,
+            },
+            subject: ToolSubject::Refusal,
+            args_digest: client_state::re_exports::BlobDigest::of(args.as_bytes()),
+            args_size: args.len() as u64,
+            environment: None,
+            requested_seq: 1,
+            child_summary: client_state::view::ChildSummaryView::default(),
             tool: tool.to_owned(),
             effects: Vec::new(),
             args: ContentView::Inline(args.to_owned()),
@@ -303,6 +335,60 @@ mod tests {
         assert_eq!(tool_change(&write), Some((String::new(), "hi".into())));
         assert_eq!(tool_subject(&call("read_file", "{")), "");
         assert_eq!(tool_subject(&call("mystery", "{}")), "mystery");
+        let script = call(
+            "run_script",
+            r##"{"code":"# Find users\nawait tools.search()"}"##,
+        );
+        assert_eq!(tool_subject(&script), "Find users");
+    }
+
+    #[test]
+    fn the_masters_path_wins_over_the_argument() {
+        let mut edit = call("edit", r#"{"path":"./src/../a.rs","old":"x","new":"y"}"#);
+        let path = "a.rs".try_into().expect("short path");
+        edit.subject = ToolSubject::Paths {
+            paths: client_state::re_exports::BoundedVec::new(vec![path]).expect("one path"),
+            omitted: 0,
+        };
+        assert_eq!(tool_subject(&edit), "a.rs");
+        edit.subject = ToolSubject::Paths {
+            paths: client_state::re_exports::BoundedVec::new(Vec::new()).expect("no path"),
+            omitted: 1,
+        };
+        assert_eq!(tool_subject(&edit), "./src/../a.rs");
+        edit.tool = "run_command".into();
+        edit.subject = ToolSubject::Other("opaque subject".try_into().expect("short text"));
+        edit.args = ContentView::Inline(r#"{"command":"a | b"}"#.into());
+        assert_eq!(tool_subject(&edit), "a | b");
+        edit.args = ContentView::Inline("{".into());
+        assert_eq!(tool_subject(&edit), "");
+        edit.subject = ToolSubject::OpaqueCommand {
+            text: "a | b".try_into().expect("short text"),
+            omitted_bytes: 9,
+        };
+        assert_eq!(tool_subject(&edit), "a | b \u{2026} (+9 more bytes)");
+    }
+
+    #[test]
+    fn offers_name_what_they_allow() {
+        let rule = |tool: &str, matcher| AllowRule {
+            tool: tool.into(),
+            effect: client_state::view::ToolEffect::RunProcess,
+            matcher,
+        };
+        let prefix = rule("run_command", RuleMatcher::ArgvPrefix(vec!["git".into()]));
+        assert_eq!(
+            remember_label(&prefix),
+            "Commands starting with \u{201c}git\u{201d}"
+        );
+        assert_eq!(
+            remember_label(&rule("run_command", RuleMatcher::Any)),
+            "Every command"
+        );
+        assert_eq!(
+            remember_label(&rule("edit", RuleMatcher::PathGlob("a.rs".into()))),
+            "Changes to a.rs"
+        );
     }
 
     #[test]

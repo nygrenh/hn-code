@@ -656,6 +656,7 @@ fn queue_and_approval_kinds_reject_values_past_their_bounds() {
             &ListApprovals {
                 session_id: None,
                 state: ApprovalFilter::Pending,
+                before: None,
                 limit,
             },
             "limit",
@@ -725,6 +726,7 @@ fn push_and_blob_kinds_reject_values_past_their_bounds() {
     );
     let mut entry = attention();
     entry.state = AttentionState::AwaitingApproval {
+        count: 2,
         approval_id: ApprovalId::from_bytes(K),
         tool: s(1),
         args_preview: s(513),
@@ -835,4 +837,51 @@ fn push_and_blob_kinds_reject_values_past_their_bounds() {
         "message",
         TooLong,
     );
+}
+
+fn open_page() -> OpenScriptPage {
+    crate::server_bodies::server_bodies()
+        .into_iter()
+        .find_map(|body| match body {
+            ServerBody::OpenScriptPage(page) => Some(page),
+            _ => None,
+        })
+        .expect("a sample page")
+}
+
+type Break = fn(&mut OpenScriptW);
+
+#[test]
+fn an_open_script_page_names_one_running_script_and_its_open_children() {
+    open_page().validate().unwrap();
+    OpenScriptPage { open: None }.validate().unwrap();
+    let breaks: [Break; 9] = [
+        |open| open.script.status = Some(ToolStatusW::OK),
+        |open| open.script.started = false,
+        |open| open.script.tool = "run_command".into(),
+        |open| open.script.origin = open.rows[0].origin.clone(),
+        |open| open.head_seq = 1,
+        |open| open.rows[0].status = Some(ToolStatusW::OK),
+        |open| open.rows[0].origin = open.script.origin.clone(),
+        |open| open.rows[0].requested_seq = open.script.requested_seq,
+        |open| open.rows.push(open.rows[0].clone()),
+    ];
+    for (n, change) in breaks.into_iter().enumerate() {
+        let mut page = open_page();
+        change(page.open.as_deref_mut().unwrap());
+        assert!(page.validate().is_err(), "break {n}");
+    }
+    let mut foreign = open_page();
+    let open = foreign.open.as_deref_mut().unwrap();
+    open.script.call_id = ToolCallId::from_bytes([9; 16]);
+    rejects(&foreign, "page", Malformed);
+    let mut short = open_page();
+    short.open.as_deref_mut().unwrap().total = 0;
+    rejects(&short, "rows", TooMany);
+    let read = |byte_limit| ReadOpenScript {
+        session_id: sid(),
+        byte_limit,
+    };
+    rejects(&read(0), "byte_limit", OutOfRange);
+    rejects(&read(MAX_SCRIPT_PAGE_BYTES + 1), "byte_limit", OutOfRange);
 }

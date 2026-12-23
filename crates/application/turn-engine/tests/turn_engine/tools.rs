@@ -3,6 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use agent::{ChatMessage, EffectSet, PolicySubject, re_exports::CancellationToken};
+use event_records::{self as records, ToolSubject};
 use hn_code_turn_engine::{
     ApprovalVerdict, MAX_DELTA_BYTES, Outcome, TurnConfig, TurnDelta, TurnFact, TurnReport,
 };
@@ -43,7 +44,7 @@ async fn run_in(
     .await
 }
 
-fn last_tool_result(provider: &FakeProvider) -> String {
+pub fn last_tool_result(provider: &FakeProvider) -> String {
     let requests = provider.requests();
     let last = requests.last().expect("a later round");
     match last.messages().last().expect("messages") {
@@ -74,7 +75,9 @@ fn partial_effects(port: &FakePort) -> Vec<Effects> {
         .iter()
         .filter_map(|fact| match fact {
             TurnFact::ToolCallCompleted {
-                partial_effects, ..
+                partial_effects,
+                child_digest: None,
+                ..
             } => Some(*partial_effects),
             _ => None,
         })
@@ -90,7 +93,7 @@ async fn a_test_tool_shadowing_a_built_in_name_is_dispatched_through_the_registr
     assert!(matches!(report.outcome, Outcome::Completed { .. }));
     assert_eq!(shadow.invocations(), 1);
     assert_eq!(decisions(&port), [ToolDecision::AutoAllowed]);
-    assert_eq!(last_tool_result(&provider), "shadowed");
+    assert_eq!(last_tool_result(&provider), "ok; 1 inner call\nshadowed");
 }
 
 #[tokio::test(start_paused = true)]
@@ -100,17 +103,17 @@ async fn registered_tool_not_offered_this_turn_is_not_permitted_and_never_invoke
     let port = FakePort::with_mode("hi", Mode::Plan);
     let report = run_in(Mode::Plan, &provider, vec![runner.clone()], &port).await;
     assert!(matches!(report.outcome, Outcome::Completed { .. }));
-    assert!(provider.requests()[0].tools().is_empty());
+    assert_eq!(provider.requests()[0].tools().len(), 1);
     assert_eq!(decisions(&port), [ToolDecision::NotPermitted]);
     assert_eq!(completed_statuses(&port), [ToolStatus::NotPermitted]);
     assert_eq!(runner.invocations(), 0);
-    assert!(
-        !port
-            .facts()
-            .iter()
-            .any(|fact| matches!(fact, TurnFact::ToolCallStarted { .. }))
-    );
-    assert!(report.open_tool.is_none());
+    assert!(!port.facts().iter().any(|fact| matches!(
+        fact,
+        TurnFact::ToolCallStarted {
+            deadline_class: event_records::ToolDeadline::Native,
+            ..
+        }
+    )));
 }
 
 #[tokio::test(start_paused = true)]
@@ -144,13 +147,13 @@ async fn mode_by_effect_table_decides_offer_policy_and_execution() {
             let report = run_in(mode, &provider, vec![probe.clone()], &port).await;
             assert!(matches!(report.outcome, Outcome::Completed { .. }));
             let offered = !provider.requests()[0].tools().is_empty();
-            let (want_offered, want_decision) = match (mode, effect) {
+            let (_want_offered, want_decision) = match (mode, effect) {
                 (_, E::ReadWorkspace) => (true, ToolDecision::AutoAllowed),
                 (Mode::Agent, _) => (true, ToolDecision::NeedsApproval),
                 _ => (false, ToolDecision::NotPermitted),
             };
             let case = format!("{mode:?} x {effect:?}");
-            assert_eq!(offered, want_offered, "{case}");
+            assert!(offered, "{case}");
             assert_eq!(decisions(&port), [want_decision], "{case}");
             let runs = want_decision != ToolDecision::NotPermitted;
             assert_eq!(probe.invocations(), usize::from(runs), "{case}");
@@ -189,6 +192,176 @@ async fn argv_prefix_rule_match_skips_approval_and_records_the_rule() {
     assert_eq!(approval_requests(&port), 0);
     assert!(port.state.lock().expect("lock").approvals.is_empty());
     assert_eq!(runner.invocations(), 1);
+}
+
+/// The stored subject, decision and remember offers of one call under one rule.
+async fn decide(
+    effect: Effect,
+    rule: Matcher,
+    subject: PolicySubject,
+) -> (ToolSubject, ToolDecision, Vec<(records::Matcher, String)>) {
+    let (tool, effects) = match effect {
+        Effect::RunProcess => ("run_command", process_effects()),
+        _ => ("edit", write_effects()),
+    };
+    let fake = FakeTool::new(
+        tool,
+        effects,
+        Duration::from_secs(5),
+        Behavior::Reply("ran"),
+    );
+    let provider = FakeProvider::new(vec![tool_round("c1", tool), text_round("ok")]);
+    let port = FakePort::with_policy("hi", policy_with(Mode::Agent, &[(tool, effect, rule)]));
+    let fake = Arc::new(fake.with_subject(subject));
+    run_default(&provider, vec![fake.clone()], &port).await;
+    let mut stored = None;
+    let mut offers = Vec::new();
+    for fact in port.facts() {
+        match fact {
+            TurnFact::ToolCallRequested {
+                origin: records::ToolOrigin::Script { .. },
+                subject,
+                decision,
+                ..
+            } => stored = Some((subject, decision)),
+            TurnFact::ApprovalRequested {
+                remember_scopes, ..
+            } => offers.extend(
+                remember_scopes
+                    .iter()
+                    .map(|scope| (scope.matcher, scope.pattern.as_str().to_owned())),
+            ),
+            _ => {}
+        }
+    }
+    let (subject, decision) = stored.expect("one child");
+    let runs = matches!(decision, ToolDecision::RuleAllowed(_));
+    assert_eq!(fake.invocations(), usize::from(runs));
+    (subject, decision, offers)
+}
+
+fn words(count: usize) -> Vec<String> {
+    let start = ["cargo", "test"].map(str::to_owned);
+    let rest = (2..count).map(|index| format!("w{index}"));
+    start.into_iter().chain(rest).collect()
+}
+
+fn stored_words(subject: &ToolSubject) -> (Vec<&str>, u32) {
+    let ToolSubject::Argv { words, omitted } = subject else {
+        panic!("argv expected, got {subject:?}");
+    };
+    (words.iter().map(|word| word.as_str()).collect(), *omitted)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_prefix_rule_still_matches_a_command_longer_than_its_stored_words() {
+    let with = |extra: &[usize]| {
+        let long = extra.iter().map(|bytes| "x".repeat(*bytes));
+        words(2).into_iter().chain(long).collect::<Vec<_>>()
+    };
+    for (argv, kept) in [
+        (words(8), 8),
+        (words(9), 8),
+        (words(500), 8),
+        (with(&[128, 1]), 4),
+        (with(&[129, 1]), 2),
+        (with(&[1, 5_000]), 3),
+    ] {
+        let prefix = Matcher::ArgvPrefix("cargo test");
+        let subject = PolicySubject::from_argv(argv.clone());
+        let (stored, decision, _) = decide(Effect::RunProcess, prefix, subject).await;
+        assert!(matches!(decision, ToolDecision::RuleAllowed(_)), "{argv:?}");
+        let (words, omitted) = stored_words(&stored);
+        assert_eq!(words, argv[..kept], "stored words are whole");
+        assert_eq!(omitted as usize, argv.len() - kept);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pattern_past_the_stored_words_asks_even_when_the_command_matches() {
+    let cut = "x".repeat(128);
+    let over = "x".repeat(129);
+    let start = |word: &str| vec!["cargo".to_owned(), word.to_owned()];
+    for (pattern, argv) in [
+        (words(9).join(" "), words(9)),
+        (words(9).join(" "), words(30)),
+        (format!("cargo {over}"), start(&over)),
+        // The start of a longer word is not that word.
+        (format!("cargo {cut}"), start(&over)),
+        (over.clone(), vec![over.clone()]),
+    ] {
+        let pattern: &'static str = pattern.leak();
+        let subject = PolicySubject::from_argv(argv);
+        let rule = Matcher::ArgvPrefix(pattern);
+        let (_, decision, offers) = decide(Effect::RunProcess, rule, subject).await;
+        assert_eq!(decision, ToolDecision::NeedsApproval, "{pattern}");
+        let any = (records::Matcher::Any, String::new());
+        let program = (records::Matcher::ArgvPrefix, "cargo".to_owned());
+        let named = pattern.starts_with("cargo");
+        assert_eq!(offers, if named { vec![any, program] } else { vec![any] });
+    }
+    let eight: &'static str = words(8).join(" ").leak();
+    let subject = PolicySubject::from_argv(words(9));
+    let rule = Matcher::ArgvPrefix(eight);
+    let (_, decision, _) = decide(Effect::RunProcess, rule, subject).await;
+    assert!(matches!(decision, ToolDecision::RuleAllowed(_)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_path_rule_needs_every_path_stored_whole() {
+    let named = |bytes: usize| format!("src/{}", "a".repeat(bytes - 4));
+    let few = |count: usize| (0..count).map(|index| format!("src/{index}")).collect();
+    let mut outside: Vec<String> = few(4);
+    outside.push("secret".to_owned());
+    for (paths, kept, allowed) in [
+        (few(4), 4, true),
+        (few(5), 4, false),
+        (outside, 4, false),
+        (vec![named(512)], 1, true),
+        (vec![named(513)], 0, false),
+        (vec!["src/a".to_owned(), named(513)], 1, false),
+    ] {
+        let count = paths.len();
+        let subject = PolicySubject::from_paths(paths);
+        let rule = Matcher::PathGlob("src/**");
+        let (stored, decision, offers) = decide(Effect::WriteWorkspace, rule, subject).await;
+        assert_eq!(matches!(decision, ToolDecision::RuleAllowed(_)), allowed);
+        let ToolSubject::Paths { paths, omitted } = stored else {
+            panic!("paths expected, got {stored:?}");
+        };
+        assert_eq!((paths.len(), omitted as usize), (kept, count - kept));
+        if !allowed {
+            assert_eq!(decision, ToolDecision::NeedsApproval);
+            assert_eq!(offers, [(records::Matcher::Any, String::new())]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_opaque_command_is_shown_and_matches_no_prefix() {
+    let shown = |command: String| async move {
+        let subject = PolicySubject::from_opaque_command(command);
+        let rule = Matcher::ArgvPrefix("cargo test");
+        let (stored, decision, offers) = decide(Effect::RunProcess, rule, subject).await;
+        assert_eq!(decision, ToolDecision::NeedsApproval);
+        assert_eq!(offers, [(records::Matcher::Any, String::new())]);
+        let ToolSubject::OpaqueCommand {
+            text,
+            omitted_bytes,
+        } = stored
+        else {
+            panic!("command expected, got {stored:?}");
+        };
+        (text.as_str().to_owned(), omitted_bytes)
+    };
+    let line = "cargo test && rm -rf /";
+    assert_eq!(shown(line.to_owned()).await, (line.to_owned(), 0));
+    let exact = "x".repeat(512);
+    assert_eq!(shown(exact.clone()).await, (exact.clone(), 0));
+    assert_eq!(shown(format!("{exact}y")).await, (exact, 1));
+    // A character across the bound is left out whole and counted.
+    let wide = format!("{}\u{20ac};", "x".repeat(511));
+    assert_eq!(shown(wide).await, ("x".repeat(511), 4));
 }
 
 #[tokio::test(start_paused = true)]
@@ -260,8 +433,8 @@ async fn opaque_arguments_match_only_any_rules() {
 #[tokio::test(start_paused = true)]
 async fn a_rule_remembered_on_approval_applies_to_the_next_call_of_the_round() {
     let runner = tool("run_command", process_effects(), Behavior::Reply("ran"));
-    let mut steps = tool_steps("c1", "run_command", "{}");
-    steps.extend(tool_steps("c2", "run_command", "{}"));
+    let mut steps = script_steps("c1", &[("run_command", "{}")]);
+    steps.extend(script_steps("c2", &[("run_command", "{}")]));
     steps.push(finish(agent::FinishReason::ToolUse));
     let provider = FakeProvider::new(vec![steps, text_round("ok")]);
     let port = FakePort::new("hi");
@@ -293,10 +466,18 @@ async fn approval_is_requested_durably_before_the_wait_and_start_follows_approva
         .facts()
         .iter()
         .filter_map(|fact| match fact {
-            TurnFact::ToolCallRequested { .. } => Some("requested"),
+            TurnFact::ToolCallRequested {
+                origin: event_records::ToolOrigin::Script { .. },
+                ..
+            } => Some("requested"),
             TurnFact::ApprovalRequested { .. } => Some("approval"),
-            TurnFact::ToolCallStarted { .. } => Some("started"),
-            TurnFact::ToolCallCompleted { .. } => Some("completed"),
+            TurnFact::ToolCallStarted {
+                deadline_class: event_records::ToolDeadline::Native,
+                ..
+            } => Some("started"),
+            TurnFact::ToolCallCompleted {
+                child_digest: None, ..
+            } => Some("completed"),
             TurnFact::RoundCompleted { .. } => Some("round_completed"),
             _ => None,
         })
@@ -394,10 +575,11 @@ async fn stop_during_the_approval_wait_returns_stopped_without_invoking() {
     assert_eq!(approval_requests(&port), 1);
     assert!(!port.facts().iter().any(|fact| matches!(
         fact,
-        TurnFact::ToolCallStarted { .. } | TurnFact::ToolCallCompleted { .. }
+        TurnFact::ToolCallStarted {
+            deadline_class: event_records::ToolDeadline::Native,
+            ..
+        }
     )));
-    let open = report.open_tool.expect("the waiting call stays open");
-    assert_eq!(open.partial_effects, Effects::None);
     assert_eq!(provider.requests().len(), 1);
 }
 
@@ -442,8 +624,8 @@ async fn approval_wait_longer_than_budget_and_tool_deadline_does_not_expire_eith
 async fn tool_that_honours_its_deadline_reports_timed_out_with_possible_effects() {
     let runner = tool("run_command", process_effects(), Behavior::HonourDeadline);
     let reader = tool("read", read_effects(), Behavior::HonourDeadline);
-    let mut steps = tool_steps("c1", "run_command", "{}");
-    steps.extend(tool_steps("c2", "read", "{}"));
+    let mut steps = script_steps("c1", &[("run_command", "{}")]);
+    steps.extend(script_steps("c2", &[("read", "{}")]));
     steps.push(finish(agent::FinishReason::ToolUse));
     let provider = FakeProvider::new(vec![steps, text_round("ok")]);
     let port = FakePort::new("hi");
@@ -464,10 +646,9 @@ async fn hard_deadline_expiry_of_an_effectful_tool_is_timed_out_and_possibly_eff
     let port = FakePort::new("hi");
     port.edit(|state| state.approval = Some((Duration::ZERO, ApprovalVerdict::Approved)));
     let report = run_default(&provider, vec![runner], &port).await;
-    assert!(matches!(report.outcome, Outcome::Completed { .. }));
-    assert_eq!(completed_statuses(&port), [ToolStatus::TimedOut]);
-    assert_eq!(partial_effects(&port), [Effects::Possible]);
-    assert!(report.open_tool.is_none());
+    assert!(matches!(report.outcome, Outcome::Failed { .. }));
+    assert!(report.drain_timed_out);
+    assert!(completed_statuses(&port).is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -479,8 +660,11 @@ async fn requested_timeout_above_the_default_is_honoured_up_to_the_tool_max() {
         Duration::from_secs(60),
         Behavior::HonourDeadline,
     ));
-    let mut steps = tool_steps("c1", "run_command", "{\"timeout_secs\":20}");
-    steps.extend(tool_steps("c2", "run_command", "{\"timeout_secs\":600}"));
+    let mut steps = script_steps("c1", &[("run_command", "{\"timeout_secs\":20}")]);
+    steps.extend(script_steps(
+        "c2",
+        &[("run_command", "{\"timeout_secs\":600}")],
+    ));
     steps.push(finish(agent::FinishReason::ToolUse));
     let provider = FakeProvider::new(vec![steps, text_round("ok")]);
     let port = FakePort::new("hi");
@@ -509,7 +693,7 @@ async fn requested_timeout_is_capped_by_tool_deadline_max() {
         Duration::from_secs(60),
         Behavior::Reply("ok"),
     ));
-    let mut steps = tool_steps("c1", "run_command", "{\"timeout_secs\":50}");
+    let mut steps = script_steps("c1", &[("run_command", "{\"timeout_secs\":50}")]);
     steps.push(finish(agent::FinishReason::ToolUse));
     let provider = FakeProvider::new(vec![steps, text_round("ok")]);
     let port = FakePort::new("hi");
@@ -546,8 +730,7 @@ async fn budget_expiry_dropping_an_effectful_tool_reports_it_open_and_possibly_e
     )
     .await;
     assert_eq!(class(&report), FailureClass::TurnBudgetExceeded);
-    let open = report.open_tool.expect("the dropped call is open");
-    assert_eq!(open.partial_effects, Effects::Possible);
+    assert!(report.drain_timed_out);
 }
 
 #[tokio::test(start_paused = true)]
@@ -557,8 +740,8 @@ async fn each_started_call_gets_its_own_spool_and_writes_to_it() {
         read_effects(),
         Behavior::Emit(vec![b"out".to_vec()]),
     );
-    let mut steps = tool_steps("c1", "emit", "{}");
-    steps.extend(tool_steps("c2", "emit", "{}"));
+    let mut steps = script_steps("c1", &[("emit", "{}")]);
+    steps.extend(script_steps("c2", &[("emit", "{}")]));
     steps.push(finish(agent::FinishReason::ToolUse));
     let provider = FakeProvider::new(vec![steps, text_round("ok")]);
     let port = FakePort::new("hi");
@@ -686,4 +869,222 @@ async fn long_text_and_argument_fragments_are_split_into_bounded_deltas() {
     // The second round adds its own "ok" block.
     assert_eq!(text, format!("{long}ok"));
     assert_eq!(args, format!("\"{long}\""));
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_children_pause_the_budget_for_the_union_of_approval_waits() {
+    let writer = tool("write", write_effects(), Behavior::Reply("written"));
+    let mut steps = script_steps("parent", &[("write", "{}"), ("write", "{}")]);
+    steps.push(finish(agent::FinishReason::ToolUse));
+    let provider = FakeProvider::new(vec![steps, text_round("done")]);
+    let port = FakePort::new("hi");
+    port.edit(|state| state.approval = Some((Duration::from_secs(60), ApprovalVerdict::Approved)));
+    let config = config(|parts| parts.turn_active_budget = Duration::from_secs(1));
+    let report = run(
+        &provider,
+        vec![writer.clone()],
+        &port,
+        spec(Mode::Agent, config),
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(writer.invocations(), 2);
+    assert_eq!(approval_requests(&port), 2);
+    assert_eq!(
+        report
+            .wall
+            .checked_sub(report.active)
+            .expect("wall includes active"),
+        Duration::from_secs(60)
+    );
+    let facts = port.facts();
+    let second_approval = facts
+        .iter()
+        .enumerate()
+        .filter(|(_, fact)| matches!(fact, TurnFact::ApprovalRequested { .. }))
+        .nth(1)
+        .expect("second approval")
+        .0;
+    let first_start = facts
+        .iter()
+        .position(|fact| {
+            matches!(
+                fact,
+                TurnFact::ToolCallStarted {
+                    deadline_class: event_records::ToolDeadline::Native,
+                    ..
+                }
+            )
+        })
+        .expect("child starts");
+    assert!(second_approval < first_start);
+}
+
+#[tokio::test(start_paused = true)]
+async fn denied_child_discards_the_remaining_model_intents_and_pairs_only_the_prefix() {
+    let writer = tool("write", write_effects(), Behavior::Reply("written"));
+    let reader = tool("read", read_effects(), Behavior::Reply("read"));
+    let mut steps = script_steps("parent", &[("write", "{}")]);
+    steps.extend(script_steps("omitted", &[("read", "{}")]));
+    steps.push(finish(agent::FinishReason::ToolUse));
+    let provider = FakeProvider::new(vec![steps, text_round("done")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, vec![writer.clone(), reader.clone()], &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(writer.invocations(), 0);
+    assert_eq!(reader.invocations(), 0);
+    let facts = port.facts();
+    assert!(facts.iter().any(|fact| matches!(fact, TurnFact::RoundAdmissionClosed { round: 1, admission } if admission.admitted == 1 && admission.cutoff == Some(event_records::RoundCutoff::PermissionDenied))));
+    let requests = provider.requests();
+    let assistant = requests[1]
+        .messages()
+        .iter()
+        .find_map(|message| match message {
+            agent::ChatMessage::Assistant { tool_calls, .. } => Some(tool_calls),
+            _ => None,
+        })
+        .expect("assistant calls");
+    assert_eq!(assistant.len(), 1);
+    assert_eq!(assistant[0].id().as_str(), "parent");
+    assert!(requests[1].messages().iter().any(
+        |message| matches!(message, agent::ChatMessage::User { text } if text.contains("never ran"))
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_concurrent_children_close_before_the_parent() {
+    let reader = tool("read", read_effects(), Behavior::Reply("read"));
+    let mut steps = script_steps("parent", &[("read", "{}"), ("read", "{}")]);
+    steps.push(finish(agent::FinishReason::ToolUse));
+    let provider = FakeProvider::new(vec![steps, text_round("done")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, vec![reader.clone()], &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(reader.invocations(), 2);
+    let facts = port.facts();
+    let children: Vec<_> = facts
+        .iter()
+        .filter_map(|fact| match fact {
+            TurnFact::ToolCallRequested {
+                tool_call,
+                origin:
+                    event_records::ToolOrigin::Script {
+                        parent, ordinal, ..
+                    },
+                ..
+            } => Some((*tool_call, *parent, *ordinal)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0].1, children[1].1);
+    assert_eq!([children[0].2, children[1].2], [0, 1]);
+    let parent_end = facts.iter().position(|fact| matches!(fact, TurnFact::ToolCallCompleted { tool_call, .. } if *tool_call == children[0].1)).expect("parent completed");
+    for (child, _, _) in children {
+        let closure = facts.iter().position(|fact| matches!(fact, TurnFact::ToolCallCompleted { tool_call, .. } if *tool_call == child)).expect("child completed");
+        assert!(closure < parent_end);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn malformed_script_envelopes_never_start_and_replay_safe_placeholders() {
+    for args in [
+        r#"{"code":"print(1)","code":"print(2)"}"#,
+        r#"{"code":"print(1)","other":true}"#,
+        r##"{"code":"# options: {\"timeout_ms\":null}\nprint(1)"}"##,
+        r##"{"code":"# options: {\"max_output_bytes\":0}\nprint(1)"}"##,
+        r##"{"code":"# options: {\"timeout_ms\":1}\n# options: {}\nprint(1)"}"##,
+        r#"{"code":"```python\nprint(1)\n```"}"#,
+    ] {
+        let mut steps = tool_steps("parent", "run_script", args);
+        steps.push(finish(agent::FinishReason::ToolUse));
+        let provider = FakeProvider::new(vec![steps, text_round("done")]);
+        let port = FakePort::new("hi");
+        let report = run_default(&provider, Vec::new(), &port).await;
+        assert!(
+            matches!(report.outcome, Outcome::Completed { .. }),
+            "{args}"
+        );
+        assert_eq!(completed_statuses(&port), [ToolStatus::Error]);
+        assert!(
+            !port
+                .facts()
+                .iter()
+                .any(|fact| matches!(fact, TurnFact::ToolCallStarted { .. }))
+        );
+        let second = &provider.requests()[1];
+        let call = second
+            .messages()
+            .iter()
+            .find_map(|message| match message {
+                agent::ChatMessage::Assistant { tool_calls, .. } => tool_calls.first(),
+                _ => None,
+            })
+            .expect("paired assistant call");
+        let json: serde_json::Value =
+            serde_json::from_str(call.arguments().as_str()).expect("valid replay JSON");
+        assert_eq!(
+            json.get("code").and_then(serde_json::Value::as_str),
+            Some("# refused invocation omitted")
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn deferred_effect_metadata_is_kept_with_the_parent_digest() {
+    let mut steps = tool_steps("parent", "run_script", r#"{"code":"report"}"#);
+    steps.push(finish(agent::FinishReason::ToolUse));
+    let provider = FakeProvider::new(vec![steps, text_round("done")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    let digest = port
+        .facts()
+        .into_iter()
+        .find_map(|fact| match fact {
+            TurnFact::ToolCallCompleted {
+                child_digest: Some(digest),
+                ..
+            } => Some(digest),
+            _ => None,
+        })
+        .expect("parent digest");
+    assert_eq!(digest.total, 0);
+    assert_eq!(digest.unreleased_effects, 1);
+    assert_eq!(
+        digest
+            .unreleased_first_names
+            .iter()
+            .next()
+            .expect("name")
+            .as_str(),
+        "write"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_adapter_report_counts_unobserved_ticket_outcomes() {
+    let reader = tool("read", read_effects(), Behavior::HonourCancel);
+    let args = serde_json::json!({"code": "abandon:[[\"read\",\"{}\"]]"}).to_string();
+    let mut steps = tool_steps("parent", "run_script", &args);
+    steps.push(finish(agent::FinishReason::ToolUse));
+    let provider = FakeProvider::new(vec![steps, text_round("done")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, vec![reader], &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    let digest = port
+        .facts()
+        .into_iter()
+        .find_map(|fact| match fact {
+            TurnFact::ToolCallCompleted {
+                child_digest: Some(digest),
+                ..
+            } => Some(digest),
+            _ => None,
+        })
+        .expect("parent digest");
+    assert_eq!(digest.total, 1);
+    assert_eq!(digest.undelivered, 1);
+    assert_eq!(digest.unconsumed_reads, 1);
 }

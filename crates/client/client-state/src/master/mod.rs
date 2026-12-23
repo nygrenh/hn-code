@@ -29,6 +29,7 @@ use crate::view::{
     SessionListView, SessionView, SyncState,
 };
 
+mod ahead;
 mod frames;
 mod intents;
 mod outbox;
@@ -498,6 +499,7 @@ impl MasterState {
             expected: expected.unwrap_or(protocol::Kind::ERROR),
             purpose,
             deadline: ctx.now + deadline,
+            script_read: crate::correlation::ScriptRead::from_body(&body),
         });
         let parts = FrameHeaderParts {
             corr,
@@ -550,6 +552,9 @@ impl MasterState {
         }
         for intent in self.outbox.connection_lost() {
             ctx.intent(intent, IntentStatus::Uncertain);
+        }
+        for model in self.sessions.values_mut() {
+            model.ahead_lost();
         }
         for target in self.subs.connection_lost() {
             let already_failed = match target {
@@ -716,6 +721,11 @@ impl MasterState {
     fn request_expired(&mut self, ctx: &mut Ctx<'_>, pending: Pending) {
         match pending.purpose {
             Purpose::Ping | Purpose::Unsubscribe(_) => {}
+            Purpose::Ahead {
+                session,
+                generation,
+                ..
+            } => self.ahead_failed(session, generation),
             Purpose::Read(intent) | Purpose::Direct(intent) => {
                 ctx.intent(intent, IntentStatus::Failed(IntentFailure::Timeout));
             }

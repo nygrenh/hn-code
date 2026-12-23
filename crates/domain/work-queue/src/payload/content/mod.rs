@@ -39,6 +39,28 @@ fn valid_attachment_name(name: &str) -> bool {
     !name.contains(['/', '\0'])
 }
 
+bounded_text!(
+    /// Media type of a held upload.
+    UploadMediaType,
+    "media_type",
+    3,
+    127,
+    valid_media_type
+);
+
+fn valid_media_type(text: &str) -> bool {
+    let Some((kind, subtype)) = text.split_once('/') else {
+        return false;
+    };
+    let valid = |name: &str| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&byte))
+    };
+    valid(kind) && valid(subtype)
+}
+
 /// Message content: inline text or a blob with a preview.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MessageContent {
@@ -52,6 +74,8 @@ pub enum MessageContent {
         preview: ContentPreview,
         /// The blob size in bytes.
         len: u64,
+        /// The referencing upload media type.
+        media_type: UploadMediaType,
     },
 }
 
@@ -70,7 +94,12 @@ impl MessageContent {
     /// # Errors
     ///
     /// Returns [`ErrorKind::InvalidValue`] when `len` exceeds the blob limit.
-    pub fn blob(digest: BlobDigest, preview: ContentPreview, len: u64) -> Result<Self, Error> {
+    pub fn blob(
+        digest: BlobDigest,
+        preview: ContentPreview,
+        len: u64,
+        media_type: UploadMediaType,
+    ) -> Result<Self, Error> {
         if len > MAX_CONTENT_BLOB_BYTES {
             return Err(invalid_value("content_len"));
         }
@@ -78,6 +107,7 @@ impl MessageContent {
             digest,
             preview,
             len,
+            media_type,
         })
     }
 }
@@ -89,6 +119,8 @@ pub struct Attachment {
     pub digest: BlobDigest,
     /// The display name.
     pub name: AttachmentName,
+    pub size: u64,
+    pub media_type: UploadMediaType,
 }
 
 /// A user message: content plus at most 16 attachments.
@@ -105,6 +137,12 @@ impl TurnMessage {
     ///
     /// Returns [`ErrorKind::InvalidValue`] for more than 16 attachments.
     pub fn new(content: MessageContent, attachments: Vec<Attachment>) -> Result<Self, Error> {
+        if attachments
+            .iter()
+            .any(|attachment| attachment.size > MAX_CONTENT_BLOB_BYTES)
+        {
+            return Err(invalid_value("attachment_size"));
+        }
         if attachments.len() > MAX_ATTACHMENTS {
             return Err(invalid_value("attachments"));
         }

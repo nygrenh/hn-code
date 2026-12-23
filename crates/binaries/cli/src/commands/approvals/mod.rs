@@ -4,8 +4,8 @@ use crate::prelude::*;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ApprovalId, DeviceId, SessionId};
 use client_state::view::{
-    AllowRule, ApprovalDecision, ApprovalFilter, ApprovalSummaryView, Intent, IntentReply,
-    Mutation, Q, ReadRequest,
+    AllowRule, ApprovalDecision, ApprovalFilter, ApprovalSummaryView, BlobTextStep, Intent,
+    IntentReply, Mutation, Q, ReadRequest, ToolArgsOf, ToolArgsText,
 };
 use serde_json::json;
 
@@ -36,40 +36,106 @@ pub(crate) async fn list(
         } else {
             ApprovalFilter::Pending
         },
+        before: args.before,
         limit: args.limit,
     };
-    let reply = client.request(Intent::Read(read)).await;
+    let listed = list_on(&mut client, master, read, args.full).await;
     let own = client.own_device(master);
     client.shutdown().await;
-    let IntentReply::Approvals(approvals) = reply? else {
-        return Err(unexpected());
-    };
+    let (approvals, next) = listed?;
     if json {
-        let rows: Vec<_> = approvals.iter().map(output::approval).collect();
-        output::json_line(&json!({ "approvals": rows }))?;
+        let rows: Vec<_> = approvals
+            .iter()
+            .map(|(approval, full)| output::approval(approval, full.as_deref()))
+            .collect();
+        output::json_line(&json!({ "approvals": rows, "next": next }))?;
     } else if approvals.is_empty() {
         output::line("no approvals")?;
     } else {
-        for approval in &approvals {
-            output::line(&approval_text(approval, own))?;
+        for (approval, full) in &approvals {
+            output::line(&approval_text(approval, full.as_deref(), own))?;
+        }
+        if let Some(next) = next {
+            output::note(&format!("more approvals; continue with --before {next}"))?;
         }
     }
     Ok(Exit::Success)
 }
 
-fn approval_text(approval: &ApprovalSummaryView, own: Option<DeviceId>) -> String {
+/// Approvals, each with its complete arguments when they were read, and where the next page starts.
+type Listed = (Vec<(ApprovalSummaryView, Option<String>)>, Option<u64>);
+
+async fn list_on(
+    client: &mut Client,
+    master: MasterId,
+    read: ReadRequest,
+    full: bool,
+) -> Result<Listed, Error> {
+    let IntentReply::Approvals { approvals, next } = client.request(Intent::Read(read)).await?
+    else {
+        return Err(unexpected());
+    };
+    let mut rows = Vec::with_capacity(approvals.len());
+    for approval in approvals {
+        let text = if full && approval.args.is_some() {
+            Some(exact_args(client, master, &approval).await?)
+        } else {
+            None
+        };
+        rows.push((approval, text));
+    }
+    Ok((rows, next))
+}
+
+/// Reads the committed argument bytes of one approval, checked against their digest.
+async fn exact_args(
+    client: &mut Client,
+    master: MasterId,
+    approval: &ApprovalSummaryView,
+) -> Result<String, Error> {
+    let invalid = |error| cli_err!(Runtime, "the approval's arguments could not be read", error);
+    let chunk = super::blob_chunk(client, master)?;
+    let mut reader = ToolArgsText::new(
+        approval.session,
+        ToolArgsOf::Approval(approval.approval),
+        approval.args_digest,
+        approval.args_size,
+        chunk,
+    )
+    .map_err(invalid)?;
+    let mut step = reader.start().map_err(invalid)?;
+    loop {
+        let read = match step {
+            BlobTextStep::Done(text) => return Ok(text),
+            BlobTextStep::Read(read) => read,
+        };
+        let IntentReply::ToolArgs(range) = client.request(Intent::Read(read)).await? else {
+            return Err(unexpected());
+        };
+        step = reader.push(range).map_err(invalid)?;
+    }
+}
+
+fn approval_text(
+    approval: &ApprovalSummaryView,
+    full: Option<&str>,
+    own: Option<DeviceId>,
+) -> String {
     let mut text = format!(
         "{}  {}  {}  {}: {}",
         approval.session.id(),
         approval.approval,
         client_present::approval_state(approval.state).headline(client_present::Case::Lower),
         approval.tool,
-        approval
-            .args_preview
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
+        full.unwrap_or(&approval.args_preview)
+            .replace(['\n', '\r'], " "),
     );
+    if full.is_none() && approval.args.is_some() {
+        text.push_str(&format!(
+            "  ({}; --full prints them all)",
+            client_present::incomplete_args().to_lowercase()
+        ));
+    }
     if approval.by.is_some() {
         text.push_str(&format!("  (by {})", actor_text(approval.by, own)));
     }

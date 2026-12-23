@@ -15,7 +15,7 @@ use protocol::{
     PreconditionCurrent, SessionStatus, SubscriptionErrorReason, TimeoutOp, UnauthorizedReason,
     UnavailableWhat, WireError,
 };
-use session::{SessionEntity, SessionLimit};
+use session::{SessionEntity, SessionLimit, ValidationRule};
 use session_runtime::{ErrorKind as SessionKind, RuntimeEntity};
 use work_queue::{ErrorKind as QueueKind, QueueLimitKind};
 
@@ -363,6 +363,10 @@ fn session_store(
             "queue is full",
         ),
         Store::Queue { kind } => queue(kind, capacities),
+        // The answer remembers a rule the master did not offer for this approval.
+        Store::Validation {
+            rule: ValidationRule::UnrememberedRule,
+        } => (invalid("remember"), "rule was not offered"),
         Store::Busy => (busy(BusyScope::SESSION_INBOX), "session is busy"),
         _ => internal_detail(),
     }
@@ -505,6 +509,7 @@ fn session_entity(entity: SessionEntity) -> NotFoundEntity {
             NotFoundEntity::ITEM
         }
         SessionEntity::Blob => NotFoundEntity::BLOB,
+        SessionEntity::ToolCall => NotFoundEntity::TOOL_CALL,
         _ => NotFoundEntity::new(0),
     }
 }

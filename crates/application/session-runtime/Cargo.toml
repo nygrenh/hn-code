@@ -24,6 +24,8 @@ futures-util = { workspace = true }
 observe-base = { workspace = true }
 runtime-base = { workspace = true }
 session = { workspace = true }
+# Exact floats: a stored value must re-encode to its own bytes.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 # Actor inboxes, publication channels, deadlines and the biased select loop.
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 turn-engine = { workspace = true }

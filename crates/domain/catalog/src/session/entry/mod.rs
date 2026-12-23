@@ -258,7 +258,7 @@ impl IndexUpdate {
         if let AttentionChange::Set { state, .. } = &attention {
             let consistent = match state {
                 AttentionState::AwaitingApproval { approval_id, .. } => {
-                    summary.status == SessionStatus::AwaitingApproval(*approval_id)
+                    summary.status.oldest_approval() == Some(*approval_id)
                 }
                 AttentionState::None => resolved.is_some(),
                 AttentionState::TurnFinished { .. }

@@ -52,6 +52,7 @@ pub(super) fn activity(app: &mut App) {
                     approval: ApprovalId::from_bytes([5; 16]),
                     tool: "Review files".into(),
                     args_preview: "Local worktree".into(),
+                    count: 1,
                 },
                 resolved: None,
             },

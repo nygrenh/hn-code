@@ -65,7 +65,8 @@ impl<T> Remote<T> {
     }
 }
 
-const MAX_READS: usize = 256;
+pub(super) const MAX_READS: usize = 256;
+pub(super) const MAX_SCRIPT_PAGES: usize = 32;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct Read {
@@ -87,7 +88,7 @@ impl Reads {
             .map_or_else(Remote::default, |read| read.remote.clone())
     }
 
-    pub(super) fn begin(&mut self, id: IntentId, query: &ReadRequest) {
+    pub(super) fn begin(&mut self, id: IntentId, query: &ReadRequest, limit: usize) {
         if !bounded_key(query) {
             return;
         }
@@ -97,7 +98,7 @@ impl Reads {
         read.remote.fetch = Fetch::InFlight;
         self.order.retain(|entry| *entry != key);
         self.order.push_back(key);
-        if self.order.len() > MAX_READS
+        if self.order.len() > limit
             && let Some(oldest) = self.order.pop_front()
         {
             self.by_resource.remove(&oldest);
@@ -135,6 +136,12 @@ impl Reads {
         }
     }
 
+    pub(super) fn forget_session(&mut self, session: Q<id_base::SessionId>) {
+        let keep = |query: &ReadRequest| !matches!(query, ReadRequest::ReadChildren { session: target, .. } | ReadRequest::ReadScripts { session: target, .. } if *target == session);
+        self.by_resource.retain(|resource, _| keep(resource));
+        self.order.retain(keep);
+    }
+
     pub(super) fn forget(&mut self, master: MasterId) {
         self.by_resource
             .retain(|resource, _| resource.master() != master);
@@ -160,7 +167,8 @@ fn bounded_key(query: &ReadRequest) -> bool {
             .is_none_or(|cursor| cursor.0.len() <= protocol::MAX_PAGE_TOKEN)
     };
     match query {
-        ReadRequest::ReadBlob { .. } => false,
+        ReadRequest::ReadBlob { .. } | ReadRequest::ReadToolArgs { .. } => false,
+        ReadRequest::ReadChildren { .. } | ReadRequest::ReadScripts { .. } => true,
         ReadRequest::ListSessions { after, .. } => cursor_fits(after),
         ReadRequest::SearchSessions { query, .. } => query.len() <= protocol::MAX_TITLE,
         ReadRequest::ListModels(_, models) => {

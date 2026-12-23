@@ -78,7 +78,7 @@ pub(crate) async fn session(conn: Arc<Conn>, corr: Corr, sub: SubId, body: Subsc
     };
     let mut low = conn.out.low_watch();
     loop {
-        if pump.replay {
+        if pump.replay || subscription.is_behind() {
             conn.out.room(key).await;
         }
         let gaps = pump.blocks.has_gaps();
@@ -158,6 +158,8 @@ impl Pump {
             SubscriptionItem::Status(view) => {
                 let push = SessionStatusPush {
                     status: outbound::live_status(view.status),
+                    pending_approvals: view.pending_approval_count,
+                    oldest_approval: view.pending_approval,
                     flags: self.flags,
                     head_seq: view.head_seq.get(),
                 };

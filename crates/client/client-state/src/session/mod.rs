@@ -18,8 +18,10 @@ use crate::view::{
 };
 use crate::wire::events::{fault_of, verified_record};
 
+pub(crate) use ahead::AheadRead;
 pub(crate) use output::UnknownCall;
 
+mod ahead;
 mod args;
 mod output;
 mod project;
@@ -42,12 +44,17 @@ pub(crate) struct SessionModel {
     turn_index: HashMap<TurnId, usize>,
     block_index: HashMap<BlockId, (usize, usize)>,
     tool_index: HashMap<ToolCallId, (usize, usize)>,
+    child_index: HashMap<ToolCallId, usize>,
+    running_tools: std::collections::HashSet<ToolCallId>,
+    tool_ids: std::collections::HashSet<ToolCallId>,
+    approval_ids: std::collections::HashSet<ApprovalId>,
     approval_index: HashMap<ApprovalId, ToolCallId>,
     action_index: HashMap<ItemId, usize>,
     /// Last argument-delta sequence per call not yet requested.
     args_seq: BTreeMap<ToolCallId, u32>,
     kept: VecDeque<EncodedRecord>,
     kept_bytes: usize,
+    ahead: ahead::Ahead,
 }
 
 impl SessionModel {
@@ -66,7 +73,11 @@ impl SessionModel {
                 unavailable: false,
                 head_seq: 0,
                 server_head_seq: 0,
+                server_pending_approvals: 0,
+                oldest_approval: None,
+                pending_approval_index: Default::default(),
                 sync: SyncState::Detached,
+                ahead: None,
                 projection: ProjectionState::Current,
                 active_leaf: None,
                 active_path: Vec::new(),
@@ -79,11 +90,16 @@ impl SessionModel {
             turn_index: HashMap::new(),
             block_index: HashMap::new(),
             tool_index: HashMap::new(),
+            child_index: HashMap::new(),
+            running_tools: Default::default(),
+            tool_ids: Default::default(),
+            approval_ids: Default::default(),
             approval_index: HashMap::new(),
             action_index: HashMap::new(),
             args_seq: BTreeMap::new(),
             kept: VecDeque::new(),
             kept_bytes: 0,
+            ahead: ahead::Ahead::default(),
         }
     }
 
@@ -105,6 +121,21 @@ impl SessionModel {
         }
     }
 
+    /// A page at the current verified head must carry its exact hash.
+    pub(crate) fn matches_read_head(&self, body: &protocol::ServerBody) -> bool {
+        let (seq, hash) = match body {
+            protocol::ServerBody::ChildrenPage(page) => (page.head_seq, page.head_hash),
+            protocol::ServerBody::ScriptsPage(page) => (page.head_seq, page.head_hash),
+            protocol::ServerBody::OpenScriptPage(page) => match page.open.as_deref() {
+                Some(open) => (open.head_seq, open.head_hash),
+                None => return true,
+            },
+            _ => return true,
+        };
+        let cursor = self.cursor();
+        seq != cursor.after_seq || cursor.after_hash == Some(hash)
+    }
+
     pub(crate) const fn integrity_failed(&self) -> bool {
         matches!(self.view.projection, ProjectionState::IntegrityFailed(_))
     }
@@ -123,6 +154,9 @@ impl SessionModel {
 
     pub(crate) fn set_sync(&mut self, sync: SyncState) {
         self.view.sync = sync;
+        if sync == SyncState::Live {
+            self.ahead_done();
+        }
     }
 
     pub(crate) fn note_status(&mut self, status: SessionStatus, head_seq: u64) {
@@ -133,6 +167,14 @@ impl SessionModel {
     pub(crate) fn apply_status_push(&mut self, push: &SessionStatusPush) -> SessionStatus {
         let status = SessionStatus::from_code(push.status.get());
         self.note_status(status, push.head_seq);
+        self.view.server_pending_approvals = push.pending_approvals;
+        self.view.oldest_approval = push.oldest_approval;
+        if push.pending_approvals == 0 {
+            self.nothing_waits(push.head_seq);
+        } else {
+            self.expect_waiting(push.pending_approvals, push.oldest_approval);
+        }
+        self.expect_running(status, push.pending_approvals);
         let SessionFlags {
             archived,
             unavailable,
@@ -155,6 +197,7 @@ impl SessionModel {
         let result = events
             .into_iter()
             .try_for_each(|event| self.apply_event(event, changes));
+        self.prune_ahead();
         if let Err(failure) = result {
             self.fail_integrity(failure);
         }
@@ -164,6 +207,7 @@ impl SessionModel {
     /// Records the failure and stops the overlay.
     pub(crate) fn fail_integrity(&mut self, failure: IntegrityFailure) {
         self.view.projection = ProjectionState::IntegrityFailed(failure);
+        self.ahead_done();
         self.freeze_streams();
     }
 
@@ -174,14 +218,11 @@ impl SessionModel {
     ) -> Result<(), IntegrityFailure> {
         let claimed = event.seq;
         let record = verified_record(event)?;
-        self.verifier
-            .push(&record)
-            .map_err(|error| IntegrityFailure {
-                seq: claimed,
-                fault: fault_of(&error),
-            })?;
-        self.view.head_seq = claimed;
-        self.view.server_head_seq = self.view.server_head_seq.max(claimed);
+        let mut verifier = self.verifier.clone();
+        verifier.push(&record).map_err(|error| IntegrityFailure {
+            seq: claimed,
+            fault: fault_of(&error),
+        })?;
         match self.gate.admit(record.record()) {
             Admission::Project => self.project(&record, changes),
             Admission::Skip | Admission::Frozen => {
@@ -197,7 +238,11 @@ impl SessionModel {
                 self.keep(record);
                 Ok(())
             }
-        }
+        }?;
+        self.verifier = verifier;
+        self.view.head_seq = claimed;
+        self.view.server_head_seq = self.view.server_head_seq.max(claimed);
+        Ok(())
     }
 
     fn keep(&mut self, record: EncodedRecord) {

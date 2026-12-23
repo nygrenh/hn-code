@@ -1,7 +1,7 @@
 //! The executor port and the output ports it writes to.
 use crate::prelude::*;
 
-use std::{fmt, path::Path};
+use std::{fmt, path::Path, sync::Arc};
 
 use base::BoxFuture;
 
@@ -49,12 +49,16 @@ impl OutputProgress for NoProgress {
     fn output(&self, _stream: OutputStream, _chunk: &[u8]) {}
 }
 
+/// Called once no process of a failed or abandoned execution is left. `false` asks to be called again.
+pub type ClosedNotice = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// The per-call ports and cancellation of one execution.
 #[derive(Clone)]
 pub struct ExecutionIo<'a> {
     spool: &'a dyn OutputSpool,
     progress: &'a dyn OutputProgress,
     cancellation: CancellationToken,
+    closed: Option<ClosedNotice>,
 }
 
 impl<'a> ExecutionIo<'a> {
@@ -68,7 +72,22 @@ impl<'a> ExecutionIo<'a> {
             spool,
             progress,
             cancellation,
+            closed: None,
         }
+    }
+
+    /// Asks for `closed` if the execution fails or its future is dropped.
+    ///
+    /// The executor calls it once no process of the command is left or none was
+    /// started, and again shortly after whenever it returns `false`.
+    pub fn with_closed_notice(mut self, closed: ClosedNotice) -> Self {
+        self.closed = Some(closed);
+        self
+    }
+
+    /// Returns the notice for an abandoned execution, if one was asked for.
+    pub const fn closed_notice(&self) -> Option<&ClosedNotice> {
+        self.closed.as_ref()
     }
 
     /// Returns the full-output spool.
@@ -91,6 +110,7 @@ impl fmt::Debug for ExecutionIo<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExecutionIo")
             .field("cancellation", &self.cancellation)
+            .field("closed_notice", &self.closed.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -119,8 +139,8 @@ pub trait CommandExecutor: Send + Sync {
     /// The request timeout (capped by the adapter) covers the slot wait and the run.
     /// On timeout or cancellation the adapter stops the whole process group, reaps it and
     /// drains the pipes within its own kill-grace and drain bounds before returning. Dropping the future kills
-    /// the group without waiting for confirmation; await the result when cleanup must be
-    /// confirmed. Nothing is detached.
+    /// the group without waiting for confirmation; the notice of
+    /// [`ExecutionIo::with_closed_notice`] confirms the end. Nothing is detached.
     ///
     /// # Panics
     /// Implementations must not panic on request, process, spool, timeout or cancellation

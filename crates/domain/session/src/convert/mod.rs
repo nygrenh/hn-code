@@ -27,7 +27,7 @@ macro_rules! closed_code {
 
 closed_code!(mode_to_record, mode_from_record, Mode, "mode" { Ask, Plan, Agent });
 closed_code!(effect_to_record, effect_from_record, Effect, "effect" {
-    ReadWorkspace, WriteWorkspace, RunProcess, Network, External,
+    ReadWorkspace, WriteWorkspace, RunProcess, Network, External, Delegates,
 });
 closed_code!(effects_to_record, effects_from_record, Effects, "effects" { None, Possible });
 closed_code!(reason_to_record, reason_from_record, InterruptReason, "interrupt_reason" {

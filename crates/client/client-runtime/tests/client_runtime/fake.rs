@@ -407,6 +407,7 @@ fn respond(
                 at_ms: UnixMillis(1),
                 state: AttentionState::AwaitingApproval {
                     approval_id: APPROVAL,
+                    count: 1,
                     tool: String::from("run_command"),
                     args_preview: String::from("cargo test"),
                 }

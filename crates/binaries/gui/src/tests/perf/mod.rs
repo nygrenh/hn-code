@@ -17,6 +17,7 @@ use crate::persist::UiState;
 
 mod bench;
 mod degrade;
+mod gather;
 mod keys;
 mod probe;
 mod switch;

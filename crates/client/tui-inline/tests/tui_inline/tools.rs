@@ -1,13 +1,15 @@
 //! Tool rows, workspace actions, the approval prompt and the bell on a vt100 screen.
-use client_state::view::{ToolCallState, TurnOutcome};
+use client_state::view::{
+    ChildSummaryView, ContentView, ToolCallState, TranscriptEntry, TurnOutcome,
+};
 use hn_code_tui_inline::{
-    ApprovalPrompt, ApprovalRequest, BellPolicy, ComposerKey, InlineOptions, InlineTerminal,
-    PromptAction, PromptKey,
+    ApprovalPrompt, ApprovalRequest, ArgsState, BellPolicy, ComposerKey, InlineOptions,
+    InlineTerminal, PromptAction, PromptKey, ScriptOrigin,
 };
 
 use crate::common::{
-    Vt, action, approval, approval_id, completed_tool, count, done, live, running_tool, terminal,
-    tool, turn, user, view,
+    Vt, action, approval, approval_id, completed_tool, count, diff, done, live, running_tool,
+    terminal, tool, turn, user, view,
 };
 
 fn started(rows: u16, cols: u16) -> (Vt, InlineTerminal<Vt>) {
@@ -324,4 +326,152 @@ fn the_bell_rings_without_disturbing_the_live_region() {
     quiet.bell().unwrap();
     assert_eq!(quiet_vt.bells(), 0);
     assert_eq!(quiet_vt.writes(), writes, "a silenced bell writes nothing");
+}
+
+/// A `run_script` call in `state` with `summary` of its children.
+fn script(state: ToolCallState, summary: ChildSummaryView) -> TranscriptEntry {
+    let mut entry = tool(2, state, None);
+    let TranscriptEntry::Tool(call) = &mut entry else {
+        return entry;
+    };
+    call.tool = "run_script".to_owned();
+    call.args = ContentView::Inline(
+        r##"{"code": "import json\n# Rename the helper\nawait read_file(\"a\")"}"##.to_owned(),
+    );
+    call.child_summary = summary;
+    entry
+}
+
+fn children() -> ChildSummaryView {
+    let mut summary = ChildSummaryView {
+        admitted: 9,
+        started: 7,
+        completed: 4,
+        pending: 2,
+        latest_tool: Some("read_file".to_owned()),
+        latest_subject: Some("src/lib.rs".to_owned()),
+        ..ChildSummaryView::default()
+    };
+    summary.statuses[0] = 3;
+    summary.statuses[1] = 1;
+    summary
+}
+
+#[test]
+fn a_script_row_counts_its_calls_and_a_failed_script_reads_as_failed() {
+    let (vt, mut ui) = started(16, 100);
+    let shown = |state, outcome| view(1, vec![turn(1, vec![script(state, children())], outcome)]);
+    ui.draw(Some(&shown(running_tool(live("", "")), None)))
+        .unwrap();
+    let screen = vt.screen();
+    for line in [
+        "● Running script Rename the helper",
+        "  4 of 9 calls finished · 1 failed · 3 running · 2 waiting for approval",
+        "  Latest: Reading src/lib.rs",
+    ] {
+        assert_eq!(count(&screen, line), 1, "{line:?} in {screen:#?}");
+    }
+
+    let failed = completed_tool("KeyError: 'a'\n", 1);
+    ui.draw(Some(&shown(failed, Some(TurnOutcome::Completed))))
+        .unwrap();
+    let all = vt.all();
+    for line in [
+        "● Ran script Rename the helper",
+        "  9 calls · 1 failed",
+        "  failed · exit 1 · 1.5s",
+    ] {
+        assert_eq!(count(&all, line), 1, "{line:?} in {all:#?}");
+    }
+    assert_eq!(
+        has(&all, "done"),
+        0,
+        "a failed script is not done: {all:#?}"
+    );
+}
+
+#[test]
+fn a_script_approval_shows_its_place_its_line_and_the_missing_arguments() {
+    let (vt, mut ui) = started(14, 100);
+    let mut card = approval(3);
+    let request = |card: &client_state::view::ApprovalView| {
+        ApprovalRequest::new(card)
+            .with_queue(2, 5)
+            .with_script(ScriptOrigin::new(Some((7, "await run(cmd)".to_owned()))))
+    };
+    card.args = Some(diff().blob);
+    ui.set_approval(Some(request(&card).with_args_state(ArgsState::Unavailable)));
+    ui.draw(None).unwrap();
+    let screen = vt.screen();
+    for text in [
+        "Incomplete preview of the arguments · The complete arguments could not be read.",
+        "line 7 of the script: await run(cmd)",
+        "5 waiting for approval · this is 2 of 5",
+        "Tab next approval · x deny all from this script",
+    ] {
+        assert_eq!(has(&screen, text), 1, "{text:?} in {screen:#?}");
+    }
+    assert_eq!(
+        ui.prompt_key(PromptKey::Key(ComposerKey::Char('\t'))),
+        PromptAction::Next
+    );
+    ui.set_approval(Some(
+        request(&card).with_exact_args("{\"a\": 1}".to_owned()),
+    ));
+    ui.draw(None).unwrap();
+    let screen = vt.screen();
+    assert_eq!(has(&screen, "Incomplete"), 0, "{screen:#?}");
+    assert_eq!(has(&screen, "{\"a\": 1}"), 1, "{screen:#?}");
+    assert_eq!(
+        ui.prompt_key(PromptKey::Key(ComposerKey::Char('x'))),
+        PromptAction::DenyScript
+    );
+    assert!(ui.prompt().unwrap().sent());
+}
+
+#[test]
+fn unread_arguments_never_block_a_refusal() {
+    for state in [
+        ArgsState::Incomplete,
+        ArgsState::Reading,
+        ArgsState::Unavailable,
+    ] {
+        let mut prompt =
+            ApprovalPrompt::new(ApprovalRequest::new(&approval(1)).with_args_state(state));
+        assert_eq!(
+            prompt.apply(PromptKey::Key(ComposerKey::Char('d'))),
+            PromptAction::Edited
+        );
+        assert!(matches!(
+            prompt.apply(PromptKey::Key(ComposerKey::Submit)),
+            PromptAction::Deny { .. }
+        ));
+    }
+}
+
+#[test]
+fn a_question_too_long_for_the_terminal_says_what_is_cut() {
+    let (vt, mut ui) = started(8, 40);
+    let mut card = approval(1);
+    card.args_preview = "x".repeat(2_000);
+    ui.set_approval(Some(ApprovalRequest::new(&card)));
+    ui.draw(None).unwrap();
+    let screen = vt.screen();
+    assert_eq!(has(&screen, "more rows; enlarge"), 1, "{screen:#?}");
+    assert_eq!(has(&screen, "a approve"), 1, "{screen:#?}");
+}
+
+#[test]
+fn an_answer_that_replay_has_not_confirmed_reads_as_catching_up() {
+    let mut texts = Vec::new();
+    for answered_ahead in [false, true] {
+        let (vt, mut ui) = started(16, 80);
+        let mut card = approval(2);
+        card.answered_ahead = answered_ahead;
+        let call = tool(2, ToolCallState::Requested, Some(card));
+        let session = view(1, vec![turn(1, vec![user(1, "test it"), call], None)]);
+        ui.draw(Some(&session)).unwrap();
+        texts.push(has(&vt.screen(), "answered, catching up"));
+    }
+    assert_eq!(texts, [0, 1]);
 }

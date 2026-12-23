@@ -224,6 +224,7 @@ fn attention_state_round_trips_and_keeps_unknown_tags() {
     let all = vec![
         AttentionState::None,
         AttentionState::AwaitingApproval {
+            count: 2,
             approval_id: ApprovalId::from_bytes([1; 16]),
             tool: "run".to_owned(),
             args_preview: "ls".to_owned(),

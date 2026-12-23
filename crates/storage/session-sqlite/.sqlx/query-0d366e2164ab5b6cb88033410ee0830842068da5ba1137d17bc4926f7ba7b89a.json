@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO blobs (digest, size, created_at) VALUES (zeroblob(32), 1, 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "0d366e2164ab5b6cb88033410ee0830842068da5ba1137d17bc4926f7ba7b89a"
+}

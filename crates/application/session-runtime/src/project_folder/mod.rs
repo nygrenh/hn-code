@@ -15,6 +15,7 @@ use std::{
 
 use tokio::{
     sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock},
+    task::coop::unconstrained,
     time::{Instant, timeout_at},
 };
 
@@ -72,15 +73,16 @@ impl FolderLock {
     /// the ticket leaves the queue.
     pub(crate) fn enqueue(&self, mode: LockMode) -> FolderTicket {
         let lock = Arc::clone(&self.lock);
+        // Unconstrained: a spent task budget would skip joining the queue.
         let mut wait: Pin<Box<dyn Future<Output = FolderGuard> + Send>> = match mode {
             LockMode::Shared => Box::pin(async move {
                 FolderGuard::Shared {
-                    _guard: lock.read_owned().await,
+                    _guard: unconstrained(lock.read_owned()).await,
                 }
             }),
             LockMode::Exclusive => Box::pin(async move {
                 FolderGuard::Exclusive {
-                    _guard: lock.write_owned().await,
+                    _guard: unconstrained(lock.write_owned()).await,
                 }
             }),
         };

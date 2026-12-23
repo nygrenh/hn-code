@@ -2,13 +2,14 @@
 use crate::prelude::*;
 
 use base::BoxFuture;
+use id_base::TurnId;
 use std::fmt;
 
 /// Largest bytes of one range read, the frame bound of the helper protocol.
 pub const MAX_RANGE_BYTES: u32 = 32 * 1024;
 
 /// Largest store key, in bytes.
-pub const MAX_STORE_KEY_BYTES: usize = 128;
+pub const MAX_STORE_KEY_BYTES: usize = 256;
 
 /// Largest store value, in bytes.
 pub const MAX_STORE_VALUE_BYTES: usize = 256 * 1024;
@@ -50,17 +51,27 @@ impl ByteRange {
     }
 }
 
-/// Bytes read from a stored output, with the object's size.
+/// Bytes read from a stored output, with what is held of it.
 #[derive(Clone, Eq, PartialEq)]
 pub struct RangeRead {
     bytes: Vec<u8>,
-    total: u64,
+    capture: OutputCapture,
 }
 
 impl RangeRead {
-    /// Bundles a read; `bytes` is empty at or past the end.
+    /// Bundles a read of an output held whole; `bytes` is empty at or past the end.
     pub const fn new(bytes: Vec<u8>, total: u64) -> Self {
-        Self { bytes, total }
+        Self {
+            bytes,
+            capture: OutputCapture::complete(total),
+        }
+    }
+
+    /// Replaces what is known of the output's capture.
+    #[must_use]
+    pub const fn with_capture(mut self, capture: OutputCapture) -> Self {
+        self.capture = capture;
+        self
     }
 
     /// Returns the bytes read.
@@ -70,7 +81,12 @@ impl RangeRead {
 
     /// Returns the full size of the stored output.
     pub const fn total(&self) -> u64 {
-        self.total
+        self.capture.captured_bytes
+    }
+
+    /// Returns how much of the original output is stored.
+    pub const fn capture(&self) -> &OutputCapture {
+        &self.capture
     }
 }
 
@@ -79,7 +95,7 @@ impl fmt::Debug for RangeRead {
         formatter
             .debug_struct("RangeRead")
             .field("bytes", &self.bytes.len())
-            .field("total", &self.total)
+            .field("capture", &self.capture)
             .finish()
     }
 }
@@ -89,7 +105,9 @@ impl fmt::Debug for RangeRead {
 /// Only handles for calls of the current invocation or prior script output on
 /// the current branch ancestry are readable; no digest or path is accepted.
 pub trait BranchReads: Send + Sync {
-    /// Reads `range` of the output `handle` names.
+    /// Reads `range` of the stored output `handle` names. Offsets count stored bytes.
+    ///
+    /// A call whose output was lost gives no bytes and [`crate::CaptureState::Missing`].
     ///
     /// # Errors
     ///
@@ -101,6 +119,36 @@ pub trait BranchReads: Send + Sync {
         handle: OutputHandle,
         range: ByteRange,
     ) -> BoxFuture<'a, Result<RangeRead, Error>>;
+
+    /// Lists the calls script `parent` made, by ordinal, never-started ones included.
+    ///
+    /// The first page takes no `cursor` and fixes how many rows are listed; later
+    /// calls need a fresh first page. `byte_limit` bounds the encoded rows.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] when `parent` is not a script on the
+    /// current branch ancestry, `cursor` belongs to another listing, or
+    /// `byte_limit` is too small for the next row; [`ErrorKind::Blobs`] when the
+    /// rows cannot be read. Read-only; dropping the future has no effect.
+    fn read_calls<'a>(
+        &'a self,
+        parent: OutputHandle,
+        cursor: Option<&'a PageCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'a, Result<CallPage, Error>>;
+
+    /// Lists the scripts of `turn`, oldest first; paged like [`Self::read_calls`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::read_calls`], with `turn` in place of the parent.
+    fn read_scripts<'a>(
+        &'a self,
+        turn: TurnId,
+        cursor: Option<&'a PageCursor>,
+        byte_limit: u32,
+    ) -> BoxFuture<'a, Result<CallPage, Error>>;
 }
 
 /// A validated store key.

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO model_calls (turn_id, round, profile_id, model, status, usage_input, usage_cost,\n       usage_upstream_cost, latency_ms, first_event_ms, served_model, served_provider, replay_format,\n       replay_inline, replay_blob, context_bytes, started_seq, completed_seq, intent_count)\n     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, CASE WHEN ?18 IS NULL THEN NULL ELSE 0 END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 18
+    },
+    "nullable": []
+  },
+  "hash": "561e41b1d324a971d181218287e75413533f4f6bf41e031201634b473ba11c81"
+}

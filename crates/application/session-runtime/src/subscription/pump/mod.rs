@@ -14,6 +14,13 @@ use crate::{
 
 use super::Phase;
 
+/// Whether the durable log was already replayed for a live message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Replayed {
+    No,
+    Yes,
+}
+
 impl Subscription {
     /// Returns the next item, or `None` after a terminal `Reset` or `Ended`.
     ///
@@ -70,13 +77,21 @@ impl Subscription {
     }
 
     async fn wait_live(&mut self) -> Result<(), Error> {
+        if let Some(message) = self.held.take() {
+            self.on_live(Ok(message), Replayed::Yes);
+            return Ok(());
+        }
         if let Some(message) = self.lookahead.take() {
-            return self.on_live(Ok(message)).await;
+            self.on_live(Ok(message), Replayed::No);
+            return Ok(());
         }
         let deltas = self.live.is_some();
         tokio::select! {
             biased;
-            notice = self.notices.recv() => self.on_notice(notice),
+            notice = self.notices.recv() => {
+                self.on_notice(notice);
+                Ok(())
+            }
             status = self.status.changed() => {
                 // A closed watch means the actor is gone; the notices say how.
                 if let Ok(status) = status {
@@ -85,12 +100,13 @@ impl Subscription {
                 Ok(())
             }
             message = recv_live(self.live.as_mut().map(|(_, receiver)| receiver)), if deltas => {
-                self.on_live(message).await
+                self.on_live(message, Replayed::No);
+                Ok(())
             }
         }
     }
 
-    fn on_notice(&mut self, notice: Result<Notice, RecvError>) -> Result<(), Error> {
+    fn on_notice(&mut self, notice: Result<Notice, RecvError>) {
         match notice {
             Ok(Notice::Committed { head }) => self.target = self.target.max(head.get()),
             Ok(Notice::Closed) => self.end(SubscriptionItem::Ended {
@@ -99,19 +115,32 @@ impl Subscription {
             Err(RecvError::Lagged(_)) => self.reset(ResetReason::Lagged),
             Err(RecvError::Closed) => self.reset(ResetReason::SourceRestarted),
         }
-        Ok(())
     }
 
-    async fn on_live(&mut self, message: Result<LiveMsg, RecvError>) -> Result<(), Error> {
+    /// Queues one live message, or holds it until the replay reaches its durable start.
+    fn on_live(&mut self, message: Result<LiveMsg, RecvError>, replayed: Replayed) {
+        let started = match &message {
+            Ok(LiveMsg::Delta { block, .. }) => self.open.contains_key(block),
+            Ok(LiveMsg::Output(chunk)) => self.outputs.contains(&chunk.tool_call_id),
+            _ => true,
+        };
+        if !started {
+            // Its start committed before it, so the head now is a finite replay target.
+            let head = self.status.current().head_seq.get();
+            if replayed == Replayed::No && head > self.delivered {
+                self.target = self.target.max(head);
+                self.held = message.ok();
+            }
+            return;
+        }
         match message {
-            Ok(LiveMsg::Delta { block, seq, text }) => self.on_delta(block, seq, text).await,
+            Ok(LiveMsg::Delta { block, seq, text }) => self.on_delta(block, seq, text),
             Ok(LiveMsg::Progress { turn, round, phase }) => {
                 self.pending.push_back(SubscriptionItem::Progress {
                     turn_id: turn,
                     round,
                     phase,
                 });
-                Ok(())
             }
             Ok(LiveMsg::ToolArgs {
                 tool_call,
@@ -123,44 +152,29 @@ impl Subscription {
                     delta_seq: seq,
                     json_text: json,
                 });
-                Ok(())
             }
             Ok(LiveMsg::Output(chunk)) => {
-                if !self.outputs.contains(&chunk.tool_call_id) {
-                    // Its start committed before the output: read up to the store head.
-                    self.catch_up().await?;
-                }
-                if self.outputs.contains(&chunk.tool_call_id) {
-                    self.pending.push_back(SubscriptionItem::ToolOutput(chunk));
-                }
-                Ok(())
+                self.pending.push_back(SubscriptionItem::ToolOutput(chunk));
             }
             Err(RecvError::Lagged(_)) => {
                 self.gap();
-                Ok(())
             }
             // The live buffers outlive every subscription; nothing more will arrive.
             Err(RecvError::Closed) => {
                 self.live = None;
-                Ok(())
             }
         }
     }
 
-    async fn on_delta(&mut self, block: BlockId, seq: u32, text: String) -> Result<(), Error> {
-        if !self.open.contains_key(&block) {
-            // Its BlockStarted committed before the delta: read up to the store head.
-            self.catch_up().await?;
-        }
-        let Some(&upto) = self.open.get(&block) else {
-            return Ok(());
-        };
-        if seq <= upto {
-            return Ok(());
+    fn on_delta(&mut self, block: BlockId, seq: u32, text: String) {
+        if self.open.get(&block).is_none_or(|upto| seq <= *upto) {
+            return;
         }
         let mut last = seq;
         let mut text = text;
-        while let Some((_, receiver)) = self.live.as_mut() {
+        while self.lookahead.is_none()
+            && let Some((_, receiver)) = self.live.as_mut()
+        {
             match receiver.try_recv() {
                 Ok(LiveMsg::Delta {
                     block: next_block,
@@ -186,7 +200,6 @@ impl Subscription {
             delta_seq: last,
             text,
         });
-        Ok(())
     }
 
     /// Deltas were lost: a gap per open block, then fresh snapshots.
@@ -231,14 +244,8 @@ impl Subscription {
         self.live = None;
     }
 
-    /// Reads everything committed so far.
-    async fn catch_up(&mut self) -> Result<(), Error> {
-        while self.read_page().await? {}
-        Ok(())
-    }
-
-    /// Reads one page after `delivered`; returns whether more may follow.
-    async fn read_page(&mut self) -> Result<bool, Error> {
+    /// Queues one bounded page after `delivered`.
+    async fn read_page(&mut self) -> Result<(), Error> {
         let from = EventSeq::new(self.delivered.saturating_add(1))
             .map_err(|source| session_runtime_err!(Internal, "invalid replay cursor", source))?;
         let page = bounded_store(
@@ -251,7 +258,7 @@ impl Subscription {
             // Nothing past `delivered` is committed: stop asking for more.
             self.target = self.delivered;
             self.head_seq = self.head_seq.min(self.delivered);
-            return Ok(false);
+            return Ok(());
         };
         self.delivered = last.record().seq().get();
         self.target = self.target.max(self.delivered);
@@ -260,7 +267,7 @@ impl Subscription {
         }
         self.pending
             .push_back(SubscriptionItem::Events(page.records));
-        Ok(page.next.is_some())
+        Ok(())
     }
 
     /// Follows block lifecycles, so deltas are ordered after their start.

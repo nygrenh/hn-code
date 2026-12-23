@@ -4,14 +4,17 @@ use crate::prelude::*;
 
 use client_state::re_exports::ApprovalId;
 use client_state::view::{
-    AllowRule, ApprovalDecision, Delivery, Intent, IntentReply, IntentStatus, Mutation,
-    ReadRequest, StopRequest,
+    AllowRule, ApprovalDecision, Delivery, Intent, IntentId, IntentReply, IntentStatus, Mutation,
+    ReadRequest, SessionView, StopRequest,
 };
 use tui_inline::QueueAction;
 
-use super::Ui;
+use super::args::ArgsRead;
 use super::commands::{self, ModelChoice, Slash};
 use super::render::{RenderMsg, UiEvent};
+use super::{Ui, attention};
+
+mod calls;
 
 impl Ui<'_> {
     /// Handles one render-thread event; `false` quits.
@@ -23,8 +26,17 @@ impl Ui<'_> {
                 decision,
                 remember,
             } => self.respond(approval, decision, remember).await?,
+            UiEvent::NextApproval => {
+                let snapshot = self.client.handle().snapshot();
+                self.selected = snapshot
+                    .session(self.session)
+                    .and_then(|view| attention::next_approval(view, self.selected));
+                self.paint().await?;
+            }
+            UiEvent::DenyScript(approval) => self.deny_script(approval).await?,
             UiEvent::Stop => self.stop().await?,
             UiEvent::Queue(action) => self.queue_edit(action).await?,
+            UiEvent::Calls(action) => self.on_calls_key(action).await?,
             UiEvent::SwitchBranch(leaf) => {
                 let switch = Mutation::SetActiveBranch {
                     session: self.session,
@@ -152,11 +164,14 @@ impl Ui<'_> {
                 | IntentReply::LocalModels(..)
                 | IntentReply::ProbedLocalModels(..)
                 | IntentReply::BlobChunk(..)
+                | IntentReply::Children(..)
+                | IntentReply::Scripts(..)
+                | IntentReply::ToolArgs(..)
                 | IntentReply::ApprovalResponded(..)
                 | IntentReply::QueueItemEdited(..)
                 | IntentReply::SessionDeleted(..)
                 | IntentReply::Queue { .. }
-                | IntentReply::Approvals(..)
+                | IntentReply::Approvals { .. }
                 | IntentReply::Devices(..)
                 | IntentReply::Device(..)
                 | IntentReply::Invites(..)
@@ -208,6 +223,83 @@ impl Ui<'_> {
             request: StopRequest::RunningTurn,
         };
         self.intent(Intent::Mutate(stop)).await
+    }
+
+    /// Refuses each waiting call of a script on its own; stops at the first one not sent.
+    async fn deny_script(&mut self, approval: ApprovalId) -> Result<(), Error> {
+        let snapshot = self.client.handle().snapshot();
+        let waiting = snapshot
+            .session(self.session)
+            .map_or_else(Vec::new, |view| attention::script_approvals(view, approval));
+        for approval in waiting {
+            let deny = Mutation::RespondApproval {
+                session: self.session,
+                approval,
+                decision: ApprovalDecision::Deny {
+                    reason: String::new(),
+                },
+                remember: None,
+            };
+            match self.client.handle().intent(Intent::Mutate(deny)) {
+                Ok(id) => {
+                    self.pending.insert(id);
+                    self.answers.insert(id);
+                    self.denied_together.insert(id);
+                }
+                Err(error) => {
+                    self.send(RenderMsg::Notice(format!("not sent: {}", error.message())))
+                        .await?;
+                    return self.reprompt().await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the exact arguments of the focused approval when only a preview is held.
+    pub(super) fn follow_args(&mut self, view: &SessionView) {
+        let call = attention::focused(view, self.selected).map(|(_, _, call)| call);
+        let wanted = call.and_then(|call| call.approval.as_ref()).map(|a| a.id);
+        if self.args.as_ref().map(ArgsRead::approval) == wanted {
+            return;
+        }
+        let chunk = self
+            .client
+            .handle()
+            .snapshot()
+            .connection(self.master)
+            .and_then(|connection| connection.max_blob_chunk);
+        self.args = None;
+        if let Some((read, next)) = call.and_then(|call| ArgsRead::start(self.session, call, chunk))
+        {
+            self.args = Some(read);
+            self.send_args_read(next);
+        }
+    }
+
+    fn send_args_read(&mut self, next: Option<ReadRequest>) {
+        let Some(next) = next else { return };
+        let sent = self.client.handle().intent(Intent::Read(next)).ok();
+        if let Some(read) = &mut self.args {
+            read.sent(sent);
+        }
+    }
+
+    /// Takes the answer to the argument read in flight, if `id` is it.
+    pub(super) fn on_args(&mut self, id: IntentId, status: &IntentStatus) {
+        let Some(read) = self.args.as_mut().filter(|read| read.waits_for(id)) else {
+            return;
+        };
+        match status {
+            IntentStatus::Completed(IntentReply::ToolArgs(range)) => {
+                let next = read.push(range.clone());
+                self.send_args_read(next);
+            }
+            IntentStatus::Completed(_) | IntentStatus::Failed(_) | IntentStatus::Conflict(_) => {
+                read.fail();
+            }
+            IntentStatus::Queued | IntentStatus::Uncertain => {}
+        }
     }
 
     async fn respond(

@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT approval_id FROM approvals WHERE state = 'pending' AND requested_seq <= ?1 ORDER BY requested_seq DESC LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "approval_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "approval_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false]
+  },
+  "hash": "d782745666dd38fc45c2c25088cfdd742a44f9aebdee290ff8d58e579db0d6e0"
+}

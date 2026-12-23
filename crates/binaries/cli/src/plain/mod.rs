@@ -8,7 +8,7 @@ use crate::prelude::*;
 
 use std::collections::HashSet;
 
-use client_state::re_exports::{ApprovalId, ItemId, TurnId};
+use client_state::re_exports::{ApprovalId, ItemId, ToolOrigin, TurnId};
 use client_state::view::{
     ApprovalView, ContentView, SessionView, ToolCallView, TurnState, TurnView,
 };
@@ -48,17 +48,9 @@ impl PlainSink {
         }
         lines.extend(advance.history().iter().map(|row| row.text().to_owned()));
         if let Some(view) = view {
-            let pending = view.active_turns().flat_map(|turn| {
-                turn.tool_calls().filter_map(|call| {
-                    call.approval
-                        .as_ref()
-                        .filter(|approval| approval.is_pending())
-                        .map(|approval| (call, approval))
-                })
-            });
-            for (call, approval) in pending {
+            for (turn, call, approval) in active_approvals(view) {
                 if self.prompted.insert(approval.id) {
-                    lines.push(prompt_line(view, call, approval));
+                    lines.push(prompt_line(view, turn, call, approval));
                 }
             }
         }
@@ -66,15 +58,53 @@ impl PlainSink {
     }
 }
 
-fn prompt_line(view: &SessionView, call: &ToolCallView, approval: &ApprovalView) -> String {
+/// Waiting approvals of the active branch in request order, script calls included.
+fn active_approvals(
+    view: &SessionView,
+) -> impl Iterator<Item = (&TurnView, &ToolCallView, &ApprovalView)> {
+    view.pending_approvals()
+        .filter(|(turn, ..)| view.active_path.contains(&turn.id))
+}
+
+/// The 1-based source line of the script a call was made at; a hint.
+fn script_line(turn: &TurnView, call: &ToolCallView) -> Option<u32> {
+    let ToolOrigin::Script {
+        parent,
+        line_hint: Some(hint),
+        ..
+    } = &call.origin
+    else {
+        return None;
+    };
+    let source = client_present::script_source(turn.tool_call(*parent)?)?;
+    client_present::script_line(&source, *hint).map(|(line, _)| line)
+}
+
+fn prompt_line(
+    view: &SessionView,
+    turn: &TurnView,
+    call: &ToolCallView,
+    approval: &ApprovalView,
+) -> String {
     let session = view.session.id();
-    let args = approval
-        .args_preview
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let (args, note) = match &call.args {
+        ContentView::Inline(text) => (text, String::new()),
+        ContentView::Blob { preview, .. } => (
+            preview,
+            format!(
+                " ({}; `hn-code approvals --session {session} --full` prints them all)",
+                client_present::incomplete_args().to_lowercase()
+            ),
+        ),
+    };
+    let args = args.replace(['\n', '\r'], " ");
+    let origin = match (call.origin.parent(), script_line(turn, call)) {
+        (None, _) => String::new(),
+        (Some(_), None) => String::from(" (from a script)"),
+        (Some(_), Some(line)) => format!(" (from a script, line {line})"),
+    };
     format!(
-        "? approval {id}: {tool} {args} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
+        "? approval {id}{origin}: {tool} {args}{note} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
         id = approval.id,
         tool = call.tool,
     )

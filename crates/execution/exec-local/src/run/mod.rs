@@ -14,7 +14,7 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use process_tree_base::{ProcessTree, StopKind};
+use process_tree_base::{StopKind, TreeWatch};
 
 use crate::{executor::into_port, pump::pump};
 
@@ -33,13 +33,29 @@ pub(crate) async fn run(
     request: CommandRequest,
     io: ExecutionIo<'_>,
 ) -> Result<CommandResult, exec::Error> {
+    let mut watch = TreeWatch::new(executor.reaper(), io.closed_notice().cloned());
+    let result = supervise(&mut watch, executor, root, request, io).await;
+    if result.is_ok() {
+        watch.finish();
+    }
+    // A failure may leave processes, so the reaper confirms the end instead.
+    result
+}
+
+async fn supervise(
+    watch: &mut TreeWatch,
+    executor: &LocalExecutor,
+    root: &Path,
+    request: CommandRequest,
+    io: ExecutionIo<'_>,
+) -> Result<CommandResult, exec::Error> {
     let started = Instant::now();
     let config = executor.config();
     let deadline = started + request.timeout().min(config.max_timeout());
     let cancellation = io.cancellation().clone();
     let directory = resolve_directory(root, &request).await.map_err(into_port)?;
 
-    let _permit = tokio::select! {
+    let permit = tokio::select! {
         biased;
         () = cancellation.cancelled() => {
             return not_started(CommandStatus::Cancelled { termination: Termination::NotStarted }, started);
@@ -50,8 +66,10 @@ pub(crate) async fn run(
         permit = executor.process_slots().acquire() => permit.map_err(into_port)?,
     };
 
-    let mut tree =
-        ProcessTree::spawn(&mut command(executor, &request, &directory)).map_err(|error| {
+    watch.hold(permit);
+    let tree = watch
+        .spawn(&mut command(executor, &request, &directory))
+        .map_err(|error| {
             into_port(exec_local_err!(
                 Spawn,
                 "failed to start contained command",

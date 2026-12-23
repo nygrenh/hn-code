@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 
 use frame_protocol::{Message, StateOperation, Value};
 use monty::FunctionCall;
-use monty_types::MontyException;
+use monty_types::{ExcType, MontyException};
 
 use crate::{values::Export, wire::Wire};
 
@@ -26,7 +26,13 @@ pub(super) fn invoke<R: Read, W: Write>(
 ) -> Result<Result<Value, MontyException>, Error> {
     let (key, value) = match parse(operation, call) {
         Ok(data) => data,
-        Err(error) => return Ok(Err(super::exception(&error.to_string()))),
+        Err(error) => {
+            let kind = match error.kind() {
+                ErrorKind::Nesting => ExcType::ValueError,
+                _ => ExcType::TypeError,
+            };
+            return Ok(Err(MontyException::new(kind, Some(error.to_string()))));
+        }
     };
     let request_id = u64::from(call.call_id);
     wire.send(Message::State {
@@ -46,7 +52,7 @@ pub(super) fn invoke<R: Read, W: Write>(
         return Err(host_err!(Protocol, "state result identity mismatch"));
     }
     super::resume(wire)?;
-    Ok(result.map_err(|error| super::exception(&error.message)))
+    Ok(result.map_err(super::execute::raised))
 }
 
 fn parse(operation: StateOperation, call: &FunctionCall) -> Result<(String, Option<Value>), Error> {
@@ -56,7 +62,7 @@ fn parse(operation: StateOperation, call: &FunctionCall) -> Result<(String, Opti
         .and_then(|value| value.as_str())
         .ok_or_else(|| host_err!(Value, "state operation requires a string key"))?
         .to_owned();
-    let mut export = Export::new(256 * 1024);
+    let mut export = Export::stored(256 * 1024);
     let value = match operation {
         StateOperation::Store => Some(
             export.value(

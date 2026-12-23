@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{
-    ApprovalId, BlockId, ItemId, MessageId, SessionId, Timestamp, ToolCallId, TurnId,
+    ApprovalId, BlobDigest, BlockId, ItemId, MessageId, SessionId, Timestamp, ToolCallId,
+    ToolOrigin, ToolSubject, TurnId,
 };
 use client_state::view::{
-    Actor, ApprovalCardState, ApprovalView, BlockKind, BlockState, BlockView, ContentView,
-    MessageOrigin, Mode, OpenBlock, PolicyDecision, ProjectionState, Q, SessionStatus, SessionView,
-    StreamState, SyncState, TitleSource, ToolCallState, ToolCallView, ToolEffect, ToolResultView,
-    ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin, TurnOutcome, TurnState, TurnView,
-    UsageView, UserMessageView,
+    Actor, AllowRule, ApprovalCardState, ApprovalView, BlockKind, BlockState, BlockView,
+    ChildSummaryView, ContentView, MessageOrigin, Mode, OpenBlock, PolicyDecision, ProjectionState,
+    Q, RuleMatcher, SessionStatus, SessionView, StreamState, SyncState, TitleSource, ToolCallState,
+    ToolCallView, ToolEffect, ToolResultView, ToolStatus, TranscriptEntry, TurnFinish, TurnOrigin,
+    TurnOutcome, TurnState, TurnView, UsageView, UserMessageView,
 };
 
 pub(crate) const TURN: TurnId = TurnId::from_bytes([1; 16]);
@@ -101,6 +102,7 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
         usage: UsageView::default(),
         rounds: Vec::new(),
         entries,
+        live_children: std::collections::BTreeMap::new(),
     };
     SessionView {
         session: Q::new(
@@ -117,7 +119,11 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
         unavailable: false,
         head_seq: 5,
         server_head_seq: 5,
+        server_pending_approvals: 0,
+        oldest_approval: None,
+        pending_approval_index: std::collections::BTreeMap::new(),
         sync: SyncState::Live,
+        ahead: None,
         projection: ProjectionState::Current,
         active_leaf: Some(TURN),
         active_path: vec![TURN],
@@ -135,7 +141,7 @@ pub(crate) const ARGS: &str = r#"{"command": "cargo test"}"#;
 /// A `run_command` call that waits for approval, or completed with `ok`.
 pub(crate) fn tool_call(completed: bool) -> ToolCallView {
     let state = if completed {
-        ToolCallState::Completed(ToolResultView {
+        ToolCallState::Completed(Box::new(ToolResultView {
             status: ToolStatus::Ok,
             exit_code: Some(0),
             summary: String::from("tests passed"),
@@ -146,7 +152,10 @@ pub(crate) fn tool_call(completed: bool) -> ToolCallView {
             duration_ms: Some(1_200),
             partial_effects: client_state::view::Effects::None,
             at: epoch(),
-        })
+            child_digest: None,
+            capture: None,
+            store_manifest: None,
+        }))
     } else {
         ToolCallState::Requested
     };
@@ -154,6 +163,16 @@ pub(crate) fn tool_call(completed: bool) -> ToolCallView {
         id: CALL,
         round: 1,
         ordinal: 1,
+        origin: ToolOrigin::Model {
+            provider_call_id: "call".try_into().unwrap(),
+            ordinal: 1,
+        },
+        subject: ToolSubject::Other("command".try_into().unwrap()),
+        args_digest: BlobDigest::from_bytes([5; 32]),
+        args_size: 25,
+        environment: None,
+        requested_seq: 4,
+        child_summary: ChildSummaryView::default(),
         tool: String::from("run_command"),
         effects: vec![ToolEffect::RunProcess],
         args: ContentView::Inline(String::from(ARGS)),
@@ -167,8 +186,18 @@ pub(crate) fn tool_call(completed: bool) -> ToolCallView {
             args_preview: String::from(ARGS),
             args: None,
             timeout_at: None,
+            args_digest: BlobDigest::from_bytes([5; 32]),
+            args_size: 25,
+            environment: None,
+            remember_scopes: vec![AllowRule {
+                tool: String::from("run_command"),
+                effect: ToolEffect::RunProcess,
+                matcher: RuleMatcher::ArgvPrefix(vec![String::from("cargo")]),
+            }],
+            requested_seq: 4,
             requested_at: epoch(),
             state: ApprovalCardState::Pending,
+            answered_ahead: false,
         }),
         state,
     }
@@ -179,6 +208,7 @@ pub(crate) fn with_tool(mut view: SessionView, call: ToolCallView) -> SessionVie
     let mut turn = view.turns[0].as_ref().clone();
     turn.entries.push(TranscriptEntry::Tool(Box::new(call)));
     view.turns[0] = Arc::new(turn);
+    view.index_approvals();
     view
 }
 

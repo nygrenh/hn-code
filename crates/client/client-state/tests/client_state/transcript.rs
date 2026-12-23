@@ -380,6 +380,8 @@ fn status_and_progress_are_shown_as_received() {
                 unavailable: Availability::Ok,
             },
             head_seq: 12,
+            oldest_approval: None,
+            pending_approvals: 0,
         }),
     );
     assert!(matches!(

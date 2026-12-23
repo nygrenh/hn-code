@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.approval_id FROM tool_calls t INDEXED BY tool_calls_active CROSS JOIN approvals a ON t.tool_call_id = a.tool_call_id WHERE t.state <> 'completed' ORDER BY a.approval_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "approval_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "approval_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "be85ad7384e50a89bcfdc75e6a7ef8a0a539bc8bf4d87b55d2126189de68f8b9"
+}

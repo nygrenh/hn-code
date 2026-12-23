@@ -7,6 +7,8 @@
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
+mod calls;
+mod calls_script;
 mod common;
 mod connect;
 mod defaults;

@@ -39,6 +39,7 @@ fn entry(seq: u64, session: SessionId, state: &WireAttention) -> AttentionEntryW
 fn awaiting() -> WireAttention {
     WireAttention::AwaitingApproval {
         approval_id: APPROVAL,
+        count: 1,
         tool: String::from("run_command"),
         args_preview: String::from("cargo test"),
     }
@@ -139,6 +140,7 @@ fn first_snapshot_notifies_pending_approvals_but_not_old_outcomes() {
             project: PROJECT,
             kind: NotifyKind::AwaitingApproval {
                 approval: APPROVAL,
+                count: 1,
                 tool: String::from("run_command"),
             },
         }]
@@ -180,6 +182,7 @@ fn each_transition_notifies_once() {
         [
             NotifyKind::AwaitingApproval {
                 approval: APPROVAL,
+                count: 1,
                 tool: String::from("run_command")
             },
             NotifyKind::TurnFailed {
@@ -365,4 +368,55 @@ fn subscribing_twice_keeps_one_subscription_and_unsubscribe_stops_following() {
     assert!(!harness.state.attention(master()).unwrap().followed);
     let effects = reconnect(&mut harness);
     assert!(attention_subscribe(&effects).is_none());
+}
+
+/// `count` approvals wait, `oldest` first.
+fn waiting(oldest: u8, count: u32) -> WireAttention {
+    WireAttention::AwaitingApproval {
+        approval_id: id_base::ApprovalId::from_bytes([oldest; 16]),
+        count,
+        tool: "write".to_owned(),
+        args_preview: "file".to_owned(),
+    }
+}
+
+#[test]
+fn approvals_notify_once_per_episode_however_the_count_changes() {
+    let (mut harness, sub) = following();
+    harness.push(sub, snapshot(vec![], 0));
+    let mut seq = 0;
+    let mut step = |harness: &mut Harness, state: &WireAttention| {
+        seq += 1;
+        let effects = harness.push(sub, changes(vec![entry(seq, SESSION, state)]));
+        notifications(&effects).len()
+    };
+    assert_eq!(step(&mut harness, &waiting(82, 1)), 1, "an episode starts");
+    assert_eq!(step(&mut harness, &waiting(82, 3)), 0, "more calls wait");
+    assert!(matches!(
+        harness.state.attention(master()).unwrap().entries[0].state,
+        AttentionState::AwaitingApproval { count: 3, .. }
+    ));
+    assert_eq!(
+        step(&mut harness, &waiting(82, 2)),
+        0,
+        "a later one resolved"
+    );
+    assert_eq!(
+        step(&mut harness, &waiting(83, 1)),
+        0,
+        "the oldest resolved"
+    );
+    assert_eq!(step(&mut harness, &WireAttention::None), 0, "all resolved");
+    assert_eq!(step(&mut harness, &waiting(84, 2)), 1, "a new episode");
+}
+
+#[test]
+fn a_reconnect_during_an_episode_does_not_notify_again() {
+    let (mut harness, sub) = following();
+    harness.push(sub, snapshot(vec![], 0));
+    harness.push(sub, changes(vec![entry(1, SESSION, &waiting(82, 1))]));
+    let effects = reconnect(&mut harness);
+    let (_, sub, _) = attention_subscribe(&effects).unwrap();
+    let effects = harness.push(sub, snapshot(vec![entry(5, SESSION, &waiting(83, 2))], 5));
+    assert!(notifications(&effects).is_empty());
 }

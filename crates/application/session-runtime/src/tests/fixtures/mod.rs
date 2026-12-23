@@ -14,7 +14,7 @@ use std::{
 
 use agent::{
     BlockIndex, BlockKind as ModelBlockKind, ChatRequest, FinishReason, ModelEvent, ModelProvider,
-    ProviderCaps, ReasoningReplay, ReplayFormat, StaticToolRegistry, TokenUsage,
+    ProviderCaps, ReasoningReplay, ReplayFormat, TokenUsage,
     re_exports::{BoxFuture, BoxStream, CancellationToken},
 };
 use blobs_fs::{FileBlobStore, FsLimits};
@@ -30,7 +30,7 @@ use session::{
 use session_sqlite::SqliteSessionStore;
 use tempfile::TempDir;
 use tokio::{
-    sync::{Semaphore, oneshot},
+    sync::{OnceCell, Semaphore, oneshot},
     time::{Instant, sleep, timeout},
 };
 use turn_engine::{ContextBudget, TurnConfig, TurnConfigParts};
@@ -39,7 +39,7 @@ use work_queue::{
     TurnMessage, TurnOverrides, TurnPayload, WorkItem,
 };
 
-use agent::{ProviderCallId, ToolName, ToolRegistry};
+use agent::{ProviderCallId, ToolComposition, ToolName};
 use folder::{FileLimits, RepositoryPath};
 use futures_util::future::{AbortHandle, Abortable};
 
@@ -51,28 +51,38 @@ use crate::{
 };
 
 pub(crate) use faults::{BlobGate, Fault, FaultyStore, Rule, Target};
-pub(crate) use workspace::{Act, FakeExecutor, FakeTool, FakeTracker, FsSpools, Run};
+use script::composition;
+pub(crate) use workspace::{Act, Command, FakeExecutor, FakeTool, FakeTracker, FsSpools, Run};
 
 mod faults;
+mod script;
 mod workspace;
 
 /// A round that calls `name` once with `args`.
 pub(crate) fn tool_round(id: &str, name: &str, args: &str) -> Vec<Step> {
+    script_round(id, serde_json::json!([name, args]))
+}
+
+pub(crate) fn script_round(id: &str, code: serde_json::Value) -> Vec<Step> {
     let call_id = ProviderCallId::try_new(id).expect("call id");
     vec![
         Step::Event(ModelEvent::ToolCallStart {
             call_id: call_id.clone(),
-            name: ToolName::try_new(name).expect("name"),
+            name: ToolName::try_new("run_script").expect("name"),
         }),
         Step::Event(ModelEvent::ToolArgsDelta {
             call_id: call_id.clone(),
-            json: args.to_owned(),
+            json: serde_json::json!({"code": code.to_string()}).to_string(),
         }),
         Step::Event(ModelEvent::ToolCallEnd { call_id }),
         Step::Event(ModelEvent::Finish {
             reason: FinishReason::ToolUse,
         }),
     ]
+}
+
+pub(crate) fn script_args(name: &str, args: &str) -> String {
+    serde_json::json!({"code": serde_json::json!([name, args]).to_string()}).to_string()
 }
 
 /// Every wait in these tests is bounded by this.
@@ -143,6 +153,16 @@ impl FakeProvider {
             calls: AtomicUsize::new(0),
             requests: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Adds a round after the ones not played yet.
+    pub(crate) fn push(&self, steps: Vec<Step>) {
+        self.scripts.lock().expect("lock").push_back(steps);
+    }
+
+    /// Drops the rounds not played yet.
+    pub(crate) fn clear(&self) {
+        self.scripts.lock().expect("lock").clear();
     }
 
     pub(crate) fn calls(&self) -> usize {
@@ -235,6 +255,7 @@ pub(crate) struct FakeModels {
     provider: Arc<FakeProvider>,
     pub(crate) title: Arc<FakeProvider>,
     pub(crate) no_profile: bool,
+    pub(crate) budget: ContextBudget,
 }
 
 impl FakeModels {
@@ -252,7 +273,7 @@ impl FakeModels {
                     model: BoundedText::new("fake-model").expect("fits"),
                 },
                 provider,
-                budget: ContextBudget::new(1 << 20),
+                budget: self.budget,
                 system: None,
             }
         })
@@ -327,17 +348,21 @@ pub(crate) type Exit = oneshot::Receiver<Result<(), crate::ErrorKind>>;
 pub(crate) struct Harness {
     _dir: TempDir,
     pub(crate) path: PathBuf,
+    /// The reader every item poll shares: opening one starts threads and checks the schema.
+    polled: OnceCell<Box<dyn SessionDb>>,
     session_dir: PathBuf,
     pub(crate) provider: Arc<FakeProvider>,
     pub(crate) resources: Arc<FakeResources>,
+    pub(crate) operations: crate::PhysicalOperations,
     pub(crate) models: Arc<FakeModels>,
     pub(crate) owner: TaskOwner,
     pub(crate) config: ActorConfig,
     pool: BlockingPool,
     pub(crate) tracker: Arc<FakeTracker>,
     pub(crate) executor: Arc<FakeExecutor>,
-    pub(crate) tools: Arc<dyn ToolRegistry>,
+    pub(crate) tools: Arc<ToolComposition>,
     aborts: Vec<AbortHandle>,
+    pub(crate) fs_limits: FsLimits,
     /// The store actors open through; SQLite with injectable faults.
     pub(crate) store: Arc<FaultyStore>,
     /// Replaces the blobs-fs spools when set.
@@ -401,21 +426,25 @@ impl Harness {
         Self {
             _dir: dir,
             path,
+            polled: OnceCell::new(),
             session_dir,
             models: Arc::new(FakeModels {
                 provider: Arc::clone(&provider),
                 title: Arc::new(FakeProvider::new(title_scripts)),
                 no_profile: false,
+                budget: ContextBudget::new(1 << 20),
             }),
             provider,
             resources: Arc::new(FakeResources::new()),
+            operations: crate::PhysicalOperations::default(),
             owner: TaskOwner::new("test-actors", NonZeroUsize::new(4).expect("nonzero")),
             config,
             pool: BlockingPool::new(BlockingPoolLimits::DEFAULT),
             tracker: Arc::new(FakeTracker::default()),
             executor: Arc::new(FakeExecutor::default()),
-            tools: Arc::new(StaticToolRegistry::empty()),
+            tools: composition(Vec::new()),
             aborts: Vec::new(),
+            fs_limits: FsLimits::DEFAULT,
             store: Arc::new(FaultyStore::default()),
             spools: None,
             blobs: None,
@@ -424,7 +453,7 @@ impl Harness {
 
     /// Offers `tools` to the model in actors started from now on.
     pub(crate) fn with_tools(&mut self, tools: Vec<Arc<dyn agent::Tool>>) {
-        self.tools = Arc::new(StaticToolRegistry::try_new(tools).expect("registry"));
+        self.tools = composition(tools);
     }
 
     /// The project folder.
@@ -433,7 +462,7 @@ impl Harness {
     }
 
     pub(crate) fn blob_store(&self) -> FileBlobStore {
-        FileBlobStore::new(&self.session_dir, self.pool.clone(), FsLimits::DEFAULT)
+        FileBlobStore::new(&self.session_dir, self.pool.clone(), self.fs_limits)
             .expect("blob store")
     }
 
@@ -456,6 +485,7 @@ impl Harness {
             data_dir: self.session_dir.clone(),
         };
         SessionPorts {
+            operations: self.operations.clone(),
             store: Arc::clone(&self.store) as _,
             resources: Arc::clone(&self.resources) as _,
             models: Arc::clone(&self.models) as _,
@@ -526,6 +556,8 @@ impl Harness {
         }
         let _report = self.owner.shutdown(std::time::Instant::now()).await;
         self.owner = TaskOwner::new("test-actors", NonZeroUsize::new(4).expect("nonzero"));
+        // The operation registry dies with the process.
+        self.operations = crate::PhysicalOperations::default();
     }
 
     /// A read-only view of the database.
@@ -540,7 +572,8 @@ impl Harness {
     }
 
     pub(crate) async fn item(&self, item: ItemId) -> WorkItem {
-        self.reader()
+        self.polled
+            .get_or_init(|| self.reader())
             .await
             .work_item(item)
             .await

@@ -7,6 +7,7 @@ pub use context::{BlobRef, BlobSink, ToolContext, ToolPorts};
 pub use descriptor::{
     Effect, EffectSet, OutputKind, RUN_SCRIPT_NAME, ToolClass, ToolDeadlines, ToolDescriptor,
 };
+pub use executor::CallExecutor;
 pub use operation::{
     Entry, OperationEnd, OperationGuard, OperationKind, OperationLedger, OperationRecord,
     OperationRequest, OperationSupervisor,
@@ -26,6 +27,7 @@ pub use subject::PolicySubject;
 
 mod context;
 mod descriptor;
+mod executor;
 mod operation;
 mod outcome;
 mod result;

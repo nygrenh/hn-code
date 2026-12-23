@@ -30,7 +30,7 @@ table_row!(EditRow,
     { id: Vec<u8>, turn: Vec<u8>, inline: Option<String>, blob: Option<Vec<u8>>, preview: Option<String>, len: i64 });
 
 table_row!(PayloadAttachmentRow,
-    "INSERT INTO payload_attachments (item_id, ordinal, digest, name) VALUES (?1, ?2, ?3, ?4)",
+    "INSERT INTO payload_attachments (item_id, ordinal, digest, name, size, media_type) VALUES (?1, ?2, ?3, ?4, 1, 'text/plain')",
     { id: Vec<u8>, ordinal: i64, digest: Vec<u8>, name: String });
 
 table_row!(PolicyRow,
@@ -79,8 +79,8 @@ table_row!(IdempotencyRow,
      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     { actor: Vec<u8>, key: Vec<u8>, kind: String, digest: Vec<u8>, result: Vec<u8>, created: i64 });
 
-table_row!(BlobRow, "INSERT INTO blobs (digest, size, media_type, created_at) VALUES (?1, ?2, ?3, ?4)",
-    { digest: Vec<u8>, size: i64, media: String, created: i64 });
+table_row!(BlobRow, "INSERT INTO blobs (digest, size, created_at) VALUES (?1, ?2, ?3)",
+    { digest: Vec<u8>, size: i64, created: i64 });
 
 table_row!(BlobRefRow, "INSERT INTO blob_refs (digest, holder_event_seq, holder_item_id) VALUES (?1, ?2, ?3)",
     { digest: Vec<u8>, event: Option<i64>, item: Option<Vec<u8>> });
@@ -397,14 +397,11 @@ async fn blob_checks_refuse_bad_rows() {
     assert_violations!(&db, BlobRow {
         digest: vec![1; 32],
         size: 0,
-        media: "text/plain".to_owned(),
         created: 0,
     }, [
         "digest length" => |row| row.digest = vec![1; 16],
         "negative size" => |row| row.size = -1,
         "size too large" => |row| row.size = 67_108_865,
-        "media too short" => |row| row.media = "a".to_owned(),
-        "media too long" => |row| row.media = "x".repeat(128),
         "negative time" => |row| row.created = -1,
     ]);
     assert_violations!(&db, BlobRefRow { digest: vec![1; 32], event: Some(1), item: None }, [

@@ -1,9 +1,10 @@
 //! Graceful close and failure exit (S3-1 §5.3, S3-3 §8.5).
 use crate::prelude::*;
 
+use observe_base::tracing::warn;
 use tokio::{
     sync::oneshot,
-    time::{Instant, sleep_until},
+    time::{Instant, sleep_until, timeout_at},
 };
 use turn_engine::Outcome;
 
@@ -76,12 +77,18 @@ impl SessionActor {
         self.interrupt().await?;
         self.job = None;
         self.active = None;
-        bounded_store(
-            self.config.parts().store_op_deadline,
-            self.db.close_clean(&self.lease),
-            "clean close failed",
-        )
-        .await?;
+        let operations = self.ports.operations.clone();
+        if timeout_at(deadline, operations.wait_idle()).await.is_ok() {
+            bounded_store(
+                self.config.parts().store_op_deadline,
+                self.db.close_clean(&self.lease),
+                "clean close failed",
+            )
+            .await?;
+        } else {
+            // The lease stays taken, so the next open never sees a clean close.
+            warn!("session closed while physical work remains");
+        }
         self.publisher.closed();
         Ok(())
     }

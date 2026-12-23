@@ -332,3 +332,60 @@ async fn queued_items_survive_a_failed_completion_commit() {
     let row = fixture.db.work_item(queued).await.unwrap().unwrap();
     assert_eq!(row.state().kind(), StateKind::Queued);
 }
+
+#[tokio::test]
+async fn unsuccessful_turns_retain_effects_of_completed_children() {
+    for stopped in [false, true] {
+        let mut fixture = Fixture::new().await;
+        let (item, turn) = fixture.start_turn().await;
+        let round = fixture.open_round(turn).await;
+        let approval = fixture.pending_approval(turn, round, 1).await;
+        let by = fixture.by();
+        let plan = fixture
+            .session
+            .respond_approval(
+                approval,
+                &session::ApprovalDecision::Approve { remember: None },
+                by,
+                None,
+                &mut fixture.ids,
+            )
+            .unwrap();
+        fixture.commit(plan).await;
+        let call = session::re_exports::ToolCallId::from_bytes([1; 16]);
+        fixture.start_tool(turn, call, 1).await;
+        fixture
+            .finish_tool(turn, call, event_records::ToolStatus::Ok)
+            .await;
+        fixture.finish_parent(turn).await;
+
+        let (path, stop_origin) = if stopped {
+            (
+                CompletionPath::Stopped {
+                    drain_timeout: false,
+                },
+                Some(stop(&mut fixture).await),
+            )
+        } else {
+            (
+                CompletionPath::Failed {
+                    class: FailureClass::ProviderUnavailable,
+                    message: None,
+                    detail: None,
+                },
+                None,
+            )
+        };
+        let mut completion = fixture.completion(item, path);
+        completion.stop = stop_origin;
+        let plan = completion_plan(&mut fixture, completion);
+        fixture.commit(plan).await;
+        let snapshot = fixture.db.load().await.unwrap();
+        assert_eq!(
+            snapshot.turns[0].ending_effects,
+            Some(work_queue::Effects::Possible)
+        );
+        fixture.assert_reloads().await;
+        crate::rebuild::assert_rebuild_matches(&fixture).await;
+    }
+}

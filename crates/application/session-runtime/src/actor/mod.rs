@@ -144,9 +144,8 @@ impl SessionActor {
         for resolved in &decoded.resolved {
             self.wake_approval(resolved);
         }
-        let approval = decoded.approvals.into_iter().last();
         if let Some(summary) = self.session.summary() {
-            self.publisher.committed(summary, last, approval);
+            self.publisher.committed(summary, last, decoded.approvals);
         }
         Ok(receipt)
     }
@@ -194,6 +193,7 @@ impl Decoded {
                 Ok(EventBody::ApprovalRequested(body)) => {
                     decoded.approvals.push(ApprovalNotice::Requested {
                         approval_id: body.approval_id,
+                        turn_id: body.turn_id,
                         tool_call_id: body.tool_call_id,
                         tool_name: body.tool_name.as_str().to_owned(),
                         args_preview: body.args_preview.as_str().to_owned(),

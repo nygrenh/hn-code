@@ -111,10 +111,17 @@ pub(crate) async fn read_summary(
         .fetch_one(&mut *conn)
         .await
         .sql(ENTITY)?;
-    let pending = sqlx::query_scalar!("SELECT approval_id FROM approvals WHERE state = 'pending'")
-        .fetch_optional(&mut *conn)
-        .await
-        .sql(ENTITY)?;
+    let pending = sqlx::query_scalar!(
+        "SELECT approval_id FROM approvals WHERE state = 'pending' ORDER BY requested_seq LIMIT 1"
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .sql(ENTITY)?;
+    let pending_count =
+        sqlx::query_scalar!("SELECT count(*) FROM approvals WHERE state = 'pending'")
+            .fetch_one(&mut *conn)
+            .await
+            .sql(ENTITY)?;
     let timeout: Option<u64> =
         optional_int_from(row.approval_timeout_ms, ENTITY, "approval_timeout_ms")?;
     Ok(SessionSummary {
@@ -145,6 +152,7 @@ pub(crate) async fn read_summary(
         summary_version: int_from(row.summary_version, ENTITY, "summary_version")?,
         policy_revision: int_from(row.policy_revision, ENTITY, "policy_revision")?,
         queued_count: int_from(queued, ENTITY, "queued_count")?,
+        pending_approval_count: int_from(pending_count, ENTITY, "pending_approval_count")?,
         pending_approval: optional_bytes_from(pending.as_deref(), ENTITY, "pending_approval")?,
     })
 }

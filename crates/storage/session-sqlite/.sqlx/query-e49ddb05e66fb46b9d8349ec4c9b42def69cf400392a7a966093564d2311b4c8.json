@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE blocks SET state = ?1, partial = ?2, content_inline = ?3, content_blob = ?4,\n           content_preview = ?5, content_len = ?6, ended_seq = ?7, content_media_type = ?8\n         WHERE block_id = ?9 AND state = 'open'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "e49ddb05e66fb46b9d8349ec4c9b42def69cf400392a7a966093564d2311b4c8"
+}

@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT approval_id FROM approvals WHERE requested_seq <= ?1 ORDER BY requested_seq DESC LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "approval_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "approval_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false]
+  },
+  "hash": "b52aa50749996d28c45312d6d467a1e3063ad59a6c74d5a1e1778154e7e35f97"
+}
