@@ -367,3 +367,75 @@ fn a_hidden_directory_is_neither_reachable_nor_listed() {
         .expect("walk");
     assert_eq!(listing.entries().len(), 1, "only the link");
 }
+
+#[test]
+fn an_absolute_path_is_located_by_component_and_not_by_prefix() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.root().join("src")).expect("src");
+    fs::create_dir_all(fixture.base.join("root2")).expect("sibling");
+    let handle = fixture.handle(FileLimits::DEFAULT);
+    let root = fixture.root();
+    for (given, want) in [
+        (root.clone(), ""),
+        (root.join("."), ""),
+        (root.join("src/new/a.rs"), "src/new/a.rs"),
+        (fixture.outside().join("../root/src"), "src"),
+        (PathBuf::from("./src//a.rs"), "src/a.rs"),
+    ] {
+        let found = handle.locate(&given).expect("inside");
+        assert_eq!(found, path(want), "{given:?}");
+    }
+    for outside in [
+        fixture.base.clone(),
+        fixture.base.join("root2"),
+        fixture.base.join("root2/a.rs"),
+        fixture.outside().join("secret"),
+        PathBuf::from("/"),
+        root.join("../outside/secret"),
+        root.join("src/../../root2"),
+        root.join(".git/config"),
+        PathBuf::from("../root/src"),
+    ] {
+        assert_eq!(
+            escape_kind(handle.locate(&outside)),
+            ErrorKind::PathEscape,
+            "{outside:?}"
+        );
+    }
+}
+
+#[test]
+fn an_absolute_path_is_located_through_links_to_the_root() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.root().join("src")).expect("src");
+    let link = fixture.base.join("link");
+    symlink(fixture.root(), &link).expect("root link");
+    symlink(fixture.outside(), fixture.root().join("out")).expect("link out");
+    let linked = LocalWorkspaceHandle::open(&link, FileLimits::DEFAULT).expect("open");
+    for base in [&link, &fixture.root()] {
+        let found = linked.locate(&base.join("src/a.rs")).expect("inside");
+        assert_eq!(found, path("src/a.rs"), "{base:?}");
+    }
+    // The link itself is kept, and refused when it is followed.
+    let out = linked.locate(&fixture.root().join("out")).expect("lexical");
+    assert_eq!(out, path("out"));
+    assert_eq!(
+        escape_kind(linked.check_directory(&out)),
+        ErrorKind::PathEscape
+    );
+}
+
+#[test]
+fn check_directory_accepts_only_existing_directories() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.root().join("dir")).expect("dir");
+    fs::write(fixture.root().join("file"), b"").expect("file");
+    symlink("dir", fixture.root().join("link")).expect("link");
+    let handle = fixture.handle(FileLimits::DEFAULT);
+    for name in ["", "dir", "link"] {
+        handle.check_directory(&path(name)).expect(name);
+    }
+    let kind = |name| escape_kind(handle.check_directory(&path(name)));
+    assert_eq!(kind("missing"), ErrorKind::NotFound);
+    assert_eq!(kind("file"), ErrorKind::InvalidRequest { field: "path" });
+}

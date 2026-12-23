@@ -220,6 +220,11 @@ pub(crate) fn card<'a>(
         row: crate::conversation::keys::RowId::ToolMore(call.id),
     };
     let (subject, preview) = arguments(cx, key, call, preview, expand);
+    let folder = match (&call.args, cx.approvals.exact(key)) {
+        (ContentView::Inline(args), _) => client_present::args_folder(&call.tool, args),
+        (_, Some(Exact::Ready(exact))) => exact.folder.clone(),
+        _ => None,
+    };
     let allowed = |message| match cx.approvals.unread(key, call) {
         Some(why) => ActionState::Disabled(client_present::Wording::label(why)),
         None => ActionState::Enabled(msg(message)),
@@ -307,6 +312,9 @@ pub(crate) fn card<'a>(
     }
     if let Some(line) = line {
         card = card.reason(line);
+    }
+    if let Some(folder) = folder {
+        card = card.place(folder);
     }
     // Editors need the room; the preview is for the plain question.
     if let Some(preview) = preview.filter(|_| !editing) {

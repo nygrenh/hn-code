@@ -136,3 +136,68 @@ print("finished")
     assert!(world.exists("three"));
     assert!(world.model.last_result().contains("finished"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_rule_holds_in_subfolders_except_for_a_relative_program() {
+    let world = World::new(Defaults::Ask).await;
+    let session = world.session("agent").await;
+    for folder in ["", "sub"] {
+        let folder = world.repo.join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("x.sh"), "pwd").unwrap();
+    }
+    let inside = world.repo.join("sub").display().to_string();
+    let code = format!(
+        r#"
+try:
+    await tools.run_command(command="pwd", cwd="missing")
+except Exception as error:
+    print("refused", error)
+print((await tools.run_command(command="pwd", cwd="."))["output"])
+print((await tools.run_command(command="pwd", cwd={inside:?}))["output"])
+await tools.run_command(command="./x.sh", cwd="sub")
+"#
+    );
+    world.start(&session, &code).await;
+    let first = world.approval(&session).await;
+    assert_eq!(first["args_preview"], r#"{"command":"pwd"}"#, "{first}");
+    let id = text(&first, &["approval"]);
+    let rule = "run_command:run_process:argv=pwd";
+    let approve = ["approve", &session, &id, "--remember", rule];
+    let approved = world.dirs.cli(&approve, "").await;
+    assert_eq!(approved.code, 0, "{approved:?}");
+    // The rule covered `pwd` in the subfolder; the relative program asks.
+    let next = world.approval(&session).await;
+    assert_eq!(
+        next["args_preview"], r#"{"cwd":"sub","command":"./x.sh"}"#,
+        "{next}"
+    );
+    let listed = ["approvals", "--session", &session];
+    let listed = world.dirs.cli(&listed, "").await;
+    assert!(listed.stdout.contains("(in sub)"), "{listed:?}");
+    let id = text(&next, &["approval"]);
+    let rule = "run_command:run_process:argv=./x.sh";
+    let approve = ["approve", &session, &id, "--remember", rule];
+    let refused = world.dirs.cli(&approve, "").await;
+    assert_ne!(refused.code, 0, "no such rule was offered: {refused:?}");
+    let approve = ["approve", &session, &id];
+    assert_eq!(world.dirs.cli(&approve, "").await.code, 0);
+    let turn = world.finished(&session, 1).await;
+    assert_eq!(turn.finished()["outcome"], "completed", "{turn:?}");
+    assert_eq!(world.asked(&session).await, 2);
+    let told = world.model.last_result();
+    assert!(
+        told.contains("cwd: workspace path does not exist"),
+        "{told}"
+    );
+    assert!(
+        told.contains("/repo\n") && told.contains("/repo/sub\n"),
+        "{told}"
+    );
+    let system = world.model.last_request()["messages"][0].to_string();
+    assert!(system.contains("cwd: str = ..."), "optional: {system}");
+    assert!(
+        system.contains("# cwd: Only to run in a subfolder: its path relative to the project root. Leave out otherwise;"),
+        "{system}"
+    );
+}

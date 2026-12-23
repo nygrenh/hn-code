@@ -22,7 +22,7 @@ fn first_line(text: &str) -> String {
 fn waiting<'a>(app: &App, l: Ctx, view: &SessionView, ask: &AheadApproval) -> Element<'a, Message> {
     let p = l.pal;
     let kind = client_present::tool_kind(&ask.tool);
-    let subject = first_line(&client_present::args_subject(&ask.tool, &ask.args_preview));
+    let subject = first_line(&client_present::args_line(&ask.tool, &ask.args_preview));
     let text = format!("{} {subject}", client_present::tool_request(kind));
     let key = (view.session, ask.id);
     let deny = app.unanswered(key).then(|| {
@@ -56,7 +56,7 @@ fn running<'a>(l: Ctx, call: &ScriptRowView) -> Element<'a, Message> {
     } else {
         client_present::tool_request(kind)
     };
-    let subject = first_line(&client_present::row_subject(call));
+    let subject = first_line(&client_present::row_line(call));
     row![
         icon(tool::icon_of(kind), l.icon_size(IconSize::Sm), p.muted),
         Line::new(l, format!("{verb} {subject}").trim_end().to_owned())

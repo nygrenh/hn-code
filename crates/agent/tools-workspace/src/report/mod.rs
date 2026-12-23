@@ -28,6 +28,17 @@ pub(crate) fn finish(result: Result<ToolOutcome, Error>) -> Result<ToolOutcome, 
     }
 }
 
+/// Reports arguments that [`agent::Tool::prepare`] refused.
+pub(crate) fn refused(error: Error) -> agent::Error {
+    let kind = if model_facing(&error.kind()) {
+        agent::ErrorKind::InvalidRequest
+    } else {
+        agent::ErrorKind::Internal
+    };
+    let message = error.message().to_owned();
+    error_base::translate(error, kind, message)
+}
+
 /// Whether the model can act on an error of `kind`.
 pub(crate) const fn model_facing(kind: &ErrorKind) -> bool {
     !matches!(

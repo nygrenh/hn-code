@@ -17,6 +17,7 @@ pub(crate) struct ApprovalCard<'a> {
     question: String,
     reason: Option<String>,
     detail: Option<String>,
+    place: Option<String>,
     preview: Option<Element<'a, Message>>,
     allow: Vec<Action>,
     deny: Option<Action>,
@@ -30,6 +31,7 @@ impl<'a> ApprovalCard<'a> {
             question: question.into(),
             reason: None,
             detail: None,
+            place: None,
             preview: None,
             allow: Vec::new(),
             deny: None,
@@ -45,6 +47,12 @@ impl<'a> ApprovalCard<'a> {
     /// The exact command or path, in monospace.
     pub(crate) fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// The folder a command starts in, under the detail.
+    pub(crate) fn place(mut self, place: impl Into<String>) -> Self {
+        self.place = Some(place.into());
         self
     }
 
@@ -100,6 +108,9 @@ impl<'a> ApprovalCard<'a> {
                 .padding([gap, ctx.space(Spacing::Md)])
                 .width(Length::Fill),
             );
+        }
+        if let Some(place) = self.place {
+            body = body.push(para(ctx, place, Type::Body, p.text));
         }
         if let Some(preview) = self.preview {
             body = body.push(preview);

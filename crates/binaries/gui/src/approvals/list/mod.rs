@@ -38,7 +38,9 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
         } => {
             let subject = client_present::args_subject(tool, args_preview);
             let more = (*count > 1).then(|| client_present::waiting_for_approval(*count));
-            let parts = [Some(subject), more].into_iter().flatten();
+            // The folder comes first, where a long command cannot push it out of sight.
+            let folder = client_present::args_folder(tool, args_preview);
+            let parts = [folder, Some(subject), more].into_iter().flatten();
             let detail: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
             (
                 client_present::approval_question(client_present::tool_kind(tool)),

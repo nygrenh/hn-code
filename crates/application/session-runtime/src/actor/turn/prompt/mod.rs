@@ -60,6 +60,8 @@ pub(super) fn system_prompt(folder: &str, model: &str, script: &str) -> String {
          - Verify your work when practical.\n\
          - Communicate concisely and reference relevant file paths.\n\
          \n\
-         Current working directory: {folder}\n{separator}{script}",
+         Current working directory: {folder}\n\
+         Commands start there and tool paths are relative to it; prefer relative paths, and \
+         there is no need to `cd` to it.\n{separator}{script}",
     )
 }

@@ -518,3 +518,37 @@ async fn valid_source_is_replayed_byte_for_byte() {
         assert_eq!(sent.expect("call").arguments().as_str(), args);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn prepared_arguments_are_recorded_and_refused_ones_ask_and_run_nothing() {
+    let calls = [
+        ("run_command", r#"{"spelled":1}"#),
+        ("run_command", r#"{"refused":1}"#),
+    ];
+    let provider = log_provider(&calls);
+    let port = FakePort::new("hi");
+    port.edit(|state| {
+        let approved = (Duration::ZERO, ApprovalVerdict::Approved);
+        state.tool_approvals.insert("run_command", approved);
+    });
+    let runner = tool("run_command", process_effects(), Behavior::Reply("ran"));
+    run_default(&provider, vec![runner.clone()], &port).await;
+    let facts = port.facts();
+    let recorded: Vec<_> = facts
+        .iter()
+        .filter_map(|fact| match fact {
+            TurnFact::ToolCallRequested {
+                origin: event_records::ToolOrigin::Script { .. },
+                args,
+                ..
+            }
+            | TurnFact::ApprovalRequested { args, .. } => Some(args.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(recorded, ["{}", "{}"], "the call and its approval");
+    assert_eq!(runner.invocations(), 1);
+    let text = last_tool_result(&provider);
+    let refusal = "refused InvalidRequest: run_command: no such folder";
+    assert!(text.contains(refusal), "{text}");
+}

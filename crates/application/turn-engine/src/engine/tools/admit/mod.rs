@@ -109,12 +109,24 @@ pub(super) async fn admit<'a>(
         return reject(reply, closed());
     }
     let name = request.name().clone();
-    let args = request.args().clone();
+    let mut args = request.args().clone();
     let (tool, refusal) = resolve(service, name.as_str());
     if let (Some(tool), None) = (tool, &refusal)
         && let Err(problem) = schema::check(tool.descriptor(), args.as_str())
     {
         return reject(reply, invalid(problem));
+    }
+    if let (Some(tool), None) = (tool, &refusal) {
+        let ports = service.run.ports.tool_ports.clone();
+        let prepared = tokio::select! {
+            biased;
+            () = service.intake.token.cancelled() => return reject(reply, closed()),
+            prepared = tool.prepare(ports, args) => prepared,
+        };
+        args = match prepared {
+            Ok(args) => args,
+            Err(error) => return reject(reply, invalid(format!("{name}: {}", error.message()))),
+        };
     }
     let environment = match tool {
         Some(tool) if refusal.is_none() && runs_processes(tool) => {

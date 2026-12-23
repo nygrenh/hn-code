@@ -466,6 +466,24 @@ impl Tool for FakeTool {
         })
     }
 
+    /// Rewrites `{"spelled":…}` arguments and refuses `{"refused":…}` ones.
+    fn prepare<'a>(
+        &'a self,
+        _ports: agent::ToolPorts<'a>,
+        args: ToolArgs,
+    ) -> BoxFuture<'a, Result<ToolArgs, agent::Error>> {
+        Box::pin(async move {
+            if args.as_str().contains("refused") {
+                let kind = agent::ErrorKind::InvalidRequest;
+                return Err(agent::Error::new(kind, "no such folder"));
+            }
+            if args.as_str().contains("spelled") {
+                return ToolArgs::try_new("{}");
+            }
+            Ok(args)
+        })
+    }
+
     fn policy_subject(&self, _args: &ToolArgs) -> PolicySubject {
         self.subject.clone().unwrap_or_default()
     }

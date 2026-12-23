@@ -69,6 +69,10 @@ impl WorkspaceHandle for LazyHandle {
         self.limits
     }
 
+    fn check_directory(&self, path: &WorkspacePath) -> Result<(), folder::Error> {
+        self.handle()?.check_directory(path)
+    }
+
     fn read(&self, path: &WorkspacePath, window: ReadWindow) -> Result<FileRead, folder::Error> {
         self.handle()?.read(path, window)
     }

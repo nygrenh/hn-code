@@ -82,7 +82,7 @@ impl fmt::Display for ToolName {
     }
 }
 
-/// The provider's exact JSON argument text for one call; never re-serialized.
+/// The JSON argument text of one call, exact as given unless [`Tool::prepare`] rewrote it.
 ///
 /// The text is not parsed here and may be empty or invalid; each tool decides.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -153,6 +153,29 @@ pub trait Tool: Send + Sync {
         context: ToolContext<'a>,
         args: ToolArgs,
     ) -> BoxFuture<'a, Result<ToolOutcome, Error>>;
+
+    /// Rewrites `args` to the one form that policy, the record, clients and
+    /// [`Self::invoke`] see, so that spellings of the same call are not told apart.
+    ///
+    /// It runs before policy decides and may only read the workspace. The default
+    /// changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidRequest`] when the call could not run as asked, or
+    /// [`ErrorKind::Internal`] when that could not be checked. The text is shown to the model.
+    ///
+    /// # Deadlines and cancellation
+    ///
+    /// The implementation bounds its wait. Dropping the future has no effect on the workspace.
+    fn prepare<'a>(
+        &'a self,
+        ports: ToolPorts<'a>,
+        args: ToolArgs,
+    ) -> BoxFuture<'a, Result<ToolArgs, Error>> {
+        let _unused = ports;
+        Box::pin(std::future::ready(Ok(args)))
+    }
 
     /// Derives what allow-rules match from `args`. Pure; never fails.
     ///

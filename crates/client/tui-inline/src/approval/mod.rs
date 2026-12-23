@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use client_present::{
-    Case, args_unavailable, deny_all, fetching_args, incomplete_args, next_approval, tool_effect,
-    waiting_for_approval,
+    Case, args_folder, args_unavailable, deny_all, fetching_args, incomplete_args, next_approval,
+    tool_effect, waiting_for_approval,
 };
 
 use client_state::re_exports::ApprovalId;
@@ -133,6 +133,7 @@ impl ApprovalRequest {
     /// Rows under the question: whether it is complete, where it comes from, how many wait.
     fn notes(&self, wrap: WrapWidth) -> Vec<Row> {
         let mut notes = Vec::new();
+        notes.extend(args_folder(&self.tool, &self.args_preview));
         match self.args {
             ArgsState::Complete => {}
             ArgsState::Incomplete => notes.push(incomplete_args().to_owned()),

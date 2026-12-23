@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::{
     ffi::OsStr,
-    fmt,
+    fmt, fs,
     path::{Component, Path, PathBuf},
 };
 
@@ -89,6 +89,29 @@ impl WorkspacePath {
     pub(crate) fn child(&self, name: &OsStr) -> Self {
         Self(self.0.join(name))
     }
+}
+
+/// The path below `root` that `path` names; see [`super::WorkspaceHandle::locate`]. Blocking.
+pub(super) fn locate(root: &Path, path: &Path) -> Result<WorkspacePath, Error> {
+    if !path.is_absolute() || path.as_os_str().len() > MAX_PATH_BYTES {
+        return WorkspacePath::new(path);
+    }
+    let root = fs::canonicalize(root).map_err(super::local::io_error)?;
+    let ancestors: Vec<&Path> = path.ancestors().collect();
+    // The outermost folder inside the root decides, so the rest is judged like a relative path.
+    // Resolved folders compare by component, whatever links, drive or `\\?\` form name them.
+    for ancestor in ancestors.into_iter().rev() {
+        let Ok(real) = fs::canonicalize(ancestor) else {
+            continue;
+        };
+        if let (Ok(inside), Ok(rest)) = (real.strip_prefix(&root), path.strip_prefix(ancestor)) {
+            return WorkspacePath::new(inside.join(rest));
+        }
+    }
+    Err(folder_err!(
+        PathEscape,
+        "absolute path is outside the project folder"
+    ))
 }
 
 impl AsRef<Path> for WorkspacePath {

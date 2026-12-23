@@ -30,6 +30,27 @@ pub trait WorkspaceHandle: Send + Sync {
     /// Returns this handle's bounds.
     fn limits(&self) -> FileLimits;
 
+    /// Finds the path below the root that `path` names.
+    ///
+    /// A relative path is only validated. An absolute one is accepted when it lies in the
+    /// root, by whichever links it gets there; its part below the root is not resolved.
+    ///
+    /// # Errors
+    ///
+    /// As [`WorkspacePath::new`]; also `PathEscape` for an absolute path outside the root,
+    /// `NotFound` or `Io` when the root cannot be resolved. No side effects.
+    fn locate(&self, path: &Path) -> Result<WorkspacePath, Error> {
+        path::locate(self.root(), path)
+    }
+
+    /// Checks that `path` is a directory, following symlinks that stay inside the root.
+    ///
+    /// # Errors
+    ///
+    /// `PathEscape`, `NotFound`, `InvalidRequest{path}` for a non-directory, `Io`.
+    /// No side effects.
+    fn check_directory(&self, path: &WorkspacePath) -> Result<(), Error>;
+
     /// Reads a window of a regular file. The window is clamped to the read bound.
     ///
     /// # Errors

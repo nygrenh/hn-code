@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use agent::{
     BodyKind, Effect, FieldType, OutputKind, Tool, ToolArgs, ToolContext, ToolDescriptor,
-    ToolOutcome, Truncation,
+    ToolOutcome, ToolPorts, Truncation,
 };
 use base::BoxFuture;
 use folder::{Listing, WorkspacePath};
@@ -11,11 +11,11 @@ use serde::Deserialize;
 use std::{fmt, time::Duration};
 
 use crate::{
-    args::{parse, workspace_path},
+    args::{parse, relative_path, workspace_path},
     bounded::{Stop, blocking},
     glob::MAX_GLOB_BYTES,
     registry::describe,
-    report::{Meta, finish, text, unfinished},
+    report::{Meta, finish, refused, text, unfinished},
     shape::{Decl, OPT, REQ, signature},
     walk::{MAX_WALK_ENTRIES, WALK_CUT, files, walk},
 };
@@ -183,6 +183,14 @@ impl Tool for FindFilesTool {
         args: ToolArgs,
     ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
         Box::pin(async move { finish(self.run(context, args).await) })
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        ports: ToolPorts<'a>,
+        args: ToolArgs,
+    ) -> BoxFuture<'a, Result<ToolArgs, agent::Error>> {
+        Box::pin(async move { relative_path(ports, args).await.map_err(refused) })
     }
 }
 

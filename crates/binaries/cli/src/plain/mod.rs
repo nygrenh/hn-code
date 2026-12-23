@@ -97,6 +97,7 @@ fn prompt_line(
             ),
         ),
     };
+    let folder = folder_note(&call.tool, args);
     let args = args.replace(['\n', '\r'], " ");
     let origin = match (call.origin.parent(), script_line(turn, call)) {
         (None, _) => String::new(),
@@ -110,10 +111,16 @@ fn prompt_line(
         )
     });
     format!(
-        "? approval {id}{origin}: {tool} {args}{note}{environment} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
+        "? approval {id}{origin}: {tool} {args}{note}{folder}{environment} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
         id = approval.id,
         tool = call.tool,
     )
+}
+
+/// ` (in crates/foo)` for a command that starts in a subfolder.
+pub(crate) fn folder_note(tool: &str, args: &str) -> String {
+    client_present::args_folder(tool, args)
+        .map_or_else(String::new, |folder| format!(" ({folder})"))
 }
 
 pub(crate) fn content_text(content: &ContentView) -> String {

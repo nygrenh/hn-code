@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use agent::{
     BodyKind, Effect, FieldType, FileChange, OutputKind, PolicySubject, StructuredDiff, Tool,
-    ToolArgs, ToolContext, ToolDescriptor, ToolOutcome,
+    ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolPorts,
 };
 use base::BoxFuture;
 use folder::{EntryKind, ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -11,12 +11,12 @@ use serde::Deserialize;
 use std::{fmt, time::Duration};
 
 use crate::{
-    args::{from_folder, parse, slash_path, workspace_path},
+    args::{from_folder, parse, relative_path, slash_path, workspace_path},
     bounded::blocking,
     diff::file_diff,
     edit::{RESULT, diff_outcome},
     registry::{describe, path_subject},
-    report::{finish, unfinished},
+    report::{finish, refused, unfinished},
     shape::{Decl, REQ, signature},
 };
 
@@ -100,6 +100,14 @@ impl Tool for WriteTool {
         args: ToolArgs,
     ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
         Box::pin(async move { finish(self.run(context, args).await) })
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        ports: ToolPorts<'a>,
+        args: ToolArgs,
+    ) -> BoxFuture<'a, Result<ToolArgs, agent::Error>> {
+        Box::pin(async move { relative_path(ports, args).await.map_err(refused) })
     }
 
     fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {

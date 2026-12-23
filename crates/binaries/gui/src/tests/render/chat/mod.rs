@@ -138,6 +138,38 @@ fn a_write_approval_previews_the_change() {
 }
 
 #[test]
+fn a_command_names_its_subfolder_in_its_card_and_row() {
+    use client_state::view::{ContentView, TranscriptEntry};
+    let shown = |args: &str, asks: bool| {
+        let mut model = crate::demo::model().unwrap();
+        for view in model.transcripts.values_mut() {
+            for turn in &mut std::sync::Arc::make_mut(view).turns {
+                for entry in &mut std::sync::Arc::make_mut(turn).entries {
+                    if let TranscriptEntry::Tool(call) = entry
+                        && call.approval.is_some()
+                    {
+                        call.tool = "run_command".into();
+                        call.args = ContentView::Inline(args.to_owned());
+                        if !asks {
+                            call.approval = None;
+                        }
+                    }
+                }
+            }
+        }
+        texts(&App::new(model, UiState::default(), true, None), false)
+    };
+    let below = r#"{"cwd":"crates/foo","command":"cargo test"}"#;
+    let card = shown(below, true);
+    assert!(card.iter().any(|text| text == "cargo test"), "{card:?}");
+    assert!(card.iter().any(|text| text == "in crates/foo"), "{card:?}");
+    let row = shown(below, false);
+    assert!(has(&row, "cargo test · in crates/foo"), "{row:?}");
+    let top = shown(r#"{"command":"cargo test"}"#, true);
+    assert!(!has(&top, "in crates/foo"), "{top:?}");
+}
+
+#[test]
 fn a_finished_turn_sums_up_its_changes_and_opens_onto_the_files() {
     use client_state::re_exports::BlobDigest;
     use client_state::view::{BlobRefView, DiffFileView, DiffSummaryView, FileChange, TurnState};

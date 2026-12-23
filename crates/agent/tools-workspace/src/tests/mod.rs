@@ -183,3 +183,16 @@ fn identical_texts_have_no_hunks() {
     let diff = file_diff("x".to_owned(), FileChange::Modified, "a\n", "a\n");
     assert!(diff.files.first().expect("file").hunks.is_empty());
 }
+
+#[test]
+fn a_cmd_line_stays_opaque_in_a_subfolder() {
+    let tool = RunCommandTool::for_shell(Cmd).unwrap();
+    for cwd in ["", ".", "sub"] {
+        let json = format!(r#"{{"command":"build.cmd","cwd":"{cwd}"}}"#);
+        assert_eq!(
+            tool.policy_subject(&ToolArgs::try_new(&json).unwrap()),
+            PolicySubject::from_opaque_command("build.cmd"),
+            "{cwd}"
+        );
+    }
+}

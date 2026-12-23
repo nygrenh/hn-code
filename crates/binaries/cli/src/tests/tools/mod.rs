@@ -65,6 +65,24 @@ fn plain_sink_prompts_once_per_approval_and_prints_the_finished_tool_row() {
 }
 
 #[test]
+fn a_prompt_names_the_folder_of_a_command_below_the_top_one() {
+    let prompt = |args: &str| {
+        let mut call = tool_call(false);
+        call.args = client_state::view::ContentView::Inline(args.to_owned());
+        let view = with_tool(view(&[], running()), call);
+        let lines = PlainSink::new().lines(Some(&view));
+        lines
+            .into_iter()
+            .find(|line| line.starts_with("? approval"))
+            .unwrap()
+    };
+    let below = prompt(r#"{"cwd":"crates/foo","command":"cargo test"}"#);
+    assert!(below.contains(" (in crates/foo) "), "{below}");
+    let top = prompt(r#"{"command":"cargo test"}"#);
+    assert!(!top.contains("(in "), "{top}");
+}
+
+#[test]
 fn json_sink_emits_the_approval_request_then_the_tool_call() {
     let mut sink = JsonSink::new();
     let first = sink.records(&waiting());

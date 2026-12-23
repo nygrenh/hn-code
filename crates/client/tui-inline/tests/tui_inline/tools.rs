@@ -475,3 +475,18 @@ fn an_answer_that_replay_has_not_confirmed_reads_as_catching_up() {
     }
     assert_eq!(texts, [0, 1]);
 }
+
+#[test]
+fn a_command_approval_names_its_subfolder_only() {
+    let (vt, mut ui) = started(14, 100);
+    for (args, shown) in [
+        (r#"{"cwd":"crates/foo","command":"cargo test"}"#, 1),
+        (r#"{"command":"cargo test"}"#, 0),
+    ] {
+        let request = ApprovalRequest::new(&approval(3)).with_exact_args(args.to_owned());
+        ui.set_approval(Some(request));
+        ui.draw(None).unwrap();
+        let screen = vt.screen();
+        assert_eq!(count(&screen, "  in crates/foo"), shown, "{screen:#?}");
+    }
+}

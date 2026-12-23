@@ -97,7 +97,7 @@ impl ScriptFacts {
             .take(MAX_RUNNING)
             .map(|child| {
                 let kind = client_present::tool_kind(&child.tool);
-                let subject = cut(&client_present::tool_subject(child));
+                let subject = cut(&client_present::tool_line(child));
                 let verb = client_present::tool_verb(kind, false);
                 RunningChild {
                     kind,

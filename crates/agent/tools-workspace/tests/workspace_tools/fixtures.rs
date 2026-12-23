@@ -105,18 +105,35 @@ impl Fixture {
         ToolContext::new(
             SessionId::random().expect("session id"),
             ToolCallId::random().expect("call id"),
-            ToolPorts {
-                workspace,
-                blocking: pool,
-                executor: &self.executor,
-                blobs: &self.blobs,
-                operations: &self.operations,
-            },
+            self.ports(workspace, pool),
             &self.spool,
             &self.progress,
             cancellation,
             Instant::now() + deadline,
         )
+    }
+
+    fn ports<'a>(
+        &'a self,
+        workspace: Arc<dyn WorkspaceHandle>,
+        blocking: &'a BlockingPool,
+    ) -> ToolPorts<'a> {
+        ToolPorts {
+            workspace,
+            blocking,
+            executor: &self.executor,
+            blobs: &self.blobs,
+            operations: &self.operations,
+        }
+    }
+
+    /// The arguments the engine would record and run, or why the call is refused.
+    pub async fn prepare(&self, name: &str, args: &str) -> Result<ToolArgs, String> {
+        let tool = self.registry.get(name).expect("tool is registered");
+        let ports = self.ports(Arc::new(self.local()), &self.pool);
+        let args = ToolArgs::try_new(args).expect("args");
+        let prepared = tool.prepare(ports, args).await;
+        prepared.map_err(|error| error.message().to_owned())
     }
 
     /// Dispatches `name` through the registry with a 10 s deadline.

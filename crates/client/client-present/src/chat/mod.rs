@@ -99,9 +99,45 @@ pub fn tool_subject(call: &ToolCallView) -> String {
     subject(&call.tool, &call.subject, args).unwrap_or_default()
 }
 
-/// What a finished child acted on.
-pub fn row_subject(row: &ScriptRowView) -> String {
-    subject(&row.tool, &row.subject, Some(&row.args_preview)).unwrap_or_default()
+/// [`tool_subject`] for a row; a command outside the project's top folder also names its folder.
+pub fn tool_line(call: &ToolCallView) -> String {
+    let folder = match &call.args {
+        ContentView::Inline(args) => args_folder(&call.tool, args),
+        ContentView::Blob { .. } => None,
+    };
+    line(tool_subject(call), folder)
+}
+
+/// What a listed child acts on, as [`tool_line`] says it.
+pub fn row_line(row: &ScriptRowView) -> String {
+    let subject = subject(&row.tool, &row.subject, Some(&row.args_preview)).unwrap_or_default();
+    line(subject, args_folder(&row.tool, &row.args_preview))
+}
+
+/// [`args_subject`] as [`tool_line`] says it.
+pub fn args_line(tool: &str, args: &str) -> String {
+    line(args_subject(tool, args), args_folder(tool, args))
+}
+
+fn line(subject: String, folder: Option<String>) -> String {
+    match folder {
+        Some(folder) => {
+            let first = subject.lines().next().unwrap_or_default();
+            format!("{first} · {folder}")
+        }
+        None => subject,
+    }
+}
+
+/// Where a command starts, such as `in crates/foo`; `None` for the project's top folder.
+pub fn args_folder(tool: &str, args: &str) -> Option<String> {
+    if tool_kind(tool) != ToolKind::Run {
+        return None;
+    }
+    let cwd = json_str_field(args, "cwd")?;
+    // A refused call keeps the spelling the model gave.
+    let top = !cwd.starts_with('/') && cwd.split('/').all(|part| matches!(part, "" | "."));
+    (!top).then(|| format!("in {}", cwd.replace(char::is_control, " ")))
 }
 
 /// Whole paths come from the master, normalized; other subjects read best from complete arguments.
@@ -363,6 +399,30 @@ mod tests {
             r##"{"code":"# Find users\nawait tools.search()"}"##,
         );
         assert_eq!(tool_subject(&script), "Find users");
+    }
+
+    #[test]
+    fn a_commands_folder_is_named_unless_it_is_the_top_one() {
+        let args = r#"{"cwd":"crates/foo","command":"cargo test"}"#;
+        let run = call("run_command", args);
+        assert_eq!(tool_line(&run), "cargo test · in crates/foo");
+        assert_eq!(tool_subject(&run), "cargo test");
+        assert_eq!(
+            args_folder("run_command", args).as_deref(),
+            Some("in crates/foo")
+        );
+        let long = r#"{"cwd":"sub","command":"a\nb"}"#;
+        assert_eq!(args_line("run_command", long), "a · in sub");
+        for args in [
+            r#"{"command":"ls"}"#,
+            r#"{"cwd":"","command":"ls"}"#,
+            r#"{"cwd":".","command":"ls"}"#,
+            r#"{"cwd":"./","command":"ls"}"#,
+        ] {
+            assert_eq!(args_line("run_command", args), "ls", "{args}");
+            assert_eq!(args_folder("run_command", args), None, "{args}");
+        }
+        assert_eq!(args_folder("search", args), None);
     }
 
     #[test]

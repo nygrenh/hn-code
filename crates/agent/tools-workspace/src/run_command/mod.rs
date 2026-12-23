@@ -1,23 +1,28 @@
-//! `run_command{command, timeout?}`: a platform shell line in the project folder.
+//! `run_command{command, timeout?, cwd?}`: a platform shell line in the project folder.
 use crate::prelude::*;
 
 use agent::{
     BlobRef, BodyKind, Effect, EffectSet, Entry, FieldType, MAX_TOOL_PREVIEW_BYTES, OperationEnd,
     OperationKind, OutputKind, PolicySubject, ScriptResult, Tool, ToolArgs, ToolContext,
-    ToolDescriptor, ToolOutcome, ToolStatus, Truncation,
+    ToolDescriptor, ToolOutcome, ToolPorts, ToolStatus, Truncation,
 };
 use base::BoxFuture;
-use exec::{CommandLine, CommandRequest, CommandResult, CommandStatus, ExecutionIo};
-use serde::Deserialize;
+use exec::{
+    CommandLine, CommandRequest, CommandResult, CommandStatus, ExecutionIo, RelativeDirectory,
+};
+use folder::WorkspacePath;
+use serde::{Deserialize, Serialize};
 use std::{
     fmt,
+    path::Path,
     time::{Duration, Instant},
 };
 
 use crate::{
-    args::parse,
+    args::{from_folder, parse, slash_path, workspace_path, written},
+    bounded::check,
     registry::describe,
-    report::{Meta, TEXT_MEDIA_TYPE, finish, typed},
+    report::{Meta, TEXT_MEDIA_TYPE, finish, refused, typed},
     shape::{Decl, OPT, REQ, signature},
 };
 
@@ -26,7 +31,7 @@ pub(crate) use shell::Shell;
 mod shell;
 
 const NAME: &str = "run_command";
-const SCHEMA: &str = r#"{"type":"object","properties":{"command":{"type":"string","description":"Shell command line"},"timeout":{"type":"integer","minimum":1,"maximum":1800,"description":"Seconds before the command is stopped; default 120"}},"required":["command"],"additionalProperties":false}"#;
+const SCHEMA: &str = r#"{"type":"object","properties":{"command":{"type":"string","description":"Shell command line"},"cwd":{"type":"string","description":"Only to run in a subfolder: its path relative to the project root. Leave out otherwise; commands start in the project root."},"timeout":{"type":"integer","minimum":1,"maximum":1800,"description":"Seconds before the command is stopped; default 120"}},"required":["command"],"additionalProperties":false}"#;
 const INPUT: &[Decl] = &[
     ("command", FieldType::Text, REQ, "Shell command line."),
     (
@@ -34,6 +39,13 @@ const INPUT: &[Decl] = &[
         FieldType::Int,
         OPT,
         "Seconds before the command is stopped.",
+    ),
+    (
+        "cwd",
+        FieldType::Text,
+        OPT,
+        "Only to run in a subfolder: its path relative to the project root. \
+         Leave out otherwise; commands start in the project root.",
     ),
 ];
 const OUTPUT: &[Decl] = &[
@@ -101,12 +113,56 @@ user then captures and activates again.";
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(120);
 const MAX_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
-#[derive(Deserialize)]
+/// `cwd` is written first, so a cut preview of a long command still names its folder.
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     command: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     timeout: Option<u64>,
+}
+
+impl Args {
+    /// The folder to run in; the root when none is given.
+    fn folder(&self) -> Result<WorkspacePath, Error> {
+        let cwd = self.cwd.as_deref().unwrap_or_default();
+        workspace_path(cwd).map_err(cwd_error)
+    }
+}
+
+/// Says that the folder, not the command, was refused.
+fn cwd_error(error: Error) -> Error {
+    let kind = match error.kind() {
+        ErrorKind::PathEscape | ErrorKind::NotFound => ErrorKind::InvalidArguments,
+        kind => kind,
+    };
+    let message = format!("cwd: {}", error.message());
+    error_base::translate(error, kind, message)
+}
+
+/// Leaves out a `cwd` that names the root and writes any other one relative and checked.
+async fn prepared(ports: ToolPorts<'_>, args: ToolArgs) -> Result<ToolArgs, Error> {
+    let Ok(mut fields) = parse::<Args>(&args) else {
+        return Ok(args);
+    };
+    let Some(cwd) = fields.cwd.take() else {
+        return Ok(args);
+    };
+    fields.cwd = check(&ports, "locate-cwd", move |workspace| {
+        let folder = workspace.locate(Path::new(&cwd)).map_err(from_folder)?;
+        workspace.check_directory(&folder).map_err(from_folder)?;
+        Ok((!folder.is_root()).then(|| slash_path(&folder)))
+    })
+    .await
+    .map_err(cwd_error)?;
+    written(&fields)
+}
+
+/// Whether `program` is found through the folder the command starts in.
+fn names_a_relative_file(program: &str) -> bool {
+    program.contains('/') && !program.starts_with('/')
 }
 
 /// Runs a shell command through the context's executor; see the crate docs.
@@ -143,7 +199,11 @@ impl RunCommandTool {
     }
 
     async fn run(&self, context: ToolContext<'_>, args: ToolArgs) -> Result<ToolOutcome, Error> {
-        let Args { command, timeout } = parse(&args)?;
+        let args: Args = parse(&args)?;
+        let folder = args.folder()?;
+        let Args {
+            command, timeout, ..
+        } = args;
         let requested = requested(timeout)?.unwrap_or(DEFAULT_DEADLINE);
         // The engine's deadline already covers the requested one; never outlive it.
         let timeout = requested.min(context.deadline().saturating_duration_since(Instant::now()));
@@ -160,9 +220,14 @@ impl RunCommandTool {
                 error
             )
         })?;
-        let request = CommandRequest::new(line, timeout)
+        let mut request = CommandRequest::new(line, timeout)
             .and_then(|request| request.with_preview_limit(MAX_TOOL_PREVIEW_BYTES))
             .map_err(|error| tools_workspace_err!(Internal, "command request is invalid", error))?;
+        if !folder.is_root() {
+            let directory = RelativeDirectory::new(folder.as_path())
+                .map_err(|error| tools_workspace_err!(Internal, "cwd is invalid", error))?;
+            request = request.with_directory(directory);
+        }
         let io = ExecutionIo::new(
             context.spool(),
             context.progress(),
@@ -207,14 +272,25 @@ impl RunCommandTool {
             .execute(context.workspace().root(), request, io)
             .await;
         // A refused launch leaves no process behind to account for.
-        let unlaunched = |error: &exec::Error| error.kind() == exec::ErrorKind::EnvironmentChanged;
+        let unlaunched = |error: &exec::Error| {
+            matches!(
+                error.kind(),
+                exec::ErrorKind::EnvironmentChanged | exec::ErrorKind::InvalidDirectory
+            )
+        };
         guard.finish(if result.as_ref().err().is_none_or(unlaunched) {
             OperationEnd::Completed
         } else {
             OperationEnd::Failed
         });
         let result = match result {
-            Err(error) if unlaunched(&error) => {
+            Err(error)
+                if error.kind() == exec::ErrorKind::InvalidDirectory && !folder.is_root() =>
+            {
+                let message = format!("cwd: {}; nothing ran", error.message());
+                return Err(tools_workspace_err!(InvalidArguments, message, error));
+            }
+            Err(error) if error.kind() == exec::ErrorKind::EnvironmentChanged => {
                 let text = "the project's command environment changed before the command started; \
                             nothing ran, and it can be called again";
                 return Ok(ToolOutcome::new(
@@ -249,13 +325,28 @@ impl Tool for RunCommandTool {
         Box::pin(async move { finish(self.run(context, args).await) })
     }
 
+    fn prepare<'a>(
+        &'a self,
+        ports: ToolPorts<'a>,
+        args: ToolArgs,
+    ) -> BoxFuture<'a, Result<ToolArgs, agent::Error>> {
+        Box::pin(async move { prepared(ports, args).await.map_err(refused) })
+    }
+
+    /// `./x` in a subfolder is another file than at the root, so no argv rule may match it.
     fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {
         let Ok(args) = parse::<Args>(args) else {
             return PolicySubject::opaque();
         };
+        let Ok(folder) = args.folder() else {
+            return PolicySubject::opaque();
+        };
+        let elsewhere = |argv: &Vec<String>| {
+            !folder.is_root() && argv.first().is_some_and(|word| names_a_relative_file(word))
+        };
         match self.shell.argv(&args.command) {
-            Some(argv) => PolicySubject::from_argv(argv),
-            None => PolicySubject::from_opaque_command(args.command),
+            Some(argv) if !elsewhere(&argv) => PolicySubject::from_argv(argv),
+            _ => PolicySubject::from_opaque_command(args.command),
         }
     }
 

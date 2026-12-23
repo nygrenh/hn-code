@@ -100,6 +100,7 @@ async fn malformed_arguments_are_error_outcomes() {
         ("write", r#"{"path":"a.txt","contents":"y"}"#),
         ("run_command", r#"{"command":"true","timeout":0}"#),
         ("run_command", r#"{"command":"true","cwd":"/"}"#),
+        ("run_command", r#"{"command":"true","cwd":null,"dir":"a"}"#),
         ("run_command", r#"{"command":"   "}"#),
     ];
     for (tool, args) in calls {

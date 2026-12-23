@@ -53,7 +53,6 @@ async fn supervise(
     let config = executor.config();
     let deadline = started + request.timeout().min(config.max_timeout());
     let cancellation = io.cancellation().clone();
-    let directory = resolve_directory(root, &request).await.map_err(into_port)?;
 
     let permit = tokio::select! {
         biased;
@@ -66,6 +65,8 @@ async fn supervise(
         permit = executor.process_slots().acquire() => permit.map_err(into_port)?,
     };
 
+    // Resolved after the wait for a slot, as the folder may change meanwhile.
+    let directory = resolve_directory(root, &request).await.map_err(into_port)?;
     // Every wait is over, so nothing can change between this answer and the start.
     if !io.may_launch() {
         return Err(into_port(exec_local_err!(

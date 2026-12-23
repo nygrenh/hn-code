@@ -434,7 +434,9 @@ Built-in workspace tools (`hn-code-tools-workspace`):
 - `find_files`: list the project folder's files, optionally by glob or below one folder (`read_workspace`).
 - `edit`: replace text that occurs exactly once in a file (`write_workspace`).
 - `write`: create a file or replace its whole contents (`write_workspace`).
-- `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds (`run_process`, `write_workspace`).
+- `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds; an optional `cwd` starts it in a subfolder instead (`run_process`, `write_workspace`).
+
+Paths are relative to the project folder. An absolute path inside it is turned into the relative one before rules, approvals and clients see it; one outside it is refused. The same holds for `cwd`, which must be an existing folder. It only sets where a command starts: the command can still go elsewhere.
 
 `search` and `find_files` leave out what git ignores unless the call sets `include_ignored`. They follow the `.gitignore` files inside the project folder and its `.git/info/exclude`, and nothing outside it: not your global git ignore file, not the `.gitignore` files above a project that is a subfolder of its repository, and not `info/exclude` in a linked worktree. A file that git tracks although a pattern ignores it is left out too. Naming an ignored folder as `find_files`' `path` lists it, and `read_file` reads ignored files as usual.
 
@@ -468,6 +470,8 @@ hn-code deny <session> <approval> [--reason <text>]
 - `TOOL`: a tool name or `*`.
 - `EFFECT`: `write_workspace` or `run_process`.
 - `MATCHER`: `*` (any arguments, the default), `argv=WORD…` (commands whose argv starts with these space-separated words) or `glob=PATTERN` (paths matching a glob).
+
+An `argv` rule holds in every subfolder a command may start in, unless the program is itself a relative path such as `./build.sh`: that is another file in another folder, so with a `cwd` it needs its own approval or a `*` rule.
 
 For example `hn-code approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. In a project with a [command environment](#command-environment), a `run_process` rule holds only there. The rule counts from then on, also for the later calls of the same script; calls that already wait still need their own answer. The deny reason is shown to the model.
 

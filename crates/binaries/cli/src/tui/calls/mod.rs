@@ -263,7 +263,7 @@ fn row_text(row: &ScriptRowView) -> String {
     } else {
         client_present::tool_request(kind)
     };
-    let subject = client_present::row_subject(row);
+    let subject = client_present::row_line(row);
     let subject = subject.lines().next().unwrap_or_default();
     let state = match row.status {
         Some(status) => client_present::tool_status(status).headline(Case::Lower),

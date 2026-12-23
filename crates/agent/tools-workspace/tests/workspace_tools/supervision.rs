@@ -33,6 +33,10 @@ impl WorkspaceHandle for Gated {
         self.inner.limits()
     }
 
+    fn check_directory(&self, path: &WorkspacePath) -> Result<(), folder::Error> {
+        self.inner.check_directory(path)
+    }
+
     #[expect(
         clippy::unwrap_in_result,
         clippy::panic_in_result_fn,

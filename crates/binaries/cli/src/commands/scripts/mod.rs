@@ -282,7 +282,7 @@ fn call_text(row: &ScriptRowView) -> String {
         row.call_id,
         state_text(row),
         row.tool,
-        one_line(&client_present::row_subject(row)),
+        one_line(&client_present::row_line(row)),
     );
     if let Some(took) = row.duration_ms {
         text.push_str(&format!("  ({})", client_present::duration(took)));

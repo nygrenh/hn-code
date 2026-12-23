@@ -1,14 +1,17 @@
 //! Waits bounded by the call's deadline and cancellation, and supervised blocking work.
 use crate::prelude::*;
 
-use agent::{Entry, OperationEnd, OperationGuard, OperationKind, ToolContext};
+use agent::{Entry, OperationEnd, OperationGuard, OperationKind, ToolContext, ToolPorts};
 use folder::WorkspaceHandle;
 use runtime_base::CancellationToken;
 use std::{
     future::Future,
     sync::{Arc, Mutex, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// How long checking a call's arguments waits for a blocking worker.
+const CHECK_WAIT: Duration = Duration::from_secs(10);
 
 /// How a bounded wait ended.
 pub(crate) enum Step<T> {
@@ -149,6 +152,26 @@ where
             Step::Done(Err(pool_error(error)))
         }
     }
+}
+
+/// Checks the arguments of a call that has not started; `work` only reads.
+///
+/// A dropped future leaves started work to the pool, which waits for it at shutdown.
+pub(crate) async fn check<T, F>(
+    ports: &ToolPorts<'_>,
+    task: &'static str,
+    work: F,
+) -> Result<T, Error>
+where
+    T: Send + 'static,
+    F: FnOnce(&dyn WorkspaceHandle) -> Result<T, Error> + Send + 'static,
+{
+    let workspace = Arc::clone(&ports.workspace);
+    let job = move || work(workspace.as_ref());
+    let run = ports
+        .blocking
+        .run_by(Instant::now() + CHECK_WAIT, task, job);
+    run.await.map_err(pool_error)?
 }
 
 fn take(slot: &Slot) -> Option<OperationGuard> {

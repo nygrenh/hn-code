@@ -115,6 +115,8 @@ The turn engine runs provider rounds (streamed through the `ModelProvider` port)
 
 Tools declare effects: `read_workspace`, `write_workspace`, `run_process`, `network`, `external`. Reads are always allowed. `ask` and `plan` allow only read-only calls; in `agent` mode every other effect needs a session allow-rule or a durable approval. An approval is an `approvals` row plus an `ApprovalRequested` event; the first answer from any client wins, and "remember" adds an allow-rule in the same commit. Approvals have no timeout unless the session policy sets one. A rule that could never apply, such as a read rule, is refused when it is added.
 
+Before policy decides, `Tool::prepare` rewrites a call's arguments to one form: an absolute path inside the project becomes relative, and a `cwd` that names the project folder is dropped. Policy, the log, approvals and the tool all see that form. A call it refuses is not recorded and asks nobody.
+
 **Session defaults** are stored once on the master (`SessionDefaults` in `hn-code-catalog`, read and replaced with `GetSessionDefaults` and `SetSessionDefaults`): the mode, the default model profile, and whether editing and running commands ask or are allowed. `CreateSession` fills a mode or profile it omits from the defaults, and the master writes the allow-rules the defaults grant into the session's genesis commit, so the session starts complete in one operation. A session never changes when the defaults do. A new master starts with `agent` mode and both permissions allowed.
 
 ### Scripts

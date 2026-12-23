@@ -66,3 +66,27 @@ fn public_values_are_send_sync() {
     assert_send_sync::<Box<dyn crate::ChangeTracker>>();
     assert_send_sync::<Box<dyn crate::WorkspaceHandle>>();
 }
+
+#[cfg(windows)]
+#[test]
+fn drive_and_verbatim_spellings_locate_the_same_path() {
+    use crate::{FileLimits, LocalWorkspaceHandle, WorkspaceHandle};
+    let base = std::env::temp_dir().join(format!("hn-code-locate-{}", std::process::id()));
+    std::fs::create_dir_all(base.join("root/src")).expect("root");
+    let root = base.join("root");
+    let handle = LocalWorkspaceHandle::open(&root, FileLimits::DEFAULT).expect("handle");
+    let verbatim = std::fs::canonicalize(&root).expect("verbatim");
+    let want = WorkspacePath::new("src/a.rs").expect("path");
+    for given in [root.join("src/a.rs"), verbatim.join("src").join("a.rs")] {
+        assert_eq!(handle.locate(&given).expect("inside"), want, "{given:?}");
+    }
+    for outside in [
+        base.join("root2"),
+        PathBuf::from("\\\\src"),
+        PathBuf::from("C:src"),
+    ] {
+        let error = handle.locate(&outside).expect_err("outside");
+        assert_eq!(error.kind(), ErrorKind::PathEscape, "{outside:?}");
+    }
+    std::fs::remove_dir_all(&base).expect("cleanup");
+}

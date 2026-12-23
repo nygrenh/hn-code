@@ -83,6 +83,11 @@ async fn the_system_prompt_ends_with_the_script_tools_text_for_the_mode() {
     let requests = harness.provider.requests.lock().expect("lock").clone();
     let system = requests[0].system().expect("system prompt").to_owned();
     assert!(system.ends_with("callable: read"), "{system}");
+    let folder = "Commands start there and tool paths are relative to it; \
+                  prefer relative paths, and there is no need to `cd` to it.\n";
+    let (before, _) = system.split_once(folder).expect("folder advice");
+    let named = before.lines().last().expect("folder line");
+    assert!(named.starts_with("Current working directory: /"), "{named}");
 }
 
 async fn set_mode(harness: &Harness, handle: &SessionHandle, mode: Mode) {

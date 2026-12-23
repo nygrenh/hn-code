@@ -26,6 +26,8 @@ const MAX_DIFF_BYTES: usize = 256 * 1024;
 pub(crate) struct ExactArgs {
     /// The command, path or pattern.
     pub(crate) subject: String,
+    /// Where a command starts, unless in the project's top folder.
+    pub(crate) folder: Option<String>,
     /// The change an edit or write makes.
     pub(crate) change: Vec<DiffLine>,
     /// A long command, or the raw arguments when nothing shorter says it all.
@@ -82,6 +84,7 @@ impl ExactArgs {
         };
         Self {
             subject,
+            folder: client_present::args_folder(tool, whole),
             change,
             text: text.into(),
             hidden,
@@ -264,6 +267,9 @@ mod tests {
         assert_eq!((long.subject.as_str(), &*long.text), ("", "cat <<E\na\nE"));
         let short = ExactArgs::new("run_command", r#"{"command":"ls -l"}"#);
         assert_eq!((short.subject.as_str(), &*short.text), ("ls -l", ""));
+        assert_eq!(short.folder, None);
+        let below = ExactArgs::new("run_command", r#"{"cwd":"a/b","command":"ls"}"#);
+        assert_eq!(below.folder.as_deref(), Some("in a/b"));
     }
 
     #[test]

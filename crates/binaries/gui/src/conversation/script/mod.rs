@@ -200,7 +200,7 @@ fn pager<'a>(
 
 fn history_row<'a>(cx: TranscriptCtx<'a>, child: &ScriptRowView) -> Element<'a, Message> {
     let kind = client_present::tool_kind(&child.tool);
-    let subject = client_present::row_subject(child);
+    let subject = client_present::row_line(child);
     let subject = subject.lines().next().unwrap_or_default().to_owned();
     let verb = client_present::tool_verb(kind, child.status.is_some());
     let head = ToolRow::new(tool::icon_of(kind), verb, subject);

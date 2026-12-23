@@ -179,7 +179,7 @@ pub(super) fn view<'a>(
         row,
     };
     let (toggle, more) = (key(RowId::Tool(t.id)), key(RowId::ToolMore(t.id)));
-    let subject = client_present::tool_subject(t);
+    let subject = client_present::tool_line(t);
     let lines = change(t);
     let done = matches!(t.state, ToolCallState::Completed(_));
     let head = ToolRow::new(

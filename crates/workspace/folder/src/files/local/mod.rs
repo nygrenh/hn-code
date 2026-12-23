@@ -127,6 +127,17 @@ impl LocalWorkspaceHandle {
         }
     }
 
+    fn existing_directory(&self, path: &WorkspacePath) -> Result<PathBuf, Error> {
+        let real = self.existing(path, Final::Follow)?;
+        if !fs::metadata(&real).map_err(io_error)?.is_dir() {
+            return Err(folder_err!(
+                InvalidRequest { field: "path" },
+                "workspace path is not a directory"
+            ));
+        }
+        Ok(real)
+    }
+
     fn write_new(&self, target: &Path, contents: &[u8]) -> Result<(), Error> {
         let parent = target
             .parent()
@@ -188,6 +199,10 @@ impl WorkspaceHandle for LocalWorkspaceHandle {
         self.limits
     }
 
+    fn check_directory(&self, path: &WorkspacePath) -> Result<(), Error> {
+        self.existing_directory(path).map(drop)
+    }
+
     fn read(&self, path: &WorkspacePath, window: ReadWindow) -> Result<FileRead, Error> {
         let real = self.existing(path, Final::Follow)?;
         let mut file = File::open(&real).map_err(io_error)?;
@@ -237,13 +252,7 @@ impl WorkspaceHandle for LocalWorkspaceHandle {
     }
 
     fn walk(&self, path: &WorkspacePath, limits: WalkLimits) -> Result<Listing, Error> {
-        let real = self.existing(path, Final::Follow)?;
-        if !fs::metadata(&real).map_err(io_error)?.is_dir() {
-            return Err(folder_err!(
-                InvalidRequest { field: "path" },
-                "workspace path is not a directory"
-            ));
-        }
+        let real = self.existing_directory(path)?;
         walk::walk(&self.root, &real, path, limits, self.hidden.as_deref())
     }
 }

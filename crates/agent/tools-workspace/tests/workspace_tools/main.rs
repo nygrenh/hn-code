@@ -12,6 +12,7 @@ mod environments;
 mod files;
 mod find_files;
 mod fixtures;
+mod prepare;
 mod read_windows;
 mod registry;
 mod result_shapes;

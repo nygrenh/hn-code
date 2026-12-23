@@ -126,14 +126,15 @@ fn approval_text(
     full: Option<&str>,
     own: Option<DeviceId>,
 ) -> String {
+    let args = full.unwrap_or(&approval.args_preview);
     let mut text = format!(
-        "{}  {}  {}  {}: {}",
+        "{}  {}  {}  {}: {}{}",
         approval.session.id(),
         approval.approval,
         client_present::approval_state(approval.state).headline(client_present::Case::Lower),
         approval.tool,
-        full.unwrap_or(&approval.args_preview)
-            .replace(['\n', '\r'], " "),
+        args.replace(['\n', '\r'], " "),
+        crate::plain::folder_note(&approval.tool, args),
     );
     if full.is_none() && approval.args.is_some() {
         text.push_str(&format!(
