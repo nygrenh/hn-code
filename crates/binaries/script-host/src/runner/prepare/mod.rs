@@ -13,6 +13,15 @@ use super::GLOBALS;
 use crate::{preflight, shape, sites::CallSites};
 
 const STUBS: &str = "tools_stub.pyi";
+/// Monty's stub of `asyncio`, with overloads that type each awaitable of `gather` by itself.
+const ASYNCIO: SourceFile<'static> = SourceFile {
+    source_code: include_str!("asyncio.pyi"),
+    path: "asyncio.pyi",
+};
+const CONFIG: TypeCheckingConfig = TypeCheckingConfig {
+    format: TypeCheckingFormat::Concise,
+    color: false,
+};
 const MAX_NESTING: usize = 4096;
 /// Most diagnostics reported at once.
 const MAX_FINDINGS: usize = 8;
@@ -32,19 +41,25 @@ pub(super) fn prepare(source: &str, catalog: &Catalog) -> Result<(MontyRun, Call
     .map_err(|error| rejected(&error, lead))?;
     let parsed = ruff_python_parser::parse_module(source)
         .map_err(|error| host_err!(Check, format!("invalid python source: {error}")))?;
-    let findings = preflight::check(source, parsed.syntax());
+    let findings = preflight::check(source, &parsed);
     if !findings.is_empty() {
         return Err(host_err!(Check, first_findings(&findings)));
     }
     let mut checker = TypeChecker::default();
+    // A checked file stays importable for later checks and comes before Monty's own stubs.
+    if source.contains("asyncio")
+        && let Some(diagnostics) = checker
+            .run(&ASYNCIO, None, CONFIG)
+            .map_err(|error| host_err!(Checker, format!("type checker failed: {error}")))?
+    {
+        let message = format!("asyncio declarations are invalid: {diagnostics}");
+        return Err(host_err!(Checker, message));
+    }
     let diagnostics = checker
         .run(
             &SourceFile::new(source, SCRIPT),
             Some(&SourceFile::new(&catalog.stubs, STUBS)),
-            TypeCheckingConfig {
-                format: TypeCheckingFormat::Concise,
-                color: false,
-            },
+            CONFIG,
         )
         .map_err(|error| host_err!(Checker, format!("type checker failed: {error}")))?;
     if let Some(diagnostics) = diagnostics {
@@ -129,3 +144,6 @@ fn os_policy() -> OsPolicy {
         ..OsPolicy::default()
     }
 }
+
+#[cfg(test)]
+mod tests;

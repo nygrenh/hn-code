@@ -65,6 +65,27 @@ async fn findings_are_located_and_hinted() {
             "import asyncio\nawait asyncio.gather(tools.read_file(path='a'), return_exceptions=True)",
             &["try/except"],
         ),
+        (
+            "import asyncio\nawait asyncio.gather(recall('00000000'), recall('00000001'))",
+            &[
+                "script.py:2:22:",
+                "`recall` returns its value directly and is not awaited",
+                "   2 | await asyncio.gather(recall(",
+            ],
+        ),
+        // Only the interpreter sees these.
+        (
+            "import asyncio\ncalls = [load('a'), load('b')]\nawait asyncio.gather(*calls)",
+            &["script.py:3:", "recall, load and the other helpers return"],
+        ),
+        (
+            "x = load('a')\nawait x",
+            &["script.py:2:", "recall, load and the other helpers return"],
+        ),
+        (
+            "x = read_output('00000000')\nawait x",
+            &["script.py:2:", "recall, load and the other helpers return"],
+        ),
         ("open('/etc/passwd')", &["script.py:1:"]),
         // Names results do not have.
         (
@@ -140,6 +161,14 @@ async fn many_findings_are_bounded() {
     let text = summary(&"print(missing)\n".repeat(30)).await;
     assert!(text.contains("22 more findings omitted"), "{text}");
     assert!(text.len() <= 2100);
+}
+
+/// The longest error of a tool, that of `edit`, reaches the model whole and on its own lines.
+#[tokio::test]
+async fn a_long_error_of_a_tool_is_not_cut() {
+    let text =
+        summary("raise RuntimeError('edit failed\\n' + '    1 | line\\n' * 75 + 'end')").await;
+    assert!(text.contains("\n    1 | line\nend"), "{text}");
 }
 
 #[tokio::test]

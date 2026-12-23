@@ -5,7 +5,22 @@ use ruff_python_ast::{
     Expr, ExprCall, ModModule, Number, Stmt,
     visitor::{Visitor, walk_expr, walk_stmt},
 };
+use ruff_python_parser::Parsed;
 use ruff_text_size::{Ranged, TextRange, TextSize};
+
+use crate::sites::Names;
+
+/// Functions that answer at once, so their value is never awaited.
+const DIRECT: [&str; 8] = [
+    "store",
+    "load",
+    "delete",
+    "describe_tool",
+    "read_output",
+    "recall",
+    "recent_calls",
+    "shape",
+];
 
 /// Names a script cannot rebind. `shape` is left out: it is a common variable name.
 const RESERVED: [&str; 9] = [
@@ -21,13 +36,15 @@ const RESERVED: [&str; 9] = [
 ];
 
 /// Returns located findings, one per line; empty when there are none.
-pub(crate) fn check(source: &str, module: &ModModule) -> String {
+pub(crate) fn check(source: &str, parsed: &Parsed<ModModule>) -> String {
+    let names = Names::scan(source, parsed);
     let mut scan = Scan {
         source,
+        names: &names,
         depth: 0,
         findings: Vec::new(),
     };
-    scan.visit_body(&module.body);
+    scan.visit_body(&parsed.syntax().body);
     scan.findings.join("\n")
 }
 
@@ -47,6 +64,7 @@ fn position(source: &str, offset: TextSize) -> String {
 
 struct Scan<'a> {
     source: &'a str,
+    names: &'a Names,
     /// Enclosing functions and classes; reserved names matter only at module level.
     depth: usize,
     findings: Vec<String>,
@@ -64,6 +82,45 @@ impl Scan<'_> {
                 range,
                 &format!("`{name}` is provided by the script API; use another name"),
             );
+        }
+    }
+
+    /// Reports an awaited `value` that calls a function in [`DIRECT`], once per function.
+    fn awaited(&mut self, value: &Expr) {
+        if let Expr::Call(call) = value
+            && let Expr::Name(name) = call.func.as_ref()
+            && DIRECT.contains(&name.id.as_str())
+            && self.names.genuine(name.id.as_str())
+        {
+            let name = name.id.as_str();
+            let message = format!(
+                "`{name}` returns its value directly and is not awaited; call `{name}(...)` without await or gather"
+            );
+            if !self.findings.iter().any(|known| known.ends_with(&message)) {
+                self.report(call.range(), &message);
+            }
+        }
+    }
+
+    fn gathered(&mut self, call: &ExprCall) {
+        if !self.names.is_gather(call) {
+            return;
+        }
+        if let Some(keyword) = call.arguments.keywords.first() {
+            self.report(
+                keyword.range(),
+                "`gather` takes only calls, no keyword arguments; to go on after a failed call, use try/except inside an async function per call",
+            );
+        }
+        for argument in &call.arguments.args {
+            match argument {
+                Expr::Starred(starred) => match starred.value.as_ref() {
+                    Expr::List(list) => list.elts.iter().for_each(|item| self.awaited(item)),
+                    Expr::ListComp(list) => self.awaited(&list.elt),
+                    _ => {}
+                },
+                _ => self.awaited(argument),
+            }
         }
     }
 
@@ -123,7 +180,11 @@ impl<'a> Visitor<'a> for Scan<'a> {
     fn visit_expr(&mut self, expr: &'a Expr) {
         match expr {
             Expr::Name(name) if !name.ctx.is_load() => self.bound(name.id.as_str(), name.range()),
-            Expr::Call(call) => self.sleep(call),
+            Expr::Await(awaited) => self.awaited(&awaited.value),
+            Expr::Call(call) => {
+                self.sleep(call);
+                self.gathered(call);
+            }
             _ => {}
         }
         walk_expr(self, expr);

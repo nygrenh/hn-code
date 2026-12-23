@@ -2631,6 +2631,7 @@ dependencies = [
  "monty-alloc",
  "monty-type-checking",
  "monty-types",
+ "monty-typeshed",
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",

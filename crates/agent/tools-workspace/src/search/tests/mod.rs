@@ -8,7 +8,7 @@ use folder::{FileLimits, LocalWorkspaceHandle, WorkspacePath};
 
 use super::{
     DEFAULT_MATCHES, MAX_MATCHES, SCHEMA,
-    scan::{Keep, compile, scan},
+    scan::{Keep, Search, compile},
 };
 use crate::{bounded::Stop, walk::walk};
 
@@ -25,8 +25,20 @@ fn a_count_stopped_by_the_deadline_is_truncated() {
     let workspace = LocalWorkspaceHandle::open(&root, FileLimits::DEFAULT).unwrap();
     let listing = walk(&workspace, &WorkspacePath::root(), false).unwrap();
     let matcher = compile("search", true).unwrap();
-    let stop = Stop::expired();
-    let found = scan(&workspace, &listing, &matcher, None, Keep::Count, &stop).unwrap();
-    assert_eq!((found.total(), found.reason()), (None, Some("stopped")));
-    assert!(found.header().contains("stopped early"));
+    let search = Search {
+        workspace: &workspace,
+        matcher: &matcher,
+        keep: Keep::Count,
+        stop: &Stop::expired(),
+    };
+    let file = WorkspacePath::new("mod.rs").unwrap();
+    for (found, advice) in [
+        (search.walked(&listing, None), "set path to a subfolder"),
+        (search.named(&file), "search again"),
+    ] {
+        let found = found.unwrap();
+        assert_eq!((found.total(), found.reason()), (None, Some("stopped")));
+        assert!(found.header().contains("stopped early"));
+        assert!(found.header().ends_with(advice), "{}", found.header());
+    }
 }

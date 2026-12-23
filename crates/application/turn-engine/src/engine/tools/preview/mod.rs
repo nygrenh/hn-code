@@ -7,9 +7,11 @@ use crate::prelude::*;
 
 use std::sync::{Mutex, PoisonError};
 
-use agent::{MAX_TOOL_PREVIEW_BYTES, OutputWrite, ScriptOutput};
+use agent::{CallIdPrefix, MAX_TOOL_PREVIEW_BYTES, OutputWrite, ScriptOutput};
+use session::re_exports::ToolCallId;
 
-const MARKER_BYTES: usize = 64;
+/// Room for the marker with four counts of 20 digits.
+const MARKER_BYTES: usize = 224;
 const HALF_BYTES: usize = (MAX_TOOL_PREVIEW_BYTES - MARKER_BYTES) / 2;
 
 #[derive(Default)]
@@ -25,13 +27,16 @@ struct Kept {
 /// Forwards prints and remembers a bounded head and tail of what was accepted.
 pub(super) struct PreviewOutput<'a> {
     inner: &'a dyn ScriptOutput,
+    /// The script, whose whole output can be recalled.
+    script: ToolCallId,
     kept: Mutex<Kept>,
 }
 
 impl<'a> PreviewOutput<'a> {
-    pub(super) fn new(inner: &'a dyn ScriptOutput) -> Self {
+    pub(super) fn new(inner: &'a dyn ScriptOutput, script: ToolCallId) -> Self {
         Self {
             inner,
+            script,
             kept: Mutex::new(Kept::default()),
         }
     }
@@ -42,13 +47,13 @@ impl<'a> PreviewOutput<'a> {
         if kept.total == kept.head.len() {
             return kept.head.clone();
         }
-        kept.ends()
+        kept.ends(self.script)
     }
 }
 
 impl Kept {
     /// Both ends, cut at line ends when each has one, around a marker of what is left out.
-    fn ends(&self) -> String {
+    fn ends(&self, script: ToolCallId) -> String {
         let head_end = self.head.floor_char_boundary(HALF_BYTES);
         let head = self.head.get(..head_end).unwrap_or_default();
         // The text right after a short tail is still in the head.
@@ -66,10 +71,15 @@ impl Kept {
             let lines = self.newlines + usize::from(!tail.ends_with('\n'));
             let first = head.lines().count() + 1;
             let last = lines - tail.lines().count();
-            return format!("{head}[... lines {first}-{last} of {lines} not shown ...]\n{tail}");
+            let omitted = self.total - head.len() - tail.len();
+            let what = format!(
+                "lines {first}-{last} of the {lines} this script printed ({omitted} bytes)"
+            );
+            return format!("{head}{}{tail}", marker(&what, script));
         }
         let omitted = self.total - head.len() - tail.len();
-        format!("{head}\n[... {omitted} bytes not shown ...]\n{tail}")
+        let what = format!("{omitted} of the {} bytes this script printed", self.total);
+        format!("{head}\n{}{tail}", marker(&what, script))
     }
 }
 
@@ -98,6 +108,14 @@ impl ScriptOutput for PreviewOutput<'_> {
         }
         written
     }
+}
+
+/// The line in place of `what`; it tells the model that it has not read that part.
+fn marker(what: &str, script: ToolCallId) -> String {
+    let id = CallIdPrefix::short(script);
+    format!(
+        "[... NOT SHOWN: {what}. You have not read them; recall(\"{id}\")[\"text\"] has the whole output ...]\n"
+    )
 }
 
 fn last_bytes(text: &str, max: usize) -> &str {

@@ -10,7 +10,8 @@ use crate::catalog::{ScriptCatalog, nearest};
 /// Largest rendered text of all findings.
 pub(super) const MAX_TEXT: usize = 2048;
 const MAX_FINDINGS: usize = 8;
-const MAX_MESSAGE: usize = 600;
+/// Holds the longest error of a tool, that of `edit` with its excerpt.
+const MAX_MESSAGE: usize = 1200;
 const MAX_LINE_CHARS: usize = 160;
 const FILE: &str = "script.py:";
 
@@ -165,6 +166,19 @@ fn hint(finding: &str, catalog: &ScriptCatalog) -> Option<String> {
     }
     if finding.contains("CoroutineType") || finding.contains("unused-awaitable") {
         return Some("tool calls return their result only after `await`".to_owned());
+    }
+    if [
+        "or an awaitable is required",
+        "object can't be awaited",
+        "is not awaitable",
+    ]
+    .iter()
+    .any(|text| finding.contains(text))
+    {
+        return Some(
+            "await only tools calls and async functions; recall, load and the other helpers return their value directly and are not awaited"
+                .to_owned(),
+        );
     }
     if finding.contains("cannot suspend") {
         return Some(

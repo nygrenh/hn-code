@@ -48,6 +48,22 @@ async fn scripts_work_on_records_directly() {
     );
 }
 
+/// The values are where the declared types say, for both ways to take a gather apart.
+#[tokio::test]
+async fn different_tools_in_one_gather_keep_their_own_results() {
+    let engine = Engine::new(|name, _| {
+        if name == "search" {
+            Plan::Data(many(2))
+        } else {
+            ok("a\n")
+        }
+    });
+    let code = "import asyncio\nfile, found = await asyncio.gather(tools.read_file(path='a'), tools.search(pattern='x'))\nprint(file['text'].strip(), found['total'])\nr = await asyncio.gather(tools.search(pattern='x'), tools.read_file(path='a'), tools.find_files())\nprint(r[0]['total'], r[1]['path'], len(r), [len(x) > 3 for x in r[:2]])\nfirst, *rest = r\nprint(first['total'], len(rest))";
+    let outcome = run(&engine, code).await;
+    assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
+    assert_eq!(engine.printed(), "a 2\n2 a 3 [True, True]\n2 2\n");
+}
+
 /// The largest lists a result can have reach the script, several at once.
 #[tokio::test]
 async fn full_lists_reach_the_script() {

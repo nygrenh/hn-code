@@ -14,7 +14,7 @@ use ruff_python_ast::{
 use ruff_python_parser::Parsed;
 use ruff_text_size::Ranged;
 
-use names::Names;
+pub(crate) use names::Names;
 
 mod names;
 
@@ -96,7 +96,7 @@ impl Scan<'_> {
 
     fn awaited(&mut self, call: &ExprCall, await_range: SourceRange) {
         self.record(call, CallSite::Awaited);
-        if !self.is_gather(call) || !call.arguments.keywords.is_empty() {
+        if !self.names.is_gather(call) || !call.arguments.keywords.is_empty() {
             return;
         }
         let once = CallSite::Gathered {
@@ -131,18 +131,6 @@ impl Scan<'_> {
                 },
                 _ => {}
             }
-        }
-    }
-
-    fn is_gather(&self, call: &ExprCall) -> bool {
-        match call.func.as_ref() {
-            Expr::Attribute(function) => {
-                function.attr.as_str() == "gather"
-                    && matches!(function.value.as_ref(), Expr::Name(name) if name.id.as_str() == "asyncio")
-                    && self.names.asyncio_imported()
-            }
-            Expr::Name(name) => name.id.as_str() == "gather" && self.names.gather_imported(),
-            _ => false,
         }
     }
 

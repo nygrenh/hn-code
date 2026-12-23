@@ -8,7 +8,7 @@ use crate::prelude::*;
 use std::collections::BTreeMap;
 
 use ruff_python_ast::{
-    Alias, Expr, Stmt,
+    Alias, Expr, ExprCall, Stmt,
     token::TokenKind,
     visitor::{Visitor, walk_expr, walk_stmt},
 };
@@ -34,7 +34,7 @@ const DETACHERS: [&str; 4] = ["create_task", "ensure_future", "wait", "TaskGroup
 
 /// How often each identifier occurs, and how often it is only read or imported.
 #[derive(Default)]
-pub(super) struct Names {
+pub(crate) struct Names {
     total: BTreeMap<String, usize>,
     harmless: BTreeMap<String, usize>,
     asyncio_imports: usize,
@@ -44,7 +44,7 @@ pub(super) struct Names {
 }
 
 impl Names {
-    pub(super) fn scan(source: &str, parsed: &Parsed<ruff_python_ast::ModModule>) -> Self {
+    pub(crate) fn scan(source: &str, parsed: &Parsed<ruff_python_ast::ModModule>) -> Self {
         let mut names = Self::default();
         for token in parsed.tokens() {
             match token.kind() {
@@ -63,27 +63,40 @@ impl Names {
     }
 
     /// Whether `name` is never rebound, so every use means its import or injected global.
-    pub(super) fn genuine(&self, name: &str) -> bool {
+    pub(crate) fn genuine(&self, name: &str) -> bool {
         !self.escapes && self.total.get(name) == self.harmless.get(name)
     }
 
     /// Whether `asyncio` is the module of that name.
-    pub(super) fn asyncio_imported(&self) -> bool {
+    fn asyncio_imported(&self) -> bool {
         self.asyncio_imports > 0 && self.genuine("asyncio")
     }
 
     /// Whether a bare `gather` is `asyncio.gather`.
-    pub(super) fn gather_imported(&self) -> bool {
+    fn gather_imported(&self) -> bool {
         self.gather_imports > 0 && self.genuine("gather")
     }
 
+    /// Whether `call` is certainly one of `asyncio.gather`.
+    pub(crate) fn is_gather(&self, call: &ExprCall) -> bool {
+        match call.func.as_ref() {
+            Expr::Attribute(function) => {
+                function.attr.as_str() == "gather"
+                    && matches!(function.value.as_ref(), Expr::Name(name) if name.id.as_str() == "asyncio")
+                    && self.asyncio_imported()
+            }
+            Expr::Name(name) => name.id.as_str() == "gather" && self.gather_imported(),
+            _ => false,
+        }
+    }
+
     /// Whether an exception may be caught, so an abandoned expression can run again.
-    pub(super) const fn swallows(&self) -> bool {
+    pub(crate) const fn swallows(&self) -> bool {
         self.swallows
     }
 
     /// How often `name` occurs in any role.
-    pub(super) fn count(&self, name: &str) -> usize {
+    pub(crate) fn count(&self, name: &str) -> usize {
         self.total.get(name).copied().unwrap_or_default()
     }
 

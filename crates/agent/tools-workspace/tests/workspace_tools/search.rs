@@ -159,3 +159,92 @@ async fn count_only_counts_past_the_match_bound_without_text() {
     assert_eq!(outcome.summary(), "6001 matches in 2 files\n");
     assert!(outcome.output().is_none());
 }
+
+#[tokio::test]
+async fn a_path_that_is_a_file_searches_only_that_file() {
+    let fixture = Fixture::new();
+    fixture.write("docs/a.md", "needle\nhay\nneedle two\n");
+    fixture.write("docs/b.md", "needle\n");
+    let outcome = fixture
+        .call("search", r#"{"pattern":"needle","path":"docs/a.md"}"#)
+        .await;
+    assert_eq!(
+        outcome.summary(),
+        "2 matches in 1 files\ndocs/a.md:1: needle\ndocs/a.md:3: needle two"
+    );
+    let args = r#"{"pattern":"needle","path":"./docs/a.md","count_only":true}"#;
+    assert_eq!(fixture.data("search", args).await["total"], 2);
+    let limited = fixture
+        .call(
+            "search",
+            r#"{"pattern":"needle","path":"docs/a.md","max_matches":1}"#,
+        )
+        .await;
+    let summary = limited.summary();
+    assert!(
+        summary.contains("to continue, raise max_matches or make pattern more specific\n"),
+        "{summary}"
+    );
+}
+
+/// Naming a file is a clear request, so neither ignore rules nor the glob leave it out.
+#[tokio::test]
+async fn a_named_file_is_searched_whatever_git_or_the_glob_say() {
+    let fixture = Fixture::new();
+    fixture.write(".gitignore", "out/\n*.log\n");
+    fixture.write("out/a.txt", "needle\n");
+    fixture.write("b.log", "needle\n");
+    for (path, extra) in [
+        ("out/a.txt", ""),
+        ("b.log", ""),
+        ("b.log", r#","path_glob":"*.rs""#),
+    ] {
+        let args = format!(r#"{{"pattern":"needle","path":"{path}"{extra}}}"#);
+        let outcome = fixture.call("search", &args).await;
+        assert_eq!(
+            outcome.summary(),
+            format!("1 matches in 1 files\n{path}:1: needle"),
+            "{args}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_named_file_stays_confined_and_bounded() {
+    let fixture = Fixture::new();
+    fixture.write("real.txt", "needle\n");
+    fixture.write(".git/config", "needle\n");
+    fixture.write("bin", b"needle\0\n");
+    fixture.write("big.txt", "needle\n".repeat(200_000));
+    let link = |target: &std::path::Path, name: &str| symlink(target, &fixture.root().join(name));
+    link(&fixture.outside().join("secret"), "escape");
+    link(&fixture.outside(), "dir");
+    link(&fixture.root().join("nowhere"), "dangling");
+    link(&fixture.root().join(".git/config"), "meta");
+    link(&fixture.root().join("real.txt"), "inside");
+    let socket = fixture.root().join("socket");
+    let _socket = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    for (path, wanted) in [
+        ("escape", "outside the workspace"),
+        ("dir/secret", "outside the workspace"),
+        ("dangling", "target does not exist"),
+        ("meta", "git metadata"),
+        (".git/config", "git metadata"),
+        ("../outside/secret", "leaves the workspace"),
+        ("missing.txt", "does not exist"),
+        ("real.txt/more", "does not exist"),
+        ("socket", "not a file or folder"),
+    ] {
+        let args = format!(r#"{{"pattern":"needle","path":"{path}"}}"#);
+        let outcome = fixture.call("search", &args).await;
+        let message = error_message(&outcome);
+        assert!(message.contains(wanted), "{path}: {message}");
+    }
+    let inside = r#"{"pattern":"needle","path":"inside"}"#;
+    let inside = fixture.call("search", inside).await;
+    assert_eq!(inside.summary(), "1 matches in 1 files\ninside:1: needle");
+    for path in ["bin", "big.txt"] {
+        let args = format!(r#"{{"pattern":"needle","path":"{path}"}}"#);
+        assert_eq!(fixture.data("search", &args).await["skipped"], 1, "{path}");
+    }
+}

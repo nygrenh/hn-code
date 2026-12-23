@@ -20,7 +20,7 @@ regex = { workspace = true }
 runtime-base = { workspace = true }
 serde = { workspace = true }
 # edit/write: line diffs with a time bound.
-similar = { workspace = true }
+similar = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["macros", "time"] }
 folder = { workspace = true }
 

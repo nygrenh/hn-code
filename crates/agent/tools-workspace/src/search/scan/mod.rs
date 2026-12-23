@@ -1,12 +1,13 @@
-//! Matching the lines of the walked files within the match, size and time bounds.
+//! Matching the lines of the walked files or of one named file within the match, size and time bounds.
 use crate::prelude::*;
 
 use agent::{FieldValue, MAX_RESULT_LIST_ITEMS, Records};
-use folder::{Listing, ReadWindow, WorkspaceHandle};
+use folder::{FileRead, Listing, ReadWindow, WorkspaceHandle, WorkspacePath};
 use regex::{Regex, RegexBuilder};
 
 use super::{COUNT, MATCH, MAX_MATCHES};
 use crate::{
+    args::{from_folder, slash_path},
     bounded::Stop,
     report::{int, push},
     shape::MAX_LIST_BYTES,
@@ -52,10 +53,12 @@ pub(super) struct Found {
     size_bound: bool,
     walk_bound: bool,
     stopped: bool,
+    /// Only one named file was searched.
+    single: bool,
 }
 
 impl Found {
-    fn new(walk_bound: bool) -> Self {
+    fn new(walk_bound: bool, single: bool) -> Self {
         Self {
             lines: Vec::new(),
             matches: MATCH.list(),
@@ -70,6 +73,7 @@ impl Found {
             size_bound: false,
             walk_bound,
             stopped: false,
+            single,
         }
     }
 
@@ -99,6 +103,15 @@ impl Found {
 
     /// How the next search gets the matches this one left out.
     fn advice(&self) -> &'static str {
+        if self.single {
+            return if self.stopped {
+                "search again"
+            } else if self.match_bound.is_some_and(|limit| limit < MAX_MATCHES) {
+                "raise max_matches or make pattern more specific"
+            } else {
+                "make pattern more specific"
+            };
+        }
         if self.walk_bound || self.stopped {
             // `path_glob` applies after the walk.
             "set path to a subfolder"
@@ -188,36 +201,71 @@ pub(super) fn compile(pattern: &str, literal: bool) -> Result<Regex, Error> {
         })
 }
 
-pub(super) fn scan(
-    workspace: &dyn WorkspaceHandle,
-    listing: &Listing,
-    matcher: &Regex,
-    path_glob: Option<&str>,
-    keep: Keep,
-    stop: &Stop,
-) -> Result<Found, Error> {
-    let max_bytes = MAX_FILE_BYTES.min(workspace.limits().max_read_bytes());
-    let mut found = Found::new(listing.is_truncated());
-    for (entry, path) in files(listing, path_glob) {
-        if stop.reached() {
-            found.stopped = true;
-            break;
-        }
-        if entry.size() > max_bytes {
-            found.skipped += 1;
-            continue;
-        }
-        let read = match workspace.read(entry.path(), ReadWindow::head(max_bytes)) {
-            Ok(read) => read,
-            // Changed or removed since the walk; skip it.
-            Err(_) => {
+/// What one search goes through.
+pub(super) struct Search<'a> {
+    pub(super) workspace: &'a dyn WorkspaceHandle,
+    pub(super) matcher: &'a Regex,
+    pub(super) keep: Keep,
+    pub(super) stop: &'a Stop,
+}
+
+impl Search<'_> {
+    /// Searches the files of `listing` that match `path_glob`.
+    pub(super) fn walked(
+        &self,
+        listing: &Listing,
+        path_glob: Option<&str>,
+    ) -> Result<Found, Error> {
+        let max_bytes = self.max_bytes();
+        let mut found = Found::new(listing.is_truncated(), false);
+        for (entry, path) in files(listing, path_glob) {
+            if self.stop.reached() {
+                found.stopped = true;
+                break;
+            }
+            if entry.size() > max_bytes {
                 found.skipped += 1;
                 continue;
             }
-        };
+            let Ok(read) = self
+                .workspace
+                .read(entry.path(), ReadWindow::head(max_bytes))
+            else {
+                // Changed or removed since the walk; skip it.
+                found.skipped += 1;
+                continue;
+            };
+            if !self.file(&mut found, path, &read)? {
+                break;
+            }
+        }
+        Ok(found)
+    }
+
+    /// Searches the one file the call names; unlike a walked one, it must be readable.
+    pub(super) fn named(&self, path: &WorkspacePath) -> Result<Found, Error> {
+        let mut found = Found::new(false, true);
+        if self.stop.reached() {
+            found.stopped = true;
+            return Ok(found);
+        }
+        let read = self
+            .workspace
+            .read(path, ReadWindow::head(self.max_bytes()))
+            .map_err(from_folder)?;
+        self.file(&mut found, slash_path(path), &read)?;
+        Ok(found)
+    }
+
+    fn max_bytes(&self) -> u64 {
+        MAX_FILE_BYTES.min(self.workspace.limits().max_read_bytes())
+    }
+
+    /// Adds the matches of one file; false when a limit ends the search.
+    fn file(&self, found: &mut Found, path: String, read: &FileRead) -> Result<bool, Error> {
         if read.bytes().contains(&0) || read.is_truncated() {
             found.skipped += 1;
-            continue;
+            return Ok(true);
         }
         let contents = String::from_utf8_lossy(read.bytes());
         // A file's count takes room before its matches do, so a kept match is always counted.
@@ -225,13 +273,13 @@ pub(super) fn scan(
         let (mut count, mut full) = (0, false);
         let mut counted = true;
         for (index, line) in contents.lines().enumerate() {
-            if !matcher.is_match(line) {
+            if !self.matcher.is_match(line) {
                 continue;
             }
             if count == 0 {
                 counted = found.counts.len() < MAX_RESULT_LIST_ITEMS && found.take(count_bytes);
             }
-            if let Keep::Lines(limit) = keep {
+            if let Keep::Lines(limit) = self.keep {
                 // At the match limit that is the reason, also when the counts are full.
                 if counted || found.matches.len() >= limit {
                     full = !found.keep(limit, &path, index + 1, line)?;
@@ -254,11 +302,8 @@ pub(super) fn scan(
                 found.uncounted_files = true;
             }
         }
-        if full {
-            break;
-        }
+        Ok(!full)
     }
-    Ok(found)
 }
 
 /// The start of `line`, at most `limit` bytes.

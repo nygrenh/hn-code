@@ -6,7 +6,7 @@ use crate::prelude::*;
 
 fn findings(source: &str) -> String {
     let parsed = ruff_python_parser::parse_module(source).expect("parse");
-    super::check(source, parsed.syntax())
+    super::check(source, &parsed)
 }
 
 #[test]
@@ -45,4 +45,46 @@ fn recognizable_waits_are_reported() {
     assert!(findings("import asyncio\nawait asyncio.sleep(n)").contains("sleep is unavailable"));
     assert_eq!(findings("import asyncio\nawait asyncio.sleep(0)"), "");
     assert_eq!(findings("import time\ntime.sleep(0.0)"), "");
+}
+
+#[test]
+fn awaiting_a_direct_function_names_it() {
+    for source in [
+        "await recall('a')",
+        "x = (await recall('a'))['text']",
+        "import asyncio\nawait asyncio.gather(tools.a(), recall('a'))",
+        "import asyncio\nawait asyncio.gather(*[recall('a'), recall('b')])",
+        "import asyncio\nawait asyncio.gather(*[recall(i) for i in ids])",
+        "from asyncio import gather\nawait gather(recall('a'))",
+    ] {
+        let text = findings(source);
+        assert!(
+            text.contains("`recall` returns its value directly and is not awaited"),
+            "{source}: {text}"
+        );
+        assert_eq!(text.lines().count(), 1, "{text}");
+    }
+    assert!(findings("await store('k', 1)").contains("`store` returns"));
+    for source in [
+        "recall('a')",
+        "await tools.recall(id='a')",
+        "await f(recall('a'))",
+        // The script's own function of that name.
+        "async def shape(x):\n    return x\nawait shape(1)",
+        "async def f(load):\n    return await load(1)",
+        "gather(recall('a'))",
+    ] {
+        assert_eq!(findings(source), "", "{source}");
+    }
+}
+
+#[test]
+fn keywords_of_gather_are_refused() {
+    let text = findings("import asyncio\nawait asyncio.gather(f(), return_exceptions=True)");
+    assert!(
+        text.starts_with("script.py:2:27: error: `gather`"),
+        "{text}"
+    );
+    assert!(text.contains("try/except"), "{text}");
+    assert_eq!(findings("gather(f(), return_exceptions=True)"), "");
 }

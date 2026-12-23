@@ -1,5 +1,5 @@
 //! `search{pattern, path?, path_glob?, literal?, include_ignored?, max_matches?, count_only?}`:
-//! a bounded in-process walk and line match.
+//! a bounded in-process walk and line match, or a line match of one named file.
 use crate::prelude::*;
 
 use agent::{
@@ -18,9 +18,9 @@ use crate::{
     registry::describe,
     report::{Meta, finish, refused, text, unfinished},
     shape::{Decl, OPT, REQ, Record, Ty, signature},
-    walk::walk,
+    walk::{is_file, walk},
 };
-use scan::{Keep, compile, scan};
+use scan::{Keep, Search, compile};
 
 mod scan;
 
@@ -28,13 +28,13 @@ const NAME: &str = "search";
 const DESCRIPTION: &str = "Search the workspace's text files line by line. `pattern` is a \
     regular expression, or plain text when `literal` is true. `path_glob` limits the files: \
     `*` and `?` match within a path segment, `**` spans segments, and a glob without `/` \
-    matches file names. `path` searches only that folder; `path_glob` still matches paths from \
-    the workspace root. Files that git ignores are left out unless `include_ignored` is true or \
-    `path` names an ignored folder. Scripts must check `truncated`: at `match_limit` raise \
+    matches file names. `path` searches only that folder or file; `path_glob` still matches \
+    paths from the root. Files that git ignores are left out unless `include_ignored` is true or \
+    `path` names an ignored folder. A file named by `path` is always searched. Scripts must check `truncated`: at `match_limit` raise \
     `max_matches` or narrow the search; at `walk_limit` the project was not walked to its end, \
     and only `path` helps; at `size_limit` or `file_limit` narrow the search. Files over 1 MiB \
     and binary files are skipped and counted in `skipped`.";
-const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path":{"type":"string","description":"Only to search one folder: its path relative to the workspace root. Leave out otherwise"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false},"include_ignored":{"type":"boolean","default":false,"description":"Also search files that git ignores, such as build output"},"max_matches":{"type":"integer","minimum":1,"maximum":5000,"default":200,"description":"Normally left out; raise it only after `reason` was match_limit"},"count_only":{"type":"boolean","default":false,"description":"Normally left out; true counts all matches and returns no lines; not with max_matches"}},"required":["pattern"],"additionalProperties":false}"#;
+const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path":{"type":"string","description":"Only to search one folder or file: its path relative to the workspace root. Leave out otherwise"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false},"include_ignored":{"type":"boolean","default":false,"description":"Also search files that git ignores, such as build output"},"max_matches":{"type":"integer","minimum":1,"maximum":5000,"default":200,"description":"Normally left out; raise it only after `reason` was match_limit"},"count_only":{"type":"boolean","default":false,"description":"Normally left out; true counts all matches and returns no lines; not with max_matches"}},"required":["pattern"],"additionalProperties":false}"#;
 
 /// Matches returned unless the call sets `max_matches`.
 const DEFAULT_MATCHES: usize = 200;
@@ -52,7 +52,7 @@ const INPUT: &[Decl] = &[
         "path",
         Ty::Text,
         OPT,
-        "Folder to search, relative to the workspace root.",
+        "Folder or file to search, relative to the workspace root.",
     ),
     (
         "path_glob",
@@ -194,15 +194,17 @@ impl SearchTool {
             .map_or_else(|| Ok(WorkspacePath::root()), workspace_path)?;
         let stop = Stop::of(&context);
         let step = blocking(&context, NAME, move |workspace| {
-            let listing = walk(workspace, &start, include_ignored)?;
-            scan(
+            let search = Search {
                 workspace,
-                &listing,
-                &matcher,
-                path_glob.as_deref(),
+                matcher: &matcher,
                 keep,
-                &stop,
-            )
+                stop: &stop,
+            };
+            if is_file(workspace, &start)? {
+                return search.named(&start);
+            }
+            let listing = walk(workspace, &start, include_ignored)?;
+            search.walked(&listing, path_glob.as_deref())
         })
         .await;
         let found = match unfinished(step, NAME) {

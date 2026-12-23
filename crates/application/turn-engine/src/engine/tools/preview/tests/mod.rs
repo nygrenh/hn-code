@@ -6,6 +6,9 @@ use crate::prelude::*;
 
 use super::*;
 
+const END: &str =
+    " bytes). You have not read them; recall(\"abababab\")[\"text\"] has the whole output ...]\n";
+
 struct Accept;
 impl ScriptOutput for Accept {
     fn print(&self, _: &str) -> OutputWrite {
@@ -14,7 +17,7 @@ impl ScriptOutput for Accept {
 }
 
 fn preview<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
-    let output = PreviewOutput::new(&Accept);
+    let output = PreviewOutput::new(&Accept, ToolCallId::from_bytes([0xab; 16]));
     for part in parts {
         output.print(part);
     }
@@ -46,12 +49,14 @@ fn long_output_names_the_lines_left_out() {
                 preview([whole.as_str()]),
                 preview(whole.split_inclusive('\n')),
             ] {
-                let (head, rest) = text.split_once("[... lines ").expect("marker");
-                let (range, rest) = rest.split_once(" of ").expect("range");
-                let (lines, tail) = rest.split_once(" not shown ...]\n").expect("marker end");
+                let (head, rest) = text.split_once("[... NOT SHOWN: lines ").expect("marker");
+                let (range, rest) = rest.split_once(" of the ").expect("range");
+                let (lines, rest) = rest.split_once(" this script printed (").expect("lines");
+                let (bytes, tail) = rest.split_once(END).expect("marker end");
                 let (first, last) = range.split_once('-').expect("range");
                 let number = |text: &str| text.parse::<usize>().expect("number");
                 assert_eq!(number(lines), count);
+                assert_eq!(number(bytes), whole.len() - head.len() - tail.len());
                 assert!(whole.starts_with(head) && whole.ends_with(tail));
                 assert_eq!(number(first), head.lines().count() + 1);
                 assert_eq!(number(last), count - tail.lines().count());
@@ -66,8 +71,8 @@ fn long_output_names_the_lines_left_out() {
 fn text_just_over_the_limit_is_cut_once() {
     let whole = "0123456\n".repeat(MAX_TOOL_PREVIEW_BYTES / 8 + 1);
     let text = preview(whole.split_inclusive('\n'));
-    let (head, tail) = text.split_once("[... lines ").expect("marker");
-    let tail = tail.split_once("...]\n").expect("marker end").1;
+    let (head, tail) = text.split_once("[... NOT SHOWN: lines ").expect("marker");
+    let tail = tail.split_once(END).expect("marker end").1;
     assert!(head.len() + tail.len() < whole.len());
     assert!(whole.ends_with(tail));
 }
@@ -76,10 +81,20 @@ fn text_just_over_the_limit_is_cut_once() {
 fn one_huge_line_is_cut_by_bytes() {
     let whole = "é".repeat(1 << 20);
     let text = preview([whole.as_str()]);
-    let (head, rest) = text.split_once("\n[... ").expect("marker");
+    let (head, rest) = text.split_once("\n[... NOT SHOWN: ").expect("marker");
     let (omitted, tail) = rest
-        .split_once(" bytes not shown ...]\n")
-        .expect("marker end");
+        .split_once(" of the 2097152 bytes this script printed")
+        .expect("count");
+    let tail = tail.split_once("...]\n").expect("marker end").1;
     let omitted: usize = omitted.parse().expect("count");
     assert_eq!(head.len() + omitted + tail.len(), whole.len());
+}
+
+#[test]
+fn the_marker_fits_its_room_at_any_count() {
+    let max = usize::MAX;
+    let what = format!("lines {max}-{max} of the {max} this script printed ({max} bytes)");
+    let marker = marker(&what, ToolCallId::from_bytes([1; 16]));
+    // One more byte ends a head that has no line end.
+    assert!(marker.len() < MARKER_BYTES, "{}", marker.len());
 }

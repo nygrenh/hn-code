@@ -68,7 +68,7 @@ pub(super) async fn run(
         parts.max_result_bytes_in_flight,
     );
     let clock = Clock::new(run.budget_deadline);
-    let printed = PreviewOutput::new(resources);
+    let printed = PreviewOutput::new(resources, parent);
     let grace = parts.stop_drain_deadline;
     let mut halt = None;
     // The adapter's return, and the latch it saw.

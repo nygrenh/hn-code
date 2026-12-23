@@ -32,6 +32,30 @@ pub(crate) fn walk(
     workspace.walk(start, limits).map_err(from_folder)
 }
 
+/// Whether `path` names something other than a folder, through links that stay in the project.
+///
+/// Fails for a path that is missing, leaves the project or is neither a file nor a folder.
+pub(crate) fn is_file(
+    workspace: &dyn WorkspaceHandle,
+    path: &WorkspacePath,
+) -> Result<bool, Error> {
+    match workspace.check_directory(path) {
+        Ok(()) => Ok(false),
+        Err(error) if matches!(error.kind(), folder::ErrorKind::InvalidRequest { .. }) => {
+            // Opening a pipe would block, so only what may be a file is read.
+            let entry = workspace.stat(path).map_err(from_folder)?;
+            if entry.is_some_and(|entry| entry.kind() == EntryKind::Other) {
+                return Err(tools_workspace_err!(
+                    InvalidArguments,
+                    "workspace path is not a file or folder"
+                ));
+            }
+            Ok(true)
+        }
+        Err(error) => Err(from_folder(error)),
+    }
+}
+
 /// The regular files of `listing` whose path from the root matches `pattern`, in walk order.
 pub(crate) fn files<'a>(
     listing: &'a Listing,

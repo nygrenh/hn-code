@@ -406,7 +406,10 @@ for n in range(1, 3001):
     print("error" if n % 1000 == 0 else "line", n)
 "#;
     let told = world.script(&session, code).await;
-    assert!(told.contains(" of 3000 not shown ...]\n"), "{told}");
+    assert!(
+        told.contains(" of the 3000 this script printed ("),
+        "{told}"
+    );
     assert!(told.contains("Do not print them all again"), "{told}");
     let recipe = told.split("for example ").nth(1).unwrap();
     let recipe = recipe.split_inclusive("[:40])").next().unwrap();

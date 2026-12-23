@@ -20,6 +20,8 @@ use crate::{
     shape::{Decl, REQ, Record, Ty, signature},
 };
 
+mod closest;
+
 const NAME: &str = "edit";
 const DESCRIPTION: &str = "Replace text in a workspace file. `old` must occur exactly once in \
     the file; include enough surrounding lines to make it unique. `new` replaces it.";
@@ -240,7 +242,11 @@ fn replace(
 ) -> Result<StructuredDiff, Error> {
     let before = read_text(workspace, path)?;
     match occurrences(&before, old) {
-        0 => return Err(tools_workspace_err!(NoMatch, "old text was not found")),
+        0 => {
+            let near = closest::explain(&slash_path(path), &before, old);
+            let message = near.unwrap_or_else(|| "old text was not found".to_owned());
+            return Err(tools_workspace_err!(NoMatch, message));
+        }
         1 => {}
         _ => {
             return Err(tools_workspace_err!(

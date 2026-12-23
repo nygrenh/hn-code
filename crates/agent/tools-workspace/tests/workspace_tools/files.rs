@@ -208,6 +208,31 @@ async fn edit_without_a_unique_match_changes_nothing() {
     assert_eq!(fixture.read("a.txt"), "same\nsame\nother\naaa\n");
 }
 
+/// The closest place is only shown: even one clear near match is never edited.
+#[tokio::test]
+async fn edit_shows_the_closest_place_and_leaves_the_file_alone() {
+    let fixture = Fixture::new();
+    fixture.write("src/a.rs", "fn a() {\n\tcall();\n}\n");
+    let outcome = fixture
+        .call(
+            "edit",
+            r#"{"path":"./src/a.rs","old":"fn a() {\n    call();\n}","new":"x"}"#,
+        )
+        .await;
+    assert_eq!(
+        error_message(&outcome),
+        "old text was not found; src/a.rs has it at line 1 with different whitespace\n\
+         first difference: the file has 1 newline, 1 tab where old has 1 newline, 4 spaces\n    \
+             1 | fn a() {\n    \
+             2 | \tcall();\n    \
+             3 | }"
+    );
+    assert_eq!(fixture.read("src/a.rs"), "fn a() {\n\tcall();\n}\n");
+    let far = r#"{"path":"src/a.rs","old":"struct Point { x: i32 }","new":"x"}"#;
+    let far = fixture.call("edit", far).await;
+    assert_eq!(error_message(&far), "old text was not found");
+}
+
 #[tokio::test]
 async fn edit_refuses_a_file_over_the_read_limit() {
     let fixture = Fixture::with_limits(FileLimits::new(4, 64).expect("limits"));
