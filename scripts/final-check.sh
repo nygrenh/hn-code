@@ -71,6 +71,11 @@ job_python_conventions() {
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts.test_check_conventions
 }
 
+# The harness only; no model runs.
+job_python_eval() {
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts.test_eval
+}
+
 job_crate_graph() {
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts.test_check_crate_graph
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_crate_graph.py
@@ -127,6 +132,7 @@ start sqlx job_sqlx
 start hk job_hk
 start fmt job_fmt
 start python-conventions job_python_conventions
+start python-eval job_python_eval
 start crate-graph job_crate_graph
 start diff job_diff
 start dependency-policy job_dependency_policy
