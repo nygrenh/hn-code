@@ -34,22 +34,23 @@ pub(super) fn address(data_dir: &Path) -> PathBuf {
     PathBuf::from(format!(r"\\.\pipe\hn-code-master-{name}"))
 }
 
+/// A pipe leaves nothing on disk.
+pub(super) struct Bound;
+
 pub(super) struct Listener {
     name: PathBuf,
     pending: NamedPipeServer,
 }
 
 impl Listener {
-    pub(super) fn bind(name: &Path) -> Result<Self, Error> {
+    pub(super) fn bind(name: &Path) -> Result<(Self, Bound), Error> {
         let pending = ServerOptions::new()
             .first_pipe_instance(true)
             .reject_remote_clients(true)
             .create(name)
             .map_err(|source| Error::io(source, "admin pipe not created"))?;
-        Ok(Self {
-            name: name.to_path_buf(),
-            pending,
-        })
+        let name = name.to_path_buf();
+        Ok((Self { name, pending }, Bound))
     }
 
     /// Waits for a client on the pending instance, then opens the next one.
@@ -62,7 +63,7 @@ impl Listener {
     }
 }
 
-pub(super) fn remove(_name: &Path) -> Result<(), Error> {
+pub(super) fn remove(_name: &Path, _bound: &Bound) -> Result<(), Error> {
     Ok(())
 }
 

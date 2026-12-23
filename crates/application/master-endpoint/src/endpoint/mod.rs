@@ -42,6 +42,8 @@ impl fmt::Debug for Endpoint {
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
+        // Ends the upload sweeper too, which holds the runtime.
+        self.token.cancel();
         if let Some(task) = self.task.take() {
             task.abort();
         }

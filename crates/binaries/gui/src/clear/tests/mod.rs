@@ -95,6 +95,40 @@ fn moves_both_directories_and_replaces_older_backups() {
 }
 
 #[test]
+fn environments_and_the_script_directory_move_and_links_are_never_followed() {
+    let f = Fixture::new();
+    let store = f.temp.path().join("store");
+    put(&store, "shell");
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o555)).unwrap();
+    for _ in 0..2 {
+        put(&f.data, "master.db");
+        put(&f.data, "environments/kept/0/environment.json");
+        symlink(&store, f.data.join("environments/kept/0/profile")).unwrap();
+        fs::create_dir(f.data.join("script-host")).unwrap();
+        // The second round removes the backup of the first.
+        f.run(&f.data, &f.config, &f.master("state=stopped"))
+            .unwrap();
+        let link = old(&f.data).join("environments/kept/0/profile");
+        assert_eq!(fs::read_link(link).unwrap(), store);
+    }
+    assert!(store.join("shell").exists(), "the store path stays");
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn every_file_the_gui_saves_is_known() {
+    let f = Fixture::new();
+    let state = crate::config::state_path(&f.config);
+    crate::persist::save(&state, &crate::persist::UiState::default()).unwrap();
+    let logo = crate::config::logo_path(&f.config);
+    crate::persist::save_logo(&logo, &client_logo::Memory::default()).unwrap();
+    for entry in fs::read_dir(&f.config).unwrap() {
+        let name = entry.unwrap().file_name();
+        assert!(super::CLIENT(&name).is_some(), "{name:?}");
+    }
+}
+
+#[test]
 fn missing_and_empty_directories_keep_the_backup() {
     let f = Fixture::new();
     fs::remove_dir_all(&f.data).unwrap();

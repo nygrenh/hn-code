@@ -163,7 +163,8 @@ default (`$XDG_DATA_HOME/hn-code/master`, else `~/.local/share/hn-code/master`).
   picks a free loopback port and later starts reuse it. `--invite` also prints
   a single-use pairing link; without it no link is shown.
 - `stop` asks the master to drain and waits until it has exited. A master that
-  is not running is not an error.
+  is not running is not an error. A master whose data directory was moved,
+  deleted or replaced stops by itself (`hn-code-master` exits with 5).
 - `status` prints running or stopped and, when running, the process id,
   address, version, data directory and log file, plus the label of a registered
   master that points at it.

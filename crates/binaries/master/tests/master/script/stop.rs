@@ -73,6 +73,19 @@ async fn shutdown_ends_a_running_script_and_its_command() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_master_that_lost_its_directory_ends_the_running_command() {
+    let mut world = World::new(Defaults::Allow).await;
+    let session = world.session("agent").await;
+    world.start(&session, COMMAND).await;
+    world.poll_file("running").await;
+    let status = world.lose_directory().await;
+    assert_eq!(status.code(), Some(5), "{}", world.dirs.logs());
+    assert!(!world.dirs.data().exists(), "nothing is made at the path");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!world.exists("late"), "the command died with the master");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_crash_interrupts_the_script_and_the_session_opens_again() {
     let mut world = World::new(Defaults::Allow).await;
     let session = world.session("agent").await;

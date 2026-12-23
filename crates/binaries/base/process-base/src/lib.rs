@@ -15,6 +15,7 @@ use std::{
 
 pub use background::{InviteRequest, start_background_master};
 pub use data_dir::{default_master_data_dir, default_master_data_dir_from};
+pub use entries::{KnownEntry, client_config_entry, master_data_entry};
 pub use host::host_name;
 pub use local::{
     LocalMaster, LocalMasterStatus, RunningMaster, StopOutcome, local_master_status,
@@ -140,6 +141,7 @@ error_base::define_error!(
 
 mod background;
 mod data_dir;
+mod entries;
 mod exec;
 mod host;
 mod local;

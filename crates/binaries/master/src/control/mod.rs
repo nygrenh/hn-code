@@ -9,6 +9,8 @@ use std::{
 };
 
 use master_endpoint::{admin_socket_path, request_revoke};
+use master_runtime::DataDir;
+use observe_base::tracing::{error, warn};
 
 use crate::config::Settings;
 
@@ -18,8 +20,10 @@ const LOCK_FILE: &str = "master.lock";
 const STOP_FILE: &str = "stop.request";
 /// The address the running master bound; written at start, removed at exit.
 const ADDR_FILE: &str = "master.addr";
-/// Pause between lock checks and stop-request polls.
+/// Pause between lock checks while stopping a master.
 const POLL: Duration = Duration::from_millis(100);
+/// Pause between a running master's looks at its own directory.
+const WATCH: Duration = Duration::from_millis(200);
 
 /// Who holds the data directory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -78,17 +82,28 @@ pub(crate) fn locked_message(data_dir: &Path, reset: bool) -> String {
     }
 }
 
+/// Whether the paths under `dir` are surely still this master's. Blocking.
+fn is_ours(dir: &DataDir) -> bool {
+    matches!(dir.holds_lock_path(), Ok(true))
+}
+
 /// Records the address the master bound. Blocking.
-pub(crate) fn write_listen(data_dir: &Path, address: std::net::SocketAddr) {
+pub(crate) fn write_listen(dir: &DataDir, address: std::net::SocketAddr) {
+    if !is_ours(dir) {
+        return;
+    }
     // Status falls back to the configured address when this cannot be written.
-    match std::fs::write(data_dir.join(ADDR_FILE), address.to_string()) {
+    match std::fs::write(dir.root().join(ADDR_FILE), address.to_string()) {
         Ok(()) | Err(_) => {}
     }
 }
 
 /// Removes the recorded address. Blocking.
-pub(crate) fn clear_listen(data_dir: &Path) {
-    match std::fs::remove_file(data_dir.join(ADDR_FILE)) {
+pub(crate) fn clear_listen(dir: &DataDir) {
+    if !is_ours(dir) {
+        return;
+    }
+    match std::fs::remove_file(dir.root().join(ADDR_FILE)) {
         Ok(()) | Err(_) => {}
     }
 }
@@ -109,14 +124,41 @@ pub(crate) fn clear_stop_request(data_dir: &Path) {
     }
 }
 
-/// Resolves when `stop` asked this master to shut down; consumes the request.
-pub(crate) async fn stop_requested(data_dir: &Path) {
-    let path = data_dir.join(STOP_FILE);
+/// Resolves with [`ErrorKind::DataDirLost`] once `dir` is no longer the directory at its
+/// path. A failed look is no loss; it is repeated.
+pub(crate) async fn directory_lost(dir: &DataDir) -> Error {
+    let mut warned = false;
     loop {
-        tokio::time::sleep(POLL * 2).await;
-        let probe = path.clone();
+        tokio::time::sleep(WATCH).await;
+        let probe = dir.clone();
+        match tokio::task::spawn_blocking(move || probe.holds_lock_path()).await {
+            Ok(Ok(true)) => warned = false,
+            Ok(Ok(false)) => {
+                let data = dir.root().display();
+                error!(%data, "data directory moved, deleted or replaced; stopping without touching it");
+                return master_err!(
+                    DataDirLost,
+                    format!("{data} was moved, deleted or replaced while the master ran on it")
+                );
+            }
+            Ok(Err(error)) if !warned => {
+                warned = true;
+                warn!(error = %error, "data directory cannot be checked; still running");
+            }
+            Ok(Err(_)) | Err(_) => {}
+        }
+    }
+}
+
+/// Resolves when `stop` asked this master to shut down; consumes the request, but never
+/// one meant for another master at the same path.
+pub(crate) async fn stop_requested(dir: &DataDir) {
+    let path = dir.root().join(STOP_FILE);
+    loop {
+        tokio::time::sleep(WATCH).await;
+        let (probe, dir) = (path.clone(), dir.clone());
         let seen = tokio::task::spawn_blocking(move || {
-            probe.exists() && std::fs::remove_file(&probe).is_ok()
+            probe.exists() && is_ours(&dir) && std::fs::remove_file(&probe).is_ok()
         })
         .await;
         if matches!(seen, Ok(true)) {

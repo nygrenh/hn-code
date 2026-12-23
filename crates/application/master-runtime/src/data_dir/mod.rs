@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::{
     fmt,
     fs::{self, File, OpenOptions, TryLockError},
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -105,6 +105,41 @@ impl DataDir {
     /// The data directory.
     pub fn root(&self) -> &Path {
         &self.inner.root
+    }
+
+    /// Whether `master.lock` at its path is still the file this value holds locked.
+    ///
+    /// `false` means the directory was moved, deleted or replaced: its paths may belong to
+    /// another master and must not be used any more. Off unix only a missing file is seen,
+    /// because Windows does not rename a directory with open files.
+    ///
+    /// Blocking: synchronous filesystem I/O. Async callers run it on a blocking pool. The
+    /// answer holds for the moment it is given.
+    ///
+    /// # Errors
+    ///
+    /// `Io` when the file cannot be inspected; nothing is known then.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub fn holds_lock_path(&self) -> Result<bool, Error> {
+        let unreadable = |source| Error::io(source, "master lock not inspected");
+        match fs::symlink_metadata(self.inner.root.join(LOCK_FILE)) {
+            Ok(found) => {
+                let held = self.inner.lock.metadata().map_err(unreadable)?;
+                Ok(private::is_same_file(&held, &found))
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(unreadable(error)),
+        }
     }
 
     /// `master.db`, for the binary to open the master store.
@@ -228,5 +263,53 @@ mod tests {
         drop(dir);
         DataDir::open(&path).expect("reopen");
         drop(shared);
+    }
+
+    #[test]
+    fn the_lock_path_is_held_until_the_directory_is_gone() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let path = root.path().join("data");
+        let dir = DataDir::open(&path).expect("open");
+        assert!(dir.holds_lock_path().expect("inspect"));
+        fs::remove_file(path.join(LOCK_FILE)).expect("remove");
+        assert!(!dir.holds_lock_path().expect("inspect"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_directory_at_the_path_is_not_held() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let path = root.path().join("data");
+        let moved = root.path().join("moved");
+        let old = DataDir::open(&path).expect("open");
+        fs::rename(&path, &moved).expect("move");
+        assert!(!old.holds_lock_path().expect("inspect"));
+        let new = DataDir::open(&path).expect("open again");
+        assert!(!old.holds_lock_path().expect("inspect"));
+        assert!(new.holds_lock_path().expect("inspect"));
+        drop(new);
+        fs::remove_dir_all(&path).expect("remove");
+        fs::write(&path, "a file").expect("write");
+        assert!(!old.holds_lock_path().expect("inspect"));
+        fs::remove_file(&path).expect("remove");
+        fs::rename(&moved, &path).expect("move back");
+        assert!(old.holds_lock_path().expect("inspect"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_that_cannot_be_inspected_is_an_error_not_a_loss() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("temp dir");
+        let path = root.path().join("data");
+        let dir = DataDir::open(&path).expect("open");
+        let mode = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode));
+        mode(0o000).expect("close");
+        // Root reads it anyway.
+        let blocked = fs::read_dir(&path).is_err();
+        let inspected = dir.holds_lock_path();
+        mode(0o700).expect("open up");
+        assert_eq!(inspected.is_err(), blocked);
+        assert!(dir.holds_lock_path().expect("inspect"));
     }
 }

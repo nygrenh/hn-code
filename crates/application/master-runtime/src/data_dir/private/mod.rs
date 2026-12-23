@@ -48,6 +48,19 @@ pub(super) fn is_private(_metadata: &Metadata, _owner: Owner) -> bool {
     true
 }
 
+/// Whether both describe one file; the caller holds one of them open, so its inode is not reused.
+#[cfg(unix)]
+pub(super) fn is_same_file(held: &Metadata, found: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (held.dev(), held.ino()) == (found.dev(), found.ino())
+}
+
+/// Off unix std exposes no stable file identity.
+#[cfg(not(unix))]
+pub(super) fn is_same_file(_held: &Metadata, _found: &Metadata) -> bool {
+    true
+}
+
 /// ` (mode 0755)` on unix, empty elsewhere.
 #[cfg(unix)]
 pub(super) fn mode_note(metadata: &Metadata) -> String {

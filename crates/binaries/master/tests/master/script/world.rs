@@ -230,8 +230,16 @@ impl World {
         std::fs::remove_file(self.dirs.data().join("admin.sock")).unwrap();
     }
 
+    /// Moves the data directory away under the running master and waits for its exit.
+    pub(crate) async fn lose_directory(&mut self) -> std::process::ExitStatus {
+        let moved = self.dirs.path().join("moved");
+        std::fs::rename(self.dirs.data(), moved).unwrap();
+        self.master.take().unwrap().exited().await
+    }
+
     /// Stops the master cleanly.
     pub(crate) async fn stop(&mut self) {
+        self.dirs.known_entries();
         let status = self.master.take().unwrap().terminate().await;
         assert!(status.success(), "{status}: {}", self.dirs.logs());
         assert_eq!(self.helpers(), 0, "no helper outlives the master");

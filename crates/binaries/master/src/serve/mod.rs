@@ -1,10 +1,10 @@
 //! `hn-code-master serve`: run until SIGINT or SIGTERM (Ctrl-C, close or shutdown on Windows),
 //! then drain the endpoint, the
-//! runtime and the process reaper in that order (S3-1 §5.3).
+//! runtime and the process reaper in that order (S3-1 §5.3). A master whose data directory
+//! was moved, deleted or replaced drains nothing: that would write to paths it lost.
 use crate::prelude::*;
 
 use std::{
-    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -12,7 +12,7 @@ use std::{
 use master_endpoint::{
     AdminSocket, Endpoint, StoreBlobReader, StoreUploads, WsListener, re_exports::ServerTransport,
 };
-use master_runtime::MasterRuntime;
+use master_runtime::{DataDir, MasterRuntime};
 use observe_base::tracing::{info, warn};
 
 use crate::{
@@ -33,8 +33,8 @@ const ADMIN_STOP_DEADLINE: Duration = Duration::from_secs(5);
 /// # Errors
 ///
 /// Startup errors (`DataDirLocked`, `DataDir`, `Store`, `Config`, `Endpoint`,
-/// `Runtime`, `Timeout`), or a shutdown that did not finish cleanly. Whatever started
-/// is stopped before returning.
+/// `Runtime`, `Timeout`), `DataDirLost`, or a shutdown that did not finish cleanly.
+/// Whatever started is stopped before returning.
 pub(crate) async fn serve(settings: Settings) -> Result<(), Error> {
     info!(pid = std::process::id(), "master starting");
     let pool = Pool::new();
@@ -58,22 +58,39 @@ async fn run(pool: &Pool, settings: &Settings, reaper: &mut Reaper) -> Result<()
     crate::control::check_admin_path(settings.data_dir()).await?;
     let first_start = !settings.data_dir().join("master.db").exists();
     let dir = compose::open_data_dir(pool, settings.data_dir()).await?;
-    let root = dir.root().to_path_buf();
-    crate::control::clear_stop_request(&root);
-    crate::control::clear_listen(&root);
-    let runtime = Arc::new(compose::start(pool, dir, settings, reaper.handle()).await?);
-    let served = match Services::start(pool, settings, &root, &runtime, first_start).await {
+    crate::control::clear_stop_request(dir.root());
+    crate::control::clear_listen(&dir);
+    tokio::select! {
+        biased;
+        // Dropping the other branch aborts every task, as a crash would.
+        lost = crate::control::directory_lost(&dir) => Err(lost),
+        served = run_in(pool, settings, &dir, first_start, &mut signals, reaper) => served,
+    }
+}
+
+/// Runs the master in the locked `dir`, from the runtime's start to its orderly stop.
+async fn run_in(
+    pool: &Pool,
+    settings: &Settings,
+    dir: &DataDir,
+    first_start: bool,
+    signals: &mut Signals,
+    reaper: &mut Reaper,
+) -> Result<(), Error> {
+    let runtime = compose::start(pool, dir.clone(), settings, reaper.handle()).await?;
+    let runtime = Arc::new(runtime);
+    let served = match Services::start(pool, settings, dir, &runtime, first_start).await {
         Ok(services) => {
             let ended = tokio::select! {
                 () = signals.wait() => Ok(()),
-                () = crate::control::stop_requested(&root) => {
+                () = crate::control::stop_requested(dir) => {
                     info!("stop requested");
                     Ok(())
                 }
                 failed = reaper.failed() => Err(failed),
             };
             info!("shutting down");
-            crate::control::clear_listen(&root);
+            crate::control::clear_listen(dir);
             ended.and(services.stop().await)
         }
         Err(error) => Err(error),
@@ -100,10 +117,11 @@ impl Services {
     async fn start(
         pool: &Pool,
         settings: &Settings,
-        root: &Path,
+        dir: &DataDir,
         runtime: &Arc<MasterRuntime>,
         first_start: bool,
     ) -> Result<Self, Error> {
+        let root = dir.root();
         let address = settings.listen().to_string();
         let transport = tokio::time::timeout(BIND_DEADLINE, ServerTransport::bind(&address))
             .await
@@ -161,7 +179,7 @@ impl Services {
                 return Err(Error::endpoint(error, "admin socket not started"));
             }
         };
-        crate::control::write_listen(root, bound);
+        crate::control::write_listen(dir, bound);
         eprintln!(
             "hn-code-master listening on ws://{bound} (data: {})",
             root.display()

@@ -47,6 +47,8 @@ Dev-dependencies are exempt, so tests may use concrete adapters.
 
 On SIGINT or SIGTERM (Ctrl-C, console close or shutdown on Windows) it stops the endpoint and admin socket, then calls `MasterRuntime::shutdown`, which drains every actor, waits for their physical operations and joins every task. The reaper stops last, because it ends the processes that dropped commands and scripts leave behind. A reaper that ends early stops the master.
 
+While it runs, the master checks several times a second that `master.lock` at its path is still the file it holds locked. When the data directory was moved, deleted or replaced, the paths may belong to another master, so it does not drain: it logs the loss, drops every task as a crash would, ends the processes it started and exits with code 5. It leaves `stop.request`, `master.addr` and `admin.sock` at the path alone, and a master started on the moved directory recovers as after a crash. A lock file that cannot be inspected is only logged. Windows does not move a directory with open files, so there only a missing lock file counts.
+
 `hn-code-master devices list` reads the devices from `master.db` (read-only while a master runs); `hn-code-master devices revoke <id>` revokes as the local CLI, which may revoke the last device. While a master runs it asks over `admin.sock`, and the endpoint closes that device's live connections; otherwise it takes the data-directory lock and writes `master.db` directly.
 
 ### Master configuration

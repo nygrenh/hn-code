@@ -70,6 +70,11 @@ async fn background_start_status_restart_and_stop_reuse_one_port() {
         "{config}"
     );
 
+    let known = dirs.known_entries();
+    for name in ["master.toml", "master.addr", "logs", "environments"] {
+        assert!(known.iter().any(|entry| entry == name), "{name}: {known:?}");
+    }
+
     // Already running: a second start reuses the master and mints a fresh invite.
     let again = start(&data).await.unwrap();
     assert_ne!(again, link);

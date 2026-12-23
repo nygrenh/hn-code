@@ -42,14 +42,17 @@ pub(super) fn check_address(address: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// Identifies what [`Listener::bind`] left on disk.
+pub(super) struct Bound(platform::Bound);
+
 /// The bound admin channel.
 pub(super) struct Listener(platform::Listener);
 
 impl Listener {
     /// Binds `address` for this user only. Must run inside a Tokio runtime.
-    pub(super) fn bind(address: &Path) -> Result<Self, Error> {
+    pub(super) fn bind(address: &Path) -> Result<(Self, Bound), Error> {
         check_address(address)?;
-        platform::Listener::bind(address).map(Self)
+        platform::Listener::bind(address).map(|(listener, bound)| (Self(listener), Bound(bound)))
     }
 
     /// The next client. Cancel safe.
@@ -58,9 +61,9 @@ impl Listener {
     }
 }
 
-/// Removes what [`Listener::bind`] left on disk; nothing on Windows.
-pub(super) fn remove(address: &Path) -> Result<(), Error> {
-    platform::remove(address)
+/// Removes what [`Listener::bind`] left on disk, if it is still there; nothing on Windows.
+pub(super) fn remove(address: &Path, bound: &Bound) -> Result<(), Error> {
+    platform::remove(address, &bound.0)
 }
 
 /// Connects to a running master's admin channel.

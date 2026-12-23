@@ -11,6 +11,9 @@ mod common;
 mod devices;
 mod e2e;
 mod invite;
+// Pauses masters and reads `/proc`.
+#[cfg(target_os = "linux")]
+mod lost;
 mod projects;
 mod reset;
 // Reads `/proc` to see which helpers are alive.

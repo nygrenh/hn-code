@@ -1,12 +1,14 @@
 //! Subprocess fixtures with private directories and bounded waits.
 
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     sync::OnceLock,
     time::{Duration, Instant},
 };
 
+use process_base::KnownEntry;
 use tempfile::TempDir;
 use tokio::{io::AsyncWriteExt, process::Child};
 
@@ -75,6 +77,24 @@ impl Dirs {
             }
         }
         text
+    }
+
+    /// Every name in the data and config directories, all of which `hn-code-gui --clear` must know.
+    pub(crate) fn known_entries(&self) -> Vec<String> {
+        type LookUp = fn(&OsStr) -> Option<KnownEntry>;
+        let mut names = Vec::new();
+        let known: [(PathBuf, LookUp); 2] = [
+            (self.data(), process_base::master_data_entry),
+            (self.config(), process_base::client_config_entry),
+        ];
+        for (directory, look_up) in known {
+            for entry in std::fs::read_dir(directory).into_iter().flatten() {
+                let name = entry.unwrap().file_name();
+                assert!(look_up(&name).is_some(), "unknown to --clear: {name:?}");
+                names.push(name.into_string().unwrap());
+            }
+        }
+        names
     }
 
     /// `hn-code-master args…` with this data directory, killed at the bound.
@@ -172,14 +192,41 @@ impl MasterProcess {
     }
 
     /// Sends SIGTERM and waits for the exit.
-    pub(crate) async fn terminate(mut self) -> ExitStatus {
+    pub(crate) async fn terminate(self) -> ExitStatus {
+        self.signal("-TERM").await;
+        self.exited().await
+    }
+
+    pub(crate) async fn signal(&self, signal: &str) {
         let pid = self.child.id().unwrap().to_string();
         let sent = tokio::process::Command::new("kill")
-            .args(["-TERM", &pid])
+            .args([signal, &pid])
             .status()
             .await
             .unwrap();
-        assert!(sent.success(), "SIGTERM not sent");
+        assert!(sent.success(), "{signal} not sent");
+    }
+
+    /// Stops the process where it is until `-CONT`.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn pause(&self) {
+        self.signal("-STOP").await;
+        let tasks = format!("/proc/{}/task", self.child.id().unwrap());
+        let paused = || {
+            std::fs::read_dir(&tasks).unwrap().all(|task| {
+                let stat = std::fs::read_to_string(task.unwrap().path().join("stat"));
+                stat.is_ok_and(|stat| stat.rsplit(')').next().unwrap().starts_with(" T"))
+            })
+        };
+        let deadline = Instant::now() + RUN_BOUND;
+        while !paused() {
+            assert!(Instant::now() < deadline, "master did not pause in time");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// Waits for the exit.
+    pub(crate) async fn exited(mut self) -> ExitStatus {
         tokio::time::timeout(MASTER_BOUND, self.child.wait())
             .await
             .expect("master stopped in time")

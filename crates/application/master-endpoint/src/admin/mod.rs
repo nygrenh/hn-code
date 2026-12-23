@@ -29,7 +29,7 @@ pub use link::{InviteLink, invite_link};
 pub use revoke::{AdminRevocation, request_revoke};
 
 use crate::DeviceConnections;
-use channel::{AdminStream, Listener};
+use channel::{AdminStream, Bound, Listener};
 
 mod channel;
 mod invite;
@@ -53,9 +53,11 @@ pub fn admin_socket_path(data_dir: &Path) -> PathBuf {
     channel::address(data_dir)
 }
 
-/// The served admin socket. [`Self::shutdown`] stops it and removes the socket file.
+/// The served admin socket. [`Self::shutdown`] stops it and removes the socket file;
+/// dropping it only stops it.
 pub struct AdminSocket {
     path: PathBuf,
+    bound: Bound,
     token: CancellationToken,
     task: Option<JoinHandle<()>>,
 }
@@ -110,7 +112,7 @@ impl AdminSocket {
             master_endpoint_err!(Internal, "no tokio runtime is running", source)
         })?;
         let path = admin_socket_path(data_dir);
-        let listener = {
+        let (listener, bound) = {
             let _guard = handle.enter();
             Listener::bind(&path)?
         };
@@ -124,6 +126,7 @@ impl AdminSocket {
         info!(path = %path.display(), "admin socket listening");
         Ok(Self {
             path,
+            bound,
             token,
             task: Some(task),
         })
@@ -134,7 +137,8 @@ impl AdminSocket {
         &self.path
     }
 
-    /// Stops serving, joins every admin task and removes the socket file.
+    /// Stops serving, joins every admin task and removes the socket file, unless another
+    /// file took its place.
     ///
     /// # Errors
     ///
@@ -150,7 +154,7 @@ impl AdminSocket {
         {
             warn!(error = %error, "admin task failed");
         }
-        channel::remove(&self.path)
+        channel::remove(&self.path, &self.bound)
     }
 }
 

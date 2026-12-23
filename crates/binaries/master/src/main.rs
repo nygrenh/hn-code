@@ -11,7 +11,8 @@
 //! variables, then `master.toml` in the data directory.
 //!
 //! Exit codes: 0 success, 1 internal failure, 2 usage or configuration error, 3 data
-//! directory locked by another master, 4 data directory or store failure.
+//! directory locked by another master, 4 data directory or store failure, 5 the data
+//! directory was moved, deleted or replaced while the master ran.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
@@ -24,6 +25,7 @@ error_base::define_error!(
         Config,
         DataDirLocked,
         DataDir,
+        DataDirLost,
         Store,
         Runtime,
         Endpoint,

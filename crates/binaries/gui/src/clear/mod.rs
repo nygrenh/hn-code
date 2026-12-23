@@ -6,56 +6,13 @@ use std::fs::{self, OpenOptions, TryLockError};
 use std::io::ErrorKind as IoKind;
 use std::path::{Component, Path, PathBuf};
 
-use process_base::{LocalMaster, StopOutcome};
+use process_base::{KnownEntry, LocalMaster, StopOutcome};
 
-/// Which hn-code files a directory may hold.
-#[derive(Clone, Copy, Debug)]
-struct Layout {
-    /// One of these must be present in a non-empty directory.
-    markers: &'static [&'static str],
-    /// Everything else hn-code creates there.
-    others: &'static [&'static str],
-}
+/// Looks up which hn-code files a directory may hold.
+type Layout = fn(&OsStr) -> Option<KnownEntry>;
 
-const MASTER: Layout = Layout {
-    markers: &["master.db", "master.toml", "master.lock"],
-    others: &[
-        "master.db-wal",
-        "master.db-shm",
-        "master.db-journal",
-        "master.toml.tmp",
-        "master.addr",
-        "stop.request",
-        "admin.sock",
-        "keys",
-        "sessions",
-        "tmp",
-        "trash",
-        "quarantine",
-        "logs",
-        ".DS_Store",
-    ],
-};
-
-const CLIENT: Layout = Layout {
-    markers: &[
-        "client.db",
-        "client.db.lock",
-        "gui-state.json",
-        "gui-logo.json",
-    ],
-    others: &[
-        "client.db-wal",
-        "client.db-shm",
-        "client.db-journal",
-        "keys",
-        "logs",
-        ".DS_Store",
-    ],
-};
-
-/// Leftover of an interrupted `gui-state.json` save.
-const STATE_TEMP_PREFIX: &str = ".hn-code-gui-state.";
+const MASTER: Layout = process_base::master_data_entry;
+const CLIENT: Layout = process_base::client_config_entry;
 
 /// A directory to move, already checked.
 struct Target {
@@ -168,26 +125,19 @@ fn check(dir: &Path, layouts: &[Layout], home: Option<&Path>) -> Result<Found, E
         let name = entry
             .map_err(|error| io("cannot read", dir, error))?
             .file_name();
-        let is_marker = layouts.iter().any(|l| listed(l.markers, &name));
-        let known = is_marker
-            || layouts.iter().any(|l| listed(l.others, &name))
-            || name.to_string_lossy().starts_with(STATE_TEMP_PREFIX);
-        if !known {
+        let known: Vec<_> = layouts.iter().filter_map(|look| look(&name)).collect();
+        if known.is_empty() {
             return refuse(&format!(
                 "it does not look like an hn-code directory, it holds {name:?}"
             ));
         }
-        marked |= is_marker;
+        marked |= known.contains(&KnownEntry::Marker);
         found = Found::Files;
     }
     if matches!(found, Found::Files) && !marked {
         return refuse("it does not look like an hn-code directory");
     }
     Ok(found)
-}
-
-fn listed(names: &[&str], name: &OsStr) -> bool {
-    names.iter().any(|known| name == *known)
 }
 
 fn absolute(dir: &Path) -> Result<PathBuf, Error> {

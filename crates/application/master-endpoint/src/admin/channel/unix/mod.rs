@@ -2,7 +2,8 @@
 use crate::prelude::*;
 
 use std::{
-    os::unix::fs::{FileTypeExt, PermissionsExt},
+    fs::Metadata,
+    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -20,11 +21,21 @@ pub(super) fn address(data_dir: &Path) -> PathBuf {
     data_dir.join(super::super::ADMIN_SOCKET_NAME)
 }
 
+/// The device and inode of the socket file.
+#[derive(Eq, PartialEq)]
+pub(super) struct Bound(u64, u64);
+
+impl Bound {
+    fn of(metadata: &Metadata) -> Self {
+        Self(metadata.dev(), metadata.ino())
+    }
+}
+
 pub(super) struct Listener(UnixListener);
 
 impl Listener {
     /// Replaces a stale socket file, binds and sets mode 0600; removes the socket on error.
-    pub(super) fn bind(path: &Path) -> Result<Self, Error> {
+    pub(super) fn bind(path: &Path) -> Result<(Self, Bound), Error> {
         match std::fs::symlink_metadata(path) {
             Ok(metadata) if metadata.file_type().is_socket() => {
                 std::fs::remove_file(path)
@@ -41,13 +52,17 @@ impl Listener {
         }
         let listener = UnixListener::bind(path)
             .map_err(|source| Error::io(source, "admin socket not bound"))?;
-        if let Err(error) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
-            if let Err(removed) = std::fs::remove_file(path) {
-                debug!(error = %removed, "admin socket not removed");
+        let private = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .and_then(|()| std::fs::symlink_metadata(path));
+        match private {
+            Ok(metadata) => Ok((Self(listener), Bound::of(&metadata))),
+            Err(error) => {
+                if let Err(removed) = std::fs::remove_file(path) {
+                    debug!(error = %removed, "admin socket not removed");
+                }
+                Err(Error::io(error, "admin socket mode not set"))
             }
-            return Err(Error::io(error, "admin socket mode not set"));
         }
-        Ok(Self(listener))
     }
 
     pub(super) async fn accept(&mut self) -> std::io::Result<UnixStream> {
@@ -55,8 +70,15 @@ impl Listener {
     }
 }
 
-pub(super) fn remove(path: &Path) -> Result<(), Error> {
-    match std::fs::remove_file(path) {
+pub(super) fn remove(path: &Path, bound: &Bound) -> Result<(), Error> {
+    let removed = std::fs::symlink_metadata(path).and_then(|metadata| {
+        if Bound::of(&metadata) == *bound {
+            std::fs::remove_file(path)
+        } else {
+            Ok(())
+        }
+    });
+    match removed {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(Error::io(error, "admin socket not removed")),

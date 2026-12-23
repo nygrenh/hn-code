@@ -144,3 +144,28 @@ async fn a_data_dir_too_long_for_a_unix_socket_is_a_clear_invalid_error() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_keeps_a_socket_that_took_the_place_of_its_own() {
+    bounded(async {
+        let master = Master::start().await;
+        let start = || {
+            AdminSocket::start(
+                &master.data,
+                Arc::clone(&master.runtime),
+                master.connections(),
+                vec![master.url.clone()],
+            )
+            .unwrap()
+        };
+        let old = start();
+        let new = start();
+        old.shutdown().await.unwrap();
+        assert!(new.path().exists(), "another socket is not removed");
+        let path = new.path().to_path_buf();
+        new.shutdown().await.unwrap();
+        assert!(!path.exists());
+        master.stop().await;
+    })
+    .await;
+}

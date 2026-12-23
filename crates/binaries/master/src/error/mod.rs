@@ -12,6 +12,7 @@ pub(crate) const fn kind_name(kind: &ErrorKind) -> &'static str {
         ErrorKind::Config => "config",
         ErrorKind::DataDirLocked => "data_dir_locked",
         ErrorKind::DataDir => "data_dir",
+        ErrorKind::DataDirLost => "data_dir_lost",
         ErrorKind::Store => "store",
         ErrorKind::Runtime => "runtime",
         ErrorKind::Endpoint => "endpoint",
@@ -27,6 +28,7 @@ pub(crate) const fn exit_code(kind: &ErrorKind) -> u8 {
         ErrorKind::Usage | ErrorKind::Config => 2,
         ErrorKind::DataDirLocked => 3,
         ErrorKind::DataDir | ErrorKind::Store => 4,
+        ErrorKind::DataDirLost => 5,
         ErrorKind::Runtime
         | ErrorKind::Endpoint
         | ErrorKind::Invite

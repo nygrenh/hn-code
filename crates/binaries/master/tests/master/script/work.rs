@@ -249,3 +249,17 @@ print(some["matches"], len(every["text"].splitlines()), count["matches"], repr(c
     assert_eq!(world.model.last_result(), told);
     world.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clear_knows_everything_a_working_master_and_its_client_keep() {
+    let mut world = World::new(Defaults::Allow).await;
+    let session = world.session("agent").await;
+    let code = "print((await tools.run_command(command='echo made'))['output'])";
+    assert!(world.script(&session, code).await.contains("made"));
+    let known = world.dirs.known_entries();
+    for name in ["script-host", "environments", "sessions", "client.db"] {
+        assert!(known.iter().any(|entry| entry == name), "{name}: {known:?}");
+    }
+    world.stop().await;
+    world.dirs.known_entries();
+}
