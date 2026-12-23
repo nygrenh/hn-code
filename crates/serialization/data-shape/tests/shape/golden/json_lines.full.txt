@@ -1,0 +1,7 @@
+JSON lines: 119 of 120 lines, 5481 bytes
+record: dict
+  id: int 0..118
+  project: str (46x "kiln", 39x "mill", 34x "forge")
+  minutes: 116x int 3..299 | 1x str "95" | 1x None | 1x MISSING
+not JSON: 1 lines; # is a number, * is text
+  1x line 120: -- 119 rows written --

@@ -1,0 +1,2 @@
+text, 200 lines, 7055 bytes; # is a number, * is hidden text
+  200x <*> <195x #ms | 5x #.#s> status=#

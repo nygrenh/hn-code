@@ -1,0 +1,2 @@
+text, 400 lines, 9890 bytes; # is a number, * is hidden text
+  400x <*> # <*> <399x * | 1x #> <*>

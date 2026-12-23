@@ -1,0 +1,7 @@
+text, 180 lines, 4974 bytes; # is a number, * is hidden text
+  30x <*>
+  30x <*>
+  30x <*> # #:#:# # +#
+  29x free text (24 patterns)
+  1x     (<*>) <*> (line 89)
+  60x blank

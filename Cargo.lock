@@ -2255,6 +2255,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hn-code-data-shape"
+version = "0.1.0"
+dependencies = [
+ "hn-code-error-base",
+ "memchr",
+ "proptest",
+ "serde_json",
+]
+
+[[package]]
 name = "hn-code-env-nix"
 version = "0.1.0"
 dependencies = [

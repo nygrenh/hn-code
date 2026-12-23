@@ -1,0 +1,2 @@
+value: list of 4
+  [item]: 1x int 4 | 3x str "src/a.rs:10"/"src/b.rs:7"/"src/c.rs"

@@ -1,0 +1,3 @@
+text, 200 lines, 7055 bytes; # is a number, * is text
+  200x GET /item/# took <195x #ms | 5x #.#s> status=#
+     line 1: GET /item/0 took 724ms status=200

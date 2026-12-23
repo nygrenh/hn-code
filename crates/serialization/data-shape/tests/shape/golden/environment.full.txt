@@ -1,0 +1,3 @@
+text, 4 lines, 82 bytes; # is a number, * is text
+  4x <1x SHELL | 1x API_KEY | 1x PASSWORD | 1x HOME>=<1x /bin/sh | 1x <id> | 1x hunter# | 1x /home/u>
+     line 1: SHELL=/bin/sh

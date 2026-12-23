@@ -1,0 +1,19 @@
+text, 182 lines, 6934 bytes; # is a number, * is text
+  41x test <6x net::retry::tests::case_bb_holds | 5x ui::tests::case_bb_holds | 4x store::tests::case_a_holds | 2x ui::tests::case_c_d_holds | 2x net::retry::tests::case_a_holds | 7 other> ... <40x ok | 1x FAILED>
+     line 17: test parse::tests::case_c_d_holds ... ok
+  60x              at <35x /build/one/src/lib.rs:# | 25x /build/two/src/lib.rs:#>
+     line 63:              at /build/one/src/lib.rs:69
+  37x   #: <id> - <23x core::ops::call | 14x main>
+     line 62:   0: 0x1331eed59a - core::ops::call
+  1x line 59: thread 'store::tests::case_bb_holds' panicked at src/store.rs:88:9:
+  1x line 60: assertion failed: found.is_some()
+  1x line 182: error: test failed, to rerun pass `--lib`
+  14x    Compiling part-# v#.#.#
+     line 1:    Compiling part-0 v0.4.10
+  14x   #: <id> - std::rt[#]::run
+     line 78:   8: 0x963e8da40c - std::rt[4]::run
+  9x   #: <id> - <alloc::Boxed<F> as Fn>::call
+     line 68:   3: 0x9404c61e56 - <alloc::Boxed<F> as Fn>::call
+  1x line 16: running 41 tests
+  1x line 61: stack backtrace:
+  2x blank

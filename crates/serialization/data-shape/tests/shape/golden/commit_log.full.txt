@@ -1,0 +1,11 @@
+text, 180 lines, 4974 bytes; # is a number, * is text
+  30x commit <id>
+     line 1: commit 0000a946d9afd2ad038f0000f9ecc9cf32a95a48
+  30x Author: Sample Person <sample@example.org>
+     line 2: Author: Sample Person <sample@example.org>
+  30x Date: Mon Feb # #:#:# # +#
+     line 3: Date:   Mon Feb 21 10:49:00 2031 +0000
+  29x     * ... (24 patterns)
+     line 5:     Fix parser; add it it
+  1x line 89:     (again) test test slow
+  60x blank

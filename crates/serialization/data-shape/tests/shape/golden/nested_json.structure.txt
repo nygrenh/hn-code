@@ -1,0 +1,13 @@
+JSON text, 3228 bytes
+value: dict
+  version: int
+  items: list of 40
+    [item]: dict
+      name: str
+      size: int 0..273
+      tags: list of 2
+        [item]: str
+      links: dict
+        home: None
+      yanked: 1x bool | 39x MISSING
+  next: None

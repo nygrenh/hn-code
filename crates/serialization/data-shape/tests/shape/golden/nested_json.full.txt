@@ -1,0 +1,13 @@
+JSON text, 3228 bytes
+value: dict
+  version: int 3
+  items: list of 40
+    [item]: dict
+      name: str like "crate-#"
+      size: int 0..273
+      tags: list of 2
+        [item]: str (40x "x", 40x "y")
+      links: dict
+        home: None
+      yanked: 1x bool | 39x MISSING
+  next: None

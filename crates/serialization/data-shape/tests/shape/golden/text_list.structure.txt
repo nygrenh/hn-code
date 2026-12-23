@@ -1,0 +1,2 @@
+value: list of 4
+  [item]: 1x int | 3x str

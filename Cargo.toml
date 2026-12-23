@@ -121,6 +121,7 @@ regex = { version = "1.13.2", default-features = false, features = [
   "std",
   "unicode",
 ] }
+memchr = "2.8.4"
 ignore = { version = "0.4.35", default-features = false }
 similar = { version = "3.3.0", default-features = false, features = ["text"] }
 
@@ -157,6 +158,9 @@ package = "hn-code-serde-base"
 [workspace.dependencies.json-base]
 path = "crates/serialization/base/json-base"
 package = "hn-code-json-base"
+[workspace.dependencies.data-shape]
+path = "crates/serialization/data-shape"
+package = "hn-code-data-shape"
 [workspace.dependencies.crypto-base]
 path = "crates/security/base/crypto-base"
 package = "hn-code-crypto-base"

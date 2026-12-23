@@ -23,6 +23,7 @@ agent-http-base = { path = "../crates/agent/base/agent-http-base", package = "hn
 agent-script = { path = "../crates/agent/agent-script", package = "hn-code-agent-script", features = [
   "fuzzing",
 ] }
+data-shape = { path = "../crates/serialization/data-shape", package = "hn-code-data-shape" }
 frame-protocol = { path = "../crates/agent/frame-protocol", package = "hn-code-agent-frame-protocol" }
 money-base = { path = "../crates/foundation/base/money-base", package = "hn-code-money-base" }
 codec-postcard = { path = "../crates/protocol/codec-postcard", package = "hn-code-codec-postcard" }
@@ -122,6 +123,13 @@ bench = false
 [[bin]]
 name = "script_frame_sequence"
 path = "fuzz_targets/script_frame_sequence.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "data_shape"
+path = "fuzz_targets/data_shape.rs"
 test = false
 doc = false
 bench = false

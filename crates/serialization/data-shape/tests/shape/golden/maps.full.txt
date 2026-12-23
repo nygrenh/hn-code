@@ -1,0 +1,14 @@
+value: dict
+  names: list of 4
+    [item]: 3x str "mara"/"timo"/"ulla k" | 1x None
+  totals: dict
+    mara: int 4
+    timo: int 5
+    ulla: int 9
+  users: dict
+    mara: dict
+      age: int 31
+      mail: str "m@example.org"
+    timo: dict
+      age: int 40
+      mail: str "t@example.org"

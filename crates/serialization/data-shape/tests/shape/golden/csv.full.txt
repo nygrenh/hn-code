@@ -1,0 +1,8 @@
+CSV with 4 columns named in line 1: 150 of 151 lines, 4079 bytes
+row: text cells
+  date: str (148x like "#-#-#", 1x like "n/a")
+  region: str (60x "north", 45x "west", 44x "south")
+  amount: 148x float 5.52..494.81 | 1x str "1,204.50"
+  note: 96x str (63x "ok", 33x "late fee") | 53x empty
+outside the table: 1 lines; # is a number, * is text
+  1x line 122: 2031-02-09,west

@@ -1,0 +1,8 @@
+CSV with 4 columns named in line 1: 150 of 151 lines, 4079 bytes
+row: text cells
+  date: str (148x number, 1x text)
+  region: str
+  amount: 148x float 5.52..494.81 | 1x str (number)
+  note: 96x str | 53x empty
+outside the table: 1 lines; # is a number, * is hidden text
+  1x #-#-#,<*> (line 122)

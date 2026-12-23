@@ -1,0 +1,9 @@
+value: dict
+  names: list of 4
+    [item]: 3x str | 1x None
+  totals: dict, 3 keys (keys look like data, not shown)
+    [any key]: int 4..9
+  users: dict, 2 keys (keys look like data, not shown)
+    [any key]: dict
+      age: int
+      mail: str

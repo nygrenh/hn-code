@@ -1,0 +1,13 @@
+text, 182 lines, 6934 bytes; # is a number, * is hidden text
+  41x <*> ... <40x ok | 1x failed>
+  60x              <*>
+  37x   #: <*> - <*>
+  1x <*> panicked <*> (line 59)
+  1x <*> failed <*>() (line 60)
+  1x error <*> failed, <*> pass <*> (line 182)
+  14x    <*>
+  14x   #: <*> - <*>[#]<*>
+  9x   #: <*> - <*>
+  1x <*> # <*> (line 16)
+  1x <*> (line 61)
+  2x blank
