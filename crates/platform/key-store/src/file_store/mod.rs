@@ -23,6 +23,8 @@ mod permissions;
 const TEMPORARY_SUFFIX: &str = ".tmp";
 /// Temporaries older than this are leftovers of a crashed writer.
 const STALE_TEMPORARY_AGE: Duration = Duration::from_secs(600);
+/// Bounds reopening a record that keeps being replaced.
+const MAX_OPEN_ATTEMPTS: usize = 32;
 
 /// A [`KeyStore`] that keeps one file per alias in a private directory
 /// (`<alias>.noise`, `<alias>.credential`, `<alias>.secret`).
@@ -121,7 +123,12 @@ impl FileKeyStore {
             if !(name.starts_with('.') && name.ends_with(TEMPORARY_SUFFIX)) {
                 continue;
             }
-            let metadata = entry.metadata().map_err(io_error)?;
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                // Another store finished with its temporary after it was listed.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(io_error(error)),
+            };
             let age = metadata
                 .modified()
                 .ok()
@@ -138,6 +145,29 @@ impl FileKeyStore {
             sync_directory(&self.root).map_err(io_error)?;
         }
         Ok(())
+    }
+
+    /// Opens a record whose checked metadata belongs to the opened file.
+    fn open_record(&self, path: &Path) -> Result<File, Error> {
+        for _attempt in 0..MAX_OPEN_ATTEMPTS {
+            let metadata = fs::symlink_metadata(path).map_err(record_error)?;
+            check_file(&metadata, &self.owner)?;
+            if metadata.len() > MAX_RECORD_LEN as u64 {
+                return Err(key_store_err!(
+                    InvalidData,
+                    "key-store record exceeds the size limit"
+                ));
+            }
+            let file = File::open(path).map_err(record_error)?;
+            // A concurrent replace swaps the file; check the new one from the start.
+            if permissions::is_same_file(&metadata, &file.metadata().map_err(io_error)?) {
+                return Ok(file);
+            }
+        }
+        Err(key_store_err!(
+            InsecurePermissions,
+            "key-store record changed while opening"
+        ))
     }
 
     fn create_temporary(&self, alias: &KeyAlias) -> Result<(PathBuf, File), Error> {
@@ -195,24 +225,7 @@ impl FileKeyStore {
 impl Backend for FileKeyStore {
     fn read_record(&self, alias: &KeyAlias) -> Result<RecordBytes, Error> {
         check_directory(&self.root, &self.owner)?;
-        let path = self.path(alias);
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(key_store_err!(NotFound, "key-store alias not found", error));
-            }
-            Err(error) => return Err(io_error(error)),
-        };
-        check_file(&metadata, &self.owner)?;
-        if metadata.len() > MAX_RECORD_LEN as u64 {
-            return Err(key_store_err!(
-                InvalidData,
-                "key-store record exceeds the size limit"
-            ));
-        }
-        let file = File::open(&path).map_err(io_error)?;
-        // Reject a path swapped between the metadata check and the open.
-        permissions::check_same_file(&metadata, &file.metadata().map_err(io_error)?)?;
+        let file = self.open_record(&self.path(alias))?;
         let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_RECORD_LEN));
         file.take(MAX_RECORD_LEN as u64 + 1)
             .read_to_end(&mut bytes)
@@ -289,6 +302,14 @@ pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
 pub(crate) fn sync_directory(_path: &Path) -> io::Result<()> {
     // std has no portable directory fsync off Unix.
     Ok(())
+}
+
+fn record_error(error: io::Error) -> Error {
+    if error.kind() == io::ErrorKind::NotFound {
+        key_store_err!(NotFound, "key-store alias not found", error)
+    } else {
+        io_error(error)
+    }
 }
 
 pub(crate) fn io_error(error: io::Error) -> Error {

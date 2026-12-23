@@ -4,9 +4,10 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Barrier,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use hn_code_key_store::{
@@ -332,6 +333,69 @@ fn concurrent_writes_into_one_store_publish_whole_records_without_leftovers() {
             .mode();
         assert_eq!(mode & 0o777, 0o600, "{name}");
     }
+}
+
+/// Runs `work` in rounds on eight threads until `rounds` or two seconds pass.
+fn race(rounds: u32, work: impl Fn(usize) + Send + Sync + 'static) {
+    const THREADS: usize = 8;
+    let work = Arc::new(work);
+    let start = Arc::new(Barrier::new(THREADS));
+    let workers: Vec<_> = (0..THREADS)
+        .map(|index| {
+            let (work, start) = (work.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                let deadline = Instant::now() + Duration::from_secs(2);
+                for _round in 0..rounds {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    work(index);
+                }
+            })
+        })
+        .collect();
+    let results: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
+    assert!(results.iter().all(Result::is_ok), "a worker failed");
+}
+
+#[test]
+fn concurrent_opens_of_one_directory_all_succeed() {
+    let fixture = TempDir::new();
+    let root = fixture.keys();
+    race(1000, move |_| {
+        FileKeyStore::open(&root).unwrap();
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn reads_during_replacement_and_deletion_succeed_or_report_not_found() {
+    let fixture = TempDir::new();
+    let store = FileKeyStore::open(fixture.keys()).unwrap();
+    let replaced = KeyAlias::provider(&[1; 16]);
+    let deleted = KeyAlias::provider(&[2; 16]);
+    store
+        .put_provider_key(&replaced, provider_secret(b"key"))
+        .unwrap();
+    let replaced_path = record_path(&store, &replaced, "secret");
+    let deleted_path = record_path(&store, &deleted, "secret");
+    let staged = fixture.0.join("staged");
+    race(2000, move |index| {
+        if index == 0 {
+            // Renames without the store's fsyncs, which would make the race rare on disk.
+            for target in [&replaced_path, &deleted_path] {
+                fs::copy(&replaced_path, &staged).unwrap();
+                fs::rename(&staged, target).unwrap();
+            }
+            fs::remove_file(&deleted_path).unwrap();
+            return;
+        }
+        assert_eq!(store.get_provider_key(&replaced).unwrap().expose(), b"key");
+        if let Err(error) = store.get_provider_key(&deleted) {
+            assert_eq!(error.kind(), ErrorKind::NotFound, "{error:?}");
+        }
+    });
 }
 
 #[test]

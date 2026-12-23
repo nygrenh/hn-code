@@ -113,22 +113,16 @@ fn check_mode_and_owner(_: &Metadata, _: &Owner, _: &'static str) -> Result<(), 
     Ok(())
 }
 
-/// Rejects a file whose identity changed between `lstat` and `open`.
+/// Whether both describe one file; false when it changed between `lstat` and `open`.
 #[cfg(unix)]
-pub(super) fn check_same_file(before: &Metadata, opened: &Metadata) -> Result<(), Error> {
+pub(super) fn is_same_file(before: &Metadata, opened: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    if before.dev() != opened.dev() || before.ino() != opened.ino() {
-        return Err(key_store_err!(
-            InsecurePermissions,
-            "key-store record changed while opening"
-        ));
-    }
-    Ok(())
+    before.dev() == opened.dev() && before.ino() == opened.ino()
 }
 
 #[cfg(not(unix))]
-pub(super) fn check_same_file(_: &Metadata, _: &Metadata) -> Result<(), Error> {
-    Ok(())
+pub(super) fn is_same_file(_: &Metadata, _: &Metadata) -> bool {
+    true
 }
 
 #[cfg(unix)]
