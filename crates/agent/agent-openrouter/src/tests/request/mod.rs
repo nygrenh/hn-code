@@ -340,3 +340,11 @@ fn config_debug_redacts_the_key() {
     assert!(debug.contains("[REDACTED]"));
     assert!(!debug.contains("sk-or-secret"));
 }
+
+#[test]
+fn the_room_for_a_reply_is_never_sent_as_a_limit() {
+    let request = chat(vec![user("hello")]).with_output_room(agent::OutputRoom::new(200_000));
+    assert!(!body_json(&config(), &request).contains("max_tokens"));
+    let limited = config().with_max_tokens(4096).unwrap();
+    assert!(body_json(&limited, &request).contains(r#""max_tokens":4096"#));
+}

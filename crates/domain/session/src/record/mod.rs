@@ -31,6 +31,8 @@ text_enum!(
         Failed = "failed",
         /// Ended by a crash or shutdown.
         Interrupted = "interrupted",
+        /// The last reply was cut off.
+        CutOff = "cut_off",
     }
 );
 

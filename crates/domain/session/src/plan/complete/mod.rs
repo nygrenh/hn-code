@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use event_records::{
-    BlockAbortReason, BoundedText, Content, DiffSummary, ModelCallStatus, StopResult, ToolStatus,
-    Usage,
+    BlockAbortReason, BoundedText, Content, DiffSummary, ModelCallStatus, ReplyCut, StopResult,
+    ToolStatus, Usage,
 };
 use id_base::{BlockId, ItemId};
 use time_base::Timestamp;
@@ -35,6 +35,11 @@ pub enum CompletionPath {
     Stopped {
         /// The drain deadline expired and the child was aborted.
         drain_timeout: bool,
+    },
+    /// The last reply was cut off.
+    CutOff {
+        /// What cut it.
+        cut: ReplyCut,
     },
 }
 
@@ -359,6 +364,15 @@ impl Session {
                 false,
                 FinishOutcome::Failed { class, message },
             ),
+            CompletionPath::CutOff { cut } => {
+                let end = TurnEnd::CutOff { cut };
+                let class = end.item_failure().unwrap_or(FailureClass::Internal);
+                let outcome = FinishOutcome::Failed {
+                    class,
+                    message: None,
+                };
+                (end, StopResult::FailedFirst, false, outcome)
+            }
             CompletionPath::Stopped { drain_timeout } => {
                 let origin = stop.ok_or_else(missing_stop)?;
                 (

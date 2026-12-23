@@ -348,6 +348,7 @@ fn inline_replay_state_counts_toward_the_branch_budget() {
         current: None,
     });
     let replay = |body| RoundRecord {
+        finish_reason: None,
         round: 1,
         intent_count: 0,
         admission: None,
@@ -369,6 +370,7 @@ fn inline_replay_state_counts_toward_the_branch_budget() {
         rounds: vec![
             replay(ReplayBody::Blob(blob)),
             RoundRecord {
+                finish_reason: None,
                 round: 2,
                 intent_count: 0,
                 admission: None,

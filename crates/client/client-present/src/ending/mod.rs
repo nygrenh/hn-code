@@ -4,6 +4,10 @@ use crate::prelude::*;
 use client_state::re_exports::ProfileId;
 use client_state::view::{Effects, FailureClass, InterruptReason, TurnFinish, TurnOutcome};
 
+pub use cut::reply_cut;
+
+mod cut;
+
 /// Separate parts of a response ending.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Ending {
@@ -23,7 +27,9 @@ pub struct Ending {
 
 /// Describes a finished response using all reported details.
 pub fn turn_ending(finish: &TurnFinish, profile: Option<ProfileId>) -> Ending {
-    let mut outcome = turn_outcome(finish.outcome);
+    let mut outcome = finish
+        .cut
+        .map_or_else(|| turn_outcome(finish.outcome), reply_cut);
     if let Some(message) = finish
         .message
         .as_deref()
@@ -59,6 +65,7 @@ pub const fn turn_outcome(outcome: TurnOutcome) -> Wording {
         TurnOutcome::Stopped => "Stopped",
         TurnOutcome::Failed => "Failed",
         TurnOutcome::Interrupted => "Interrupted",
+        TurnOutcome::CutOff => "Cut off",
         TurnOutcome::Unknown(_) => "Unknown outcome",
     })
 }
@@ -128,6 +135,13 @@ pub fn failure_class(class: FailureClass, profile: Option<ProfileId>) -> Wording
         FailureClass::Internal => Wording::label("The master could not finish the operation"),
         FailureClass::Rejected => {
             Wording::label("The queued change no longer applies").with_next(NextStep::Refresh)
+        }
+        FailureClass::OutputLimit => {
+            Wording::label("The reply reached its output limit").with_next(NextStep::ReviewProfile)
+        }
+        FailureClass::ContentFilter => {
+            Wording::label("The provider's content filter stopped the reply")
+                .with_next(NextStep::ChooseModel)
         }
         FailureClass::Unknown(_) => Wording::label("The master reported an unfamiliar failure"),
     }

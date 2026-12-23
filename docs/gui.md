@@ -145,7 +145,7 @@ The queue pane shows the active session's work in three groups: **Now** (running
 - **Move up** / **Move down** within its lane.
 - **Send during the response** / **Send after the response**: delivers a queued message into the running turn, or as its own turn.
 - **Edit**: replaces a queued message's text. The editor first loads the whole message from the master (a row shows only its start); **Save** stays disabled until it is loaded, and if it cannot be read nothing can be saved. **Details** lists the item's execution attempts (number, start, finish and state) and its retries.
-- **Cancel** a queued item; **Retry** a failed, interrupted or stopped one.
+- **Cancel** a queued item; **Retry** a failed, interrupted, stopped or cut-off one.
 
 A change still on its way shows `Waiting to send`, `Saving…` or `Waiting for confirmation`; one that lost a race says `Resolve the conflict to continue`.
 

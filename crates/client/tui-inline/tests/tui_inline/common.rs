@@ -100,6 +100,7 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
     let state = match outcome {
         Some(outcome) => TurnState::Finished(TurnFinish {
             outcome,
+            cut: None,
             failure_class: None,
             message: None,
             provider_detail: None,

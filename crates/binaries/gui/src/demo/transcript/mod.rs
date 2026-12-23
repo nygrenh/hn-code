@@ -99,6 +99,7 @@ pub(super) fn turn(
 pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
     let done = TurnState::Finished(TurnFinish {
         outcome: TurnOutcome::Completed,
+        cut: None,
         failure_class: None,
         message: None,
         provider_detail: None,

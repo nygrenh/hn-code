@@ -31,6 +31,8 @@ pub struct BranchLimits {
 pub struct RoundRecord {
     /// The round.
     pub round: u32,
+    /// Why the model stopped; `None` for a failed call.
+    pub finish_reason: Option<event_records::FinishReason>,
     /// Count of representable tool intents.
     pub intent_count: u32,
     /// Whether the round admitted all intents or discarded a suffix.

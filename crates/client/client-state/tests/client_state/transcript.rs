@@ -79,6 +79,7 @@ fn turn_finished(turn: TurnId, outcome: TurnOutcome) -> event_records::EventBody
     TurnFinished {
         turn_id: turn,
         outcome,
+        cut: None,
         failure_class: None,
         message: None,
         provider_detail: None,
@@ -716,4 +717,33 @@ fn a_finished_turn_shows_the_files_it_changed() {
     let changes = finish.changes.as_ref().unwrap();
     assert_eq!((changes.files_total, changes.insertions), (1, 2));
     assert_eq!(changes.files.first().unwrap().path, "src/main.rs");
+}
+
+#[test]
+fn a_cut_off_turn_projects_what_cut_it() {
+    let (mut harness, sub, mut chain) = streaming();
+    let cut = event_records::ReplyCut::OutputLimit {
+        output_tokens: 8_192,
+        reasoning_tokens: 8_000,
+        limit: event_records::OutputLimit::Provider,
+    };
+    let kept = chain.event(completed(
+        TEXT_BLOCK,
+        Content::Inline(BoundedText::new("half").unwrap()),
+        false,
+    ));
+    let event_records::EventBody::TurnFinished(mut body) = turn_finished(TURN, TurnOutcome::CutOff)
+    else {
+        panic!("turn finished");
+    };
+    body.cut = Some(cut);
+    let finished = chain.event(event_records::EventBody::TurnFinished(body));
+    feed(&mut harness, sub, vec![kept, finished]);
+    let view = harness.session_view();
+    let TurnState::Finished(finish) = &view.turn(TURN).unwrap().state else {
+        panic!("finished");
+    };
+    assert_eq!(finish.outcome, ViewOutcome::CutOff);
+    assert_eq!(finish.outcome.wire_name(), "cut_off");
+    assert_eq!(finish.cut, Some(cut));
 }

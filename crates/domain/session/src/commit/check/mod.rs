@@ -163,7 +163,7 @@ fn turn_end_item_state(end: &TurnEnd) -> StateKind {
     match end {
         TurnEnd::Completed => StateKind::Succeeded,
         TurnEnd::Stopped { .. } => StateKind::Stopped,
-        TurnEnd::Failed { .. } => StateKind::Failed,
+        TurnEnd::Failed { .. } | TurnEnd::CutOff { .. } => StateKind::Failed,
         TurnEnd::Interrupted { .. } => StateKind::Interrupted,
     }
 }

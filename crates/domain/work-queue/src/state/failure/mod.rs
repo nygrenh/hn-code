@@ -45,6 +45,10 @@ text_enum!(
         ProviderBilling = "provider_billing",
         /// The provider has no endpoint for the model that the account may use.
         ProviderModelUnavailable = "provider_model_unavailable",
+        /// The last reply reached its output limit.
+        OutputLimit = "output_limit",
+        /// The provider's content filter stopped the last reply.
+        ContentFilter = "content_filter",
     }
 );
 

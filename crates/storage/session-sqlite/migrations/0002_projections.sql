@@ -41,7 +41,7 @@ CREATE TABLE turns (
   supersedes_turn_id  BLOB NULL REFERENCES turns(turn_id),
   origin              TEXT NOT NULL CHECK (origin IN ('new','regenerate','edit','retry')),
   depth               INTEGER NOT NULL CHECK (depth >= 0),
-  state               TEXT NOT NULL CHECK (state IN ('running','completed','stopped','failed','interrupted')),
+  state               TEXT NOT NULL CHECK (state IN ('running','completed','stopped','failed','interrupted','cut_off')),
   profile_id          BLOB NULL CHECK (profile_id IS NULL OR length(profile_id) = 16),
   provider_kind       TEXT NOT NULL CHECK (length(CAST(provider_kind AS BLOB)) <= 32),
   model               TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) <= 128),

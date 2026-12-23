@@ -184,6 +184,7 @@ fn refused(state: bool) -> BranchTurn {
     turn.tool_calls.extend([ran, call]);
     turn.rounds.push(RoundRecord {
         round: 1,
+        finish_reason: None,
         intent_count: 2,
         admission: None,
         replay: state.then(|| ReplayContent {

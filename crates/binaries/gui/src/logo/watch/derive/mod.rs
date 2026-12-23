@@ -188,6 +188,8 @@ const fn reason(class: FailureClass) -> Reason {
         | FailureClass::Rejected
         | FailureClass::ProviderBilling
         | FailureClass::ProviderModelUnavailable
+        | FailureClass::OutputLimit
+        | FailureClass::ContentFilter
         | FailureClass::Unknown(_) => Reason::Unknown,
     }
 }

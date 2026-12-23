@@ -277,11 +277,11 @@ fn turn_end_state(notice: &TurnEndNotice) -> Option<(AttentionState, Detail)> {
             },
             Detail::empty(false),
         ),
-        TurnEnd::Failed { class, .. } => (
+        end @ (TurnEnd::Failed { .. } | TurnEnd::CutOff { .. }) => (
             AttentionState::TurnFailed {
                 turn_id: notice.turn_id,
             },
-            Detail::texts_of(false, &[class.as_str().to_owned()]),
+            Detail::texts_of(false, &[end.item_failure()?.as_str().to_owned()]),
         ),
         TurnEnd::Interrupted { effects, .. } => (
             AttentionState::Interrupted {

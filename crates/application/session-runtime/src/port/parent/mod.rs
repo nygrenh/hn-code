@@ -26,7 +26,7 @@ pub(super) async fn end(
     let Some(parent) = db.parent_turn(turn).await? else {
         return Ok(None);
     };
-    let cut_off = if parent.state == TurnState::Completed {
+    let cut_off = if matches!(parent.state, TurnState::Completed | TurnState::CutOff) {
         CutOff::default()
     } else {
         cut_off(db, parent.turn).await?

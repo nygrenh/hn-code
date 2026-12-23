@@ -19,6 +19,7 @@ pub(crate) use texts::decode_prefix;
 mod notes;
 mod parent;
 mod render;
+mod reply;
 mod texts;
 
 /// The default context byte budget.
@@ -39,6 +40,8 @@ pub struct ContextBudget {
     max_bytes: u64,
     max_input_tokens: Option<u64>,
     sample: Option<UsageSample>,
+    window: Option<u64>,
+    reply_limit: Option<u32>,
 }
 
 impl ContextBudget {
@@ -48,6 +51,8 @@ impl ContextBudget {
             max_bytes,
             max_input_tokens: None,
             sample: None,
+            window: None,
+            reply_limit: None,
         }
     }
 
@@ -55,6 +60,20 @@ impl ContextBudget {
     #[must_use]
     pub const fn with_max_input_tokens(mut self, tokens: u64) -> Self {
         self.max_input_tokens = Some(tokens);
+        self
+    }
+
+    /// Names the model's context window, so requests can tell the room for a reply.
+    #[must_use]
+    pub const fn with_window(mut self, tokens: u64) -> Self {
+        self.window = Some(tokens);
+        self
+    }
+
+    /// Names the output limit set in the profile, which the provider adapter sends.
+    #[must_use]
+    pub const fn with_reply_limit(mut self, tokens: u32) -> Self {
+        self.reply_limit = Some(tokens);
         self
     }
 
@@ -180,7 +199,12 @@ pub fn assemble(input: ContextInput<'_>) -> Result<AssembledContext, Error> {
                 .filter(|previous| turn.turn.parent_turn_id == Some(previous.turn.turn_id))
                 .map(ParentEnd::of)
         });
-        let ended = ended.and_then(|parent| parent.note());
+        let ended = ended.and_then(|parent| parent.note()).or_else(|| {
+            older
+                .last()
+                .filter(|previous| turn.turn.parent_turn_id == Some(previous.turn.turn_id))
+                .and_then(render::cut_note)
+        });
         let head = byte_count(
             notes::note_bytes(mode).saturating_add(ended.as_deref().map_or(0, notes::note_bytes)),
         );

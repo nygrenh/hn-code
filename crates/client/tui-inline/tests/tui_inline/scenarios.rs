@@ -540,3 +540,26 @@ fn a_failed_turn_shows_its_hint_and_quotes_the_provider() {
         ],
     );
 }
+
+#[test]
+fn a_cut_reply_says_why_it_stopped_and_what_to_do() {
+    use client_state::re_exports::{OutputLimit, ReplyCut};
+    use client_state::view::TurnState;
+    let (vt, mut ui) = started(14, 220);
+    let mut cut = turn(1, vec![user(1, "hi")], Some(TurnOutcome::CutOff));
+    if let TurnState::Finished(finish) = &mut cut.state {
+        finish.cut = Some(ReplyCut::OutputLimit {
+            output_tokens: 8_192,
+            reasoning_tokens: 8_192,
+            limit: OutputLimit::Provider,
+        });
+    }
+    ui.draw(Some(&view(1, vec![cut]))).unwrap();
+    let text = vt.all().join(" ");
+    for part in [
+        "─ the reply reached its output limit: It stopped after 8,192 tokens, all of them reasoning.",
+        "Raise it there, set a higher output limit in the profile, or send a message to continue.",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+}

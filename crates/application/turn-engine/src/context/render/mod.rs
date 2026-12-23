@@ -9,7 +9,7 @@ use agent::{
 };
 use session::{
     BlockRecord, BlockState, BranchTurn, MessageRecord, ToolCallRecord,
-    re_exports::{ArgsContent, Content, ReplayBody, ReplayContent, ToolOrigin},
+    re_exports::{ArgsContent, Content, FinishReason, ReplayBody, ReplayContent, ToolOrigin},
 };
 
 use super::BlobTexts;
@@ -182,6 +182,19 @@ fn omitted_calls(later: bool) -> ChatMessage {
     ChatMessage::User {
         text: text.to_owned(),
     }
+}
+
+/// Tells the turn after `turn` that its last reply is not whole; `None` when it is.
+pub(super) fn cut_note(turn: &BranchTurn) -> Option<String> {
+    let last = turn.rounds.iter().max_by_key(|record| record.round)?;
+    let why = match last.finish_reason? {
+        FinishReason::MaxTokens => "it reached its output limit",
+        FinishReason::ContentFilter => "the provider's content filter stopped it",
+        _ => return None,
+    };
+    Some(format!(
+        "[Note from the system: your previous reply was cut off, because {why}.]"
+    ))
 }
 
 /// The same measure `ChatRequest::input_bytes` uses.

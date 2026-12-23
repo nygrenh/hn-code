@@ -36,6 +36,8 @@ fn error_kinds_map_to_their_exit() {
 fn turn_outcomes_map_to_their_exit() {
     assert_eq!(Exit::of_turn(TurnOutcome::Completed), Exit::Success);
     assert_eq!(Exit::of_turn(TurnOutcome::Failed), Exit::TurnFailed);
+    assert_eq!(Exit::of_turn(TurnOutcome::CutOff), Exit::TurnCutOff);
+    assert_eq!(Exit::TurnCutOff.code(), 13);
     assert_eq!(Exit::of_turn(TurnOutcome::Stopped), Exit::TurnStopped);
     assert_eq!(
         Exit::of_turn(TurnOutcome::Interrupted),

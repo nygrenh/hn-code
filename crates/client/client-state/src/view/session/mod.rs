@@ -220,6 +220,8 @@ pub struct RoundView {
 pub struct TurnFinish {
     /// Outcome.
     pub outcome: TurnOutcome,
+    /// What cut the last reply off; set exactly for [`TurnOutcome::CutOff`].
+    pub cut: Option<event_records::ReplyCut>,
     /// Failure class of a failed turn.
     pub failure_class: Option<FailureClass>,
     /// Sanitised message.

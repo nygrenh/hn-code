@@ -992,3 +992,30 @@ fn a_model_call_left_open_is_closed_by_the_completion() {
         [EventKind::MODEL_CALL_COMPLETED, EventKind::TURN_FINISHED]
     );
 }
+
+#[test]
+fn a_cut_off_path_fails_the_item_and_reports_no_effects() {
+    use event_records::{OutputLimit, ReplyCut};
+    let limit = ReplyCut::OutputLimit {
+        output_tokens: 8_192,
+        reasoning_tokens: 8_000,
+        limit: OutputLimit::Profile { tokens: 8_192 },
+    };
+    for (cut, class) in [
+        (limit, FailureClass::OutputLimit),
+        (ReplyCut::ContentFilter, FailureClass::ContentFilter),
+    ] {
+        let mut harness = Harness::new();
+        let (item, turn) = harness.start_turn();
+        let round = harness.open_round(turn);
+        harness.close_round(turn, round, FinishReason::MaxTokens);
+        let commit = harness.complete(item, CompletionPath::CutOff { cut });
+        assert_atomic(&commit, item, StateKind::Failed, EventKind::TURN_FINISHED);
+        let end = turn_end(&commit).end;
+        assert_eq!(end, TurnEnd::CutOff { cut });
+        assert_eq!(end.item_failure(), Some(class));
+        let row = &harness.rows.turns[&turn];
+        assert_eq!(row.state, TurnState::CutOff);
+        assert_eq!((row.failure_class, row.ending_effects), (None, None));
+    }
+}

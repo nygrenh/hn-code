@@ -11,9 +11,11 @@ use crate::{
     check::{Check, CheckMode},
 };
 
+mod cut;
 mod invocation;
 mod result;
 mod tool;
+pub use cut::{OutputLimit, ReplyCut};
 pub use invocation::{
     ApprovalScope, CaptureLoss, CaptureState, ToolCapture, ToolDeadline, ToolSubject,
 };

@@ -106,8 +106,8 @@ async fn a_length_finish_says_that_its_calls_never_ran() {
         let report = run_default(&FakeProvider::new(vec![steps]), Vec::new(), &port).await;
         assert!(matches!(
             report.outcome,
-            Outcome::Completed {
-                finish: session::re_exports::FinishReason::MaxTokens
+            Outcome::CutOff {
+                cut: event_records::ReplyCut::OutputLimit { .. }
             }
         ));
         let texts = completed_text(&port);
@@ -142,6 +142,7 @@ fn an_unfinished_parent_adds_one_note_before_the_message() {
         Some(FailureClass::ProviderTimeout),
     );
     parent.rounds.push(RoundRecord {
+        finish_reason: None,
         round: 1,
         intent_count: 3,
         admission: Some(RoundAdmission {
@@ -406,4 +407,69 @@ fn a_failed_script_shows_output_then_the_error_then_its_calls() {
          [recent_calls(script_id=\"{id}\") in a script lists its calls]"
     );
     assert_eq!(result.expect("result"), want);
+}
+
+#[test]
+fn later_requests_say_that_a_reply_was_cut() {
+    use session::re_exports::FinishReason as Finish;
+    for (finish, wrote, expected) in [
+        (
+            Finish::MaxTokens,
+            true,
+            "your previous reply was cut off, because it reached its output limit",
+        ),
+        (
+            Finish::MaxTokens,
+            false,
+            "your previous reply was cut off, because it reached its output limit",
+        ),
+        (
+            Finish::ContentFilter,
+            true,
+            "your previous reply was cut off, because the provider's content filter",
+        ),
+    ] {
+        let mut parent = ended(PARENT, "go", TurnState::CutOff, None);
+        parent.turn.ending_effects = None;
+        if wrote {
+            parent.blocks.push(block(
+                PARENT,
+                1,
+                1,
+                session::re_exports::BlockKind::Text,
+                "half",
+            ));
+        } else {
+            parent.blocks.push(block(
+                PARENT,
+                1,
+                1,
+                session::re_exports::BlockKind::Thinking,
+                "hm",
+            ));
+        }
+        parent.rounds.push(RoundRecord {
+            round: 1,
+            finish_reason: Some(finish),
+            intent_count: 0,
+            admission: None,
+            replay: None,
+        });
+        let context = try_assemble(
+            vec![parent, current(PARENT)],
+            CAPS,
+            &BlobTexts::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let texts = users(&context);
+        // The note opens the next user message instead of adding one.
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert!(texts[0].ends_with("go"), "{texts:?}");
+        assert!(texts[1].contains(expected), "{texts:?}");
+        assert!(texts[1].ends_with("\n\nnow"), "{texts:?}");
+        let assistants = context.request.messages().iter();
+        let assistants = assistants.filter(|m| matches!(m, ChatMessage::Assistant { .. }));
+        assert_eq!(assistants.count(), usize::from(wrote));
+    }
 }

@@ -15,7 +15,7 @@ open_code!(
 );
 open_code!(
     /// How a turn ended.
-    TurnOutcome { Completed = 1, Stopped = 2, Failed = 3, Interrupted = 4 }
+    TurnOutcome { Completed = 1, Stopped = 2, Failed = 3, Interrupted = 4, CutOff = 5 }
 );
 open_code!(
     /// Failure classification (S3-1 §6).
@@ -36,6 +36,8 @@ open_code!(
         Rejected = 15,
         ProviderBilling = 16,
         ProviderModelUnavailable = 17,
+        OutputLimit = 18,
+        ContentFilter = 19,
     }
 );
 open_code!(

@@ -19,10 +19,11 @@ use crate::{
     ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile, DiffSummary, Effect, EffectSet,
     Effects, FailureClass, FileChange, FinishReason, GitRev, InterruptReason, ItemState,
     MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode, ModelCallStatus,
-    NotableChild, PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ResultContent,
-    ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission, RoundCutoff, StopResult,
-    StopScope, StopTarget, TitleSource, ToolCapture, ToolDeadline, ToolOrigin, ToolResult,
-    ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage, WorkspaceOutcome,
+    NotableChild, OutputLimit, PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ReplyCut,
+    ResultContent, ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission,
+    RoundCutoff, StopResult, StopScope, StopTarget, TitleSource, ToolCapture, ToolDeadline,
+    ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage,
+    WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -89,6 +90,7 @@ max_value!(
     // One text that fills the inline bound with its name and the lengths and tags around it.
     ResultFields => ResultFields::new(vec![ResultField { name: MaxInstance::max_instance(), value: ResultValue::Scalar(ResultScalar::Text(BoundedText::new("x".repeat(MAX_INLINE_RESULT_BYTES - 70)).expect("text within its bound"))) }]).expect("valid fields"),
     RoundAdmission => RoundAdmission { admitted: u32::MAX, cutoff: Some(RoundCutoff::Budget) },
+    ReplyCut => ReplyCut::OutputLimit { output_tokens: u64::MAX, reasoning_tokens: u64::MAX, limit: OutputLimit::ContextWindow { tokens: u64::MAX } },
     ToolOrigin => ToolOrigin::Model { provider_call_id: MaxInstance::max_instance(), ordinal: u32::MAX },
     ChildDigest => ChildDigest { total: u32::MAX, started: u32::MAX, error: u32::MAX, peak_open: u32::MAX, undelivered: u32::MAX, unconsumed_reads: u32::MAX, unreleased_effects: u32::MAX, world_changing_started: true, partial_effects: Effects::Possible, groups: [ChildGroupCounts { admitted: u32::MAX, started: u32::MAX, statuses: [0,u32::MAX,0,0,0,0,0,0,0,0,0], nonzero_exit:u32::MAX }, ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default()], nonzero_exit: u32::MAX, notable: BoundedVec::new((0..4).map(|ordinal| NotableChild { id: MaxInstance::max_instance(), ordinal, group: ChildGroup::ReadFile, status: ToolStatus::Error, exit_code: Some(i32::MIN), partial_effects: Effects::Possible }).collect()).expect("bounded notable"), notable_omitted: u32::MAX-4, unreleased_first_names: MaxInstance::max_instance(), ..ChildDigest::default() },
     Content => Content::Inline(MaxInstance::max_instance()),

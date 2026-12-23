@@ -46,6 +46,7 @@ fn shares_count_and_name_fallbacks() {
 fn reply_completion_keeps_side_effects_and_cleanup() {
     let finish = TurnFinish {
         outcome: TurnOutcome::Interrupted,
+        cut: None,
         failure_class: None,
         message: None,
         provider_detail: None,
@@ -491,4 +492,46 @@ fn every_window_source_has_plain_words() {
     assert_eq!(words(WindowSource::Catalogue), "from the model catalogue");
     assert_eq!(words(WindowSource::Server), "reported by the server");
     assert_eq!(words(WindowSource::Unknown(9)), "unknown source");
+}
+
+#[test]
+fn a_cut_reply_says_whose_limit_it_was_and_what_to_do() {
+    use client_state::re_exports::{OutputLimit, ReplyCut};
+    let cut = |limit, reasoning_tokens| {
+        crate::reply_cut(ReplyCut::OutputLimit {
+            output_tokens: 8_192,
+            reasoning_tokens,
+            limit,
+        })
+    };
+    for (wording, parts) in [
+        (
+            cut(OutputLimit::Profile { tokens: 8_192 }, 0),
+            ["stopped after 8,192 tokens.", "profile allows 8,192"],
+        ),
+        (
+            cut(OutputLimit::ContextWindow { tokens: 262_144 }, 100),
+            ["100 of them reasoning", "window of 262,144 tokens"],
+        ),
+        (
+            cut(OutputLimit::Provider, 8_192),
+            ["all of them reasoning", "not hn-code"],
+        ),
+        (
+            cut(OutputLimit::Unknown, 0),
+            ["did not report", "send a message to continue"],
+        ),
+    ] {
+        assert_eq!(wording.headline, "The reply reached its output limit");
+        let detail = wording.detail.expect("an explanation");
+        for part in parts {
+            assert!(detail.contains(part), "{detail}");
+        }
+        assert!(wording.next.is_some());
+    }
+    let filtered = crate::reply_cut(ReplyCut::ContentFilter);
+    assert_eq!(
+        filtered.headline,
+        "The provider's content filter stopped the reply"
+    );
 }

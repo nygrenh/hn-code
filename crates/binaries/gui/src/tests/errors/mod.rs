@@ -155,6 +155,7 @@ fn text_errors_keep_their_short_reason() {
 fn failed(class: FailureClass, message: Option<&str>, detail: Option<&str>) -> TurnFinish {
     TurnFinish {
         outcome: TurnOutcome::Failed,
+        cut: None,
         failure_class: Some(class),
         message: message.map(str::to_owned),
         provider_detail: detail.map(str::to_owned),
@@ -206,4 +207,22 @@ fn a_failed_turn_shows_a_sentence_the_message_and_the_quoted_provider_text() {
         "Failed. The provider refused the request: Check the model and the profile's settings."
     );
     assert!(lines.is_empty());
+}
+
+#[test]
+fn a_cut_reply_shows_its_limit_and_the_way_on() {
+    use client_state::re_exports::{OutputLimit, ReplyCut};
+    let mut finish = failed(FailureClass::OutputLimit, None, None);
+    finish.failure_class = None;
+    finish.outcome = TurnOutcome::CutOff;
+    finish.cut = Some(ReplyCut::OutputLimit {
+        output_tokens: 8_192,
+        reasoning_tokens: 0,
+        limit: OutputLimit::Profile { tokens: 8_192 },
+    });
+    let (head, lines) = ending_lines(&finish);
+    assert_eq!(head, "The reply reached its output limit");
+    assert_eq!(lines.len(), 1);
+    plain(&lines[0]);
+    assert!(lines[0].contains("send a message to continue"), "{lines:?}");
 }

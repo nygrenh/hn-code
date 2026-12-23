@@ -65,7 +65,7 @@ pub use model::{
 pub use replay::{MAX_REPLAY_STATE_BYTES, ReplayFormat, ReplayState};
 pub use request::{
     ChatBlock, ChatMessage, ChatRequest, ChatRequestParts, MAX_CHAT_REQUEST_BYTES,
-    MAX_TOOLS_PER_REQUEST, ModelCallRef, ProviderCallId, ToolCallRequest,
+    MAX_TOOLS_PER_REQUEST, ModelCallRef, OutputRoom, ProviderCallId, ToolCallRequest,
 };
 pub use served::{MAX_SERVED_MODEL_BYTES, MAX_SERVED_PROVIDER_BYTES, ServedModel, ServedProvider};
 pub use tool::{

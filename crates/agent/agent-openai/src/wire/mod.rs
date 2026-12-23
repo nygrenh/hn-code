@@ -29,7 +29,7 @@ impl<'a> RequestBody<'a> {
         Ok(Self {
             model: config.model(),
             messages: build_messages(request),
-            max_tokens: config.max_tokens(),
+            max_tokens: config.request_max_tokens(request),
             temperature: config.temperature(),
             reasoning_effort: config.reasoning_effort().map(ReasoningEffort::wire_name),
             stream: true,

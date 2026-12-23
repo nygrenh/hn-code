@@ -576,6 +576,13 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
         TurnFinished {
             turn_id: TURN,
             outcome,
+            cut: (outcome == event_records::TurnOutcome::CutOff).then_some(
+                event_records::ReplyCut::OutputLimit {
+                    output_tokens: 8_192,
+                    reasoning_tokens: 8_000,
+                    limit: event_records::OutputLimit::Profile { tokens: 8_192 },
+                },
+            ),
             failure_class: None,
             message: None,
             provider_detail: None,

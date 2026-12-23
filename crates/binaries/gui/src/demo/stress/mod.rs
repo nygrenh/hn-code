@@ -64,6 +64,7 @@ fn prose(n: u32, spec: Spec) -> String {
 fn finished() -> Result<TurnState, Error> {
     Ok(TurnState::Finished(TurnFinish {
         outcome: TurnOutcome::Completed,
+        cut: None,
         failure_class: None,
         message: None,
         provider_detail: None,

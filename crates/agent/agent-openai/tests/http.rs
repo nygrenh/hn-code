@@ -734,3 +734,31 @@ async fn wire_overhead_is_allowed_where_as_much_reply_text_is_not() {
     assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
     assert_eq!(error.message(), "reply is too large");
 }
+
+#[tokio::test]
+async fn a_self_hosted_server_is_told_the_room_unless_a_limit_is_set() {
+    for (limit, room, sent) in [
+        (None, Some(200_000), json!(200_000)),
+        (Some(512), Some(200_000), json!(512)),
+        (Some(300_000), Some(200_000), json!(300_000)),
+    ] {
+        let server = MockServer::start_async().await;
+        let mock = server
+            .mock_async(move |when, then| {
+                when.method(POST)
+                    .path(PATH)
+                    .json_body_includes(json!({ "max_tokens": sent }).to_string());
+                then.status(200).body(SUCCESS_BODY);
+            })
+            .await;
+        let url = Some(server.base_url());
+        let mut config = OpenAiConfig::try_new_with_base_url(SECRET, "gpt-test", url).unwrap();
+        if let Some(limit) = limit {
+            config = config.with_max_tokens(limit).unwrap();
+        }
+        let request = request().with_output_room(room.and_then(agent::OutputRoom::new));
+        let items = run(&OpenAiProvider::new(config).unwrap(), request).await;
+        assert!(items.iter().all(Result::is_ok));
+        mock.assert_async().await;
+    }
+}

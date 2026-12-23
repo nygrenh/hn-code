@@ -6,7 +6,7 @@ use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
 use crate::{
     AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content, DiffSummary,
     Effects, FailureClass, FinishReason, InterruptReason, Mode, ModelCallStatus, ReplayContent,
-    TurnOrigin, TurnOutcome, Usage,
+    ReplyCut, TurnOrigin, TurnOutcome, Usage,
 };
 
 event_body!(
@@ -52,6 +52,8 @@ event_body!(
     TurnFinished {
         turn_id: TurnId,
         outcome: TurnOutcome,
+        /// Set exactly for the `CutOff` outcome.
+        cut: Option<ReplyCut>,
         failure_class: Option<FailureClass>,
         message: Option<BoundedText<1024>>,
         /// The provider's own error text: untrusted, shown only as a quote.

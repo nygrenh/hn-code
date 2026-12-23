@@ -155,6 +155,10 @@ impl JsonSink {
                         String::from("failure_class"),
                         json!(finish.failure_class.map(|class| class.wire_name())),
                     ),
+                    (
+                        String::from("cut"),
+                        json!(finish.cut.map(output::reply_cut)),
+                    ),
                     (String::from("message"), json!(finish.message)),
                     (
                         String::from("provider_detail"),

@@ -304,6 +304,7 @@ impl Session {
         ended.turn.state = match report.outcome {
             Outcome::Completed { .. } => TurnState::Completed,
             Outcome::Stopped { .. } => TurnState::Stopped,
+            Outcome::CutOff { .. } => TurnState::CutOff,
             Outcome::Failed { failure, .. } => {
                 ended.turn.failure_class = Some(failure.class);
                 TurnState::Failed

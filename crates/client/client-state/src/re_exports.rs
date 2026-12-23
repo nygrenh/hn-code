@@ -2,8 +2,8 @@
 
 pub use event_log::EventHash;
 pub use event_records::{
-    BoundedText, BoundedVec, ChildDigest, ChildGroupCounts, ToolDeadline, ToolOrigin, ToolSubject,
-    re_exports::BlobDigest,
+    BoundedText, BoundedVec, ChildDigest, ChildGroupCounts, OutputLimit, ReplyCut, ToolDeadline,
+    ToolOrigin, ToolSubject, re_exports::BlobDigest,
 };
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, DeviceId, IdempotencyKey, InviteId, ItemId, MasterId,

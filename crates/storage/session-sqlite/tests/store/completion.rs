@@ -132,6 +132,32 @@ async fn a_failed_turn_is_atomic() {
 }
 
 #[tokio::test]
+async fn a_cut_off_turn_is_atomic_and_rebuilds() {
+    let mut fixture = Fixture::new().await;
+    let (item, _) = fixture.start_turn().await;
+    let path = CompletionPath::CutOff {
+        cut: event_records::ReplyCut::OutputLimit {
+            output_tokens: 8_192,
+            reasoning_tokens: 8_192,
+            limit: event_records::OutputLimit::ContextWindow { tokens: 262_144 },
+        },
+    };
+    let completion = fixture.completion(item, path);
+    let plan = completion_plan(&mut fixture, completion);
+    assert_both_or_neither(
+        &mut fixture,
+        plan,
+        item,
+        StateKind::Failed,
+        EventKind::TURN_FINISHED,
+    )
+    .await;
+    let snapshot = fixture.db.load().await.unwrap();
+    assert_eq!(snapshot.turns[0].state, session::TurnState::CutOff);
+    crate::rebuild::assert_rebuild_matches(&fixture).await;
+}
+
+#[tokio::test]
 async fn a_stopped_turn_is_atomic() {
     let mut fixture = Fixture::new().await;
     let (item, _) = fixture.start_turn().await;

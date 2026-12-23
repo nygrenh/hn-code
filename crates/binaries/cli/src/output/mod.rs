@@ -9,6 +9,7 @@ use client_present::{Case, project_name, session_name, session_status};
 use std::io::Write;
 
 use client_runtime::re_exports::{MasterState, RegistryRecord};
+use client_state::re_exports::{OutputLimit, ReplyCut};
 use client_state::view::{
     Actor, ApprovalSummaryView, Delivery, DiffSummaryView, ProjectView, Replayed, SessionRow,
     WorkItemView, WorkspaceActionResult,
@@ -89,6 +90,31 @@ pub(crate) fn master(record: &RegistryRecord) -> Value {
         "state": master_state(record.state),
         "added_at": record.added_at.to_string(),
         "last_ready_at": record.last_ready_at.map(|at| at.to_string()),
+    })
+}
+
+/// What cut a turn's last reply off.
+pub(crate) fn reply_cut(cut: ReplyCut) -> Value {
+    let ReplyCut::OutputLimit {
+        output_tokens,
+        reasoning_tokens,
+        limit,
+    } = cut
+    else {
+        return json!({ "reason": "content_filter" });
+    };
+    let (limit, limit_tokens) = match limit {
+        OutputLimit::Profile { tokens } => ("profile", Some(u64::from(tokens))),
+        OutputLimit::ContextWindow { tokens } => ("context_window", Some(tokens)),
+        OutputLimit::Provider => ("provider", None),
+        OutputLimit::Unknown => ("unknown", None),
+    };
+    json!({
+        "reason": "output_limit",
+        "output_tokens": output_tokens,
+        "reasoning_tokens": reasoning_tokens,
+        "limit": limit,
+        "limit_tokens": limit_tokens,
     })
 }
 

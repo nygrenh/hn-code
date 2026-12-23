@@ -1,6 +1,8 @@
 //! What the scan for a model server on this computer found.
 use crate::prelude::*;
 
+use std::fmt::Display;
+
 use client_state::view::LocalServerFinding;
 
 use crate::plural;
@@ -41,7 +43,8 @@ pub fn reported_context(tokens: Option<u32>) -> Option<Wording> {
     )))
 }
 
-fn grouped(value: u32) -> String {
+/// Writes a whole number with thousands separators.
+pub(crate) fn grouped(value: impl Display) -> String {
     let digits = value.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {

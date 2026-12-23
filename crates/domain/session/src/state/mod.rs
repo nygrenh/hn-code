@@ -332,5 +332,6 @@ pub(crate) fn turn_end_state(end: &TurnEnd) -> crate::TurnState {
         TurnEnd::Stopped { .. } => crate::TurnState::Stopped,
         TurnEnd::Failed { .. } => crate::TurnState::Failed,
         TurnEnd::Interrupted { .. } => crate::TurnState::Interrupted,
+        TurnEnd::CutOff { .. } => crate::TurnState::CutOff,
     }
 }

@@ -61,6 +61,7 @@ fn completed_rounds(calls: Vec<ModelCallRecord>) -> Vec<RoundRecord> {
         .filter(|call| call.completed_seq.is_some())
         .map(|call| RoundRecord {
             round: call.round,
+            finish_reason: call.finish_reason,
             replay: call.replay,
             intent_count: call.intent_count.unwrap_or_default(),
             admission: call.admission,

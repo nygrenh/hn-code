@@ -1,7 +1,7 @@
 use crate::prelude::*;
 
 use id_base::TurnId;
-use std::{collections::HashSet, fmt};
+use std::{collections::HashSet, fmt, num::NonZeroU32};
 
 const MAX_PROVIDER_CALL_ID_BYTES: usize = 128;
 
@@ -213,6 +213,25 @@ impl fmt::Debug for ChatRequestParts {
     }
 }
 
+/// Output tokens a request leaves free in the model's context window. Never zero.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct OutputRoom(NonZeroU32);
+
+impl OutputRoom {
+    /// Wraps a token count; `None` for zero.
+    pub const fn new(tokens: u32) -> Option<Self> {
+        match NonZeroU32::new(tokens) {
+            Some(tokens) => Some(Self(tokens)),
+            None => None,
+        }
+    }
+
+    /// Returns the token count.
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
 /// A validated request for one model round. Context selection happens before this.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ChatRequest {
@@ -221,6 +240,7 @@ pub struct ChatRequest {
     messages: Vec<ChatMessage>,
     tools: Vec<ToolDescriptor>,
     input_bytes: usize,
+    output_room: Option<OutputRoom>,
 }
 
 impl ChatRequest {
@@ -277,7 +297,20 @@ impl ChatRequest {
             messages,
             tools,
             input_bytes,
+            output_room: None,
         })
+    }
+
+    /// Tells the provider how much room the reply has. Not a limit the user set.
+    #[must_use]
+    pub const fn with_output_room(mut self, room: Option<OutputRoom>) -> Self {
+        self.output_room = room;
+        self
+    }
+
+    /// Returns the room for the reply; `None` when it is not known.
+    pub const fn output_room(&self) -> Option<OutputRoom> {
+        self.output_room
     }
 
     /// Returns which model call this is.
@@ -314,6 +347,7 @@ impl fmt::Debug for ChatRequest {
             .field("messages", &self.messages.len())
             .field("tools", &self.tools.len())
             .field("input_bytes", &self.input_bytes)
+            .field("output_room", &self.output_room)
             .finish()
     }
 }

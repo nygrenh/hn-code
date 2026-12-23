@@ -19,6 +19,7 @@
 //! | 10 | `--wait`: the turn or workspace action was interrupted; `projects env capture`: the master stopped |
 //! | 11 | `approve`/`deny`: the approval was already resolved (the message says how and by whom) |
 //! | 12 | conflict: a queue edit was made against a stale item revision, the master refused a precondition, or `--idempotency-key` was already used for a different change; nothing changed. `--rebase` re-issues revision-checked edits against the current revision. Also `devices revoke` (or `masters rm --revoke`) of the master's last active device (`last_device`), and `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`) |
+//! | 13 | `--wait`: the turn's last reply was cut off, by an output limit or the provider's content filter |
 //! | 130 | interrupted by Ctrl-C |
 use crate::prelude::*;
 
@@ -40,13 +41,14 @@ pub(crate) enum Exit {
     TurnFailed,
     TurnStopped,
     TurnInterrupted,
+    TurnCutOff,
     Interrupted,
 }
 
 impl Exit {
     /// Every exit, for the distinctness test.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Success,
         Self::Internal,
         Self::Usage,
@@ -60,6 +62,7 @@ impl Exit {
         Self::TurnFailed,
         Self::TurnStopped,
         Self::TurnInterrupted,
+        Self::TurnCutOff,
         Self::Interrupted,
     ];
 
@@ -79,6 +82,7 @@ impl Exit {
             Self::TurnInterrupted => 10,
             Self::ApprovalResolved => 11,
             Self::Conflict => 12,
+            Self::TurnCutOff => 13,
             Self::Interrupted => 130,
         }
     }
@@ -105,6 +109,7 @@ impl Exit {
             TurnOutcome::Completed => Self::Success,
             TurnOutcome::Stopped => Self::TurnStopped,
             TurnOutcome::Interrupted => Self::TurnInterrupted,
+            TurnOutcome::CutOff => Self::TurnCutOff,
             TurnOutcome::Failed | TurnOutcome::Unknown(_) => Self::TurnFailed,
         }
     }

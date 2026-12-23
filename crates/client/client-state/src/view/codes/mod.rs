@@ -99,6 +99,7 @@ view_code!(
         Stopped = 2 => "stopped",
         Failed = 3 => "failed",
         Interrupted = 4 => "interrupted",
+        CutOff = 5 => "cut_off",
     }
 );
 view_code!(
@@ -120,6 +121,8 @@ view_code!(
         Rejected = 15 => "rejected",
         ProviderBilling = 16 => "provider_billing",
         ProviderModelUnavailable = 17 => "provider_model_unavailable",
+        OutputLimit = 18 => "output_limit",
+        ContentFilter = 19 => "content_filter",
     }
 );
 view_code!(

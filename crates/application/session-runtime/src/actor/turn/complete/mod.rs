@@ -119,6 +119,7 @@ impl SessionActor {
     fn path_of(&self, child: &TurnChild, report: TurnReport) -> Ended {
         let (path, partial) = match report.outcome {
             Outcome::Completed { .. } => (CompletionPath::Completed, Vec::new()),
+            Outcome::CutOff { cut } => (CompletionPath::CutOff { cut }, Vec::new()),
             Outcome::Stopped {
                 partial,
                 drain_timed_out,

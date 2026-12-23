@@ -45,6 +45,7 @@ pub(super) struct ModelCall {
 pub(super) struct RoundEnd {
     pub(super) finish: FinishReason,
     pub(super) calls: Vec<ModelCall>,
+    pub(super) usage: Usage,
     pub(super) sample: Option<UsageSample>,
 }
 
@@ -187,6 +188,7 @@ impl Run<'_> {
         Ok(RoundEnd {
             finish: reason,
             calls,
+            usage: state.usage,
             sample: (state.usage.input > 0).then_some(UsageSample {
                 context_bytes,
                 input_tokens: state.usage.input,

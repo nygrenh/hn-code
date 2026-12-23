@@ -11,8 +11,8 @@ use runtime_base::CancellationToken;
 use session::{
     BranchLimits, BranchView, DEFAULT_MAX_BRANCH_TURNS, TurnState,
     re_exports::{
-        BlobDigest, BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, SessionId,
-        TurnId,
+        BlobDigest, BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, ReplyCut,
+        SessionId, TurnId,
     },
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -139,6 +139,12 @@ struct OpenBlock {
     text: String,
 }
 
+/// How the round loop ended without a halt.
+enum LoopEnd {
+    Finished(FinishReason),
+    Cut(ReplyCut),
+}
+
 struct Run<'a> {
     spec: TurnSpec,
     ports: TurnPorts<'a>,
@@ -184,17 +190,27 @@ impl<'a> Run<'a> {
         }
     }
 
-    async fn drive(&mut self) -> Result<FinishReason, Halt> {
+    async fn drive(&mut self) -> Result<LoopEnd, Halt> {
         loop {
             let round = self.rounds.saturating_add(1);
             let delivered = self.guard(self.ports.port.deliver_steer(round)).await?;
             self.delivered.extend(delivered);
             let request = self.next_request(round).await?;
+            let room = request.output_room();
             let ended = self.run_round(request).await?;
             self.rounds = round;
             self.sample = ended.sample.or(self.sample);
-            if ended.finish != FinishReason::ToolUse {
-                return Ok(ended.finish);
+            match ended.finish {
+                FinishReason::ToolUse => {}
+                FinishReason::MaxTokens => {
+                    return Ok(LoopEnd::Cut(ReplyCut::OutputLimit {
+                        output_tokens: ended.usage.output,
+                        reasoning_tokens: ended.usage.reasoning,
+                        limit: self.spec.budget.reached(ended.usage, room),
+                    }));
+                }
+                FinishReason::ContentFilter => return Ok(LoopEnd::Cut(ReplyCut::ContentFilter)),
+                finish => return Ok(LoopEnd::Finished(finish)),
             }
             self.run_tools(round, ended.calls).await?;
         }
@@ -235,7 +251,8 @@ impl<'a> Run<'a> {
             context_turns: assembled.turns,
         };
         self.commit(fact).await?;
-        Ok(assembled.request)
+        let room = budget.output_room(&assembled.request);
+        Ok(assembled.request.with_output_room(room))
     }
 
     /// How the parents of the view's turns ended, where that can matter to a turn.
@@ -329,7 +346,7 @@ impl<'a> Run<'a> {
             .collect()
     }
 
-    async fn report(mut self, ended: Result<FinishReason, Halt>) -> TurnReport {
+    async fn report(mut self, ended: Result<LoopEnd, Halt>) -> TurnReport {
         let pending = timeout_at(self.closing_deadline(), self.ports.port.pending_steer()).await;
         let (ended, undelivered_steer) = match pending {
             Ok(Ok(items)) => (ended, items),
@@ -338,7 +355,8 @@ impl<'a> Run<'a> {
         };
         let partial = self.take_partial();
         let outcome = match ended {
-            Ok(finish) => Outcome::Completed { finish },
+            Ok(LoopEnd::Finished(finish)) => Outcome::Completed { finish },
+            Ok(LoopEnd::Cut(cut)) => Outcome::CutOff { cut },
             Err(Halt::Stop) => Outcome::Stopped {
                 partial,
                 drain_timed_out: self.drain_timed_out,
@@ -362,10 +380,7 @@ impl<'a> Run<'a> {
 }
 
 // An actor that cannot answer cannot commit a completion either; other ends stand.
-fn read_back_failed(
-    ended: Result<FinishReason, Halt>,
-    source: Option<Error>,
-) -> Result<FinishReason, Halt> {
+fn read_back_failed(ended: Result<LoopEnd, Halt>, source: Option<Error>) -> Result<LoopEnd, Halt> {
     match ended {
         Ok(_) => Err(Halt::Fail(Box::new(TurnFailure {
             class: FailureClass::Internal,

@@ -257,6 +257,7 @@ impl SessionModel {
         turn.usage = usage_view(body.usage);
         turn.state = TurnState::Finished(TurnFinish {
             outcome,
+            cut: body.cut,
             failure_class: body
                 .failure_class
                 .map(|class| FailureClass::from_code(class.code())),

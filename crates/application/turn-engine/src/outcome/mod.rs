@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::{fmt, time::Duration};
 
-use session::re_exports::{BlockId, FailureClass, FailureMessage, FinishReason, ItemId};
+use session::re_exports::{BlockId, FailureClass, FailureMessage, FinishReason, ItemId, ReplyCut};
 
 /// An open block's text when the turn ended, kept as `BlockCompleted{partial: true}`.
 #[derive(Clone, Eq, PartialEq)]
@@ -58,6 +58,11 @@ pub enum Outcome {
     Completed {
         /// The last round's finish reason.
         finish: FinishReason,
+    },
+    /// The model's last reply was cut off; its text so far is stored. Nothing retries it.
+    CutOff {
+        /// What cut it.
+        cut: ReplyCut,
     },
     /// The token fired and the engine drained.
     Stopped {

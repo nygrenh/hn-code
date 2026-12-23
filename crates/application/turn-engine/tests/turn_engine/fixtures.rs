@@ -722,9 +722,11 @@ impl FakePort {
                 round,
                 replay,
                 intent_count,
+                finish_reason,
                 ..
             } => {
                 current.rounds.push(RoundRecord {
+                    finish_reason: *finish_reason,
                     round: *round,
                     intent_count: *intent_count,
                     admission: None,

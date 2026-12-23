@@ -10,7 +10,9 @@ pub use chat::{
     tool_result, tool_subject, tool_verb, turn_changes, working,
 };
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
-pub use ending::{Ending, effects, failure_class, provider_quote, turn_ending, turn_outcome};
+pub use ending::{
+    Ending, effects, failure_class, provider_quote, reply_cut, turn_ending, turn_outcome,
+};
 pub use environment::{
     activation_effect, all_inputs, capture_facts, capture_state, capture_warning, clear_effect,
     environment_badge, environment_failure, environment_intro, environment_problem,

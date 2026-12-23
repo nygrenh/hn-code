@@ -5,7 +5,7 @@ use std::fmt;
 
 use event_records::{
     self as records, AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content,
-    DiffSummary, FinishReason, ModelCallStatus, ReplayContent, Usage,
+    DiffSummary, FinishReason, ModelCallStatus, ReplayContent, ReplyCut, Usage,
 };
 use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
 use work_queue::{Effects, FailureClass, InterruptReason, Mode};
@@ -177,13 +177,30 @@ pub enum TurnEnd {
         /// Why.
         reason: InterruptReason,
     },
+    /// The last reply was cut off. Everything the turn started has finished.
+    CutOff {
+        /// What cut it.
+        cut: ReplyCut,
+    },
 }
 
 impl TurnEnd {
+    /// Returns the class a failed or cut-off turn's queue item fails with.
+    pub const fn item_failure(&self) -> Option<FailureClass> {
+        match self {
+            Self::Failed { class, .. } => Some(*class),
+            Self::CutOff { cut } => Some(match cut {
+                ReplyCut::OutputLimit { .. } => FailureClass::OutputLimit,
+                ReplyCut::ContentFilter => FailureClass::ContentFilter,
+            }),
+            Self::Completed | Self::Stopped { .. } | Self::Interrupted { .. } => None,
+        }
+    }
+
     /// Returns effect evidence for an unsuccessful turn.
     pub const fn ending_effects(&self) -> Option<Effects> {
         match self {
-            Self::Completed => None,
+            Self::Completed | Self::CutOff { .. } => None,
             Self::Stopped { effects, .. }
             | Self::Failed { effects, .. }
             | Self::Interrupted { effects, .. } => Some(*effects),
@@ -213,6 +230,7 @@ impl fmt::Debug for TurnEnd {
                 .field("effects", effects)
                 .field("reason", reason)
                 .finish(),
+            Self::CutOff { cut } => formatter.debug_struct("CutOff").field("cut", cut).finish(),
         }
     }
 }
@@ -262,10 +280,12 @@ fn end_from_body(body: &records::TurnFinished) -> Result<TurnEnd, Error> {
     if body.failure_class.is_some() != (body.outcome == Outcome::Failed) {
         return Err(invalid("failure_class", "class is set exactly when failed"));
     }
+    if body.cut.is_some() != (body.outcome == Outcome::CutOff) {
+        return Err(invalid("cut", "a cut is set exactly when cut off"));
+    }
     let interrupted = body.outcome == Outcome::Interrupted;
-    if body.effects.is_some() != (body.outcome != Outcome::Completed)
-        || body.interrupt_reason.is_some() != interrupted
-    {
+    let settled = matches!(body.outcome, Outcome::Completed | Outcome::CutOff);
+    if body.effects.is_some() == settled || body.interrupt_reason.is_some() != interrupted {
         return Err(invalid(
             "effects",
             "effect evidence is required for unsuccessful turns and reason for interruption",
@@ -282,6 +302,9 @@ fn end_from_body(body: &records::TurnFinished) -> Result<TurnEnd, Error> {
             "provider_detail",
             "only a failed turn has a provider detail",
         ));
+    }
+    if let Some(cut) = body.cut {
+        return Ok(TurnEnd::CutOff { cut });
     }
     match (
         body.outcome,
@@ -315,6 +338,7 @@ impl TryFrom<TurnFinished> for records::TurnFinished {
         let mut body = Self {
             turn_id: event.turn_id,
             outcome: records::TurnOutcome::Completed,
+            cut: None,
             failure_class: None,
             message: None,
             provider_detail: None,
@@ -355,6 +379,10 @@ impl TryFrom<TurnFinished> for records::TurnFinished {
                 body.outcome = records::TurnOutcome::Interrupted;
                 body.effects = Some(effects_to_record(effects));
                 body.interrupt_reason = Some(reason_to_record(reason));
+            }
+            TurnEnd::CutOff { cut } => {
+                body.outcome = records::TurnOutcome::CutOff;
+                body.cut = Some(cut);
             }
         }
         Ok(body)

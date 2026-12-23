@@ -272,6 +272,8 @@ pub(crate) const fn failure_class(class: work_queue::FailureClass) -> FailureCla
         Class::ProviderInvalidResponse => FailureClass::PROVIDER_INVALID_RESPONSE,
         Class::ProviderInvalidRequest => FailureClass::PROVIDER_INVALID_REQUEST,
         Class::ProviderModelUnavailable => FailureClass::PROVIDER_MODEL_UNAVAILABLE,
+        Class::OutputLimit => FailureClass::OUTPUT_LIMIT,
+        Class::ContentFilter => FailureClass::CONTENT_FILTER,
         Class::ContextTooLarge => FailureClass::CONTEXT_TOO_LARGE,
         Class::NoProfile => FailureClass::NO_PROFILE,
         Class::TurnBudgetExceeded => FailureClass::TURN_BUDGET_EXCEEDED,

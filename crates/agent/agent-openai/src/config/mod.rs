@@ -4,6 +4,8 @@ use agent_http_base::reqwest::Url;
 use std::fmt;
 use zeroize::Zeroizing;
 
+mod host;
+
 const MAX_API_KEY_BYTES: usize = 4 * 1024;
 const MAX_MODEL_BYTES: usize = 256;
 const MAX_BASE_URL_BYTES: usize = 2 * 1024;
@@ -51,6 +53,7 @@ pub struct OpenAiConfig {
     api_key: Option<Zeroizing<String>>,
     model: String,
     base_url: String,
+    self_hosted: bool,
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     reasoning_effort: Option<ReasoningEffort>,
@@ -135,8 +138,9 @@ impl OpenAiConfig {
             validate_api_key(key)?;
         }
         validate_nonempty_bounded(&model, MAX_MODEL_BYTES, "model")?;
-        parse_base_url(&base_url)?;
+        let self_hosted = host::is_self_hosted(&parse_base_url(&base_url)?);
         Ok(Self {
+            self_hosted,
             api_key,
             model,
             base_url,
@@ -147,6 +151,8 @@ impl OpenAiConfig {
     }
 
     /// Sets a maximum completion token count sent with every request.
+    ///
+    /// Without one, a self-hosted server gets [`ChatRequest::output_room`] instead.
     ///
     /// # Errors
     ///
@@ -227,6 +233,14 @@ impl OpenAiConfig {
     /// Returns the configured maximum completion token count, if any.
     pub const fn max_tokens(&self) -> Option<u32> {
         self.max_tokens
+    }
+
+    /// The `max_tokens` one request sends: the configured limit, else for a self-hosted
+    /// server the room left in the window. Such servers may default to a small limit;
+    /// hosted services default to the model's own and may refuse a larger value.
+    pub(crate) fn request_max_tokens(&self, request: &ChatRequest) -> Option<u32> {
+        let room = request.output_room().filter(|_| self.self_hosted);
+        self.max_tokens.or(room.map(agent::OutputRoom::get))
     }
 
     /// Returns the configured sampling temperature, if any.

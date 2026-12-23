@@ -312,7 +312,8 @@ async fn max_tokens_finish_drops_tool_calls_unrun() {
     let port = FakePort::new("hi");
     let report = run_default(&provider, vec![tool.clone()], &port).await;
     assert!(
-        matches!(report.outcome, Outcome::Completed { finish } if finish == session::re_exports::FinishReason::MaxTokens)
+        matches!(report.outcome, Outcome::CutOff { .. }),
+        "{report:?}"
     );
     assert!(tool.invoked.lock().expect("lock").is_empty());
     assert!(

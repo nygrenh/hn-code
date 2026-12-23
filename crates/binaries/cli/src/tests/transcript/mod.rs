@@ -44,6 +44,7 @@ pub(crate) fn completed(text: &str) -> BlockState {
 pub(crate) fn finished(outcome: TurnOutcome) -> TurnState {
     TurnState::Finished(TurnFinish {
         outcome,
+        cut: None,
         failure_class: None,
         message: None,
         provider_detail: None,

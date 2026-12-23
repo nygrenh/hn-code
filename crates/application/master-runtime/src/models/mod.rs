@@ -27,6 +27,11 @@ mod tests;
 /// Bytes of context per token of the profile's window: a coarse estimate.
 const BYTES_PER_TOKEN: u64 = 3;
 
+/// The share of the window kept free for a reply without a configured limit.
+const REPLY_SHARE: u64 = 8;
+/// The most tokens kept free for such a reply.
+const MAX_REPLY_RESERVE: u64 = 32 * 1024;
+
 /// Resolves profiles to providers for session actors.
 pub(crate) struct Resolver {
     shared: Arc<Shared>,
@@ -186,23 +191,28 @@ impl Resolver {
     }
 }
 
-/// Reserves an explicitly configured output allowance from a configured context
-/// window. The resulting input-token limit remains the calibration target when
-/// provider usage samples adjust the byte estimate, while the existing coarse
-/// bytes-per-token guard gives history selection an initial byte ceiling. A zero
-/// budget is intentional: context assembly still keeps the current turn whole
-/// under its existing rule and then excludes older history.
+/// Splits a known window between input and reply.
+///
+/// The reply gets the profile's limit, or without one a share of the window; it may
+/// still use whatever the input leaves free. The input tokens calibrate the budget once
+/// usage is known. A zero budget is intentional: the current turn is kept whole anyway.
 fn context_budget(params: ProfileParams) -> ContextBudget {
-    match params.context_window {
+    let limit = params.max_output_tokens.map(|tokens| tokens.get());
+    let budget = match params.context_window {
         Some(window) => {
             let window = u64::from(window.tokens.get());
-            let output = params
-                .max_output_tokens
-                .map_or(0, |tokens| u64::from(tokens.get()));
-            let input = window.saturating_sub(output);
-            ContextBudget::new(input.saturating_mul(BYTES_PER_TOKEN)).with_max_input_tokens(input)
+            let reserve =
+                limit.map_or_else(|| (window / REPLY_SHARE).min(MAX_REPLY_RESERVE), u64::from);
+            let input = window.saturating_sub(reserve);
+            ContextBudget::new(input.saturating_mul(BYTES_PER_TOKEN))
+                .with_max_input_tokens(input)
+                .with_window(window)
         }
         None => ContextBudget::default(),
+    };
+    match limit {
+        Some(limit) => budget.with_reply_limit(limit),
+        None => budget,
     }
 }
 

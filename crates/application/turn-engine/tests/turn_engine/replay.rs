@@ -169,6 +169,7 @@ async fn a_provider_without_the_stored_format_gets_no_replay_back() {
         turn.blocks
             .push(block(older, 1, 0, event_records::BlockKind::Text, "answer"));
         turn.rounds.push(RoundRecord {
+            finish_reason: None,
             intent_count: 0,
             admission: None,
             round: 1,
@@ -274,6 +275,7 @@ fn view_with(replay: ReplayContent) -> BranchView {
         Some(session::re_exports::ToolStatus::Ok),
     ));
     turn.rounds.push(RoundRecord {
+        finish_reason: None,
         intent_count: 0,
         admission: None,
         round: 1,
@@ -392,6 +394,7 @@ fn blob_replay_port(json: &str, stored: bool) -> FakePort {
             Some(session::re_exports::ToolStatus::Ok),
         ));
         current.rounds.push(RoundRecord {
+            finish_reason: None,
             intent_count: 0,
             admission: None,
             round: 1,

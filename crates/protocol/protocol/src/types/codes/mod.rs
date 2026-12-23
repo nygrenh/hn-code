@@ -88,6 +88,8 @@ open_code!(
         REJECTED = 15 => "rejected",
         PROVIDER_BILLING = 16 => "provider_billing",
         PROVIDER_MODEL_UNAVAILABLE = 17 => "provider_model_unavailable",
+        OUTPUT_LIMIT = 18 => "output_limit",
+        CONTENT_FILTER = 19 => "content_filter",
     }
 );
 open_code!(

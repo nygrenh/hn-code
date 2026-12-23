@@ -238,6 +238,18 @@ fn every_event() -> Vec<SessionEvent> {
             detail: Some(text("0 endpoints available")),
         })
         .into(),
+        turn_finished(TurnEnd::CutOff {
+            cut: records::ReplyCut::OutputLimit {
+                output_tokens: 8_192,
+                reasoning_tokens: 8_192,
+                limit: records::OutputLimit::Provider,
+            },
+        })
+        .into(),
+        turn_finished(TurnEnd::CutOff {
+            cut: records::ReplyCut::ContentFilter,
+        })
+        .into(),
         turn_finished(TurnEnd::Interrupted {
             effects: Effects::Possible,
             reason: InterruptReason::Shutdown,
@@ -634,4 +646,20 @@ fn debug_output_redacts_user_content() {
         detail: Some(text(secret)),
     };
     assert!(!format!("{failed:?}").contains(secret));
+}
+
+#[test]
+fn a_cut_and_its_outcome_must_agree() {
+    let cut = records::ReplyCut::ContentFilter;
+    let valid = records::TurnFinished::try_from(turn_finished(TurnEnd::CutOff { cut })).unwrap();
+    assert!(TurnFinished::try_from(valid.clone()).is_ok());
+    let mut without = valid.clone();
+    without.cut = None;
+    assert!(TurnFinished::try_from(without).is_err());
+    let mut completed = valid.clone();
+    completed.outcome = records::TurnOutcome::Completed;
+    assert!(TurnFinished::try_from(completed).is_err());
+    let mut effects = valid;
+    effects.effects = Some(records::Effects::None);
+    assert!(TurnFinished::try_from(effects).is_err());
 }

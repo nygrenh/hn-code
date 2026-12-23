@@ -163,3 +163,62 @@ pub(super) async fn timeout_shutdown(handle: &crate::SessionHandle) {
         .expect("shutdown in time")
         .expect("shutdown accepted");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_reply_is_durable_and_the_next_message_continues_with_a_note() {
+    use session::re_exports::{OutputLimit, ReplyCut};
+    let cut_round = vec![
+        start(),
+        delta("half an"),
+        Step::Event(agent::ModelEvent::Usage(agent::TokenUsage {
+            input: 10,
+            output: 8_192,
+            reasoning: 8_000,
+            ..agent::TokenUsage::default()
+        })),
+        Step::Event(agent::ModelEvent::Finish {
+            reason: agent::FinishReason::MaxTokens,
+        }),
+    ];
+    let mut harness = Harness::new(vec![cut_round, text_round("whole")], config(|_| {})).await;
+    let (handle, _exit) = harness.start().await;
+    let item = enqueue(&handle, "hello").await;
+    let row = harness.wait_item(item, ItemState::is_terminal).await;
+    assert!(
+        matches!(
+            row.state(),
+            ItemState::Failed {
+                class: FailureClass::OutputLimit,
+                ..
+            }
+        ),
+        "{:?}",
+        row.state()
+    );
+    let after_cut = wait_events(&handle, |events| finished(events).len() == 1).await;
+    assert_eq!(
+        finished(&after_cut)[0].end,
+        TurnEnd::CutOff {
+            cut: ReplyCut::OutputLimit {
+                output_tokens: 8_192,
+                reasoning_tokens: 8_000,
+                limit: OutputLimit::Provider,
+            }
+        }
+    );
+    let next_item = enqueue(&handle, "go on").await;
+    let row = harness.wait_item(next_item, ItemState::is_terminal).await;
+    assert_eq!(row.state(), &ItemState::Succeeded);
+    let requests = harness.provider.requests.lock().expect("lock").clone();
+    let users: Vec<&str> = requests[1]
+        .messages()
+        .iter()
+        .filter_map(|message| match message {
+            agent::ChatMessage::User { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users.len(), 3, "{users:?}");
+    assert!(users[1].contains("reached its output limit"), "{users:?}");
+    assert_eq!(handle.status().current().status, SessionStatus::Idle);
+}

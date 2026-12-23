@@ -7,7 +7,7 @@ use crate::prelude::*;
 use catalog::{ContextWindow, ContextWindowTokens, MaxOutputTokens, ProfileParams, WindowSource};
 use session_runtime::re_exports::ContextBudget;
 
-use super::{BYTES_PER_TOKEN, context_budget};
+use super::{BYTES_PER_TOKEN, MAX_REPLY_RESERVE, context_budget};
 
 fn window(tokens: u32) -> ContextWindow {
     ContextWindow {
@@ -28,13 +28,22 @@ fn configured_output_reserves_space_from_the_context_window() {
 }
 
 #[test]
-fn no_output_cap_keeps_the_entire_configured_context_window() {
+fn no_output_cap_keeps_a_share_of_the_window_for_the_reply() {
     let budget = context_budget(ProfileParams {
         context_window: Some(window(4096)),
         ..ProfileParams::default()
     });
 
-    assert_eq!(budget.effective_bytes(), 4096 * BYTES_PER_TOKEN);
+    assert_eq!(budget.effective_bytes(), 3584 * BYTES_PER_TOKEN);
+
+    let large = context_budget(ProfileParams {
+        context_window: Some(window(1_000_000)),
+        ..ProfileParams::default()
+    });
+    assert_eq!(
+        large.effective_bytes(),
+        (1_000_000 - MAX_REPLY_RESERVE) * BYTES_PER_TOKEN
+    );
 }
 
 #[test]

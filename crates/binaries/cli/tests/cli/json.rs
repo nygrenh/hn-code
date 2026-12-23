@@ -192,6 +192,36 @@ async fn send_wait_exits_with_the_turn_outcome() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_cut_reply_has_its_own_exit_code_and_facts() {
+    let (env, _fake) = paired_with(Options {
+        outcome: TurnOutcome::CutOff,
+        ..Options::default()
+    })
+    .await;
+    let session = SESSION.to_string();
+    let send = ["send", "--wait", "--session", &session, "hello"];
+    let text = env.run(&send, "").await;
+    assert_eq!(text.code, 13, "{text:?}");
+    assert!(text.stdout.contains("Second line."), "{text:?}");
+    assert!(text.stdout.contains("reached its output limit"), "{text:?}");
+    let json = env.run(&[&["--json"][..], &send].concat(), "").await;
+    assert_eq!(json.code, 13, "{json:?}");
+    let body: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let turn = &body["turn"];
+    assert_eq!(turn["outcome"], "cut_off");
+    assert_eq!(
+        turn["cut"],
+        serde_json::json!({
+            "reason": "output_limit",
+            "output_tokens": 8_192,
+            "reasoning_tokens": 8_000,
+            "limit": "profile",
+            "limit_tokens": 8_192,
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn follow_replay_prints_each_unit_once() {
     let (env, _fake) = paired().await;
     let session = SESSION.to_string();
@@ -226,6 +256,7 @@ async fn follow_replay_prints_each_unit_once() {
             "turn": records[4]["turn"],
             "outcome": "completed",
             "failure_class": null,
+            "cut": null,
             "message": null,
             "provider_detail": null,
             "rounds": 1,

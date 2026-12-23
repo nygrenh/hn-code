@@ -40,6 +40,7 @@ impl<'a> RequestBody<'a> {
             messages: build_messages(request),
             provider: (!config.routing().is_default()).then(|| WireProvider::new(config.routing())),
             reasoning: WireReasoning::new(config.reasoning(), config.reasoning_visibility()),
+            // Omitted without a limit: naming the room would exclude providers with a lower maximum.
             max_tokens: config.max_tokens(),
             temperature: config.temperature(),
             stream: true,

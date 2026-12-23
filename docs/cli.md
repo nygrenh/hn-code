@@ -292,6 +292,7 @@ with `profile_id`, `profile_revision`, `profile`, `configured_model`, `configure
 Parameter flags, for both commands:
 
 - `--context-window <tokens>` (saved as set by you; a size from the catalogue or a server is cleared when `profiles update` changes the model or address without this flag), `--max-output-tokens <n>`, `--temperature-milli <n>` (temperature × 1000).
+- Without `--max-output-tokens`, a reply may use the room left in the context window. A server on this computer or a private network is told that room when the context window is known, since some servers otherwise apply a small default of their own. Hosted services are sent no limit and use the model's own.
 - `--reasoning default|off|minimal|low|medium|high|xhigh|max`: `default` leaves the choice to the provider, `off` asks for no reasoning, the rest are efforts. The selected endpoint may reject an effort it does not support.
 - `--reasoning-budget <tokens>`: a reasoning token budget instead of an effort; conflicts with `--reasoning`.
 - `--hide-reasoning` asks the provider to reason without returning the text; `--show-reasoning` returns it again (the default).
@@ -408,7 +409,9 @@ hn-code follow --session <id> [--replay-only | --stream]
 
 `follow` prints the transcript as it commits. `--stream` also prints live records once each, in arrival order: text deltas, tool and workspace-action output (`output`, UTF-8 text with byte offsets), tool-argument text (`tool_args_delta`) and gaps; it implies NDJSON.
 
-With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `message`, `provider_detail` (the provider's own error text, untrusted and only for quoting) and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). The inline TUI shows the same usage as a dim line under the finished turn.
+With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `cut`, `message`, `provider_detail` (the provider's own error text, untrusted and only for quoting) and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). The inline TUI shows the same usage as a dim line under the finished turn.
+
+A turn whose last reply was cut off has the outcome `cut_off` and a `cut` object; `cut` is `null` for every other outcome. Its `reason` is `output_limit` or `content_filter`. For an output limit it also has `output_tokens`, `reasoning_tokens`, `limit` (`profile`, `context_window`, `provider` or `unknown`: whose limit it was) and `limit_tokens` (`null` when not known). What the reply wrote is kept, nothing is retried, and the next message continues the conversation.
 
 A script is one `tool_call` record of `run_script`; its `children` count the calls it made and how they ended. An `approval_requested` record of such a call names the `script` and the source line.
 
@@ -518,6 +521,7 @@ hn-code exec <session> [--cwd <dir>] [--timeout-s <seconds>] [--wait] -- <argv>.
 | 10   | `--wait`: the turn or workspace action was interrupted; `projects env capture`: the master stopped |
 | 11   | `approve`/`deny`: the approval was already resolved                                                |
 | 12   | conflict: nothing changed (see below)                                                              |
+| 13   | `--wait`: the turn's last reply was cut off, by an output limit or the content filter              |
 | 130  | interrupted by Ctrl-C                                                                              |
 
 Exit 12 covers every refused precondition and lost race:
