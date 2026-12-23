@@ -34,6 +34,7 @@ pub use permissions::{
 };
 pub use provider::{
     local_model_list_status, provider_kind, quantization, reasoning_level, sort_by, sort_partition,
+    window_source,
 };
 pub use queue::{
     QueuePhase, delivery, follow_up_sending, follow_up_waiting, item_kind, item_phase, lane_kind,

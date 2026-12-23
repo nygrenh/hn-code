@@ -3,13 +3,13 @@
 use crate::prelude::*;
 
 use catalog::{
-    BaseUrl, ModelName, ProfileName, ProfileParams, ProviderKind, ProviderSettings,
-    ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort, ReasoningVisibility,
+    BaseUrl, ContextWindow, ModelName, ProfileName, ProfileParams, ProviderKind, ProviderSettings,
+    ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort, ReasoningVisibility, WindowSource,
 };
 use master_runtime::{AddProfile, UpdateProfile};
 use protocol::{
-    BaseUrlChoice, ProviderKindCode, ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode,
-    WireError,
+    BaseUrlChoice, ContextWindowW, ProviderKindCode, ReasoningLevel, ReasoningModeCode,
+    ReasoningVisibilityCode, WindowSourceCode, WireError,
 };
 
 use super::{check, revision};
@@ -89,10 +89,7 @@ fn profile_params(params: protocol::ProfileParamsW) -> Result<ProfileParams, Wir
             .max_output_tokens
             .map(|tokens| check("params.max_output_tokens", tokens.try_into()))
             .transpose()?,
-        context_window_tokens: params
-            .context_window_tokens
-            .map(|tokens| check("params.context_window_tokens", tokens.try_into()))
-            .transpose()?,
+        context_window: params.context_window.map(context_window).transpose()?,
         temperature_milli: params
             .temperature_milli
             .map(|milli| check("params.temperature_milli", milli.try_into()))
@@ -102,6 +99,18 @@ fn profile_params(params: protocol::ProfileParamsW) -> Result<ProfileParams, Wir
             ReasoningVisibilityCode::SHOWN => ReasoningVisibility::Shown,
             ReasoningVisibilityCode::HIDDEN => ReasoningVisibility::Hidden,
             _ => return Err(malformed_request("params.reasoning.visibility")),
+        },
+    })
+}
+
+fn context_window(window: ContextWindowW) -> Result<ContextWindow, WireError> {
+    Ok(ContextWindow {
+        tokens: check("params.context_window.tokens", window.tokens.try_into())?,
+        source: match window.source {
+            WindowSourceCode::USER => WindowSource::User,
+            WindowSourceCode::CATALOGUE => WindowSource::Catalogue,
+            WindowSourceCode::SERVER => WindowSource::Server,
+            _ => return Err(malformed_request("params.context_window.source")),
         },
     })
 }

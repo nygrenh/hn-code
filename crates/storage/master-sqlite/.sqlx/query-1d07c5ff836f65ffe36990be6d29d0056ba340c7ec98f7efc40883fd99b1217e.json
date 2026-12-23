@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT profile_id AS \"profile_id!\", name, provider_kind, model, base_url,\n                max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,\n                reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,\n                secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,\n                updated_by_device, updated_at, revision, change_seq,\n                (SELECT COUNT(*) FROM sessions\n                   WHERE sessions.default_profile_id = model_profiles.profile_id)\n                   AS \"used_by_sessions!: i64\"\n               FROM model_profiles ORDER BY name LIMIT ?1",
+  "query": "SELECT profile_id AS \"profile_id!\", name, provider_kind, model, base_url,\n                max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,\n                reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,\n                secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,\n                updated_by_device, updated_at, revision, change_seq, context_window_source,\n                (SELECT COUNT(*) FROM sessions\n                   WHERE sessions.default_profile_id = model_profiles.profile_id)\n                   AS \"used_by_sessions!: i64\"\n               FROM model_profiles ORDER BY name LIMIT ?1",
   "describe": {
     "columns": [
       {
@@ -246,8 +246,19 @@
         }
       },
       {
-        "name": "used_by_sessions!: i64",
+        "name": "context_window_source",
         "ordinal": 22,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_profiles",
+            "name": "context_window_source"
+          }
+        }
+      },
+      {
+        "name": "used_by_sessions!: i64",
+        "ordinal": 23,
         "type_info": "Integer",
         "origin": "Expression"
       }
@@ -278,8 +289,9 @@
       false,
       false,
       false,
+      true,
       false
     ]
   },
-  "hash": "a4becd99ae7c4becad225d8eee71de7c4619eaf46b329f2c333cf7a493e71c84"
+  "hash": "1d07c5ff836f65ffe36990be6d29d0056ba340c7ec98f7efc40883fd99b1217e"
 }

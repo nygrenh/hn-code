@@ -5,10 +5,10 @@ use crate::prelude::*;
 
 use client_state::re_exports::ProfileId;
 use client_state::view::{
-    ClientEvent, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, LocalModelListStatus,
-    LocalModelView, LocalModelsView, Mutation, ProbedLocalModelsView, ProfileParams, ProfileView,
-    ProviderKind, ProviderView, Q, ReadRequest, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
-    SecretBytes,
+    ClientEvent, ContextWindow, Intent, IntentFailure, IntentId, IntentReply, IntentStatus,
+    LocalModelListStatus, LocalModelView, LocalModelsView, Mutation, ProbedLocalModelsView,
+    ProfileParams, ProfileView, ProviderKind, ProviderView, Q, ReadRequest, Replayed, RpcCode,
+    RpcFailure, RpcFailureDetail, SecretBytes, WindowSource,
 };
 
 use crate::app::{App, Message};
@@ -199,10 +199,20 @@ fn a_local_model_takes_the_size_its_server_reports() {
         action: None,
     })));
     pm(&mut app, ProfilesMsg::LocalModel(model));
-    assert_eq!(
-        app.layers.profiles().unwrap().params.context_window,
-        "32768"
-    );
+    let sent = |app: &App| app.layers.profiles().unwrap().params.limits().unwrap().0;
+    let window = |tokens, source| Some(ContextWindow { tokens, source });
+    assert_eq!(sent(&app), window(32768, WindowSource::Server));
+
+    let typed =
+        |text: &str| ProfilesMsg::Params(crate::profiles::ParamsMsg::ContextWindow(text.into()));
+    pm(&mut app, typed("16384"));
+    assert_eq!(sent(&app), window(16384, WindowSource::User));
+    pm(&mut app, ProfilesMsg::UseReportedContext(false));
+    assert_eq!(sent(&app), window(16384, WindowSource::User));
+    pm(&mut app, ProfilesMsg::UseReportedContext(true));
+    assert_eq!(sent(&app), window(32768, WindowSource::Server));
+    pm(&mut app, ProfilesMsg::UseReportedContext(false));
+    assert_eq!(sent(&app), None);
 }
 
 #[test]
@@ -313,15 +323,27 @@ fn local_profile_is_checked_after_the_profile_and_key_are_saved() {
         ProfilesMsg::UseSavedSuggestion("replacement-model".into()),
     );
     let (update_id, update) = only_intent(&recorder);
-    assert!(matches!(
-        update,
-        Intent::MutateKeyed {
-            mutation: Mutation::UpdateProfile { .. },
-            ..
-        }
-    ));
+    let Intent::MutateKeyed {
+        mutation:
+            Mutation::UpdateProfile {
+                params: Some(params),
+                ..
+            },
+        ..
+    } = update
+    else {
+        panic!("an update with the size the server reports");
+    };
+    assert_eq!(
+        params.context_window,
+        Some(ContextWindow {
+            tokens: 32768,
+            source: WindowSource::Server,
+        })
+    );
     let revised = ProfileView {
         model: "replacement-model".into(),
+        params,
         revision: 3,
         ..stored.clone()
     };

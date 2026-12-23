@@ -14,6 +14,10 @@ view_code!(
     ReasoningVisibility { Shown = 1 => "shown", Hidden = 2 => "hidden" }
 );
 view_code!(
+    /// Where a profile's context window size came from.
+    WindowSource { User = 1 => "user", Catalogue = 2 => "catalogue", Server = 3 => "server" }
+);
+view_code!(
     /// OpenRouter `allow_fallbacks`.
     FallbackPolicy { Allow = 1 => "allow", Deny = 2 => "deny" }
 );

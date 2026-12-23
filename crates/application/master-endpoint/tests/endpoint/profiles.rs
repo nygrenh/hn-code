@@ -4,11 +4,11 @@
 use agent::{CatalogModelId, LocalModel, ModelEvent, ServedModel, TokenUsage, re_exports::PicoUsd};
 use event_records::EventBody;
 use protocol::{
-    AddProfile, BaseUrlChoice, ClientBody, DeltaMode, ErrorCode, ErrorDetail, GetMasterInfo,
-    ListLocalModels, ListProfiles, LocalModelListStatus, LocalModelW, LocalModels,
+    AddProfile, BaseUrlChoice, ClientBody, ContextWindowW, DeltaMode, ErrorCode, ErrorDetail,
+    GetMasterInfo, ListLocalModels, ListProfiles, LocalModelListStatus, LocalModelW, LocalModels,
     OpenRouterSettingsW, ProfileInfo, ProfileParamsW, ProviderKindCode, QuantizationCode,
     ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode, ReasoningW, ServerBody, SortByCode,
-    SortPartitionCode, SubId, UpdateProfile, WireCodec, WireError,
+    SortPartitionCode, SubId, UpdateProfile, WindowSourceCode, WireCodec, WireError,
 };
 
 use crate::{
@@ -40,9 +40,13 @@ fn settings() -> OpenRouterSettingsW {
     }
 }
 
+fn window(tokens: u32, source: WindowSourceCode) -> ContextWindowW {
+    ContextWindowW { tokens, source }
+}
+
 fn params(mode: ReasoningModeCode, effort: Option<ReasoningLevel>) -> ProfileParamsW {
     ProfileParamsW {
-        context_window_tokens: Some(200_000),
+        context_window: Some(window(200_000, WindowSourceCode::CATALOGUE)),
         max_output_tokens: Some(8_192),
         temperature_milli: Some(700),
         reasoning: ReasoningW {
@@ -319,8 +323,11 @@ async fn invalid_profile_settings_name_the_wire_field() {
         body.params.reasoning.effort = Some(ReasoningLevel::new(99));
         cases.push((body, "params.reasoning.effort"));
         let mut body = add(ProviderKindCode::OPENROUTER, Some(settings()));
-        body.params.context_window_tokens = Some(0);
-        cases.push((body, "params.context_window_tokens"));
+        body.params.context_window = Some(window(0, WindowSourceCode::USER));
+        cases.push((body, "params.context_window.tokens"));
+        let mut body = add(ProviderKindCode::OPENROUTER, Some(settings()));
+        body.params.context_window = Some(window(8_192, WindowSourceCode::new(9)));
+        cases.push((body, "params.context_window.source"));
         for (body, field) in cases {
             let rejected = error(client.request(ClientBody::AddProfile(body)).await);
             assert_eq!(invalid_field(&rejected), field);

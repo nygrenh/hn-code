@@ -45,13 +45,35 @@ bounded_param!(
     1_048_576
 );
 bounded_param!(
-    /// The model's context window.
+    /// The size of a model's context window.
     ContextWindowTokens,
     u32,
     "context_window_tokens",
     1,
     16_777_216
 );
+named_enum!(
+    /// Where a profile's context window size came from.
+    WindowSource,
+    "context_window_source" {
+        /// Typed by a person.
+        User => "user",
+        /// Taken from the provider's model catalogue.
+        Catalogue => "catalogue",
+        /// Reported by the model server.
+        Server => "server",
+    }
+);
+
+/// A model's context window and where its size came from.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ContextWindow {
+    /// Its size.
+    pub tokens: ContextWindowTokens,
+    /// Where the size came from.
+    pub source: WindowSource,
+}
+
 bounded_param!(
     /// Temperature in milli-units, so stored values compare exactly.
     TemperatureMilli,

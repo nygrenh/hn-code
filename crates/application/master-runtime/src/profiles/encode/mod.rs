@@ -19,11 +19,14 @@ pub(super) fn params(params: &ProfileParams) -> Vec<u8> {
             .max_output_tokens
             .map(|tokens| u64::from(tokens.get())),
     );
-    out.option(
-        params
-            .context_window_tokens
-            .map(|tokens| u64::from(tokens.get())),
-    );
+    match params.context_window {
+        None => out.tag(0),
+        Some(window) => {
+            out.tag(1);
+            out.number(u64::from(window.tokens.get()));
+            out.text(window.source.as_str());
+        }
+    }
     out.option(params.temperature_milli.map(|milli| u64::from(milli.get())));
     match params.reasoning {
         ReasoningConfig::Default => out.tag(0),

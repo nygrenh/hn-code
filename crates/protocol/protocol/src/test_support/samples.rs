@@ -287,7 +287,10 @@ pub fn profile() -> ProfileInfo {
 
 pub fn params() -> ProfileParamsW {
     ProfileParamsW {
-        context_window_tokens: Some(u32::MAX),
+        context_window: Some(ContextWindowW {
+            tokens: u32::MAX,
+            source: WindowSourceCode::new(u16::MAX),
+        }),
         max_output_tokens: Some(u32::MAX),
         temperature_milli: Some(u16::MAX),
         reasoning: ReasoningW {

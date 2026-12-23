@@ -106,7 +106,7 @@ impl ProfileForm {
         };
         let original = &editing.original.params;
         let baseline = &self.draft.baseline().params;
-        let (context_window_tokens, max_output_tokens) = params.limits()?;
+        let (context_window, max_output_tokens) = params.limits()?;
         let reasoning = if params.mode == baseline.mode
             && params.effort == baseline.effort
             && params.budget == baseline.budget
@@ -122,7 +122,7 @@ impl ProfileForm {
             params.visibility(kind)?
         };
         Ok(ProfileParams {
-            context_window_tokens,
+            context_window,
             max_output_tokens,
             temperature_milli: original.temperature_milli,
             reasoning,

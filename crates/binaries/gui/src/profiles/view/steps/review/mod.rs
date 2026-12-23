@@ -2,6 +2,7 @@
 #![expect(unused_imports, reason = "convention prelude import")]
 use crate::prelude::*;
 
+use client_present::Case;
 use client_state::view::SortBy;
 use iced::Element;
 use iced::widget::column;
@@ -63,7 +64,8 @@ fn model_lines<'a>(
     let mut lines = vec![("Model", form.model.trim().to_owned())];
     let context = params.context_window.trim();
     if !context.is_empty() {
-        lines.push(("Context window", format!("{context}{from}")));
+        let source = client_present::window_source(params.window_source).headline(Case::Lower);
+        lines.push(("Context window", format!("{context} ({source})")));
     }
     let output = params.max_output.trim();
     if !output.is_empty() {

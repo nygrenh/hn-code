@@ -204,7 +204,9 @@ impl Ops for FakeOps {
             profile.name,
             profile.model,
             profile.key.as_deref().unwrap_or("-"),
-            profile.context_window_tokens,
+            profile
+                .context_window
+                .map(|window| (window.tokens, window.source)),
         ));
         Ok(ProfileRow {
             id: ProfileId::from_bytes([1; 16]),

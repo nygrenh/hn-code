@@ -4,14 +4,14 @@ use crate::prelude::*;
 
 use std::time::Instant;
 
-use client_state::view::CatalogRefresh;
+use client_state::view::{CatalogRefresh, WindowSource};
 use iced::Task;
 
 use crate::app::{App, Message};
 use crate::connection::SecretText;
 
 use super::edit::EditMode;
-use super::{ModelSearch, Picker, ProfileForm, ProfilesMsg, Step};
+use super::{ModelSearch, ParamsMsg, Picker, ProfileForm, ProfilesMsg, Step};
 
 impl App {
     fn active_profile_owner(&self, owner: crate::app::LayerId) -> bool {
@@ -126,7 +126,7 @@ impl ProfileForm {
                 self.name = text;
             }
             ProfilesMsg::Kind(choice) if !editing => {
-                self.kind = Some(choice.0);
+                self.change_kind(choice.0);
                 self.local_server = false;
                 self.clear_local_probe();
                 self.clear_automatic_context();
@@ -135,7 +135,7 @@ impl ProfileForm {
                 self.fallback_search = ModelSearch::default();
             }
             ProfilesMsg::LocalServer if !editing => {
-                self.kind = Some(client_state::view::ProviderKind::OpenAi);
+                self.change_kind(client_state::view::ProviderKind::OpenAi);
                 self.local_server = true;
                 if self.base_url.is_empty() {
                     self.base_url = client_state::view::NINFER_LOCAL_BASE_URL.to_owned();
@@ -148,7 +148,7 @@ impl ProfileForm {
                 self.reported_context = None;
             }
             ProfilesMsg::Model(text) => {
-                self.model = text;
+                self.retarget(None, |form| form.model = text);
                 self.reported_context = None;
                 self.rename();
             }
@@ -159,25 +159,18 @@ impl ProfileForm {
                 }) {
                     return;
                 }
-                self.clear_automatic_context();
-                self.model = model.id;
-                self.reported_context = model.context_window_tokens;
-                if self.use_reported_context {
-                    let context = model.context_window_tokens;
-                    self.params.prefill(context, None);
-                }
+                self.reported_context = model.context_window();
+                let reported = self.reported_context.filter(|_| self.use_reported_context);
+                self.retarget(reported, |form| form.model = model.id);
                 self.rename();
             }
             ProfilesMsg::UseReportedContext(on) => {
                 self.use_reported_context = on;
-                if on {
-                    let context = self.reported_context;
-                    self.params.prefill(context, None);
-                } else if self
-                    .reported_context
-                    .is_some_and(|tokens| self.params.context_window == tokens.to_string())
-                {
-                    self.params.context_window.clear();
+                if on && self.reported_context.is_some() {
+                    let reported = self.reported_context;
+                    self.params.set_window(reported);
+                } else if !on && self.params.window_source == WindowSource::Server {
+                    self.params.set_window(None);
                 }
             }
             ProfilesMsg::Query(text) => {
@@ -190,8 +183,8 @@ impl ProfileForm {
             }
             ProfilesMsg::Manual(open) => self.manual = open,
             ProfilesMsg::BaseUrl(text) => {
-                self.base_url = text;
-                self.clear_automatic_context();
+                self.retarget(None, |form| form.base_url = text);
+                self.reported_context = None;
                 self.clear_local_probe();
             }
             ProfilesMsg::Secret(text) => {
@@ -205,7 +198,12 @@ impl ProfileForm {
                     drop(self.secret.take());
                 }
             }
-            ProfilesMsg::Params(m) => self.params.apply(m),
+            ProfilesMsg::Params(m) => {
+                if matches!(m, ParamsMsg::ContextWindow(_)) {
+                    self.dropped_window = None;
+                }
+                self.params.apply(m);
+            }
             ProfilesMsg::Routing(m) => self.routing.apply(m),
             ProfilesMsg::Limits(open) => self.limits_open = open,
             ProfilesMsg::Advanced(open) => self.advanced = open,
@@ -235,10 +233,13 @@ impl ProfileForm {
         let Some(picked) = self.search.model(id).cloned() else {
             return;
         };
-        self.params
-            .prefill(picked.context_length, picked.max_completion_tokens);
+        self.retarget(picked.context_window(), |form| {
+            form.model.clone_from(&picked.id);
+        });
+        if let Some(tokens) = picked.max_completion_tokens {
+            self.params.max_output = tokens.to_string();
+        }
         self.limits_from_catalogue = picked.context_length.is_some();
-        self.model = picked.id.clone();
         self.picked = Some(picked);
         self.rename();
     }
@@ -248,16 +249,5 @@ impl ProfileForm {
         if !self.name_typed {
             self.name = self.derived_name();
         }
-    }
-
-    fn clear_automatic_context(&mut self) {
-        if self.use_reported_context
-            && self
-                .reported_context
-                .is_some_and(|tokens| self.params.context_window == tokens.to_string())
-        {
-            self.params.context_window.clear();
-        }
-        self.reported_context = None;
     }
 }

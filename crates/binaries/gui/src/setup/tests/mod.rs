@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use client_present::StartBlock;
-use client_state::view::{LocalModelView, ProviderKind};
+use client_state::view::{ContextWindow, LocalModelView, ProviderKind, WindowSource};
 
 use crate::connection::SecretText;
 use crate::folder_pick::Picked;
@@ -45,7 +45,13 @@ fn a_found_server_makes_a_profile_with_its_real_context_size() {
     let setup = found(&[("qwen2.5-coder", Some(32768))]);
     let profile = setup.profile().unwrap();
     assert_eq!(profile.model, "qwen2.5-coder");
-    assert_eq!(profile.context, Some(32768));
+    assert_eq!(
+        profile.context,
+        Some(ContextWindow {
+            tokens: 32768,
+            source: WindowSource::Server
+        })
+    );
     assert_eq!(profile.kind, ProviderKind::OpenAi);
     assert_eq!(
         profile.base_url.as_deref(),

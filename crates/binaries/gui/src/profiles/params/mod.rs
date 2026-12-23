@@ -5,7 +5,8 @@ use crate::prelude::*;
 use std::fmt;
 
 use client_state::view::{
-    ProfileParams, ProviderKind, ReasoningChoice, ReasoningLevel, ReasoningVisibility,
+    ContextWindow, ProfileParams, ProviderKind, ReasoningChoice, ReasoningLevel,
+    ReasoningVisibility, WindowSource,
 };
 
 /// The reasoning mode picker.
@@ -61,6 +62,8 @@ pub(crate) enum ParamsMsg {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ParamsDraft {
     pub(crate) context_window: String,
+    /// Where the context window size came from; typing makes it `User`.
+    pub(crate) window_source: WindowSource,
     pub(crate) max_output: String,
     /// Kept from the edited profile; the form does not change it.
     pub(crate) temperature_milli: Option<u16>,
@@ -90,7 +93,10 @@ impl From<&ProfileParams> for ParamsDraft {
             }
         };
         Self {
-            context_window: number(params.context_window_tokens),
+            context_window: number(params.context_window.map(|window| window.tokens)),
+            window_source: params
+                .context_window
+                .map_or(WindowSource::User, |window| window.source),
             max_output: number(params.max_output_tokens),
             temperature_milli: params.temperature_milli,
             mode,
@@ -140,7 +146,10 @@ impl ParamsDraft {
     /// Applies an edit.
     pub(crate) fn apply(&mut self, message: ParamsMsg) {
         match message {
-            ParamsMsg::ContextWindow(text) => self.context_window = text,
+            ParamsMsg::ContextWindow(text) => {
+                self.context_window = text;
+                self.window_source = WindowSource::User;
+            }
             ParamsMsg::MaxOutput(text) => self.max_output = text,
             ParamsMsg::Mode(mode) => self.mode = mode,
             ParamsMsg::Effort(level) => self.effort = level,
@@ -150,9 +159,13 @@ impl ParamsDraft {
     }
 
     /// The context window and max output, or why they cannot be sent.
-    pub(crate) fn limits(&self) -> Result<(Option<u32>, Option<u32>), ParamsIssue> {
+    pub(crate) fn limits(&self) -> Result<(Option<ContextWindow>, Option<u32>), ParamsIssue> {
+        let tokens = count(&self.context_window, ParamsIssue::ContextWindow)?;
         Ok((
-            count(&self.context_window, ParamsIssue::ContextWindow)?,
+            tokens.map(|tokens| ContextWindow {
+                tokens,
+                source: self.window_source,
+            }),
             count(&self.max_output, ParamsIssue::MaxOutput)?,
         ))
     }
@@ -191,9 +204,9 @@ impl ParamsDraft {
 
     /// The parameters to send for `kind`, or why they cannot be sent.
     pub(crate) fn to_params(&self, kind: ProviderKind) -> Result<ProfileParams, ParamsIssue> {
-        let (context_window_tokens, max_output_tokens) = self.limits()?;
+        let (context_window, max_output_tokens) = self.limits()?;
         Ok(ProfileParams {
-            context_window_tokens,
+            context_window,
             max_output_tokens,
             temperature_milli: self.temperature_milli,
             reasoning: self.reasoning_choice(kind)?,
@@ -201,14 +214,19 @@ impl ParamsDraft {
         })
     }
 
-    /// Prefills limits from a catalogue model.
-    pub(crate) fn prefill(&mut self, context: Option<u32>, max_output: Option<u32>) {
-        if let Some(n) = context {
-            self.context_window = n.to_string();
-        }
-        if let Some(n) = max_output {
-            self.max_output = n.to_string();
-        }
+    /// The context window, if the field holds a valid size.
+    pub(super) fn window(&self) -> Option<ContextWindow> {
+        let tokens = count(&self.context_window, ParamsIssue::ContextWindow).ok()??;
+        Some(ContextWindow {
+            tokens,
+            source: self.window_source,
+        })
+    }
+
+    /// Replaces the context window; `None` empties the field.
+    pub(super) fn set_window(&mut self, window: Option<ContextWindow>) {
+        self.context_window = window.map_or_else(String::new, |window| window.tokens.to_string());
+        self.window_source = window.map_or(WindowSource::User, |window| window.source);
     }
 
     /// Drops choices `kind` does not take.

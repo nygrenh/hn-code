@@ -1,7 +1,7 @@
 //! `hn-code setup --non-interactive`: the wizard's work from flags, safe to rerun.
 use crate::prelude::*;
 
-use client_state::view::{Mode, ReasoningChoice};
+use client_state::view::{LocalModelView, Mode, ReasoningChoice};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -375,14 +375,14 @@ async fn profile<O: Ops>(
         openrouter,
         base_url: base_url.map(str::to_owned),
         model: model.to_owned(),
-        context_window_tokens: (local && request.use_reported_context)
+        context_window: (local && request.use_reported_context)
             .then(|| {
                 discovered
                     .as_deref()
                     .unwrap_or_default()
                     .iter()
                     .find(|reported| reported.id == model)
-                    .and_then(|reported| reported.context_window_tokens)
+                    .and_then(LocalModelView::context_window)
             })
             .flatten(),
         reasoning: reasoning(request.reasoning),

@@ -3,9 +3,10 @@ use crate::prelude::*;
 
 use time_base::Timestamp;
 
+use super::catalog::ContextWindow;
 use super::codes::{
     CatalogFreshness, LocalModelListStatus, Modality, ModelParam, PageReset, ProviderKind,
-    ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
+    ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement, WindowSource,
 };
 use super::intent::PageCursor;
 use super::money::PriceView;
@@ -160,6 +161,14 @@ impl ModelView {
     pub fn supports(&self, param: ModelParam) -> bool {
         self.params.contains(&param)
     }
+
+    /// The listed context window, for a profile that uses this model.
+    pub fn context_window(&self) -> Option<ContextWindow> {
+        self.context_length.map(|tokens| ContextWindow {
+            tokens,
+            source: WindowSource::Catalogue,
+        })
+    }
 }
 
 /// One page of catalogue models in upstream order.
@@ -189,6 +198,16 @@ pub struct LocalModelView {
     pub id: String,
     /// Context window in tokens, when known.
     pub context_window_tokens: Option<u32>,
+}
+
+impl LocalModelView {
+    /// The reported context window, for a profile that uses this model.
+    pub fn context_window(&self) -> Option<ContextWindow> {
+        self.context_window_tokens.map(|tokens| ContextWindow {
+            tokens,
+            source: WindowSource::Server,
+        })
+    }
 }
 
 /// Result of listing models through one saved profile.

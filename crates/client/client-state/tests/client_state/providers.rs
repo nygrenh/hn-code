@@ -3,22 +3,22 @@
 use event_records::re_exports::PicoUsd;
 use event_records::{BoundedText, ExtList, ModelCallCompleted, ModelCallStatus, Usage};
 use hn_code_client_state::view::{
-    BaseUrlChange, CatalogFreshness, CatalogRefresh, CivilDate, CostView, FailureClass,
-    FallbackPolicy, Intent, IntentFailure, IntentReply, IntentStatus, LocalModelListStatus,
-    MAX_MODEL_PAGE, ModelPageView, ModelParam, ModelsQuery, Mutation, MutationKind, OpenRouterView,
-    PageReset, PriceView, ProfileParams, ProfileView, ProviderKind, ProviderView, Quantization,
-    ReadRequest, ReasoningChoice, ReasoningLevel, ReasoningVisibility, SecretBytes, SortBy,
-    format_usd,
+    BaseUrlChange, CatalogFreshness, CatalogRefresh, CivilDate, ContextWindow, CostView,
+    FailureClass, FallbackPolicy, Intent, IntentFailure, IntentReply, IntentStatus,
+    LocalModelListStatus, MAX_MODEL_PAGE, ModelPageView, ModelParam, ModelTarget, ModelsQuery,
+    Mutation, MutationKind, OpenRouterView, PageReset, PriceView, ProfileParams, ProfileView,
+    ProviderKind, ProviderView, Quantization, ReadRequest, ReasoningChoice, ReasoningLevel,
+    ReasoningVisibility, SecretBytes, SortBy, WindowSource, format_usd,
 };
 use id_base::ProfileId;
 use protocol::{
-    CatalogStale, ClientBody, FallbackPolicyCode, HasSecret,
+    CatalogStale, ClientBody, ContextWindowW, FallbackPolicyCode, HasSecret,
     LocalModelListStatus as WireLocalModelListStatus, LocalModelW, LocalModels, MasterInfo,
     ModelInfoW, ModelPage, ModelParamCode, OpenRouterSettingsW, PageReset as WireReset, PageToken,
     PriceKind, PriceW, ProfileInfo, ProfileList, ProfileParamsW, ProviderKindCode, ProviderKindW,
     QuantizationCode, ReasoningLevel as WireLevel, ReasoningModeCode, ReasoningVisibilityCode,
-    ReasoningW, RefreshCatalog, ServerBody, SessionEvents, SortByCode, UnixMillis, WireActor,
-    WireBytes,
+    ReasoningW, RefreshCatalog, ServerBody, SessionEvents, SortByCode, UnixMillis,
+    WindowSourceCode, WireActor, WireBytes,
 };
 
 use crate::common::{Chain, Harness, SESSION, TURN, master, sends, statuses, turn_started};
@@ -48,7 +48,10 @@ fn profile_info(kind: ProviderKindCode, openrouter: Option<OpenRouterSettingsW>)
         model: String::from("openai/gpt-5"),
         base_url: None,
         params: ProfileParamsW {
-            context_window_tokens: Some(400_000),
+            context_window: Some(ContextWindowW {
+                tokens: 400_000,
+                source: WindowSourceCode::CATALOGUE,
+            }),
             max_output_tokens: Some(8_000),
             temperature_milli: None,
             reasoning: ReasoningW {
@@ -66,6 +69,23 @@ fn profile_info(kind: ProviderKindCode, openrouter: Option<OpenRouterSettingsW>)
         updated_at_ms: UnixMillis(1),
         ext: Vec::new(),
     }
+}
+
+#[test]
+fn an_unknown_window_source_is_kept() {
+    let mut info = profile_info(ProviderKindCode::OPENAI, None);
+    info.params.context_window = Some(ContextWindowW {
+        tokens: 1_000,
+        source: WindowSourceCode::new(99),
+    });
+    let profiles = listed(vec![info]);
+    assert_eq!(
+        profiles[0].params.context_window,
+        Some(ContextWindow {
+            tokens: 1_000,
+            source: WindowSource::Unknown(99)
+        })
+    );
 }
 
 /// The status a `ListProfiles` read ends with when answered by `profiles`.
@@ -118,7 +138,13 @@ fn openrouter_profile_settings_and_reasoning_reach_the_view() {
         Some(CostView::from_pico(2_000_000))
     );
     assert_eq!(settings.max_latency_ms, Some(900));
-    assert_eq!(profile.params.context_window_tokens, Some(400_000));
+    assert_eq!(
+        profile.params.context_window,
+        Some(ContextWindow {
+            tokens: 400_000,
+            source: WindowSource::Catalogue
+        })
+    );
     assert_eq!(
         profile.params.reasoning,
         ReasoningChoice::Effort(ReasoningLevel::XHigh)
@@ -242,7 +268,10 @@ fn add_profile_sends_the_kind_settings_and_reasoning() {
         model: String::from("openai/gpt-5"),
         base_url: None,
         params: ProfileParams {
-            context_window_tokens: Some(1_000),
+            context_window: Some(ContextWindow {
+                tokens: 1_000,
+                source: WindowSource::Server,
+            }),
             reasoning: ReasoningChoice::Budget(2_048),
             reasoning_visibility: ReasoningVisibility::Hidden,
             ..ProfileParams::default()
@@ -260,7 +289,13 @@ fn add_profile_sends_the_kind_settings_and_reasoning() {
     assert_eq!(settings.quantizations, [QuantizationCode::BF16]);
     assert_eq!(settings.sort, Some(SortByCode::PRICE));
     assert_eq!(settings.max_completion_pico_usd, Some(9));
-    assert_eq!(body.params.context_window_tokens, Some(1_000));
+    assert_eq!(
+        body.params.context_window,
+        Some(ContextWindowW {
+            tokens: 1_000,
+            source: WindowSourceCode::SERVER
+        })
+    );
     assert_eq!(
         body.params.reasoning,
         ReasoningW {
@@ -797,5 +832,41 @@ fn billing_is_a_known_failure_class() {
     assert_eq!(
         FailureClass::ProviderModelUnavailable.wire_name(),
         "provider_model_unavailable"
+    );
+}
+
+#[test]
+fn only_a_window_a_person_set_survives_a_new_model_or_address() {
+    let window = |tokens, source| Some(ContextWindow { tokens, source });
+    let old = ModelTarget::new("a", Some("http://one/v1"));
+    let moves = [
+        ModelTarget::new("b", Some("http://one/v1")),
+        ModelTarget::new("a", Some("http://two/v1")),
+        ModelTarget::new("a", None),
+    ];
+    let user = window(1_000, WindowSource::User);
+    let reported = window(2_000, WindowSource::Server);
+    for next in &moves {
+        assert_eq!(old.window_after(next, user, None), user);
+        assert_eq!(old.window_after(next, user, reported), user);
+        assert_eq!(old.window_after(next, None, reported), reported);
+        for source in [WindowSource::Catalogue, WindowSource::Server] {
+            let current = window(1_000, source);
+            assert_eq!(old.window_after(next, current, None), None);
+            assert_eq!(old.window_after(next, current, reported), reported);
+        }
+    }
+    let same = ModelTarget::new(" a ", Some("http://one/v1 "));
+    for source in [
+        WindowSource::User,
+        WindowSource::Catalogue,
+        WindowSource::Server,
+    ] {
+        let current = window(1_000, source);
+        assert_eq!(old.window_after(&same, current, None), current);
+    }
+    assert_eq!(
+        ModelTarget::new("a", Some(" ")),
+        ModelTarget::new("a", None)
     );
 }

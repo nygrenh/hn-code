@@ -2,8 +2,9 @@
 //! usage errors caught before the master is contacted.
 
 use protocol::{
-    DataCollectionCode, FallbackPolicyCode, ModelParamCode, ProviderKindCode, QuantizationCode,
-    ReasoningModeCode, ReasoningVisibilityCode, RefreshCatalog, SortByCode, SortPartitionCode,
+    ContextWindowW, DataCollectionCode, FallbackPolicyCode, ModelParamCode, ProviderKindCode,
+    QuantizationCode, ReasoningModeCode, ReasoningVisibilityCode, RefreshCatalog, SortByCode,
+    SortPartitionCode, WindowSourceCode,
 };
 
 use crate::common::Env;
@@ -162,7 +163,13 @@ async fn openrouter_profile_flags_become_wire_settings() {
         panic!("one OpenRouter AddProfile expected: {:?}", fake.seen());
     };
     assert_eq!(*kind, ProviderKindCode::OPENROUTER);
-    assert_eq!(params.context_window_tokens, Some(400_000));
+    assert_eq!(
+        params.context_window,
+        Some(ContextWindowW {
+            tokens: 400_000,
+            source: WindowSourceCode::USER
+        })
+    );
     assert_eq!(params.reasoning.mode, ReasoningModeCode::BUDGET);
     assert_eq!(params.reasoning.budget_tokens, Some(2048));
     assert_eq!(params.reasoning.visibility, ReasoningVisibilityCode::HIDDEN);
@@ -182,6 +189,8 @@ async fn openrouter_profile_flags_become_wire_settings() {
     assert_eq!(settings.max_completion_pico_usd, Some(10_000_000));
     let profile = &added_json["profile"];
     assert_eq!(profile["provider_kind"], "openrouter");
+    assert_eq!(profile["context_window_tokens"], 400_000);
+    assert_eq!(profile["context_window_source"], "user");
     assert_eq!(profile["reasoning"], "budget");
     assert_eq!(profile["reasoning_budget_tokens"], 2048);
     assert_eq!(profile["reasoning_visibility"], "hidden");

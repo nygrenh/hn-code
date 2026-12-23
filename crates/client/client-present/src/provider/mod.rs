@@ -1,7 +1,9 @@
 //! Model and routing option names.
 use crate::prelude::*;
 
-use client_state::view::{ProviderKind, Quantization, ReasoningLevel, SortBy, SortPartition};
+use client_state::view::{
+    ProviderKind, Quantization, ReasoningLevel, SortBy, SortPartition, WindowSource,
+};
 
 /// The provider that supplies a model.
 pub const fn provider_kind(kind: ProviderKind) -> Wording {
@@ -22,6 +24,16 @@ pub const fn reasoning_level(level: ReasoningLevel) -> Wording {
         ReasoningLevel::XHigh => "Extra high",
         ReasoningLevel::Max => "Maximum",
         ReasoningLevel::Unknown(_) => "Unknown effort",
+    })
+}
+
+/// Where a profile's context window size came from.
+pub const fn window_source(source: WindowSource) -> Wording {
+    Wording::label(match source {
+        WindowSource::User => "Set by you",
+        WindowSource::Catalogue => "From the model catalogue",
+        WindowSource::Server => "Reported by the server",
+        WindowSource::Unknown(_) => "Unknown source",
     })
 }
 

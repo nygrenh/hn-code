@@ -5,7 +5,7 @@ use id_base::ProfileId;
 
 use super::super::codes::{
     DataCollection, FallbackPolicy, ParameterPolicy, ProviderKind, Quantization, ReasoningLevel,
-    ReasoningVisibility, Retention, SortBy, SortPartition,
+    ReasoningVisibility, Retention, SortBy, SortPartition, WindowSource,
 };
 use super::super::money::CostView;
 
@@ -25,11 +25,57 @@ pub enum ReasoningChoice {
     Unknown(u16),
 }
 
+/// A model's context window and where its size came from.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ContextWindow {
+    /// Size in tokens.
+    pub tokens: u32,
+    /// Where the size came from.
+    pub source: WindowSource,
+}
+
+/// The model a profile runs and the address that serves it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelTarget {
+    model: String,
+    base_url: Option<String>,
+}
+
+impl ModelTarget {
+    /// A target; surrounding spaces and a blank address do not count.
+    pub fn new(model: &str, base_url: Option<&str>) -> Self {
+        Self {
+            model: model.trim().to_owned(),
+            base_url: base_url
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(str::to_owned),
+        }
+    }
+
+    /// The context window after a profile here moves to `next`, for which `reported` is known.
+    ///
+    /// A size a person set stays; one reported for another model or address does not.
+    pub fn window_after(
+        &self,
+        next: &Self,
+        current: Option<ContextWindow>,
+        reported: Option<ContextWindow>,
+    ) -> Option<ContextWindow> {
+        match current {
+            Some(window) if window.source == WindowSource::User => current,
+            _ if reported.is_some() => reported,
+            _ if self == next => current,
+            _ => None,
+        }
+    }
+}
+
 /// Model parameters; `None` means the provider default.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProfileParams {
-    /// Context window in tokens.
-    pub context_window_tokens: Option<u32>,
+    /// Context window; `None` when unknown.
+    pub context_window: Option<ContextWindow>,
     /// Output token cap.
     pub max_output_tokens: Option<u32>,
     /// Temperature × 1000.
@@ -44,7 +90,7 @@ impl Default for ProfileParams {
     /// Provider defaults with reasoning text shown.
     fn default() -> Self {
         Self {
-            context_window_tokens: None,
+            context_window: None,
             max_output_tokens: None,
             temperature_milli: None,
             reasoning: ReasoningChoice::Default,
@@ -137,4 +183,11 @@ pub struct ProfileView {
     pub has_secret: bool,
     /// Revision for edit preconditions.
     pub revision: u32,
+}
+
+impl ProfileView {
+    /// The model and address the profile uses.
+    pub fn model_target(&self) -> ModelTarget {
+        ModelTarget::new(&self.model, self.base_url.as_deref())
+    }
 }

@@ -17,7 +17,7 @@ pub use codes::{
     ParameterPolicyCode, Permission, PriceKind, ProviderKindCode, QuantizationCode,
     ReasoningBudgetSupport, ReasoningLevel, ReasoningModeCode, ReasoningRequirement,
     ReasoningVisibilityCode, RefreshCatalog, ResetReason, RetentionCode, SessionStatus, SortByCode,
-    SortPartitionCode, TitleSource, ToolEffect, TurnPhase,
+    SortPartitionCode, TitleSource, ToolEffect, TurnPhase, WindowSourceCode,
 };
 pub use content::{
     AllowRuleSpecW, AllowRuleW, AttachmentRefW, BlobRefW, ItemStateW, MAX_ATTACHMENTS,

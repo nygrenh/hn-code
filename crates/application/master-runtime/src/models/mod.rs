@@ -26,8 +26,6 @@ mod tests;
 
 /// Bytes of context per token of the profile's window: a coarse estimate.
 const BYTES_PER_TOKEN: u64 = 3;
-/// Context budget of a profile without a window.
-const DEFAULT_CONTEXT_BYTES: u64 = 512 * 1024;
 
 /// Resolves profiles to providers for session actors.
 pub(crate) struct Resolver {
@@ -195,16 +193,16 @@ impl Resolver {
 /// budget is intentional: context assembly still keeps the current turn whole
 /// under its existing rule and then excludes older history.
 fn context_budget(params: ProfileParams) -> ContextBudget {
-    match params.context_window_tokens {
+    match params.context_window {
         Some(window) => {
-            let window = u64::from(window.get());
+            let window = u64::from(window.tokens.get());
             let output = params
                 .max_output_tokens
                 .map_or(0, |tokens| u64::from(tokens.get()));
             let input = window.saturating_sub(output);
             ContextBudget::new(input.saturating_mul(BYTES_PER_TOKEN)).with_max_input_tokens(input)
         }
-        None => ContextBudget::new(DEFAULT_CONTEXT_BYTES),
+        None => ContextBudget::default(),
     }
 }
 

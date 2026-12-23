@@ -22,7 +22,7 @@ mod render;
 mod texts;
 
 /// The default context byte budget.
-pub const DEFAULT_CONTEXT_BYTES: u64 = 1024 * 1024;
+pub const DEFAULT_CONTEXT_BYTES: u64 = 512 * 1024;
 
 /// One observed model call: how many input tokens a context of some size cost.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

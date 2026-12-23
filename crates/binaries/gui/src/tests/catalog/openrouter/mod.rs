@@ -5,11 +5,11 @@ use crate::prelude::*;
 
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
-    BaseUrlChange, ClientEvent, CostView, DataCollection, FallbackPolicy, Intent, IntentFailure,
-    IntentId, IntentReply, IntentStatus, Mutation, OpenRouterView, ParameterPolicy, ProfileParams,
-    ProfileView, ProviderKind, ProviderView, Q, Quantization, ReasoningChoice, ReasoningLevel,
-    ReasoningVisibility, Replayed, Retention, RpcCode, RpcFailure, RpcFailureDetail, SortBy,
-    SortPartition,
+    BaseUrlChange, ClientEvent, ContextWindow, CostView, DataCollection, FallbackPolicy, Intent,
+    IntentFailure, IntentId, IntentReply, IntentStatus, Mutation, OpenRouterView, ParameterPolicy,
+    ProfileParams, ProfileView, ProviderKind, ProviderView, Q, Quantization, ReasoningChoice,
+    ReasoningLevel, ReasoningVisibility, Replayed, Retention, RpcCode, RpcFailure,
+    RpcFailureDetail, SortBy, SortPartition, WindowSource,
 };
 
 use crate::app::{App, Message};
@@ -110,7 +110,10 @@ pub(super) fn expected_routing() -> OpenRouterView {
 
 pub(super) fn expected_params() -> ProfileParams {
     ProfileParams {
-        context_window_tokens: Some(200_000),
+        context_window: Some(ContextWindow {
+            tokens: 200_000,
+            source: WindowSource::User,
+        }),
         max_output_tokens: None,
         temperature_milli: None,
         reasoning: ReasoningChoice::Budget(2048),

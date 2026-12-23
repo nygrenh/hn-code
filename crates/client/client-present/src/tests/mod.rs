@@ -481,3 +481,14 @@ fn session_badge_names_only_states_that_matter() {
     assert_eq!(crate::session_badge(Idle), None);
     assert_eq!(crate::session_badge(Queued), None);
 }
+
+#[test]
+fn every_window_source_has_plain_words() {
+    use client_state::view::WindowSource;
+
+    let words = |source| crate::window_source(source).headline(Case::Lower);
+    assert_eq!(words(WindowSource::User), "set by you");
+    assert_eq!(words(WindowSource::Catalogue), "from the model catalogue");
+    assert_eq!(words(WindowSource::Server), "reported by the server");
+    assert_eq!(words(WindowSource::Unknown(9)), "unknown source");
+}

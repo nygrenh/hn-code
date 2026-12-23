@@ -669,3 +669,24 @@ fn new_codes_name_their_values() {
     assert_eq!(QuantizationCode::UNKNOWN.to_string(), "unknown");
     assert_eq!(ProviderKindCode::new(9).to_string(), "unknown (9)");
 }
+
+#[test]
+fn a_context_window_needs_both_tokens_and_source() {
+    let decode = |window: &str| {
+        serde_json::from_str::<ProfileParamsW>(&format!(
+            r#"{{"context_window":{window},"max_output_tokens":null,"temperature_milli":null,
+                "reasoning":{{"mode":1,"effort":null,"budget_tokens":null,"visibility":1}}}}"#
+        ))
+    };
+    let whole = decode(r#"{"tokens":8192,"source":3}"#).expect("a whole window");
+    assert_eq!(
+        whole.context_window,
+        Some(ContextWindowW {
+            tokens: 8_192,
+            source: WindowSourceCode::SERVER,
+        })
+    );
+    assert_eq!(decode("null").expect("no window").context_window, None);
+    decode(r#"{"tokens":8192}"#).expect_err("tokens without source");
+    decode(r#"{"source":1}"#).expect_err("source without tokens");
+}

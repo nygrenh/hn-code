@@ -47,7 +47,7 @@ async fn first_run_starts_the_server_and_creates_everything() {
         "catalogue".to_owned(),
         "probe".to_owned(),
         "rename host-2".to_owned(),
-        "add_profile one a/one key=sk-test context=None".to_owned(),
+        "add_profile one a/one key=sk-test context=Some((128000, Catalogue))".to_owned(),
     ];
     assert_eq!(log[..7], expected);
     assert!(log[7].starts_with("register_project "), "{log:?}");

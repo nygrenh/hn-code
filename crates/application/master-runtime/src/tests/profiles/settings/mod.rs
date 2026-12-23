@@ -2,9 +2,10 @@
 use crate::prelude::*;
 
 use catalog::{
-    DataCollection, FallbackModels, ModelName, ModelProfile, OpenRouterSettings, ProfileName,
-    ProfileParams, ProviderRouting, ProviderRoutingParts, ProviderSettings, ProviderSlug,
-    ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort, ReasoningVisibility,
+    ContextWindow, ContextWindowTokens, DataCollection, FallbackModels, ModelName, ModelProfile,
+    OpenRouterSettings, ProfileName, ProfileParams, ProviderRouting, ProviderRoutingParts,
+    ProviderSettings, ProviderSlug, ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort,
+    ReasoningVisibility, WindowSource,
 };
 
 use crate::{
@@ -269,5 +270,32 @@ async fn profile_adds_refuse_kind_rules_as_invalid() {
         .add_profile(profile_command("valid", None), device(), retried)
         .await
         .expect("a refused add leaves the key unused");
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reused_key_with_another_window_source_conflicts() {
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let command = |source| AddProfile {
+        params: ProfileParams {
+            context_window: Some(ContextWindow {
+                tokens: ContextWindowTokens::try_from(8_192_u32).expect("tokens"),
+                source,
+            }),
+            ..ProfileParams::default()
+        },
+        ..profile_command("windowed", None)
+    };
+    let used = key();
+    runtime
+        .add_profile(command(WindowSource::Server), device(), used)
+        .await
+        .expect("add");
+    let conflict = runtime
+        .add_profile(command(WindowSource::User), device(), used)
+        .await
+        .expect_err("same key, other source");
+    assert!(is_idempotency_conflict(&conflict), "{conflict:?}");
     shutdown(runtime).await;
 }

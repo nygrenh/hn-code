@@ -97,6 +97,7 @@ struct ProfileRow {
     base_url: Option<String>,
     max_output: Option<i64>,
     context_window: Option<i64>,
+    window_source: Option<String>,
     temperature: Option<i64>,
     reasoning_mode: String,
     effort: Option<String>,
@@ -349,6 +350,7 @@ impl ProfileRow {
             base_url: None,
             max_output: None,
             context_window: None,
+            window_source: None,
             temperature: None,
             reasoning_mode: "default".to_owned(),
             effort: None,
@@ -373,9 +375,9 @@ impl ProfileRow {
                 max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,
                 reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,
                 secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,
-                updated_by_device, updated_at, revision, change_seq)
+                updated_by_device, updated_at, revision, change_seq, context_window_source)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                ?18, ?19, ?20, ?21, ?22)",
+                ?18, ?19, ?20, ?21, ?22, ?23)",
             self.id,
             self.name,
             self.provider,
@@ -398,6 +400,7 @@ impl ProfileRow {
             self.updated_at,
             self.revision,
             self.seq,
+            self.window_source,
         )
         .execute(conn)
         .await
@@ -745,8 +748,20 @@ async fn profile_checks_refuse_each_violation() {
         "long url" => |row| row.base_url = Some(format!("https://{}", "x".repeat(2041))),
         "max output below" => |row| row.max_output = Some(0),
         "max output above" => |row| row.max_output = Some(1_048_577),
-        "context window below" => |row| row.context_window = Some(0),
-        "context window above" => |row| row.context_window = Some(16_777_217),
+        "context window below" => |row| {
+            row.context_window = Some(0);
+            row.window_source = some_text("user");
+        },
+        "context window above" => |row| {
+            row.context_window = Some(16_777_217);
+            row.window_source = some_text("user");
+        },
+        "context window source" => |row| {
+            row.context_window = Some(8_192);
+            row.window_source = some_text("guess");
+        },
+        "context window without source" => |row| row.context_window = Some(8_192),
+        "source without context window" => |row| row.window_source = some_text("user"),
         "temperature below" => |row| row.temperature = Some(-1),
         "temperature above" => |row| row.temperature = Some(2001),
         "reasoning mode" => |row| row.reasoning_mode = "think".to_owned(),

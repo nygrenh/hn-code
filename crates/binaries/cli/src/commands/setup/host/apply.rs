@@ -1,7 +1,7 @@
 //! The final step: the changes the wizard collected.
 use crate::prelude::*;
 
-use client_state::view::Mode;
+use client_state::view::{ContextWindow, LocalModelView, Mode, ModelView};
 use tokio::sync::mpsc::UnboundedSender;
 use tui_wizard::{Answers, Done, PhaseState};
 
@@ -197,17 +197,7 @@ impl<O: Ops> SetupHost<O> {
     fn new_profile(&self, answers: &Answers) -> Result<NewProfile, Error> {
         let model = model_id(answers).ok_or_else(|| cli_err!(Usage, "no model is chosen"))?;
         let openrouter = !is_openai(answers);
-        let context_window_tokens = (answers.flag("use_context") == Some(true))
-            .then(|| {
-                self.shared
-                    .local_models
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .iter()
-                    .find(|reported| reported.id == model)
-                    .and_then(|reported| reported.context_window_tokens)
-            })
-            .flatten();
+        let context_window = self.context_window(answers, &model);
         Ok(NewProfile {
             name: answers.text("name").unwrap_or_default().trim().to_owned(),
             openrouter,
@@ -217,7 +207,7 @@ impl<O: Ops> SetupHost<O> {
                 .filter(|url| !url.is_empty() && !openrouter)
                 .map(str::to_owned),
             model,
-            context_window_tokens,
+            context_window,
             reasoning: reasoning_choice(answers.choice("reasoning").unwrap_or("default")),
             fallbacks: answers
                 .text("fallbacks")
@@ -233,6 +223,30 @@ impl<O: Ops> SetupHost<O> {
                 .filter(|key| !key.is_empty())
                 .map(|key| key.expose().trim().to_owned()),
         })
+    }
+
+    /// The size the catalogue lists for `model`, or the one its server reports if accepted.
+    fn context_window(&self, answers: &Answers, model: &str) -> Option<ContextWindow> {
+        if !is_openai(answers) {
+            return self
+                .shared
+                .models
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .find(|listed| listed.id == model)
+                .and_then(ModelView::context_window);
+        }
+        if answers.flag("use_context") != Some(true) {
+            return None;
+        }
+        self.shared
+            .local_models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|reported| reported.id == model)
+            .and_then(LocalModelView::context_window)
     }
 
     fn new_session(&self, answers: &Answers) -> Result<NewSession, Error> {

@@ -13,8 +13,8 @@ pub use openrouter::{
 pub use provider::{ProviderKind, ProviderSettings};
 pub use reasoning::{ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort, ReasoningVisibility};
 pub use values::{
-    BaseUrl, ContextWindowTokens, CredentialRef, MaxOutputTokens, ModelName, ProfileName,
-    TemperatureMilli,
+    BaseUrl, ContextWindow, ContextWindowTokens, CredentialRef, MaxOutputTokens, ModelName,
+    ProfileName, TemperatureMilli, WindowSource,
 };
 
 mod openrouter;
@@ -37,8 +37,8 @@ pub enum SecretState {
 pub struct ProfileParams {
     /// Upper bound on a model reply.
     pub max_output_tokens: Option<MaxOutputTokens>,
-    /// The model's context window.
-    pub context_window_tokens: Option<ContextWindowTokens>,
+    /// The model's context window; `None` when unknown.
+    pub context_window: Option<ContextWindow>,
     /// Temperature in milli-units.
     pub temperature_milli: Option<TemperatureMilli>,
     /// How the model reasons.

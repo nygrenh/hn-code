@@ -10,12 +10,12 @@ use protocol::{
 
 use crate::error::timestamp;
 use crate::view::{
-    CatalogFreshness, CivilDate, CostView, DataCollection, FallbackPolicy, LocalModelListStatus,
-    LocalModelView, LocalModelsView, Modality, ModelPageView, ModelParam, ModelPricingView,
-    ModelView, OpenRouterView, PageCursor, PageReset, ParameterPolicy, PriceView, ProfileParams,
-    ProfileView, ProviderView, Quantization, ReasoningBudgetSupport, ReasoningChoice,
-    ReasoningLevel, ReasoningRequirement, ReasoningSupportView, ReasoningVisibility, Retention,
-    SortBy, SortPartition,
+    CatalogFreshness, CivilDate, ContextWindow, CostView, DataCollection, FallbackPolicy,
+    LocalModelListStatus, LocalModelView, LocalModelsView, Modality, ModelPageView, ModelParam,
+    ModelPricingView, ModelView, OpenRouterView, PageCursor, PageReset, ParameterPolicy, PriceView,
+    ProfileParams, ProfileView, ProviderView, Quantization, ReasoningBudgetSupport,
+    ReasoningChoice, ReasoningLevel, ReasoningRequirement, ReasoningSupportView,
+    ReasoningVisibility, Retention, SortBy, SortPartition, WindowSource,
 };
 
 /// A known mode missing its effort or budget is malformed; an unknown mode is kept.
@@ -41,7 +41,10 @@ fn reasoning(reasoning: ReasoningW) -> Result<ReasoningChoice, Error> {
 
 fn params(params: ProfileParamsW) -> Result<ProfileParams, Error> {
     Ok(ProfileParams {
-        context_window_tokens: params.context_window_tokens,
+        context_window: params.context_window.map(|window| ContextWindow {
+            tokens: window.tokens,
+            source: WindowSource::from_code(window.source.get()),
+        }),
         max_output_tokens: params.max_output_tokens,
         temperature_milli: params.temperature_milli,
         reasoning_visibility: ReasoningVisibility::from_code(params.reasoning.visibility.get()),

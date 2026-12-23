@@ -5,9 +5,9 @@ use crate::prelude::*;
 
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
-    BaseUrlChange, ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus, Mutation,
-    OpenRouterView, ProfileParams, ProfileView, ProviderView, Q, ReasoningChoice, Replayed,
-    RpcCode, RpcFailure, RpcFailureDetail,
+    BaseUrlChange, ClientEvent, ContextWindow, Intent, IntentFailure, IntentReply, IntentStatus,
+    Mutation, OpenRouterView, ProfileParams, ProfileView, ProviderView, Q, ReasoningChoice,
+    Replayed, RpcCode, RpcFailure, RpcFailureDetail, WindowSource,
 };
 
 use crate::app::{App, Message};
@@ -391,7 +391,10 @@ fn edits_preserve_unrecognized_params_and_routing_when_other_fields_change() {
     assert_eq!(
         changed,
         ProfileParams {
-            context_window_tokens: Some(300_000),
+            context_window: Some(ContextWindow {
+                tokens: 300_000,
+                source: WindowSource::User
+            }),
             ..profile.params
         }
     );
@@ -424,4 +427,85 @@ fn a_control_from_a_replaced_layer_cannot_edit_or_save_the_current_form() {
     assert_eq!(app.layers.profiles().unwrap().name, profile.name);
     assert!(app.layers.profiles().unwrap().submission.is_none());
     assert!(recorder.take().is_empty());
+}
+
+fn editing_with(source: WindowSource) -> (App, std::sync::Arc<Recorder>, ProfileView) {
+    let (mut app, recorder) = demo();
+    let master = app.model.masters[0].id;
+    let mut profile = listed(master);
+    profile.params.context_window = Some(ContextWindow {
+        tokens: 8_192,
+        source,
+    });
+    app.catalog.offers.entry(master).or_default().profiles = vec![profile.clone()];
+    pm(&mut app, ProfilesMsg::Open);
+    let owner = app.layers.profile_owner().unwrap();
+    let start = ProfilesMsg::EditStart(owner, master, *profile.id.id());
+    pm(&mut app, start);
+    recorder.take();
+    (app, recorder, profile)
+}
+
+/// The parameters the save sends, if they differ.
+fn params_sent(app: &mut App, recorder: &Recorder) -> Option<ProfileParams> {
+    app.profile_submit();
+    match only_mutation(recorder).1 {
+        Mutation::UpdateProfile { params, .. } => params,
+        other => panic!("an update, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_new_model_or_address_drops_only_a_reported_window() {
+    let moves = [
+        ProfilesMsg::Model("anthropic/claude-y".into()),
+        ProfilesMsg::BaseUrl("https://other.example/api".into()),
+    ];
+    for change in moves {
+        for source in [WindowSource::Catalogue, WindowSource::Server] {
+            let (mut app, recorder, _) = editing_with(source);
+            pm(&mut app, change.clone());
+            let params = params_sent(&mut app, &recorder).expect("the window is cleared");
+            assert_eq!(params.context_window, None);
+        }
+        let (mut app, recorder, _) = editing_with(WindowSource::User);
+        pm(&mut app, change);
+        assert_eq!(params_sent(&mut app, &recorder), None);
+    }
+}
+
+#[test]
+fn a_window_typed_with_a_new_model_is_sent() {
+    for source in [WindowSource::Catalogue, WindowSource::User] {
+        let (mut app, recorder, _) = editing_with(source);
+        pm(&mut app, ProfilesMsg::Model("anthropic/claude-y".into()));
+        params(&mut app, ParamsMsg::ContextWindow("4096".into()));
+        let sent = params_sent(&mut app, &recorder).expect("a new window");
+        assert_eq!(
+            sent.context_window,
+            Some(ContextWindow {
+                tokens: 4_096,
+                source: WindowSource::User,
+            })
+        );
+    }
+}
+
+#[test]
+fn an_unrelated_edit_or_a_model_typed_back_keeps_the_window() {
+    let (mut app, recorder, profile) = editing_with(WindowSource::Catalogue);
+    pm(&mut app, ProfilesMsg::Model("anthropic/claude-".into()));
+    assert!(
+        app.layers
+            .profiles()
+            .unwrap()
+            .params
+            .context_window
+            .is_empty()
+    );
+    pm(&mut app, ProfilesMsg::Model(profile.model.clone()));
+    assert!(!app.layers.profiles().unwrap().dirty());
+    params(&mut app, ParamsMsg::MaxOutput("512".into()));
+    let sent = params_sent(&mut app, &recorder).expect("a new answer limit");
+    assert_eq!(sent.context_window, profile.params.context_window);
 }

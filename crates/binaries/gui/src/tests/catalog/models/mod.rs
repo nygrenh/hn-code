@@ -9,7 +9,7 @@ use client_state::re_exports::Timestamp;
 use client_state::view::{
     CatalogFreshness, CatalogRefresh, ClientEvent, Intent, IntentFailure, IntentId, IntentReply,
     IntentStatus, ModelPageView, ModelParam, ModelPricingView, ModelView, ModelsQuery, PageReset,
-    PriceView, ProviderKind, ReadRequest,
+    PriceView, ProviderKind, ReadRequest, WindowSource,
 };
 
 use crate::app::{App, Message};
@@ -125,10 +125,24 @@ fn an_answer_is_listed_and_a_pick_prefills_limits() {
     let form = app.layers.profiles().unwrap();
     assert_eq!(form.model, "b/two");
     assert_eq!(form.params.context_window, "1000000");
+    assert_eq!(form.params.window_source, WindowSource::Catalogue);
     assert_eq!(form.params.max_output, "250000");
     assert_eq!(form.routing.fallbacks, "a/one");
     assert!(form.search.due.is_none() && form.picked_model().is_some());
     drop(app.view());
+
+    let window = |app: &App| {
+        let params = &app.layers.profiles().unwrap().params;
+        (params.context_window.clone(), params.window_source)
+    };
+    pm(&mut app, ProfilesMsg::PickModel("a/one".into()));
+    assert_eq!(window(&app), ("128000".into(), WindowSource::Catalogue));
+    pm(&mut app, ProfilesMsg::Model("c/typed".into()));
+    assert_eq!(window(&app).0, "");
+    let own = crate::profiles::ParamsMsg::ContextWindow("4096".into());
+    pm(&mut app, ProfilesMsg::Params(own));
+    pm(&mut app, ProfilesMsg::PickModel("b/two".into()));
+    assert_eq!(window(&app), ("4096".into(), WindowSource::User));
 }
 
 #[test]

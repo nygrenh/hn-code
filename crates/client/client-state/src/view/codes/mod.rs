@@ -8,7 +8,7 @@ use crate::prelude::*;
 pub use provider::{
     CatalogFreshness, DataCollection, FallbackPolicy, LocalModelListStatus, Modality, ModelParam,
     PageReset, ParameterPolicy, ProviderKind, Quantization, ReasoningBudgetSupport,
-    ReasoningRequirement, ReasoningVisibility, Retention, SortBy, SortPartition,
+    ReasoningRequirement, ReasoningVisibility, Retention, SortBy, SortPartition, WindowSource,
 };
 
 /// Declares a view code from one table; values match the wire and event registries.

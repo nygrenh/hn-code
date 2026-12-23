@@ -141,7 +141,7 @@ async fn local_setup_auto_selects_one_discovered_model_and_opts_in_to_context() 
             .any(|line| { line == "probe_local http://127.0.0.1:30000/v1 key=true" })
     );
     assert!(log.iter().any(|line| {
-        line == "add_profile test-model local/test-model key=local-key context=Some(32768)"
+        line == "add_profile test-model local/test-model key=local-key context=Some((32768, Server))"
     }));
     assert!(
         log.iter()

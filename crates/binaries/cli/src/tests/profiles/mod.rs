@@ -5,8 +5,8 @@ use clap::error::ErrorKind as ClapKind;
 use client_runtime::MasterKey;
 use client_state::re_exports::ProfileId;
 use client_state::view::{
-    BaseUrlChange, CostView, Mutation, OpenRouterView, ProfileParams, ProfileView, ProviderView, Q,
-    ReasoningChoice, ReasoningLevel, SortBy,
+    BaseUrlChange, ContextWindow, CostView, Mutation, OpenRouterView, ProfileParams, ProfileView,
+    ProviderView, Q, ReasoningChoice, ReasoningLevel, SortBy, WindowSource,
 };
 
 use crate::args::{Command, ModelsCommand, ProfilesCommand, ProfilesUpdate, parse, usd_per_mtok};
@@ -234,4 +234,68 @@ fn auth_hint_names_the_profile_and_the_fix() {
         "{hint}"
     );
     assert!(auth_hint(None).contains("--set-key"));
+}
+
+/// The parameters an update with `flags` sends for a profile whose window has `source`.
+fn params_sent(source: WindowSource, flags: &[&str]) -> Option<ProfileParams> {
+    let mut current = routed();
+    current.params.context_window = Some(ContextWindow {
+        tokens: 8_192,
+        source,
+    });
+    match update_of(&current, update_args(flags)) {
+        Ok(Mutation::UpdateProfile { params, .. }) => params,
+        other => panic!("expected an update: {other:?}"),
+    }
+}
+
+#[test]
+fn a_new_model_or_address_drops_only_a_reported_window() {
+    let moves: [&[&str]; 3] = [
+        &["--model", "other"],
+        &["--base-url", "https://other.invalid"],
+        &["--clear-base-url"],
+    ];
+    for flags in moves {
+        for source in [WindowSource::Catalogue, WindowSource::Server] {
+            let params = params_sent(source, flags).expect("the window is cleared");
+            assert_eq!(params.context_window, None);
+            assert_eq!(params.max_output_tokens, Some(100));
+        }
+        assert_eq!(params_sent(WindowSource::User, flags), None);
+    }
+}
+
+#[test]
+fn a_new_model_with_an_explicit_window_uses_it() {
+    for source in [
+        WindowSource::Catalogue,
+        WindowSource::Server,
+        WindowSource::User,
+    ] {
+        let flags = ["--model", "other", "--context-window", "4096"];
+        let window = params_sent(source, &flags).and_then(|params| params.context_window);
+        assert_eq!(
+            window,
+            Some(ContextWindow {
+                tokens: 4_096,
+                source: WindowSource::User,
+            })
+        );
+    }
+}
+
+#[test]
+fn an_unrelated_or_repeated_value_keeps_the_window_and_its_source() {
+    let source = WindowSource::Catalogue;
+    assert_eq!(params_sent(source, &["--name", "n"]), None);
+    assert_eq!(params_sent(source, &["--model", "m"]), None);
+    let params = params_sent(source, &["--reasoning", "high"]).expect("reasoning changes");
+    assert_eq!(
+        params.context_window,
+        Some(ContextWindow {
+            tokens: 8_192,
+            source,
+        })
+    );
 }

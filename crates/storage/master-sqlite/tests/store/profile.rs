@@ -1,10 +1,10 @@
 //! Profiles: uniqueness, revisions, credentials and the in-use rule.
 use catalog::{
-    Actor, AddProfile, BaseUrl, CatalogEntity, CreateSessionFinish, CredentialRef, ErrorKind,
-    MasterProfileSelection, MasterStore, ModelName, Permission, Precondition, ProfileName,
-    ProfileParams, ProviderSettings, ReasoningConfig, ReasoningEffort, RemoveProfile, Revision,
-    SecretState, SessionDefaults, SessionMode, SetProfileCredential, TemperatureMilli,
-    TombstoneTarget, UpdateProfile,
+    Actor, AddProfile, BaseUrl, CatalogEntity, ContextWindow, ContextWindowTokens,
+    CreateSessionFinish, CredentialRef, ErrorKind, MasterProfileSelection, MasterStore, ModelName,
+    Permission, Precondition, ProfileName, ProfileParams, ProviderSettings, ReasoningConfig,
+    ReasoningEffort, RemoveProfile, Revision, SecretState, SessionDefaults, SessionMode,
+    SetProfileCredential, TemperatureMilli, TombstoneTarget, UpdateProfile, WindowSource,
 };
 use id_base::ProfileId;
 
@@ -66,6 +66,40 @@ fn update(n: u8, revision: i64) -> UpdateProfile {
 fn in_use(count: u32) -> ErrorKind {
     ErrorKind::PreconditionFailed {
         reason: Precondition::ProfileInUse { count },
+    }
+}
+
+#[tokio::test]
+async fn context_window_sources_round_trip_and_clear_together() {
+    let fixture = Fixture::new().await;
+    for (n, source) in [
+        (1, WindowSource::User),
+        (2, WindowSource::Catalogue),
+        (3, WindowSource::Server),
+    ] {
+        let mut command = add(n);
+        let window = Some(ContextWindow {
+            tokens: ContextWindowTokens::try_from(8_192_u32).expect("tokens"),
+            source,
+        });
+        command.params.context_window = window;
+        fixture
+            .store
+            .add_profile(command, fixture.write())
+            .await
+            .expect("add");
+        let loaded = fixture.store.get_profile(profile_id(n)).await.expect("get");
+        assert_eq!(loaded.parts().params.context_window, window);
+
+        let mut change = update(n, 1);
+        change.params = Some(ProfileParams::default());
+        fixture
+            .store
+            .update_profile(change, fixture.write())
+            .await
+            .expect("clear");
+        let cleared = fixture.store.get_profile(profile_id(n)).await.expect("get");
+        assert_eq!(cleared.parts().params.context_window, None);
     }
 }
 

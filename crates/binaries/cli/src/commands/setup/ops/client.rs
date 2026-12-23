@@ -218,7 +218,7 @@ impl Ops for ClientOps {
                 base_url: profile.base_url.clone(),
                 params: ProfileParams {
                     reasoning: profile.reasoning,
-                    context_window_tokens: profile.context_window_tokens,
+                    context_window: profile.context_window,
                     ..ProfileParams::default()
                 },
                 secret: profile

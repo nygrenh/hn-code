@@ -16,10 +16,10 @@ pub use attention::{
 };
 pub use blob::{AttemptView, BlobText, BlobTextStep, MAX_BLOB_TEXT_BYTES, WorkItemDetailView};
 pub use catalog::{
-    ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, OpenRouterView,
-    ProfileParams, ProfileView, ProjectView, ProviderView, ReasoningChoice, SessionDetailView,
-    SessionListView, SessionPermissions, SessionRow, SessionRuleView, StopAcceptedView,
-    StopTargetView, ToolView, ViewSource, WorkItemView,
+    ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, ContextWindow, MasterInfoView,
+    ModelTarget, OpenRouterView, ProfileParams, ProfileView, ProjectView, ProviderView,
+    ReasoningChoice, SessionDetailView, SessionListView, SessionPermissions, SessionRow,
+    SessionRuleView, StopAcceptedView, StopTargetView, ToolView, ViewSource, WorkItemView,
 };
 pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CapturePhase,
@@ -29,7 +29,7 @@ pub use codes::{
     ParameterPolicy, Permission, PolicyDecision, ProviderKind, Quantization,
     ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement, ReasoningVisibility, Retention,
     RpcCode, SessionStatus, SortBy, SortPartition, TitleSource, ToolEffect, ToolStatus, TurnOrigin,
-    TurnOutcome, TurnPhase, WorkspaceOutcome,
+    TurnOutcome, TurnPhase, WindowSource, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket, VersionSkew,

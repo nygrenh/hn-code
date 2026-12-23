@@ -33,7 +33,7 @@ impl Setup {
                         kind: ProviderKind::OpenAi,
                         model: model.id.clone(),
                         base_url: Some(url.clone()),
-                        context: model.context_window_tokens,
+                        context: model.context_window(),
                         secret: self.key.clone(),
                     })
                 }

@@ -34,7 +34,7 @@ macro_rules! select_profiles {
                 max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,
                 reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,
                 secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,
-                updated_by_device, updated_at, revision, change_seq,
+                updated_by_device, updated_at, revision, change_seq, context_window_source,
                 (SELECT COUNT(*) FROM sessions
                    WHERE sessions.default_profile_id = model_profiles.profile_id)
                    AS "used_by_sessions!: i64"
@@ -93,9 +93,9 @@ impl SqliteMasterStore {
                 max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,
                 reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,
                 secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,
-                updated_by_device, updated_at, revision, change_seq)
+                updated_by_device, updated_at, revision, change_seq, context_window_source)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                ?15, ?16, ?17, 1, ?18)",
+                ?15, ?16, ?17, 1, ?18, ?19)",
             profile_id_arg,
             name_arg,
             provider_kind_arg,
@@ -114,6 +114,7 @@ impl SqliteMasterStore {
             by.device,
             at,
             seq,
+            params.context_window_source,
         )
         .execute(&mut *tx)
         .await
@@ -559,7 +560,8 @@ async fn store_changes(conn: &mut SqliteConnection, profile: &ModelProfile) -> S
             context_window_tokens = ?6, temperature_milli = ?7, reasoning_mode = ?8,
             reasoning_effort = ?9, reasoning_budget = ?10, reasoning_hidden = ?11,
             credential_ref = ?12, secret_state = ?13, updated_by_kind = ?14,
-            updated_by_device = ?15, updated_at = ?16, revision = ?17, change_seq = ?18
+            updated_by_device = ?15, updated_at = ?16, revision = ?17, change_seq = ?18,
+            context_window_source = ?19
          WHERE profile_id = ?1",
         profile_id_arg,
         name_arg,
@@ -579,6 +581,7 @@ async fn store_changes(conn: &mut SqliteConnection, profile: &ModelProfile) -> S
         updated_at,
         revision,
         change_seq,
+        params.context_window_source,
     )
     .execute(conn)
     .await

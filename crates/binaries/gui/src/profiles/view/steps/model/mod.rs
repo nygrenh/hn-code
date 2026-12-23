@@ -6,6 +6,7 @@ use crate::theme::Type;
 
 use crate::ui::Spacing;
 
+use client_present::Case;
 use client_state::view::{LocalModelListStatus, ModelParam, ModelView};
 use iced::widget::{Space, button, column, container, row};
 use iced::{Center, Element, Fill};
@@ -17,7 +18,7 @@ use crate::ui::{Ctx, MONO};
 use crate::units::{per_mtok, tokens};
 use crate::wizard::field;
 
-use super::super::super::{Field, Picker, ProfileForm, ProfilesMsg, Step};
+use super::super::super::{Field, ParamsDraft, Picker, ProfileForm, ProfilesMsg, Step};
 use super::super::page::shown;
 use super::super::{input, msg, small};
 use super::{disclosure, intro, stack};
@@ -111,6 +112,16 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
     stack(l, items)
 }
 
+/// Explains the context window and, once it has a size, says where that came from.
+fn window_help(params: &ParamsDraft) -> String {
+    let help = "How much text the model can read at once, in tokens.";
+    if params.context_window.trim().is_empty() {
+        return help.to_owned();
+    }
+    let source = client_present::window_source(params.window_source).headline(Case::Sentence);
+    format!("{help} {source}.")
+}
+
 fn limits<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Message> {
     let p = l.pal;
     let head = disclosure(
@@ -133,7 +144,7 @@ fn limits<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'a, Messag
         field(
             l,
             "Context window",
-            Some("How much text the model can read at once, in tokens."),
+            Some(window_help(d)),
             None,
             input(l, "tokens", &d.context_window, |s| {
                 ProfilesMsg::Params(crate::profiles::ParamsMsg::ContextWindow(s))

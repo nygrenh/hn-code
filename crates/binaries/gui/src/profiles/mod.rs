@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use client_state::re_exports::{IdempotencyKey, MasterId, ProfileId};
 use client_state::view::{
-    IntentFailure, IntentId, LocalModelsView, ModelView, ProbedLocalModelsView, ProfileView,
-    ProviderKind, Q,
+    ContextWindow, IntentFailure, IntentId, LocalModelsView, ModelTarget, ModelView,
+    ProbedLocalModelsView, ProfileView, ProviderKind, Q,
 };
 
 use crate::app::LayerId;
@@ -45,6 +45,7 @@ mod step;
 mod submit;
 mod update;
 mod view;
+mod window;
 mod wizard;
 
 /// Longest profile name, in bytes (the registry's name bound).
@@ -129,8 +130,10 @@ pub(crate) struct ProfileForm {
     pub(crate) local_probe_result: Option<ProbedLocalModelsView>,
     pub(crate) local_probe_failed: bool,
     /// Context size reported for the selected local model, if known.
-    pub(crate) reported_context: Option<u32>,
+    pub(crate) reported_context: Option<ContextWindow>,
     pub(crate) use_reported_context: bool,
+    /// A reported size dropped with its model, restored if the user goes back to that model.
+    dropped_window: Option<(ModelTarget, ContextWindow)>,
     /// The last outcome shown on the list.
     pub(crate) note: Option<ProfileFeedback>,
 }
@@ -212,6 +215,7 @@ impl Default for ProfileForm {
             local_probe_failed: false,
             reported_context: None,
             use_reported_context: true,
+            dropped_window: None,
             note: None,
         }
     }
@@ -302,6 +306,7 @@ impl ProfileForm {
         let values = ProfileValues::from(profile);
         *self.draft.values_mut() = values.clone();
         self.draft.acknowledge(values);
+        self.dropped_window = None;
         self.editing = Some(Editing {
             original: profile.clone(),
         });

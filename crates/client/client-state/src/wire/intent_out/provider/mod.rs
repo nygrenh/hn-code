@@ -6,10 +6,11 @@
 use crate::prelude::*;
 
 use protocol::{
-    BaseUrlChoice, DataCollectionCode, FallbackPolicyCode, ListLocalModels, ListModels,
-    ModelParamCode, OpenRouterSettingsW, PageToken, ParameterPolicyCode, ProfileParamsW,
-    ProviderKindCode, QuantizationCode, ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode,
-    ReasoningW, RefreshCatalog, RetentionCode, SortByCode, SortPartitionCode, WireBytes,
+    BaseUrlChoice, ContextWindowW, DataCollectionCode, FallbackPolicyCode, ListLocalModels,
+    ListModels, ModelParamCode, OpenRouterSettingsW, PageToken, ParameterPolicyCode,
+    ProfileParamsW, ProviderKindCode, QuantizationCode, ReasoningLevel, ReasoningModeCode,
+    ReasoningVisibilityCode, ReasoningW, RefreshCatalog, RetentionCode, SortByCode,
+    SortPartitionCode, WindowSourceCode, WireBytes,
 };
 
 use crate::view::{
@@ -53,7 +54,10 @@ fn wire_reasoning(params: &ProfileParams) -> ReasoningW {
 
 pub(super) fn wire_params(params: &ProfileParams) -> ProfileParamsW {
     ProfileParamsW {
-        context_window_tokens: params.context_window_tokens,
+        context_window: params.context_window.map(|window| ContextWindowW {
+            tokens: window.tokens,
+            source: WindowSourceCode::new(window.source.code()),
+        }),
         max_output_tokens: params.max_output_tokens,
         temperature_milli: params.temperature_milli,
         reasoning: wire_reasoning(params),

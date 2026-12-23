@@ -47,7 +47,7 @@ impl Launch {
                     model: profile.model.clone(),
                     base_url: profile.base_url.clone(),
                     params: ProfileParams {
-                        context_window_tokens: profile.context,
+                        context_window: profile.context,
                         ..ProfileParams::default()
                     },
                     secret: (!secret.is_empty())

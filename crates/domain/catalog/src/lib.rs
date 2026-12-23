@@ -75,13 +75,13 @@ pub use master::{
     SessionDefaults,
 };
 pub use profile::{
-    BaseUrl, ContextWindowTokens, CredentialRef, DataCollection, FallbackModels, FallbackPolicy,
-    LatencyMillis, MAX_FALLBACK_MODELS, MAX_ROUTING_PROVIDERS, MaxOutputTokens, MaxPrice,
-    ModelName, ModelProfile, ModelProfileParts, OpenRouterSettings, ParameterPolicy,
+    BaseUrl, ContextWindow, ContextWindowTokens, CredentialRef, DataCollection, FallbackModels,
+    FallbackPolicy, LatencyMillis, MAX_FALLBACK_MODELS, MAX_ROUTING_PROVIDERS, MaxOutputTokens,
+    MaxPrice, ModelName, ModelProfile, ModelProfileParts, OpenRouterSettings, ParameterPolicy,
     ProfileListing, ProfileName, ProfileParams, ProfileUsage, ProviderKind, ProviderRouting,
     ProviderRoutingParts, ProviderSettings, ProviderSlug, Quantization, ReasoningBudgetTokens,
     ReasoningConfig, ReasoningEffort, ReasoningVisibility, RetentionPolicy, RoutingSort,
-    SecretState, SortBy, SortPartition, TemperatureMilli, TokensPerSecond,
+    SecretState, SortBy, SortPartition, TemperatureMilli, TokensPerSecond, WindowSource,
 };
 pub use project::{Project, ProjectName, RepoPath};
 pub use query::{

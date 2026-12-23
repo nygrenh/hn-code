@@ -4,8 +4,8 @@ use crate::prelude::*;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::ProfileId;
 use client_state::view::{
-    BaseUrlChange, Intent, IntentReply, Mutation, OpenRouterView, ProfileParams, ProfileView,
-    ProviderView, ReadRequest, SecretBytes,
+    BaseUrlChange, Intent, IntentReply, ModelTarget, Mutation, OpenRouterView, ProfileParams,
+    ProfileView, ProviderView, ReadRequest, SecretBytes,
 };
 use serde_json::json;
 
@@ -223,15 +223,23 @@ pub(crate) fn update_of(current: &ProfileView, args: ProfilesUpdate) -> Result<M
         }
         (_, true) => return Err(settings::routing_needs_openrouter()),
     };
-    let params = args
-        .params
-        .any()
-        .then(|| settings::params(current.params, &args.params));
     let base_url = match (args.base_url, args.clear_base_url) {
         (Some(url), _) => BaseUrlChange::Set(url),
         (None, true) => BaseUrlChange::Clear,
         (None, false) => BaseUrlChange::Keep,
     };
+    let target = current.model_target();
+    let next = ModelTarget::new(
+        args.model.as_deref().unwrap_or(&current.model),
+        match &base_url {
+            BaseUrlChange::Keep => current.base_url.as_deref(),
+            BaseUrlChange::Set(url) => Some(url),
+            BaseUrlChange::Clear => None,
+        },
+    );
+    let mut params = settings::params(current.params, &args.params);
+    params.context_window = target.window_after(&next, params.context_window, None);
+    let params = (args.params.any() || params != current.params).then_some(params);
     if args.name.is_none()
         && args.model.is_none()
         && base_url == BaseUrlChange::Keep

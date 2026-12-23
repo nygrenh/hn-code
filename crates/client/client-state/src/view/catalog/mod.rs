@@ -16,7 +16,10 @@ use super::environment::EnvironmentSummaryView;
 use super::intent::{Delivery, RuleMatcher, TurnOverrides};
 use super::session::{Actor, BlobRefView};
 
-pub use profile::{OpenRouterView, ProfileParams, ProfileView, ProviderView, ReasoningChoice};
+pub use profile::{
+    ContextWindow, ModelTarget, OpenRouterView, ProfileParams, ProfileView, ProviderView,
+    ReasoningChoice,
+};
 
 mod profile;
 

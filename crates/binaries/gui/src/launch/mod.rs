@@ -5,8 +5,8 @@ use crate::prelude::*;
 use client_present::LaunchStep;
 use client_state::re_exports::{IdempotencyKey, MasterId, ProfileId, ProjectId, SessionId};
 use client_state::view::{
-    Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation, OpenRouterView,
-    ProfileParams, ProviderKind, ProviderView, Q, SecretBytes, SessionDefaults,
+    ContextWindow, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mutation,
+    OpenRouterView, ProfileParams, ProviderKind, ProviderView, Q, SecretBytes, SessionDefaults,
     SessionPolicyChoice,
 };
 
@@ -36,7 +36,7 @@ pub(crate) struct NewProfile {
     pub(crate) kind: ProviderKind,
     pub(crate) model: String,
     pub(crate) base_url: Option<String>,
-    pub(crate) context: Option<u32>,
+    pub(crate) context: Option<ContextWindow>,
     /// Kept until the master stored it; `Debug` redacts it.
     pub(crate) secret: SecretText,
 }

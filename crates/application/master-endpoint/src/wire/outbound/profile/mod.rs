@@ -2,15 +2,15 @@
 use crate::prelude::*;
 
 use catalog::{
-    DataCollection, FallbackPolicy, ModelProfile, OpenRouterSettings, ParameterPolicy,
-    ProfileParams, ProviderKind, Quantization, ReasoningConfig, ReasoningEffort,
-    ReasoningVisibility, RetentionPolicy, SortBy, SortPartition,
+    ContextWindow, DataCollection, FallbackPolicy, ModelProfile, OpenRouterSettings,
+    ParameterPolicy, ProfileParams, ProviderKind, Quantization, ReasoningConfig, ReasoningEffort,
+    ReasoningVisibility, RetentionPolicy, SortBy, SortPartition, WindowSource,
 };
 use protocol::{
-    DataCollectionCode, FallbackPolicyCode, HasSecret, OpenRouterSettingsW, ParameterPolicyCode,
-    ProfileInfo, ProfileParamsW, ProviderKindCode, ProviderKindW, QuantizationCode, ReasoningLevel,
-    ReasoningModeCode, ReasoningVisibilityCode, ReasoningW, RetentionCode, SortByCode,
-    SortPartitionCode,
+    ContextWindowW, DataCollectionCode, FallbackPolicyCode, HasSecret, OpenRouterSettingsW,
+    ParameterPolicyCode, ProfileInfo, ProfileParamsW, ProviderKindCode, ProviderKindW,
+    QuantizationCode, ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode, ReasoningW,
+    RetentionCode, SortByCode, SortPartitionCode, WindowSourceCode,
 };
 
 use super::{actor, millis};
@@ -73,7 +73,7 @@ fn params(params: &ProfileParams) -> ProfileParamsW {
         ReasoningConfig::Budget(tokens) => (ReasoningModeCode::BUDGET, None, Some(tokens.get())),
     };
     ProfileParamsW {
-        context_window_tokens: params.context_window_tokens.map(|tokens| tokens.get()),
+        context_window: params.context_window.map(context_window),
         max_output_tokens: params.max_output_tokens.map(|tokens| tokens.get()),
         temperature_milli: params.temperature_milli.map(|milli| milli.get()),
         reasoning: ReasoningW {
@@ -84,6 +84,17 @@ fn params(params: &ProfileParams) -> ProfileParamsW {
                 ReasoningVisibility::Shown => ReasoningVisibilityCode::SHOWN,
                 ReasoningVisibility::Hidden => ReasoningVisibilityCode::HIDDEN,
             },
+        },
+    }
+}
+
+const fn context_window(window: ContextWindow) -> ContextWindowW {
+    ContextWindowW {
+        tokens: window.tokens.get(),
+        source: match window.source {
+            WindowSource::User => WindowSourceCode::USER,
+            WindowSource::Catalogue => WindowSourceCode::CATALOGUE,
+            WindowSource::Server => WindowSourceCode::SERVER,
         },
     }
 }

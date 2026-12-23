@@ -119,11 +119,17 @@ impl App {
         }) {
             return Task::none();
         }
+        let reported = check
+            .result
+            .as_ref()
+            .and_then(|result| result.models.iter().find(|row| row.id == model))
+            .and_then(client_state::view::LocalModelView::context_window)
+            .filter(|_| form.use_reported_context);
         let Some(Layer::Profiles(form)) = self.layers.layer_mut(owner) else {
             return Task::none();
         };
         form.acknowledge(&profile);
-        form.model = model.to_owned();
+        form.retarget(reported, |form| form.model = model.to_owned());
         form.name_typed = true;
         form.local_saved_profile = None;
         form.local_model_check = None;

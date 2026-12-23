@@ -11,7 +11,7 @@ use crate::types::{
 use crate::validate::{list, opt_text, text};
 
 pub use settings::{
-    MAX_FALLBACK_MODELS, MAX_PROVIDER_SLUG, MAX_PROVIDER_SLUGS, MAX_QUANTIZATIONS,
+    ContextWindowW, MAX_FALLBACK_MODELS, MAX_PROVIDER_SLUG, MAX_PROVIDER_SLUGS, MAX_QUANTIZATIONS,
     OpenRouterSettingsW, ProfileParamsW, ReasoningW,
 };
 

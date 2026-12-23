@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::{
     DataCollectionCode, Ext, FallbackPolicyCode, ParameterPolicyCode, ProviderKindCode,
     QuantizationCode, ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode, RetentionCode,
-    SortByCode, SortPartitionCode, ext_list,
+    SortByCode, SortPartitionCode, WindowSourceCode, ext_list,
 };
 use crate::validate::{BoundReason, bound, count, range, text_list};
 
@@ -69,12 +69,22 @@ impl Validate for ReasoningW {
     }
 }
 
+/// A profile's context window; the endpoint checks its bounds and source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextWindowW {
+    /// Size in tokens.
+    pub tokens: u32,
+    /// Where the size came from.
+    pub source: WindowSourceCode,
+}
+
 /// Model call parameters; `None` = provider default.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileParamsW {
-    /// Context window in tokens.
-    pub context_window_tokens: Option<u32>,
+    /// Context window; `None` = unknown.
+    pub context_window: Option<ContextWindowW>,
     /// Output token cap.
     pub max_output_tokens: Option<u32>,
     /// Temperature × 1000 (no floats on the wire).

@@ -8,7 +8,7 @@ use hn_code_catalog::{
     MaxOutputTokens, ModelName, PageLimit, ProfileName, ProjectName, ProviderKind, ProviderSlug,
     Quantization, QueuedCount, ReasoningBudgetTokens, ReasoningEffort, RepoPath, Revision,
     SessionTitle, SortBy, SortPartition, SummaryVersion, TemperatureMilli, TitleSearchQuery,
-    TokensPerSecond, TombstoneFloor, re_exports::ProfileId,
+    TokensPerSecond, TombstoneFloor, WindowSource, re_exports::ProfileId,
 };
 
 fn long(bytes: usize) -> String {
@@ -225,6 +225,17 @@ fn numeric_params_reject_out_of_range_values() {
     assert_invalid!(ContextWindowTokens, 0_u32, "context_window_tokens");
     assert_invalid!(ContextWindowTokens, 16_777_217_u32, "context_window_tokens");
     ContextWindowTokens::try_from(16_777_216_u32).expect("upper bound");
+    for source in [
+        WindowSource::User,
+        WindowSource::Catalogue,
+        WindowSource::Server,
+    ] {
+        assert_eq!(
+            WindowSource::try_from(source.as_str()).expect("name"),
+            source
+        );
+    }
+    assert_invalid!(WindowSource, "guess", "context_window_source");
     assert_invalid!(TemperatureMilli, 2001_u16, "temperature_milli");
     TemperatureMilli::try_from(0_u16).expect("lower bound");
     TemperatureMilli::try_from(2000_u16).expect("upper bound");

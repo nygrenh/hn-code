@@ -2,10 +2,10 @@
 use crate::prelude::*;
 
 use catalog::{
-    BaseUrl, ContextWindowTokens, CredentialRef, MaxOutputTokens, ModelName, ModelProfile,
-    ModelProfileParts, ProfileName, ProfileParams, ProviderKind, ProviderSettings,
+    BaseUrl, ContextWindow, ContextWindowTokens, CredentialRef, MaxOutputTokens, ModelName,
+    ModelProfile, ModelProfileParts, ProfileName, ProfileParams, ProviderKind, ProviderSettings,
     ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort, ReasoningVisibility, Revision,
-    SecretState, TemperatureMilli,
+    SecretState, TemperatureMilli, WindowSource,
 };
 use id_base::ProfileId;
 
@@ -20,6 +20,7 @@ use super::ENTITY;
 pub(super) struct ProfileRow {
     pub(super) base_url: Option<String>,
     pub(super) change_seq: i64,
+    pub(super) context_window_source: Option<String>,
     pub(super) context_window_tokens: Option<i64>,
     pub(super) created_at: i64,
     pub(super) created_by_device: Option<Vec<u8>>,
@@ -45,6 +46,7 @@ pub(super) struct ProfileRow {
 
 /// The parameter columns of a [`ProfileParams`].
 pub(super) struct ParamColumns {
+    pub(super) context_window_source: Option<&'static str>,
     pub(super) context_window_tokens: Option<i64>,
     pub(super) max_output_tokens: Option<i64>,
     pub(super) reasoning_budget: Option<i64>,
@@ -63,9 +65,10 @@ impl From<ProfileParams> for ParamColumns {
             ReasoningConfig::Budget(budget) => ("budget", None, Some(i64::from(budget.get()))),
         };
         Self {
+            context_window_source: params.context_window.map(|window| window.source.as_str()),
             context_window_tokens: params
-                .context_window_tokens
-                .map(|value| i64::from(value.get())),
+                .context_window
+                .map(|window| i64::from(window.tokens.get())),
             max_output_tokens: params.max_output_tokens.map(|value| i64::from(value.get())),
             reasoning_budget,
             reasoning_effort,
@@ -107,13 +110,10 @@ impl ProfileRow {
                     MaxOutputTokens::try_from(value).stored(ENTITY, "max_output_tokens")
                 })
                 .transpose()?,
-            context_window_tokens: self
-                .context_window_tokens
-                .map(|value| {
-                    let value: u32 = int_from(value, ENTITY, "context_window_tokens")?;
-                    ContextWindowTokens::try_from(value).stored(ENTITY, "context_window_tokens")
-                })
-                .transpose()?,
+            context_window: context_window_from(
+                self.context_window_tokens,
+                self.context_window_source.as_deref(),
+            )?,
             temperature_milli: self
                 .temperature_milli
                 .map(|value| {
@@ -163,6 +163,23 @@ impl ProfileRow {
         })
         .stored(ENTITY, "profile")
     }
+}
+
+/// Tokens and source are stored together or not at all.
+fn context_window_from(
+    tokens: Option<i64>,
+    source: Option<&str>,
+) -> StoreResult<Option<ContextWindow>> {
+    let (tokens, source) = match (tokens, source) {
+        (None, None) => return Ok(None),
+        (Some(tokens), Some(source)) => (tokens, source),
+        _ => return Err(corrupt(ENTITY, "context_window_source")),
+    };
+    let tokens: u32 = int_from(tokens, ENTITY, "context_window_tokens")?;
+    Ok(Some(ContextWindow {
+        tokens: ContextWindowTokens::try_from(tokens).stored(ENTITY, "context_window_tokens")?,
+        source: WindowSource::try_from(source).stored(ENTITY, "context_window_source")?,
+    }))
 }
 
 #[track_caller]

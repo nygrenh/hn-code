@@ -4,14 +4,22 @@
 )]
 use crate::prelude::*;
 
-use catalog::{ContextWindowTokens, MaxOutputTokens, ProfileParams};
+use catalog::{ContextWindow, ContextWindowTokens, MaxOutputTokens, ProfileParams, WindowSource};
+use session_runtime::re_exports::ContextBudget;
 
-use super::{BYTES_PER_TOKEN, DEFAULT_CONTEXT_BYTES, context_budget};
+use super::{BYTES_PER_TOKEN, context_budget};
+
+fn window(tokens: u32) -> ContextWindow {
+    ContextWindow {
+        tokens: ContextWindowTokens::try_from(tokens).unwrap(),
+        source: WindowSource::User,
+    }
+}
 
 #[test]
 fn configured_output_reserves_space_from_the_context_window() {
     let budget = context_budget(ProfileParams {
-        context_window_tokens: Some(ContextWindowTokens::try_from(4096).unwrap()),
+        context_window: Some(window(4096)),
         max_output_tokens: Some(MaxOutputTokens::try_from(1024).unwrap()),
         ..ProfileParams::default()
     });
@@ -22,7 +30,7 @@ fn configured_output_reserves_space_from_the_context_window() {
 #[test]
 fn no_output_cap_keeps_the_entire_configured_context_window() {
     let budget = context_budget(ProfileParams {
-        context_window_tokens: Some(ContextWindowTokens::try_from(4096).unwrap()),
+        context_window: Some(window(4096)),
         ..ProfileParams::default()
     });
 
@@ -36,13 +44,16 @@ fn no_context_window_keeps_the_default_budget_even_with_an_output_cap() {
         ..ProfileParams::default()
     });
 
-    assert_eq!(budget.effective_bytes(), DEFAULT_CONTEXT_BYTES);
+    assert_eq!(
+        budget.effective_bytes(),
+        ContextBudget::default().effective_bytes()
+    );
 }
 
 #[test]
 fn output_cap_at_or_above_window_leaves_no_budget_for_older_history() {
     let budget = context_budget(ProfileParams {
-        context_window_tokens: Some(ContextWindowTokens::try_from(4096).unwrap()),
+        context_window: Some(window(4096)),
         max_output_tokens: Some(MaxOutputTokens::try_from(4096).unwrap()),
         ..ProfileParams::default()
     });

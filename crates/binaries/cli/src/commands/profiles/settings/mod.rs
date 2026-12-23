@@ -3,8 +3,8 @@
 use crate::prelude::*;
 
 use client_state::view::{
-    DataCollection, FallbackPolicy, OpenRouterView, ParameterPolicy, ProfileParams, ProviderView,
-    ReasoningChoice, ReasoningVisibility, Retention,
+    ContextWindow, DataCollection, FallbackPolicy, OpenRouterView, ParameterPolicy, ProfileParams,
+    ProviderView, ReasoningChoice, ReasoningVisibility, Retention, WindowSource,
 };
 
 use crate::args::{ParamArgs, ProviderArg, ReasoningArg, RoutingArgs};
@@ -12,7 +12,10 @@ use crate::args::{ParamArgs, ProviderArg, ReasoningArg, RoutingArgs};
 /// `current` with the parameter flags of `args` applied.
 pub(crate) fn params(mut current: ProfileParams, args: &ParamArgs) -> ProfileParams {
     if let Some(tokens) = args.context_window {
-        current.context_window_tokens = Some(tokens);
+        current.context_window = Some(ContextWindow {
+            tokens,
+            source: WindowSource::User,
+        });
     }
     if let Some(tokens) = args.max_output_tokens {
         current.max_output_tokens = Some(tokens);

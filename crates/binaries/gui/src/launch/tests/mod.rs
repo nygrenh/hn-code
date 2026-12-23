@@ -9,8 +9,9 @@ use crate::prelude::*;
 use client_present::LaunchStep;
 use client_state::re_exports::{MasterId, ProfileId};
 use client_state::view::{
-    Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mode, Mutation, ProfileParams,
-    ProfileView, ProviderKind, ProviderView, Replayed, SessionDefaults,
+    ContextWindow, Intent, IntentFailure, IntentId, IntentReply, IntentStatus, Mode, Mutation,
+    ProfileParams, ProfileView, ProviderKind, ProviderView, Replayed, SessionDefaults,
+    WindowSource,
 };
 
 use crate::connection::SecretText;
@@ -25,7 +26,10 @@ fn profile() -> NewProfile {
         kind: ProviderKind::OpenAi,
         model: "qwen".into(),
         base_url: Some("http://127.0.0.1:11434/v1".into()),
-        context: Some(32768),
+        context: Some(ContextWindow {
+            tokens: 32768,
+            source: WindowSource::Server,
+        }),
         secret: SecretText::new(KEY.into()),
     }
 }
@@ -77,7 +81,13 @@ fn a_new_user_launch_runs_profile_project_defaults_session_in_order() {
         panic!("profile first");
     };
     assert!(secret.is_some(), "the key travels with the profile");
-    assert_eq!(params.context_window_tokens, Some(32768));
+    assert_eq!(
+        params.context_window,
+        Some(ContextWindow {
+            tokens: 32768,
+            source: WindowSource::Server
+        })
+    );
     let created = ProfileView {
         id: client_state::view::Q::new(master, ProfileId::from_bytes([3; 16])),
         name: "Ollama".into(),

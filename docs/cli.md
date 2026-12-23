@@ -291,7 +291,7 @@ with `profile_id`, `profile_revision`, `profile`, `configured_model`, `configure
 
 Parameter flags, for both commands:
 
-- `--context-window <tokens>`, `--max-output-tokens <n>`, `--temperature-milli <n>` (temperature × 1000).
+- `--context-window <tokens>` (saved as set by you; a size from the catalogue or a server is cleared when `profiles update` changes the model or address without this flag), `--max-output-tokens <n>`, `--temperature-milli <n>` (temperature × 1000).
 - `--reasoning default|off|minimal|low|medium|high|xhigh|max`: `default` leaves the choice to the provider, `off` asks for no reasoning, the rest are efforts. The selected endpoint may reject an effort it does not support.
 - `--reasoning-budget <tokens>`: a reasoning token budget instead of an effort; conflicts with `--reasoning`.
 - `--hide-reasoning` asks the provider to reason without returning the text; `--show-reasoning` returns it again (the default).
@@ -307,7 +307,7 @@ Routing flags apply only to `openrouter` profiles and are refused for `openai`. 
 - `--sort price|throughput|latency` and `--sort-partition model|none` (needs `--sort`).
 - `--max-prompt-price <usd>`, `--max-completion-price <usd>`: the most to pay per million tokens, as a decimal such as `0.15`.
 
-`profiles ls` prints `id  name  kind/model  (key set|no key)`, plus the fallbacks of an OpenRouter profile. With `--json`, `ls`, `add` and `update` print each profile as `{"id", "name", "provider_kind", "model", "base_url", "context_window_tokens", "max_output_tokens", "temperature_milli", "reasoning", "reasoning_budget_tokens", "reasoning_visibility", "openrouter", "has_secret", "revision"}`. `reasoning` is `default`, `off`, an effort or `budget`; `reasoning_visibility` is `shown` or `hidden`. `openrouter` is `null` for other kinds, else the routing settings: `fallback_models`, `order`, `only`, `ignore`, `allow_fallbacks`, `require_parameters`, `data_collection`, `zdr`, `quantizations`, `sort`, `sort_partition`, `max_prompt_usd_per_mtok`, `max_completion_usd_per_mtok`, `min_throughput_tps`, `max_latency_ms` (unset settings are `null` or empty).
+`profiles ls` prints `id  name  kind/model  (key set|no key)`, plus the fallbacks of an OpenRouter profile. With `--json`, `ls`, `add` and `update` print each profile as `{"id", "name", "provider_kind", "model", "base_url", "context_window_tokens", "context_window_source", "max_output_tokens", "temperature_milli", "reasoning", "reasoning_budget_tokens", "reasoning_visibility", "openrouter", "has_secret", "revision"}`. `context_window_source` says where the window size came from: `user`, `catalogue` or `server`; both window fields are `null` when the size is unknown. `reasoning` is `default`, `off`, an effort or `budget`; `reasoning_visibility` is `shown` or `hidden`. `openrouter` is `null` for other kinds, else the routing settings: `fallback_models`, `order`, `only`, `ignore`, `allow_fallbacks`, `require_parameters`, `data_collection`, `zdr`, `quantizations`, `sort`, `sort_partition`, `max_prompt_usd_per_mtok`, `max_completion_usd_per_mtok`, `min_throughput_tps`, `max_latency_ms` (unset settings are `null` or empty).
 
 ## Models
 
