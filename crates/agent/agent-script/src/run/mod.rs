@@ -22,6 +22,7 @@ use clock::ComputeClock;
 use cuts::Cuts;
 use data::Recalls;
 use failures::Failures;
+pub(crate) use forms::Form;
 use kept::KeptCalls;
 
 mod admission;
@@ -33,6 +34,7 @@ mod close;
 mod cuts;
 mod data;
 mod failures;
+mod forms;
 mod kept;
 
 /// Memory all held and queued calls may take.
@@ -96,6 +98,8 @@ pub(crate) struct Finished {
     pub(crate) failures: Option<String>,
     /// Lines that name the calls whose results can be recalled.
     pub(crate) kept: Vec<String>,
+    /// Forms of results that the script seems to have misread.
+    pub(crate) forms: Vec<Form>,
     /// Lines on recalled results that may be stale.
     pub(crate) recalled: Vec<String>,
     /// Names of effects that never started, in call order.

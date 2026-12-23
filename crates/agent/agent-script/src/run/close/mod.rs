@@ -12,7 +12,7 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
-use super::{Finished, Run, Stop};
+use super::{Finished, Run, Stop, forms};
 use crate::effects::CallKind;
 
 impl<'a, R, W> Run<'a, R, W>
@@ -66,9 +66,12 @@ where
             Stop::Raised(diagnostic) => Some(diagnostic.as_str()),
             _ => None,
         };
+        let kept = self.kept.lines(&stop);
+        let unclear = self.kept.unclear(&stop, self.context.source().as_str());
         Finished {
+            forms: forms::describe(self.context, unclear, limit).await,
             failures: self.failures.line(raised),
-            kept: self.kept.lines(&stop),
+            kept,
             recalled: self.recalls.lines(),
             stop,
             output: self.printed || self.value,

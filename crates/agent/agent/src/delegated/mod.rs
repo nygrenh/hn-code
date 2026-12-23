@@ -10,8 +10,8 @@ use base::BoxFuture;
 
 pub use callable::CallableSet;
 pub use calls::{
-    CallIdPrefix, CallQuery, CallRow, CallState, CaptureState, KEPT_PREFIX, KeptCall, KeptResult,
-    OutputCapture,
+    CallIdPrefix, CallQuery, CallRow, CallState, CaptureState, FORM_HEAD, FORM_LINE, KEPT_PREFIX,
+    KeptCall, KeptResult, OutputCapture,
 };
 pub use compose::{Dispatch, ToolComposition};
 pub use context::{ScriptContext, ScriptPorts};

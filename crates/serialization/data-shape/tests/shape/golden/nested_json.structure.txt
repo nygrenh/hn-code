@@ -4,7 +4,7 @@ value: dict
   items: list of 40
     [item]: dict
       name: str
-      size: int 0..273
+      size: int
       tags: list of 2
         [item]: str
       links: dict

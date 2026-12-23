@@ -192,6 +192,10 @@ pub struct KeptResult {
 
 /// Begins each line of a script's summary that names a kept result.
 pub const KEPT_PREFIX: &str = "[kept: ";
+/// Begins the line above the form of a kept result.
+pub const FORM_HEAD: &str = "[form of ";
+/// Begins each line of such a form, which is made from data.
+pub const FORM_LINE: &str = "  | ";
 
 /// A call whose result can be recalled, displayed for the model with the way to do it.
 #[derive(Clone, Debug, Eq, PartialEq)]

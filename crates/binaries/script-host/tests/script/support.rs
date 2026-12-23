@@ -53,10 +53,16 @@ pub struct Engine {
     pub started: Mutex<Vec<String>>,
     pub cancelled: Mutex<Option<CancelReason>>,
     cancel: CancellationToken,
+    /// The token of the running script, which fires when the script closes its calls.
+    script: Mutex<CancellationToken>,
     ordinal: AtomicU32,
     pub output: Mutex<String>,
     pub store: Mutex<BTreeMap<String, Vec<u8>>>,
     pub outputs: Mutex<BTreeMap<[u8; 16], Vec<u8>>>,
+    /// Texts of the calls this script made.
+    pub texts: Mutex<BTreeMap<[u8; 16], Vec<u8>>>,
+    /// How long each read of a text takes.
+    pub read_delay: Mutex<Duration>,
     /// Earlier calls, newest first.
     pub calls: Mutex<Vec<(CallRow, KeptResult)>>,
     /// What reads say is held; complete when unset.
@@ -70,10 +76,13 @@ impl Engine {
             started: Mutex::default(),
             cancelled: Mutex::default(),
             cancel: CancellationToken::new(),
+            script: Mutex::default(),
             ordinal: AtomicU32::new(0),
             output: Mutex::default(),
             store: Mutex::default(),
             outputs: Mutex::default(),
+            texts: Mutex::default(),
+            read_delay: Mutex::default(),
             calls: Mutex::default(),
             capture: Mutex::default(),
         }
@@ -111,6 +120,10 @@ impl SubCalls for Engine {
                 Plan::Data(result) => result.clone(),
                 _ => shapes::whole(name, args, ""),
             };
+            if let Some(agent::ResultBody::Text(text)) = shaped.body() {
+                let text = text.clone().into_bytes();
+                self.texts.lock().unwrap().insert(*id.as_bytes(), text);
+            }
             let outcome = async move {
                 match plan {
                     Plan::Ok(_, delay) => {
@@ -137,6 +150,7 @@ impl SubCalls for Engine {
     fn cancel_all(&self, reason: CancelReason) {
         self.cancelled.lock().unwrap().get_or_insert(reason);
         self.cancel.cancel();
+        self.script.lock().unwrap().cancel();
     }
 }
 
@@ -147,8 +161,11 @@ impl BranchReads for Engine {
         range: ByteRange,
     ) -> BoxFuture<'a, Result<RangeRead, agent::Error>> {
         let outputs = self.outputs.lock().unwrap();
+        let texts = self.texts.lock().unwrap();
+        let id = handle.call_id();
         let read = outputs
-            .get(handle.call_id().as_bytes())
+            .get(id.as_bytes())
+            .or_else(|| texts.get(id.as_bytes()))
             .map(|bytes| {
                 let start = usize::try_from(range.offset()).unwrap().min(bytes.len());
                 let end = (start + range.len() as usize).min(bytes.len());
@@ -161,7 +178,11 @@ impl BranchReads for Engine {
             .ok_or_else(|| {
                 agent::Error::new(agent::ErrorKind::InvalidRequest, "the call has no output")
             });
-        Box::pin(async move { read })
+        let delay = *self.read_delay.lock().unwrap();
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            read
+        })
     }
 
     fn find_calls(&self, query: CallQuery) -> BoxFuture<'_, Result<Vec<CallRow>, agent::Error>> {
@@ -353,7 +374,9 @@ pub fn context<'a>(
 /// Runs `code` to its outcome and checks that nothing physical is left.
 pub async fn run_with(engine: &Engine, code: &str, options: ScriptOptions) -> ToolOutcome {
     let fixture = fixture();
-    let context = context(engine, code, options, CancellationToken::new());
+    let cancellation = CancellationToken::new();
+    *engine.script.lock().unwrap() = cancellation.clone();
+    let context = context(engine, code, options, cancellation);
     let outcome = tokio::time::timeout(BOUND, fixture.tool.invoke(context))
         .await
         .expect("script ends")

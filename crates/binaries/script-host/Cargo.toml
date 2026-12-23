@@ -11,6 +11,7 @@ name = "hn-code-script-host"
 path = "src/main.rs"
 
 [dependencies]
+data-shape = { workspace = true }
 error-base = { workspace = true }
 frame-protocol = { workspace = true }
 monty = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95" }

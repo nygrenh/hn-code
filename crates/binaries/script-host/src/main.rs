@@ -20,6 +20,7 @@ mod parent;
 mod preflight;
 mod prelude;
 mod runner;
+mod shape;
 mod sites;
 mod values;
 mod wire;

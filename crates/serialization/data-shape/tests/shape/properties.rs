@@ -172,6 +172,24 @@ proptest! {
         }
     }
 
+    /// A PIN is as secret as a password, however often it occurs and whatever holds it.
+    #[test]
+    fn structure_mode_shows_no_number_from_the_data(pin in 100_000u32..999_999, rows in 1usize..40) {
+        let shown = pin.to_string();
+        let records: Vec<Value> = (0..rows)
+            .map(|_| json!({"pin": pin, "rate": f64::from(pin) + 0.5, "all": [pin], "text": &shown}))
+            .collect();
+        let lines: String = records.iter().map(|record| format!("{record}\n")).collect();
+        let table = format!("name,pin\n{}", format!("ann,{pin}\n").repeat(rows));
+        let log = format!("login pin={pin} code {pin}\nPIN: {pin}\n").repeat(rows);
+        let records = Value::from(records);
+        prop_assert!(!json_value::describe(&records, Mode::Structure).contains(&shown));
+        for text in [records.to_string(), lines, table, log] {
+            let shape = describe_text(&text, Mode::Structure, &mut || false).unwrap();
+            prop_assert!(!shape.as_str().contains(&shown), "{}", shape);
+        }
+    }
+
     #[test]
     fn counts_of_whole_texts_add_up(lines in prop::collection::vec("[a-c]{0,2}[ ,=][0-9]{0,2}", 1..30)) {
         let text = lines.join("\n");

@@ -1,7 +1,7 @@
 JSON lines: 119 of 120 lines, 5481 bytes
 record: dict
-  id: int 0..118
+  id: int
   project: str
-  minutes: 116x int 3..299 | 1x str (number) | 1x None | 1x MISSING
+  minutes: 116x int | 1x str (number) | 1x None | 1x MISSING
 not JSON: 1 lines; # is a number, * is hidden text
   1x -- # <*> -- (line 120)

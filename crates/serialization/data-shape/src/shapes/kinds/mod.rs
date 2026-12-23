@@ -10,12 +10,12 @@ use crate::{
 /// Text this long is worth its own length note.
 const LONG_TEXT: usize = 200;
 
-fn range<T: PartialEq + std::fmt::Display>(range: &Range<T>, count: u64, mode: Mode) -> String {
-    match (range.low == range.high, mode) {
-        // A single number is the value itself, not a range.
-        (_, Mode::Structure) if count < 3 || range.low == range.high => String::new(),
-        (true, _) => format!(" {}", range.low),
-        (false, _) => format!(" {}..{}", range.low, range.high),
+/// The lowest and highest number; structure mode shows none, as a number may be a secret.
+fn range<T: PartialEq + std::fmt::Display>(range: &Range<T>, mode: Mode) -> String {
+    match mode {
+        Mode::Structure => String::new(),
+        Mode::Full if range.low == range.high => format!(" {}", range.low),
+        Mode::Full => format!(" {}..{}", range.low, range.high),
     }
 }
 
@@ -34,7 +34,6 @@ fn float_range(shape: &Shape, mode: Mode) -> String {
             low: short(low),
             high: short(high),
         },
-        shape.floats,
         mode,
     )
 }
@@ -44,7 +43,7 @@ pub(super) fn kinds(shape: &Shape, missing: u64, style: Style) -> String {
     let mut parts: Vec<(u64, String)> = vec![
         (
             shape.ints,
-            format!("int{}", range(&shape.int_range, shape.ints, style.mode)),
+            format!("int{}", range(&shape.int_range, style.mode)),
         ),
         (shape.big_ints, "int beyond 64 bits".to_owned()),
         (

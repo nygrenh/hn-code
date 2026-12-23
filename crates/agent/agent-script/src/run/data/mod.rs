@@ -8,7 +8,7 @@ use crate::{
     catalog::{ScriptCatalog, full_description, nearest},
     value,
 };
-pub(super) use output::{body, body_size};
+pub(super) use output::{body, body_size, load as load_text};
 pub(crate) use recall::Recalls;
 
 mod find;

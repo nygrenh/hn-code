@@ -18,6 +18,8 @@ MUTATING = frozenset({"edit", "write", "run_command"})
 REFUSED = frozenset({"denied", "not_permitted", "approval_timed_out"})
 # Fixed lines of a script result, as the model sees it.
 NOTHING_RAN = "No tool calls ran."
+# Begins the form of a result that the host adds by itself.
+FORM = "\n[form of its `"
 EFFECTS_REMAIN = "Calls made before failure (effects are not undone)"
 
 
@@ -140,6 +142,8 @@ def _scripts(conversation: Mapping[str, object]) -> dict[str, object]:
         "scripts_failed_after_calls": sum(EFFECTS_REMAIN in result for _, result in seen),
         "scripts_reading_output": _using("read_output", seen),
         "scripts_recalling_results": _using("recall", seen),
+        "scripts_calling_shape": _using("shape", seen),
+        "results_with_form": sum(FORM in result for _, result in seen),
         "scripts_loading_values": _using("load", seen),
         "script_bytes": sum(size for size, _ in sizes),
         "script_escape_bytes": sum(escape for _, escape in sizes),

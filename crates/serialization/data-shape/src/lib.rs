@@ -29,7 +29,9 @@
 //!
 //! [`Mode::Structure`] is for descriptions that nobody asked for. It never shows samples, text
 //! values from JSON, tables or structured values, or words that differ between lines, which
-//! become `*`. What it does show is taken from the data in these cases:
+//! become `*`. It never shows a number from the data either: digits become `#`, and fields have no
+//! lowest and highest number. The numbers it shows are counts, lengths and line positions. What it
+//! does show is taken from the data in these cases:
 //!
 //! - Field names, unless they look like data. A dict with such a key, or one that looks like a
 //!   map from its size and values, shows only how many keys it has. A short word used as a key
@@ -37,7 +39,6 @@
 //! - Table column names, if the first line reads like a header over at least 20 rows and some
 //!   column holds numbers.
 //! - The same `name=` label on at least 20 lines of one pattern. Every other word is hidden.
-//! - The lowest and highest number of a field with at least three numbers.
 //! - Punctuation around hidden words, lengths, and a fixed list of units, log levels and
 //!   results such as `ms`, `error` and `ok`.
 //!

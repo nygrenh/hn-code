@@ -13,8 +13,13 @@ use monty_types::{
     OsFunctionCall, PrintWriter, ResourceLimits, ResourceTracker,
 };
 
-use super::{GLOBALS, VM_MEMORY, output::Output, resume, state};
-use crate::{sites::CallSites, values, wire::Wire};
+use super::{GLOBALS, PROCESS_MEMORY, VM_MEMORY, output::Output, resume, state};
+use crate::{shape, sites::CallSites, values, wire::Wire};
+
+const MEMORY: shape::Limits = shape::Limits {
+    process: PROCESS_MEMORY,
+    script: VM_MEMORY,
+};
 
 type Progress = Result<RunProgress, MontyException>;
 
@@ -24,6 +29,21 @@ pub(super) enum Ending {
     Raised(MontyException),
     /// The VM used up its compute allowance.
     OutOfTime,
+}
+
+/// Counts the script's computing time, which excludes waiting for the master.
+#[derive(Clone, Copy)]
+struct Clock {
+    started: Instant,
+    waited: Duration,
+    feed: Duration,
+}
+
+impl Clock {
+    fn expired(self, waited: Duration) -> bool {
+        let idle = waited.saturating_sub(self.waited);
+        self.started.elapsed().saturating_sub(idle) >= self.feed
+    }
 }
 
 /// One script run and everything its suspensions need.
@@ -44,7 +64,11 @@ impl<R: Read, W: Write> Execution<'_, R, W> {
                 .max_memory(VM_MEMORY)
                 .max_recursion_depth(128),
         );
-        let (started, waited) = (Instant::now(), self.wire.waited());
+        let clock = Clock {
+            started: Instant::now(),
+            waited: self.wire.waited(),
+            feed,
+        };
         let mut progress = run.start(
             inputs(self.catalog),
             tracker,
@@ -57,6 +81,12 @@ impl<R: Read, W: Write> Execution<'_, R, W> {
             }
             progress = match progress {
                 Ok(RunProgress::Complete(value)) => return Ok(Ending::Complete(value)),
+                Ok(RunProgress::FunctionCall(call)) if call.function_name == shape::HOST => {
+                    match self.shape(call, clock) {
+                        Some(progress) => progress,
+                        None => return Ok(Ending::OutOfTime),
+                    }
+                }
                 Ok(RunProgress::FunctionCall(call)) => self.function(call)?,
                 Ok(RunProgress::ResolveFutures(blocked)) => self.blocked(blocked)?,
                 Ok(RunProgress::NameLookup(lookup)) => lookup.resume(
@@ -65,9 +95,8 @@ impl<R: Read, W: Write> Execution<'_, R, W> {
                 ),
                 Ok(RunProgress::OsCall(call)) => self.os(call),
                 Err(error) => {
-                    let idle = self.wire.waited().saturating_sub(waited);
-                    let compute = started.elapsed().saturating_sub(idle);
-                    let expired = error.exc_type() == ExcType::TimeoutError && compute >= feed;
+                    let expired = error.exc_type() == ExcType::TimeoutError
+                        && clock.expired(self.wire.waited());
                     return Ok(if expired {
                         Ending::OutOfTime
                     } else {
@@ -76,6 +105,17 @@ impl<R: Read, W: Write> Execution<'_, R, W> {
                 }
             };
         }
+    }
+
+    /// Describes a value here, on the script's computing time; `None` when that ran out.
+    fn shape(&mut self, mut call: FunctionCall, clock: Clock) -> Option<Progress> {
+        let waited = self.wire.waited();
+        let result = shape::answer(&mut call, MEMORY, &mut || clock.expired(waited))?;
+        let result = result.map_or_else(ExtFunctionResult::Error, ExtFunctionResult::Return);
+        Some(call.resume(
+            result,
+            PrintWriter::Callback(&mut self.output.callback(self.wire)),
+        ))
     }
 
     fn function(&mut self, call: FunctionCall) -> Result<Progress, Error> {
@@ -181,9 +221,13 @@ impl<R: Read, W: Write> Execution<'_, R, W> {
         if position.filename != SCRIPT {
             return Ok(None);
         }
+        let lead = u32::try_from(shape::lead(self.source).len()).unwrap_or(u32::MAX);
+        let Some(start) = position.start.checked_sub(lead) else {
+            return Ok(None);
+        };
         SourceRange {
-            start: position.start,
-            end: position.end,
+            start,
+            end: position.end.saturating_sub(lead),
         }
         .validate_source(self.source)
         .map(Some)

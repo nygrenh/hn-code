@@ -46,10 +46,10 @@ pub use catalog::{
 };
 pub use delegated::{
     BranchReads, ByteRange, CallIdPrefix, CallQuery, CallRow, CallState, CallableSet, CancelReason,
-    CaptureState, CorrelationKey, DelegatedTool, Dispatch, KEPT_PREFIX, KeptCall, KeptResult,
-    MAX_RANGE_BYTES, MAX_SCRIPT_OUTPUT_BYTES, MAX_SCRIPT_SOURCE_BYTES, MAX_SCRIPT_TIMEOUT,
-    MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES, OutputCapture, OutputWrite, RangeRead,
-    ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptReport, ScriptSource,
+    CaptureState, CorrelationKey, DelegatedTool, Dispatch, FORM_HEAD, FORM_LINE, KEPT_PREFIX,
+    KeptCall, KeptResult, MAX_RANGE_BYTES, MAX_SCRIPT_OUTPUT_BYTES, MAX_SCRIPT_SOURCE_BYTES,
+    MAX_SCRIPT_TIMEOUT, MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES, OutputCapture, OutputWrite,
+    RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptReport, ScriptSource,
     ScriptStore, SourceSpan, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
     SubCallStatus, SubCallTicket, SubCalls, ToolComposition,
 };

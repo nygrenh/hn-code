@@ -10,7 +10,7 @@ use monty_types::{
 };
 
 use super::GLOBALS;
-use crate::{preflight, sites::CallSites};
+use crate::{preflight, shape, sites::CallSites};
 
 const STUBS: &str = "tools_stub.pyi";
 const MAX_NESTING: usize = 4096;
@@ -20,14 +20,16 @@ const MAX_FINDINGS: usize = 8;
 const NEAR: usize = 30;
 
 pub(super) fn prepare(source: &str, catalog: &Catalog) -> Result<(MontyRun, CallSites), Error> {
-    monty::type_check_nesting_exception(source, SCRIPT, MAX_NESTING).map_err(rejected)?;
+    monty::type_check_nesting_exception(source, SCRIPT, MAX_NESTING)
+        .map_err(|error| rejected(&error, ""))?;
+    let lead = shape::lead(source);
     let run = MontyRun::new(
-        source.to_owned(),
+        format!("{lead}{source}"),
         SCRIPT,
         GLOBALS.iter().map(|name| (*name).to_owned()).collect(),
         CompileOptions::default(),
     )
-    .map_err(rejected)?;
+    .map_err(|error| rejected(&error, lead))?;
     let parsed = ruff_python_parser::parse_module(source)
         .map_err(|error| host_err!(Check, format!("invalid python source: {error}")))?;
     let findings = preflight::check(source, parsed.syntax());
@@ -53,7 +55,10 @@ pub(super) fn prepare(source: &str, catalog: &Catalog) -> Result<(MontyRun, Call
 }
 
 /// Renders an exception as one located line, like the type checker's findings.
-pub(super) fn located(error: &MontyException) -> String {
+///
+/// Lines count from the end of `lead`, which ran before the script.
+pub(super) fn located(error: &MontyException, lead: &str) -> String {
+    let before = u32::try_from(lead.lines().count()).unwrap_or(u32::MAX);
     let mut summary = match error.message() {
         Some(message) if !message.trim().is_empty() => error.summary(),
         _ => format!("{} (no message)", error.exc_type()),
@@ -65,13 +70,14 @@ pub(super) fn located(error: &MontyException) -> String {
         .traceback()
         .iter()
         .rev()
-        .find(|frame| frame.filename == SCRIPT)
+        .find(|frame| frame.filename == SCRIPT && frame.start.line > before)
         .map_or_else(
             || summary.clone(),
             |frame| {
                 format!(
                     "{SCRIPT}:{}:{}: {summary}",
-                    frame.start.line, frame.start.column
+                    frame.start.line - before,
+                    frame.start.column
                 )
             },
         )
@@ -89,8 +95,8 @@ fn near(error: &JsonErrorData) -> Option<String> {
     })
 }
 
-fn rejected(error: MontyException) -> Error {
-    host_err!(Check, located(&error))
+fn rejected(error: &MontyException, lead: &str) -> Error {
+    host_err!(Check, located(error, lead))
 }
 
 fn first_findings(findings: &str) -> String {

@@ -9,7 +9,7 @@ use std::{
 
 use frame_protocol::{Message, TerminalStatus, Value};
 
-use crate::{values::Export, wire::Wire};
+use crate::{shape, values::Export, wire::Wire};
 use execute::{Ending, Execution};
 
 mod execute;
@@ -23,7 +23,7 @@ const VM_MEMORY: usize = 128 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 const MAX_FEED_MS: u32 = 120_000;
 const OUTPUT_EXCEEDED: &str = "script output limit exceeded";
-const GLOBALS: [&str; 8] = [
+const GLOBALS: [&str; 9] = [
     "tools",
     "store",
     "load",
@@ -32,6 +32,7 @@ const GLOBALS: [&str; 8] = [
     "read_output",
     "recall",
     "recent_calls",
+    shape::HOST,
 ];
 
 pub(crate) fn main() -> ExitCode {
@@ -111,7 +112,7 @@ fn serve(reader: impl Read, writer: impl Write) -> Result<(), Error> {
             let message = format!("script used its {lease_ms} ms of compute time");
             return terminal(&mut wire, TerminalStatus::TimedOut, Some(message));
         }
-        Ending::Raised(error) => Some(prepare::located(&error)),
+        Ending::Raised(error) => Some(prepare::located(&error, shape::lead(&source))),
         Ending::Complete(value) => match Export::new(OUTPUT_LIMIT).value(value.as_ref()) {
             Ok(Value::None) => None,
             Ok(value) => {

@@ -130,7 +130,7 @@ pub(in crate::run) fn body_size(result: &agent::ScriptResult) -> u64 {
 }
 
 /// Loads a stored text from its start, up to the most a result carries.
-pub(super) async fn load(
+pub(in crate::run) async fn load(
     reads: &dyn BranchReads,
     handle: OutputHandle,
 ) -> Result<Body, agent::Error> {

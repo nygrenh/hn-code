@@ -53,17 +53,31 @@ pub(crate) fn outcome(source: &str, tools: &[String], finished: &Finished) -> To
     if matches!(finished.stop, Stop::Complete) && !finished.output {
         summary.push_str(no_output(source));
     }
-    let notes: String = finished
-        .kept
-        .iter()
-        .chain(&finished.recalled)
-        .map(|line| format!("\n{line}"))
-        .collect();
+    let least = notes(finished, 0);
     // The notes stay whole; a long error gives way.
-    let room = MAX_TOOL_SUMMARY_BYTES.saturating_sub(notes.len());
+    let room = MAX_TOOL_SUMMARY_BYTES.saturating_sub(least.len());
     summary.truncate(summary.floor_char_boundary(room));
-    summary.push_str(&notes);
+    // Forms only take what is left then.
+    let spare = room.saturating_sub(summary.len());
+    summary.push_str(&notes(finished, spare));
     ToolOutcome::new(status, summary.trim_start())
+}
+
+/// The kept and recalled lines, and after each kept line its form while `spare` bytes last.
+fn notes(finished: &Finished, mut spare: usize) -> String {
+    let mut text = String::new();
+    for (at, line) in finished.kept.iter().enumerate() {
+        text.push_str(&format!("\n{line}"));
+        let form = finished.forms.iter().find(|form| form.line == at);
+        if let Some(form) = form.filter(|form| form.text.len() < spare) {
+            spare -= form.text.len() + 1;
+            text.push_str(&format!("\n{}", form.text));
+        }
+    }
+    for line in &finished.recalled {
+        text.push_str(&format!("\n{line}"));
+    }
+    text
 }
 
 fn unstarted(finished: &Finished) -> Option<String> {

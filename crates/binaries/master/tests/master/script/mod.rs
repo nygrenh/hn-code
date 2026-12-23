@@ -5,6 +5,7 @@ mod policy;
 mod provider;
 mod recall;
 mod repair;
+mod shape;
 mod stop;
 mod work;
 mod world;

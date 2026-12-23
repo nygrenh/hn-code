@@ -21,6 +21,7 @@ run_script runs Python with these rules:
 - Await a call that changes anything right where you write it, or pass it directly to an awaited `asyncio.gather(...)`. Stored in a variable or a task it never starts.
 - Combine the calls of one step in one script. Independent calls run at the same time in `await asyncio.gather(tools.a(...), tools.b(...))` or `await asyncio.gather(*[tools.a(path=p) for p in paths])`. Generator expressions do not work there. Never gather calls that touch the same path.
 - Only printed text and the value of the last expression come back, and you see only about 4 KB per script, its start and end. So filter hard: every result is kept whole, and `recall("<call id>")` in a later script returns the same dict without running the call again.
+- Do not guess the form of a result. If you do not know it, `print(r["call_id"], shape(r))` in one script and process `recall("<call id>")` in the next. If you know it, as for declared fields, do everything in one script.
 - When a filter may drop something you need, also print how many lines did not match and a few of them.
 - Recall a result instead of running a call again, but run it again when files changed since. `recent_calls()` finds ids you do not see.
 - `truncated` means that something you asked for is missing, and `reason` says why. Check it before you rely on a list or text being complete.

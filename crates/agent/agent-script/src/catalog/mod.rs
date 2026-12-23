@@ -49,6 +49,7 @@ class _call(TypedDict):
 def recall(call_id: str, /) -> Any: ...  # the dict that call returned, whole; runs nothing. For a script: call_id, truncated, reason and its printed text
 def recent_calls(*, tool: str = ..., contains: str = ..., script_id: str = ..., limit: int = ...) -> list[_call]: ...  # newest first, without this script's; contains looks in subject, tool="run_script" lists scripts
 def read_output(call_id: str, /, *, offset: int = ..., limit: int = ...) -> _page: ...  # pages of a text too long for recall
+def shape(value: object, /) -> str: ...  # fields, types, kinds of lines and odd ones in about 1 KB, for data of unknown form
 def store(key: str, value: object, /) -> None: ...  # kept for later scripts if this script succeeds
 def load(key: str, /) -> Any: ...  # None when absent
 def delete(key: str, /) -> None: ...

@@ -17,6 +17,7 @@ fuzzing = []
 [dependencies]
 agent = { workspace = true }
 base = { workspace = true }
+data-shape = { workspace = true }
 error-base = { workspace = true }
 frame-protocol = { workspace = true }
 futures-util = { workspace = true }

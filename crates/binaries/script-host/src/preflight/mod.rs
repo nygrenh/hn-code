@@ -7,6 +7,7 @@ use ruff_python_ast::{
 };
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
+/// Names a script cannot rebind. `shape` is left out: it is a common variable name.
 const RESERVED: [&str; 9] = [
     "tools",
     "print",

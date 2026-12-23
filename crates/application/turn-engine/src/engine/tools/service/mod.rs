@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    CallableSet, DelegatedTool, KEPT_PREFIX, ScriptContext, ScriptOptions, ScriptPorts,
-    ScriptSource, ToolOutcome, re_exports::BoxFuture,
+    CallableSet, DelegatedTool, FORM_HEAD, FORM_LINE, KEPT_PREFIX, ScriptContext, ScriptOptions,
+    ScriptPorts, ScriptSource, ToolOutcome, re_exports::BoxFuture,
 };
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use session::re_exports::{FailureClass, ToolCallId};
@@ -208,6 +208,10 @@ pub(super) async fn run(
         }
     };
     let mut outcome = conclude(outcome, intake.latch());
+    // A stop or a denial can also come while the script is closing.
+    if intake.halted() || intake.denied() {
+        outcome = without(outcome, &[FORM_HEAD, FORM_LINE]);
+    }
     if outcome.output_preview().is_empty() {
         outcome = outcome.with_preview(printed.text());
     }
@@ -225,6 +229,16 @@ fn conclude(outcome: ToolOutcome, latch: Option<Latch>) -> ToolOutcome {
     let Some(Latch { reason, detail }) = latch else {
         return outcome;
     };
+    // Nobody asked for the form of some data after a stop or a denial.
+    let hidden: &[&str] = match reason {
+        AbortReason::Ended | AbortReason::Failed => &[],
+        // The next turn begins with a note that names the kept results.
+        AbortReason::Halt => &[KEPT_PREFIX, FORM_HEAD, FORM_LINE],
+        AbortReason::Permission | AbortReason::Deadline | AbortReason::Steer => {
+            &[FORM_HEAD, FORM_LINE]
+        }
+    };
+    let outcome = without(outcome, hidden);
     let failed = |message: &str| agent::ToolStatus::Error {
         message: message.to_owned(),
     };
@@ -253,19 +267,23 @@ fn conclude(outcome: ToolOutcome, latch: Option<Latch>) -> ToolOutcome {
             format!("script ended: {detail}"),
         ),
         AbortReason::Halt => {
-            // The next turn begins with a note that names the kept results.
-            let said: Vec<_> = outcome
-                .summary()
-                .lines()
-                .filter(|line| !line.starts_with(KEPT_PREFIX))
-                .collect();
-            let said = said.join("\n");
-            let outcome = outcome.with_summary(said);
             return super::ended_as(outcome, agent::ToolStatus::Cancelled, &detail);
         }
         AbortReason::Steer => (agent::ToolStatus::Cancelled, STEER_CUTOFF.to_owned()),
     };
     super::ended_as(outcome, status, &lead)
+}
+
+/// Drops the lines of the summary that begin with one of `prefixes`.
+fn without(outcome: ToolOutcome, prefixes: &[&str]) -> ToolOutcome {
+    let is_kept = |line: &&str| !prefixes.iter().any(|prefix| line.starts_with(prefix));
+    let summary = outcome.summary();
+    if summary.lines().all(|line| is_kept(&line)) {
+        return outcome;
+    }
+    let said: Vec<_> = summary.lines().filter(is_kept).collect();
+    let said = said.join("\n");
+    outcome.with_summary(said)
 }
 
 async fn admission_end<'a>(
@@ -276,3 +294,6 @@ async fn admission_end<'a>(
         None => std::future::pending().await,
     }
 }
+
+#[cfg(test)]
+mod tests;
