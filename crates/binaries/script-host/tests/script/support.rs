@@ -27,6 +27,8 @@ pub const BOUND: Duration = Duration::from_secs(90);
 pub enum Plan {
     /// Succeeds with this body after a delay.
     Ok(String, Duration),
+    /// Succeeds with a truncated result whose named field says why.
+    Cut(&'static str, &'static str),
     /// Ends with this status and no result.
     End(SubCallStatus),
     /// Runs until it is cancelled.
@@ -103,6 +105,13 @@ impl SubCalls for Engine {
                         let result = ScriptResult::new(Truncation::Complete)
                             .with_field("exitCode", FieldValue::Int(0))
                             .and_then(|result| result.with_text(body))
+                            .unwrap();
+                        end(SubCallStatus::Ok, Some(result), "")
+                    }
+                    Plan::Cut(field, why) => {
+                        let result = ScriptResult::new(Truncation::Truncated)
+                            .with_field("matches", FieldValue::Int(0))
+                            .and_then(|r| r.with_field(field, FieldValue::Text(why.to_owned())))
                             .unwrap();
                         end(SubCallStatus::Ok, Some(result), "")
                     }

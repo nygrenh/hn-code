@@ -7,7 +7,7 @@ macro_rules! describe_shell {
     ($intro:literal, $grep:literal, $find:literal) => {
         concat!(
             $intro,
-            " Output of stdout and stderr is combined; the end of it is shown. \
+            " `output` has stdout and stderr combined, complete unless `truncated`. \
              `timeout` is in seconds. When installed, prefer `rg` to `",
             $grep,
             "` and `fd` to `",

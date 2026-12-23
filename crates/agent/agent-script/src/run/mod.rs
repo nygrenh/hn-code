@@ -19,6 +19,7 @@ use crate::{
 use calls::Ready;
 use children::Children;
 use clock::ComputeClock;
+use cuts::Cuts;
 
 mod admission;
 mod calls;
@@ -26,6 +27,7 @@ mod check;
 mod children;
 mod clock;
 mod close;
+mod cuts;
 mod data;
 
 /// Memory all held and queued calls may take.
@@ -83,6 +85,8 @@ pub(crate) struct Finished {
     pub(crate) undelivered: u32,
     /// Reads among them.
     pub(crate) unconsumed_reads: u32,
+    /// Truncated results the script got.
+    pub(crate) cuts: Cuts,
     /// Names of effects that never started, in call order.
     pub(crate) unstarted: Vec<String>,
 }
@@ -106,6 +110,7 @@ pub(crate) struct Run<'a, R, W> {
     /// Whether the script waits for results.
     blocked: bool,
     children: Children<'a>,
+    cuts: Cuts,
     printed: bool,
     /// Whether the final value began.
     value: bool,
@@ -134,6 +139,7 @@ where
             ready: BTreeMap::new(),
             blocked: false,
             children: Children::new(context.sub_calls()),
+            cuts: Cuts::default(),
             printed: false,
             value: false,
         }
@@ -264,6 +270,9 @@ where
             bytes += ready.bytes;
             if ready.child {
                 self.children.deliver(ready.kind);
+            }
+            if let Some(cut) = ready.cut {
+                self.cuts.add(cut);
             }
             items.push(ready.result);
         }

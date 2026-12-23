@@ -60,6 +60,7 @@ where
             output: self.printed || self.value,
             undelivered: self.children.undelivered(),
             unconsumed_reads: self.children.unconsumed_reads(),
+            cuts: self.cuts,
             unstarted: unstarted.into_iter().map(|(_, name)| name).collect(),
         }
     }

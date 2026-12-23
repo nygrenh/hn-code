@@ -4,7 +4,7 @@ use crate::prelude::*;
 use agent::{Effect, SubCallOutcome, SubCallStatus};
 use frame_protocol::{CallResult, RaisedKind};
 
-use super::{Stop, data::raise};
+use super::{Stop, cuts::Cut, data::raise};
 use crate::{
     effects::CallKind,
     value::{self, Body},
@@ -19,6 +19,8 @@ pub(super) struct Ready {
     pub(super) bytes: usize,
     /// Whether a child exists behind it.
     pub(super) child: bool,
+    /// Set when the result is incomplete.
+    pub(super) cut: Option<Cut>,
     pub(super) kind: CallKind,
 }
 
@@ -44,6 +46,7 @@ pub(super) fn settle(
         text => text,
     };
     let bytes = body.as_ref().map_or(0, |body| body.text.len()) + RESULT_OVERHEAD;
+    let body_cut = body.as_ref().is_ok_and(|body| body.cut);
     let result = match outcome.status() {
         SubCallStatus::Error if outcome.result().is_none() => {
             Err(raise(RaisedKind::Runtime, format!("{name} failed: {said}")))
@@ -96,10 +99,16 @@ pub(super) fn settle(
             return Err(Stop::Cancelled);
         }
     };
+    // A result that could not be loaded raised instead.
+    let cut = result
+        .is_ok()
+        .then(|| Cut::of(name, outcome, body_cut))
+        .flatten();
     Ok(Ready {
         result: CallResult { call_id, result },
         bytes,
         child: true,
+        cut,
         kind: kind(tool),
     })
 }

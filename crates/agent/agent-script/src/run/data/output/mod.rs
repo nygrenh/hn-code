@@ -11,7 +11,7 @@ use super::{Answer, integer, options::DEFAULT_LIMIT, raise, refused};
 use crate::value::Body;
 
 /// Largest stored body a result carries; the rest is paged with `read_output`.
-const MAX_INLINE_BODY: u64 = 8 * 1024 * 1024;
+pub(in crate::run) const MAX_INLINE_BODY: u64 = 8 * 1024 * 1024;
 
 /// Reads one page of text; offsets count the stored bytes.
 pub(super) async fn page(

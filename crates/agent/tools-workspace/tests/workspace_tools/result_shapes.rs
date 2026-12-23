@@ -115,6 +115,17 @@ async fn search_walk_ceiling_is_reported() {
     assert!(outcome.summary().contains("the project walk stopped"));
     conforms(&fixture, "search", &outcome);
 
+    let counted = fixture
+        .call("search", r#"{"pattern":"x","count_only":true}"#)
+        .await;
+    let shape = result(&counted);
+    assert_eq!(shape.truncation(), Truncation::Truncated);
+    assert_eq!(label(shape, "reason").as_deref(), Some("walk_limit"));
+    assert!(int(shape, "matches").is_some_and(|matches| (1000..20_100).contains(&matches)));
+    assert_eq!(int(shape, "match_limit"), None);
+    assert_eq!(body(&counted), "");
+    conforms(&fixture, "search", &counted);
+
     let listed = fixture
         .call("find_files", r#"{"pattern":"late.txt"}"#)
         .await;

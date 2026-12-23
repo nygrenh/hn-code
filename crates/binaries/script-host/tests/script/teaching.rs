@@ -1,7 +1,7 @@
 //! What the model reads when a script is wrong.
 use agent::{ScriptOptions, ToolStatus};
 
-use crate::support::{Engine, ok, run, run_with};
+use crate::support::{Engine, Plan, ok, run, run_with};
 
 async fn summary(code: &str) -> String {
     let engine = Engine::new(|_, _| ok("body"));
@@ -177,7 +177,58 @@ fn the_prompt_names_the_preferred_command_line_tools() {
         "misses code inside Rust macros",
         "`uv run` for",
         "The project's own tooling comes first.",
+        "`output` has stdout and stderr combined",
+        "skipped and counted in `skipped`.",
     ] {
         assert!(prompt.contains(text), "{text}\n{prompt}");
+    }
+}
+
+#[test]
+fn the_prompt_states_how_much_output_is_shown() {
+    use agent::DelegatedTool as _;
+    let prompt = crate::support::fixture()
+        .tool
+        .prompt_fragment(&crate::support::callables())
+        .unwrap();
+    let shown = agent::MAX_TOOL_PREVIEW_BYTES;
+    assert_eq!(shown % 1024, 0);
+    let text = format!("you see only about {} KB", shown / 1024);
+    assert!(prompt.contains(&text), "{text}\n{prompt}");
+}
+
+/// A script that ignores `truncated` cannot hide it, and whole results add nothing.
+#[tokio::test]
+async fn truncated_calls_are_named_even_when_the_script_ignores_them() {
+    let engine = Engine::new(|name, args| match name {
+        "search" if args.contains("cut") => Plan::Cut("reason", "walk_limit"),
+        "run_command" => Plan::Cut("capture_loss", "capture_limit"),
+        _ => ok("body"),
+    });
+    let marker = "truncated results";
+    let one = "r = await tools.search(pattern='cut')\nprint('matches:', r['matches'])";
+    let several = "import asyncio\nawait asyncio.gather(*[tools.search(pattern='cut') for _ in range(3)])\nawait tools.run_command(command='make')\nawait tools.read_file(path='a')\nNone";
+    let failing = "await tools.search(pattern='cut')\nraise ValueError('late')";
+    let whole = "print((await tools.search(pattern='all'))['text'])";
+    for (code, expected) in [
+        (one, Some("search (walk_limit)")),
+        (
+            several,
+            Some("run_command (capture_limit), 3x search (walk_limit)"),
+        ),
+        (failing, Some("search (walk_limit)")),
+        (whole, None),
+    ] {
+        let outcome = run(&engine, code).await;
+        let lines = outcome
+            .summary()
+            .lines()
+            .filter(|line| line.contains(marker));
+        let expected = expected.map(|calls| format!("{marker}, data is missing: {calls}"));
+        assert_eq!(
+            lines.collect::<Vec<_>>(),
+            Vec::from_iter(expected.as_deref()),
+            "{code}"
+        );
     }
 }

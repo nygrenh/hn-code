@@ -1,0 +1,32 @@
+#![expect(
+    unused_imports,
+    reason = "convention prelude import; this module uses no prelude item"
+)]
+use crate::prelude::*;
+
+use folder::{FileLimits, LocalWorkspaceHandle, WorkspacePath};
+
+use super::{
+    DEFAULT_MATCHES, MAX_MATCHES, SCHEMA,
+    scan::{Keep, compile, scan},
+};
+use crate::{bounded::Stop, walk::walk};
+
+#[test]
+fn the_schema_names_the_match_bounds() {
+    let expected = format!(r#""minimum":1,"maximum":{MAX_MATCHES},"default":{DEFAULT_MATCHES}"#);
+    assert!(SCHEMA.contains(&expected), "{SCHEMA}");
+}
+
+/// A count cut by the deadline says so and never looks like a total.
+#[test]
+fn a_count_stopped_by_the_deadline_is_truncated() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/search");
+    let workspace = LocalWorkspaceHandle::open(&root, FileLimits::DEFAULT).unwrap();
+    let listing = walk(&workspace, &WorkspacePath::root(), false).unwrap();
+    let matcher = compile("search", true).unwrap();
+    let stop = Stop::expired();
+    let found = scan(&workspace, &listing, &matcher, None, Keep::Count, &stop);
+    assert_eq!((found.matches, found.reason()), (0, Some("stopped")));
+    assert!(found.header().contains("stopped early"));
+}

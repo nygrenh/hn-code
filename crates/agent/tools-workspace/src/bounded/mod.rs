@@ -35,6 +35,15 @@ impl Stop {
         }
     }
 
+    /// A stop whose deadline has passed.
+    #[cfg(test)]
+    pub(crate) fn expired() -> Self {
+        Self {
+            cancellation: CancellationToken::new(),
+            deadline: Instant::now(),
+        }
+    }
+
     pub(crate) fn reached(&self) -> bool {
         self.cancellation.is_cancelled() || Instant::now() >= self.deadline
     }

@@ -65,6 +65,7 @@ where
                 result: CallResult { call_id, result },
                 bytes: message.len(),
                 child: false,
+                cut: None,
                 kind,
             },
         );

@@ -105,3 +105,57 @@ async fn search_skips_binary_files_and_counts_them() {
         "0 matches in 0 files; skipped 1 large or binary files\n"
     );
 }
+
+#[tokio::test]
+async fn max_matches_moves_the_match_bound() {
+    let fixture = Fixture::new();
+    fixture.write("many.txt", "needle\n".repeat(6000));
+    for limit in [1, 5000] {
+        let args = format!(r#"{{"pattern":"needle","max_matches":{limit}}}"#);
+        let outcome = fixture.call("search", &args).await;
+        let start = format!("{limit} matches in 1 files; truncated at the {limit}-match limit");
+        assert!(outcome.summary().starts_with(&start));
+    }
+    // Every kept line reaches the stored body.
+    let blob = fixture.blobs.stored.lock().unwrap().last().unwrap().clone();
+    assert_eq!(String::from_utf8(blob).unwrap().lines().count(), 5000);
+    fixture.write("many.txt", "needle\n".repeat(300));
+    let whole = fixture
+        .call("search", r#"{"pattern":"needle","max_matches":300}"#)
+        .await;
+    assert!(whole.summary().starts_with("300 matches in 1 files ["));
+}
+
+#[tokio::test]
+async fn invalid_match_limits_are_refused() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "needle\n");
+    for (extra, wanted) in [
+        (r#""max_matches":0"#, "max_matches must be 1 to 5000"),
+        (r#""max_matches":5001"#, "max_matches must be 1 to 5000"),
+        (r#""max_matches":-1"#, "invalid"),
+        (r#""count_only":"yes""#, "invalid"),
+        (
+            r#""max_matches":200,"count_only":true"#,
+            "leave out max_matches",
+        ),
+    ] {
+        let args = format!(r#"{{"pattern":"needle",{extra}}}"#);
+        let outcome = fixture.call("search", &args).await;
+        let message = error_message(&outcome);
+        assert!(message.contains(wanted), "{extra}: {message}");
+    }
+}
+
+#[tokio::test]
+async fn count_only_counts_past_the_match_bound_without_text() {
+    let fixture = Fixture::new();
+    fixture.write("many.txt", "needle\nhay\n".repeat(6000));
+    fixture.write("one.txt", "needle needle\n");
+    fixture.write("none.txt", "hay\n");
+    let outcome = fixture
+        .call("search", r#"{"pattern":"needle","count_only":true}"#)
+        .await;
+    assert_eq!(outcome.summary(), "6001 matches in 2 files\n");
+    assert!(outcome.output().is_none());
+}

@@ -256,3 +256,23 @@ async fn a_panicking_job_is_an_internal_error_and_a_dropped_operation() {
     settled(&fixture).await;
     assert_eq!(fixture.operations.ended(OperationEnd::Dropped), 1);
 }
+
+#[tokio::test]
+async fn a_count_past_the_deadline_is_a_timeout_without_a_number() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "needle");
+    let (workspace, _entered, release) = gated(&fixture);
+    let tool = fixture.registry.get("search").expect("tool");
+    let context = fixture.context_on(
+        workspace,
+        &fixture.pool,
+        CancellationToken::new(),
+        Duration::from_millis(300),
+    );
+    let args = ToolArgs::try_new(r#"{"pattern":"needle","count_only":true}"#).expect("args");
+    let outcome = tool.invoke(context, args).await.expect("outcome");
+    assert_eq!(outcome.status(), &ToolStatus::TimedOut);
+    assert!(outcome.result().is_none());
+    release.send(true).unwrap();
+    settled(&fixture).await;
+}

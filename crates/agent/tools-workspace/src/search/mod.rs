@@ -1,4 +1,5 @@
-//! `search{pattern, path_glob?, literal?, include_ignored?}`: a bounded in-process walk and line match.
+//! `search{pattern, path_glob?, literal?, include_ignored?, max_matches?, count_only?}`: a bounded
+//! in-process walk and line match.
 use crate::prelude::*;
 
 use agent::{
@@ -6,8 +7,7 @@ use agent::{
     ToolOutcome, Truncation,
 };
 use base::BoxFuture;
-use folder::{Listing, ReadWindow, WorkspaceHandle, WorkspacePath};
-use regex::{Regex, RegexBuilder};
+use folder::WorkspacePath;
 use serde::Deserialize;
 use std::{fmt, time::Duration};
 
@@ -18,8 +18,11 @@ use crate::{
     registry::describe,
     report::{Meta, finish, text, unfinished},
     shape::{Decl, OPT, REQ, signature},
-    walk::{MAX_WALK_ENTRIES, WALK_CUT, files, walk},
+    walk::{MAX_WALK_ENTRIES, walk},
 };
+use scan::{Keep, compile, scan};
+
+mod scan;
 
 const NAME: &str = "search";
 const DESCRIPTION: &str = "Search the workspace's text files line by line. `pattern` is a \
@@ -29,18 +32,12 @@ const DESCRIPTION: &str = "Search the workspace's text files line by line. `patt
     Results are bounded by a match limit and a file-walk limit; when the \
     result is truncated, matches were left out, so narrow `path_glob` or `pattern`. Scripts must \
     check `truncated`. Files over 1 MiB and binary files are skipped and counted in `skipped`.";
-const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false},"include_ignored":{"type":"boolean","default":false,"description":"Also search files that git ignores, such as build output"}},"required":["pattern"],"additionalProperties":false}"#;
+const SCHEMA: &str = r#"{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression, or text when literal is true"},"path_glob":{"type":"string","description":"Glob over paths relative to the workspace root"},"literal":{"type":"boolean","default":false},"include_ignored":{"type":"boolean","default":false,"description":"Also search files that git ignores, such as build output"},"max_matches":{"type":"integer","minimum":1,"maximum":5000,"default":200,"description":"Normally left out; raise it only after `reason` was match_limit"},"count_only":{"type":"boolean","default":false,"description":"Normally left out; true counts all matches and returns no text; not with max_matches"}},"required":["pattern"],"additionalProperties":false}"#;
 
-/// Longest accepted pattern, in bytes.
-const MAX_PATTERN_BYTES: usize = 1024;
-/// Compiled regex size bound.
-const MAX_REGEX_BYTES: usize = 1024 * 1024;
-/// Larger files are skipped.
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
-/// Matches reported at most.
-pub(crate) const MAX_MATCHES: usize = 200;
-/// Matched lines are cut to this many bytes.
-const MAX_LINE_BYTES: usize = 240;
+/// Matches returned unless the call sets `max_matches`.
+const DEFAULT_MATCHES: usize = 200;
+/// Largest `max_matches`; the text of that many usual lines stays below the 8 MiB a script gets.
+const MAX_MATCHES: usize = 5000;
 /// Advice sent with every truncated result.
 const NARROWING: &str =
     "narrow path_glob to fewer directories or file types, or make pattern more specific";
@@ -70,9 +67,26 @@ const INPUT: &[Decl] = &[
         OPT,
         "Also search files that git ignores.",
     ),
+    (
+        "max_matches",
+        FieldType::Int,
+        OPT,
+        "Most matches to return; default 200.",
+    ),
+    (
+        "count_only",
+        FieldType::Bool,
+        OPT,
+        "Count all matches without returning text.",
+    ),
 ];
 const OUTPUT: &[Decl] = &[
-    ("matches", FieldType::Int, REQ, "Matches returned."),
+    (
+        "matches",
+        FieldType::Int,
+        REQ,
+        "Matching lines returned or counted.",
+    ),
     ("files", FieldType::Int, REQ, "Files with a match."),
     (
         "skipped",
@@ -83,8 +97,8 @@ const OUTPUT: &[Decl] = &[
     (
         "match_limit",
         FieldType::Int,
-        REQ,
-        "Most matches one search returns.",
+        OPT,
+        "Most matches to return; None with count_only.",
     ),
     (
         "walk_limit",
@@ -116,6 +130,10 @@ struct Args {
     literal: bool,
     #[serde(default)]
     include_ignored: bool,
+    #[serde(default)]
+    max_matches: Option<usize>,
+    #[serde(default)]
+    count_only: bool,
 }
 
 /// Searches workspace files; see the crate docs.
@@ -149,7 +167,10 @@ impl SearchTool {
             path_glob,
             literal,
             include_ignored,
+            max_matches,
+            count_only,
         } = parse(&args)?;
+        let keep = keep(max_matches, count_only)?;
         let matcher = compile(&pattern, literal)?;
         if path_glob
             .as_ref()
@@ -168,6 +189,7 @@ impl SearchTool {
                 &listing,
                 &matcher,
                 path_glob.as_deref(),
+                keep,
                 &stop,
             ))
         })
@@ -183,10 +205,10 @@ impl SearchTool {
             Truncation::Complete
         };
         let meta = Meta::default()
-            .int("matches", found.lines.len() as u64)
+            .int("matches", found.matches)
             .int("files", found.files as u64)
             .int("skipped", found.skipped as u64)
-            .int("match_limit", MAX_MATCHES as u64)
+            .maybe_int("match_limit", keep.limit().map(|limit| limit as u64))
             .int("walk_limit", MAX_WALK_ENTRIES as u64)
             .maybe_label("reason", reason)
             .maybe_label("suggestion", reason.map(|_| NARROWING));
@@ -225,138 +247,21 @@ impl fmt::Debug for SearchTool {
     }
 }
 
-#[derive(Default)]
-struct Found {
-    lines: Vec<String>,
-    files: usize,
-    skipped: usize,
-    match_bound: bool,
-    walk_bound: bool,
-    stopped: bool,
-}
-
-impl Found {
-    /// The first limit that left matches out, if any.
-    const fn reason(&self) -> Option<&'static str> {
-        if self.match_bound {
-            Some("match_limit")
-        } else if self.walk_bound {
-            Some("walk_limit")
-        } else if self.stopped {
-            Some("stopped")
-        } else {
-            None
-        }
-    }
-
-    fn header(&self) -> String {
-        let mut header = format!("{} matches in {} files", self.lines.len(), self.files);
-        if self.match_bound {
-            header.push_str(&format!(
-                "; truncated at the {MAX_MATCHES}-match limit, more matches exist"
-            ));
-        }
-        if self.walk_bound {
-            header.push_str(&format!("; {WALK_CUT}, later files were not searched"));
-        }
-        if self.stopped {
-            header.push_str("; truncated: stopped early by the deadline or a stop");
-        }
-        if self.reason().is_some() {
-            header.push_str(&format!("; to continue, {NARROWING}"));
-        }
-        if self.skipped > 0 {
-            header.push_str(&format!("; skipped {} large or binary files", self.skipped));
-        }
-        header
-    }
-}
-
-fn compile(pattern: &str, literal: bool) -> Result<Regex, Error> {
-    if pattern.is_empty() || pattern.len() > MAX_PATTERN_BYTES {
-        return Err(tools_workspace_err!(
+/// What the arguments ask to keep of the matches.
+fn keep(max_matches: Option<usize>, count_only: bool) -> Result<Keep, Error> {
+    match max_matches {
+        Some(_) if count_only => Err(tools_workspace_err!(
             InvalidArguments,
-            "pattern must be 1 to 1024 bytes"
-        ));
+            "count_only counts every match; leave out max_matches"
+        )),
+        None if count_only => Ok(Keep::Count),
+        Some(limit) if !(1..=MAX_MATCHES).contains(&limit) => {
+            let message = format!("max_matches must be 1 to {MAX_MATCHES}");
+            Err(tools_workspace_err!(InvalidArguments, message))
+        }
+        limit => Ok(Keep::Lines(limit.unwrap_or(DEFAULT_MATCHES))),
     }
-    let source = if literal {
-        regex::escape(pattern)
-    } else {
-        pattern.to_owned()
-    };
-    RegexBuilder::new(&source)
-        .size_limit(MAX_REGEX_BYTES)
-        .build()
-        .map_err(|error| {
-            let message = format!("invalid pattern: {error}");
-            tools_workspace_err!(InvalidArguments, message, error)
-        })
 }
 
-fn scan(
-    workspace: &dyn WorkspaceHandle,
-    listing: &Listing,
-    matcher: &Regex,
-    path_glob: Option<&str>,
-    stop: &Stop,
-) -> Found {
-    let max_bytes = MAX_FILE_BYTES.min(workspace.limits().max_read_bytes());
-    let mut found = Found {
-        walk_bound: listing.is_truncated(),
-        ..Found::default()
-    };
-    for (entry, path) in files(listing, path_glob) {
-        if stop.reached() {
-            found.stopped = true;
-            break;
-        }
-        if entry.size() > max_bytes {
-            found.skipped += 1;
-            continue;
-        }
-        let read = match workspace.read(entry.path(), ReadWindow::head(max_bytes)) {
-            Ok(read) => read,
-            // Changed or removed since the walk; skip it.
-            Err(_) => {
-                found.skipped += 1;
-                continue;
-            }
-        };
-        if read.bytes().contains(&0) || read.is_truncated() {
-            found.skipped += 1;
-            continue;
-        }
-        let contents = String::from_utf8_lossy(read.bytes());
-        let before = found.lines.len();
-        for (index, line) in contents.lines().enumerate() {
-            if !matcher.is_match(line) {
-                continue;
-            }
-            if found.lines.len() == MAX_MATCHES {
-                found.match_bound = true;
-                break;
-            }
-            found
-                .lines
-                .push(format!("{path}:{}: {}", index + 1, cut(line)));
-        }
-        if found.lines.len() > before {
-            found.files += 1;
-        }
-        if found.match_bound {
-            break;
-        }
-    }
-    found
-}
-
-fn cut(line: &str) -> &str {
-    if line.len() <= MAX_LINE_BYTES {
-        return line;
-    }
-    let mut end = MAX_LINE_BYTES;
-    while !line.is_char_boundary(end) {
-        end -= 1;
-    }
-    line.get(..end).unwrap_or(line)
-}
+#[cfg(test)]
+mod tests;

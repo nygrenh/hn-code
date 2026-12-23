@@ -430,7 +430,7 @@ The model works by running Python scripts (`run_script`) that call these tools; 
 Built-in workspace tools (`hn-code-tools-workspace`):
 
 - `read_file`: read a UTF-8 text file in the project folder (`read_workspace`).
-- `search`: search the project folder's text files line by line (`read_workspace`).
+- `search`: search the project folder's text files line by line (`read_workspace`). It returns up to 200 matches; `max_matches` allows up to 5000, and `count_only` counts all matches without their text.
 - `find_files`: list the project folder's files, optionally by glob or below one folder (`read_workspace`).
 - `edit`: replace text that occurs exactly once in a file (`write_workspace`).
 - `write`: create a file or replace its whole contents (`write_workspace`).

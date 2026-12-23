@@ -66,6 +66,7 @@ print(page["text"].split(), page["captured_bytes"])
     let told = world.script(&session, code).await;
     assert!(told.contains("exit 3 size"), "{told}");
     assert!(told.contains("['1', '2', '3', '4'] 1988895"), "{told}");
+    assert!(!told.contains("truncated results"), "{told}");
     let id = told
         .split("ref ")
         .nth(1)
@@ -224,4 +225,27 @@ except ValueError as e:
         )
         .await;
     assert!(told.contains("kept True None"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_truncated_search_is_told_the_same_live_and_after_a_restart() {
+    let mut world = World::new(Defaults::Allow).await;
+    let session = world.session("agent").await;
+    std::fs::write(world.repo.join("many.txt"), "needle\n".repeat(300)).unwrap();
+    let code = r#"
+some = await tools.search(pattern="needle")
+every = await tools.search(pattern="needle", max_matches=300)
+count = await tools.search(pattern="needle", count_only=True)
+print(some["matches"], len(every["text"].splitlines()), count["matches"], repr(count["text"]))
+"#;
+    let told = world.script(&session, code).await;
+    assert!(told.contains("200 300 300 ''"), "{told}");
+    let line = "\ntruncated results, data is missing: search (match_limit)";
+    assert!(told.ends_with(line), "{told}");
+    world.stop().await;
+    world.restart().await;
+    // This turn calls nothing, so the newest result is the replayed one.
+    world.turn(&session).await;
+    assert_eq!(world.model.last_result(), told);
+    world.stop().await;
 }

@@ -20,7 +20,7 @@ run_script runs Python with these rules:
 - Every tool call is `await tools.name(key=value)`. It takes keyword arguments and returns a dict: `result["key"]`.
 - Await a call that changes anything right where you write it, or pass it directly to an awaited `asyncio.gather(...)`. Stored in a variable or a task it never starts.
 - Independent calls run at the same time in `await asyncio.gather(tools.a(...), tools.b(...))` or `await asyncio.gather(*[tools.a(path=p) for p in paths])`. Generator expressions do not work there. Never gather calls that touch the same path.
-- Only printed text and the value of the last expression come back. Print what you need, not whole files.
+- Only printed text and the value of the last expression come back, and you see only about 4 KB per script, its start and end. `store` a larger result in the same script and print parts or a summary.
 - A failed call raises an exception that try/except can catch. A command that exits with an error does not raise: check `result["exitCode"]`. A denied call ends the script. Calls that ran are never undone.
 - Every script starts with no variables or imports. `store(key, value)` keeps a JSON-like value for later scripts if this script succeeds; `load(key)` returns it or None.
 - Outputs too long to show stay readable: `print(read_output("<call id>", offset=0)["text"])`. `kind="calls"` lists the calls of a script, `kind="scripts"` the scripts of a turn; their `next_cursor` continues the list.
@@ -35,6 +35,8 @@ pub(crate) const EXAMPLES: [Example; 3] = [
         code: r#"import asyncio
 
 found = await tools.search(pattern="TODO")
+if found["truncated"]:
+    print("incomplete:", found["reason"])
 print(found["text"])
 paths = ["a.txt", "b.txt"]
 files = await asyncio.gather(*[tools.read_file(path=p) for p in paths])
