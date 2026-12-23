@@ -218,7 +218,11 @@ async fn a_cut_reply_is_durable_and_the_next_message_continues_with_a_note() {
             _ => None,
         })
         .collect();
-    assert_eq!(users.len(), 3, "{users:?}");
-    assert!(users[1].contains("reached its output limit"), "{users:?}");
+    assert_eq!(users.len(), 2, "{users:?}");
+    assert_eq!(
+        users[1],
+        "[Note from the system: your previous reply was cut off, because it reached its output \
+         limit.]\n\ngo on"
+    );
     assert_eq!(handle.status().current().status, SessionStatus::Idle);
 }
