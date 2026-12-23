@@ -19,12 +19,13 @@ const RULES: &str = r#"## Scripts
 run_script runs Python with these rules:
 - Every tool call is `await tools.name(key=value)`. It takes keyword arguments and returns a dict of data, declared below: use its fields and lists directly, never parse printed text.
 - Await a call that changes anything right where you write it, or pass it directly to an awaited `asyncio.gather(...)`. Stored in a variable or a task it never starts.
-- Independent calls run at the same time in `await asyncio.gather(tools.a(...), tools.b(...))` or `await asyncio.gather(*[tools.a(path=p) for p in paths])`. Generator expressions do not work there. Never gather calls that touch the same path.
-- Only printed text and the value of the last expression come back, and you see only about 4 KB per script, its start and end. `store` a larger result in the same script and print parts or a summary.
+- Combine the calls of one step in one script. Independent calls run at the same time in `await asyncio.gather(tools.a(...), tools.b(...))` or `await asyncio.gather(*[tools.a(path=p) for p in paths])`. Generator expressions do not work there. Never gather calls that touch the same path.
+- Only printed text and the value of the last expression come back, and you see only about 4 KB per script, its start and end. So filter hard: every result is kept whole, and `recall("<call id>")` in a later script returns the same dict without running the call again.
+- When a filter may drop something you need, also print how many lines did not match and a few of them.
+- Recall a result instead of running a call again, but run it again when files changed since. `recent_calls()` finds ids you do not see.
 - `truncated` means that something you asked for is missing, and `reason` says why. Check it before you rely on a list or text being complete.
 - A failed call raises and stops the script, also inside gather. That is usually right. Only for independent reads where a missing item is acceptable, catch `RuntimeError` in an async function per call, and print what was skipped. A command that exits with an error does not raise: check `result["exit_code"]`. A denied call ends the script. Calls that ran are never undone.
 - Every script starts with no variables or imports. `store(key, value)` keeps a JSON-like value for later scripts if this script succeeds; `load(key)` returns it or None.
-- Outputs too long to show stay readable: `print(read_output("<call id>", offset=0)["text"])`. `kind="calls"` lists the calls of a script, `kind="scripts"` the scripts of a turn; their `next_cursor` continues the list.
 - Never calculate in your head: do every calculation, such as counts, sums, percentages, dates and unit conversions, in a script and print the result. Check any number you worked out yourself this way before you state it or write it to a file. Use a script you run anyway, or else one that calls no tools.
 - A Python subset with json, re, asyncio, math and similar modules. No files, network, processes, sleep, classes with inheritance from exceptions, or `return` at top level. Use tools instead.
 - The source is type checked before it runs; a finding means nothing ran.

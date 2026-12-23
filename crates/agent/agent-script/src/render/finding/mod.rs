@@ -139,6 +139,12 @@ fn hint(finding: &str, tools: &[String]) -> Option<String> {
     if finding.contains("CoroutineType") || finding.contains("unused-awaitable") {
         return Some("tool calls return their result only after `await`".to_owned());
     }
+    if finding.contains("cannot suspend") {
+        return Some(
+            "use a list comprehension or a loop here, not a generator, map or a sort key"
+                .to_owned(),
+        );
+    }
     if finding.contains("return_exceptions") {
         return Some("catch errors with try/except inside an async function per call".to_owned());
     }

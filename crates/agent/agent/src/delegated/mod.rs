@@ -9,14 +9,15 @@ use crate::prelude::*;
 use base::BoxFuture;
 
 pub use callable::CallableSet;
+pub use calls::{
+    CallIdPrefix, CallQuery, CallRow, CallState, CaptureState, KEPT_PREFIX, KeptCall, KeptResult,
+    OutputCapture,
+};
 pub use compose::{Dispatch, ToolComposition};
 pub use context::{ScriptContext, ScriptPorts};
 pub use data::{
     BranchReads, ByteRange, MAX_RANGE_BYTES, MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES,
     OutputWrite, RangeRead, ScriptOutput, ScriptStore, StoreKey, StoreOp, StoreValue,
-};
-pub use pages::{
-    CallPage, CallRow, CallState, CaptureState, MAX_PAGE_CURSOR_BYTES, OutputCapture, PageCursor,
 };
 pub use report::ScriptReport;
 pub use source::{
@@ -29,10 +30,10 @@ pub use subcalls::{
 };
 
 mod callable;
+mod calls;
 mod compose;
 mod context;
 mod data;
-mod pages;
 mod report;
 mod source;
 mod subcalls;

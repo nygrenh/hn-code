@@ -10,12 +10,12 @@ use std::{
 };
 
 use agent::{
-    BranchReads, ByteRange, CallPage, CallRow, CallState, CallableSet, CancelReason, DelegatedTool,
-    OperationLedger, OperationSupervisor, OutputCapture, OutputHandle, OutputWrite, PageCursor,
-    RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptResult, ScriptSource,
-    ScriptStore, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest, SubCallStatus,
-    SubCallTicket, SubCalls, ToolOutcome,
-    re_exports::{BoxFuture, CancellationToken, SessionId, ToolCallId, TurnId},
+    BranchReads, ByteRange, CallQuery, CallRow, CallState, CallableSet, CancelReason,
+    DelegatedTool, KeptResult, OperationLedger, OperationSupervisor, OutputCapture, OutputHandle,
+    OutputWrite, RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptResult,
+    ScriptSource, ScriptStore, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
+    SubCallStatus, SubCallTicket, SubCalls, ToolOutcome,
+    re_exports::{BoxFuture, CancellationToken, SessionId, ToolCallId},
 };
 use agent_script::{ScriptTool, ScriptToolConfig, SessionOperations};
 use process_tree_base::{ReaperWorker, TreeReaper};
@@ -57,6 +57,8 @@ pub struct Engine {
     pub output: Mutex<String>,
     pub store: Mutex<BTreeMap<String, Vec<u8>>>,
     pub outputs: Mutex<BTreeMap<[u8; 16], Vec<u8>>>,
+    /// Earlier calls, newest first.
+    pub calls: Mutex<Vec<(CallRow, KeptResult)>>,
     /// What reads say is held; complete when unset.
     pub capture: Mutex<Option<OutputCapture>>,
 }
@@ -72,6 +74,7 @@ impl Engine {
             output: Mutex::default(),
             store: Mutex::default(),
             outputs: Mutex::default(),
+            calls: Mutex::default(),
             capture: Mutex::default(),
         }
     }
@@ -161,65 +164,62 @@ impl BranchReads for Engine {
         Box::pin(async move { read })
     }
 
-    fn read_calls<'a>(
-        &'a self,
-        parent: OutputHandle,
-        cursor: Option<&'a PageCursor>,
-        byte_limit: u32,
-    ) -> BoxFuture<'a, Result<CallPage, agent::Error>> {
-        Box::pin(async move { page(&format!("calls:{}", parent.call_id()), cursor, byte_limit) })
+    fn find_calls(&self, query: CallQuery) -> BoxFuture<'_, Result<Vec<CallRow>, agent::Error>> {
+        let outputs = self.outputs.lock().unwrap();
+        let calls = self.calls.lock().unwrap();
+        let bare = outputs
+            .keys()
+            .map(|id| row(ToolCallId::from_bytes(*id), "run_command"))
+            .filter(|bare| calls.iter().all(|(row, _)| row.call_id != bare.call_id));
+        let rows = calls
+            .iter()
+            .map(|(row, _)| row.clone())
+            .chain(bare)
+            .filter(|row| {
+                query.id.is_none_or(|id| {
+                    let (first, last) = id.range();
+                    (first..=last).contains(&row.call_id)
+                }) && query.tool.as_ref().is_none_or(|tool| *tool == row.tool)
+                    && query.script.is_none_or(|script| row.script == Some(script))
+                    && query
+                        .contains
+                        .as_ref()
+                        .is_none_or(|text| row.subject.contains(text.as_str()))
+            })
+            .take(query.limit as usize)
+            .collect();
+        Box::pin(async move { Ok(rows) })
     }
 
-    fn read_scripts<'a>(
-        &'a self,
-        turn: TurnId,
-        cursor: Option<&'a PageCursor>,
-        byte_limit: u32,
-    ) -> BoxFuture<'a, Result<CallPage, agent::Error>> {
-        Box::pin(async move { page(&format!("scripts:{turn}"), cursor, byte_limit) })
+    fn read_result(&self, handle: OutputHandle) -> BoxFuture<'_, Result<KeptResult, agent::Error>> {
+        let calls = self.calls.lock().unwrap();
+        let kept = calls
+            .iter()
+            .find(|(row, _)| row.call_id == handle.call_id())
+            .map(|(_, kept)| kept.clone())
+            .ok_or_else(|| {
+                agent::Error::new(agent::ErrorKind::InvalidRequest, "no call has this id")
+            });
+        Box::pin(async move { kept })
     }
 }
 
-/// A listing of two rows, one per page; its summary tells the byte limit.
-fn page(
-    listing: &str,
-    cursor: Option<&PageCursor>,
-    byte_limit: u32,
-) -> Result<CallPage, agent::Error> {
-    let second = cursor.is_some();
-    if cursor.is_some_and(|cursor| cursor.as_str() != listing) {
-        return Err(agent::Error::new(
-            agent::ErrorKind::InvalidRequest,
-            "the cursor does not belong to this listing",
-        ));
-    }
-    let row = CallRow {
-        call_id: child(u32::from(second)),
-        turn_id: TurnId::from_bytes([7; 16]),
-        ordinal: u32::from(second),
-        tool: "run_command".to_owned(),
+/// The row of a call that succeeded in this turn.
+pub fn row(call_id: ToolCallId, tool: &str) -> CallRow {
+    CallRow {
+        call_id,
+        script: Some(child(99)),
+        tool: tool.to_owned(),
         subject: "make".to_owned(),
-        state: if second {
-            CallState::Running
-        } else {
-            CallState::Ended(SubCallStatus::Ok)
-        },
+        state: CallState::Ended(SubCallStatus::Ok),
         started: true,
-        exit_code: (!second).then_some(3),
-        summary: byte_limit.to_string(),
-        duration_ms: (!second).then_some(12),
+        exit_code: Some(0),
         partial_effects: false,
-        capture: (!second).then(|| OutputCapture::complete(5)),
-        children: None,
-    };
-    Ok(CallPage {
-        rows: vec![row],
-        total: 2,
-        high_water: 2,
-        next: (!second)
-            .then(|| PageCursor::try_new(listing))
-            .transpose()?,
-    })
+        kept_bytes: 5,
+        age: Some(Duration::from_secs(250)),
+        changes_since: 0,
+        this_turn: true,
+    }
 }
 
 impl ScriptStore for Engine {

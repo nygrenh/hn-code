@@ -351,6 +351,7 @@ fn every_event() -> Vec<SessionEvent> {
                 loss: None,
                 inline: None,
             }),
+            result: None,
             store_manifest: None,
             environment: None,
         }

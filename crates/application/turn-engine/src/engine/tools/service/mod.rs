@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    CallableSet, DelegatedTool, ScriptContext, ScriptOptions, ScriptPorts, ScriptSource,
-    ToolOutcome, re_exports::BoxFuture,
+    CallableSet, DelegatedTool, KEPT_PREFIX, ScriptContext, ScriptOptions, ScriptPorts,
+    ScriptSource, ToolOutcome, re_exports::BoxFuture,
 };
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use session::re_exports::{FailureClass, ToolCallId};
@@ -252,7 +252,17 @@ fn conclude(outcome: ToolOutcome, latch: Option<Latch>) -> ToolOutcome {
             agent::ToolStatus::TimedOut,
             format!("script ended: {detail}"),
         ),
-        AbortReason::Halt => (agent::ToolStatus::Cancelled, detail),
+        AbortReason::Halt => {
+            // The next turn begins with a note that names the kept results.
+            let said: Vec<_> = outcome
+                .summary()
+                .lines()
+                .filter(|line| !line.starts_with(KEPT_PREFIX))
+                .collect();
+            let said = said.join("\n");
+            let outcome = outcome.with_summary(said);
+            return super::ended_as(outcome, agent::ToolStatus::Cancelled, &detail);
+        }
         AbortReason::Steer => (agent::ToolStatus::Cancelled, STEER_CUTOFF.to_owned()),
     };
     super::ended_as(outcome, status, &lead)

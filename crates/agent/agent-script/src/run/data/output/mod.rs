@@ -7,26 +7,31 @@ use agent::{
 };
 use frame_protocol::RaisedKind;
 
-use super::{Answer, integer, options::DEFAULT_LIMIT, raise, refused};
-use crate::value::Body;
+use super::{Answer, find, integer, options::Options, raise, refused};
+use crate::value::{self, Body};
 
 /// Largest stored body a result carries; the rest is paged with `read_output`.
 const MAX_INLINE_BODY: u64 = 8 * 1024 * 1024;
 
-/// Reads one page of text; offsets count the stored bytes.
-pub(super) async fn page(
-    reads: &dyn BranchReads,
-    handle: OutputHandle,
-    offset: Option<u64>,
-    limit: Option<u64>,
-) -> Answer {
-    let (offset, limit) = (offset.unwrap_or(0), limit.unwrap_or(DEFAULT_LIMIT));
+/// Largest and default `limit` of a page, in bytes.
+const MAX_LIMIT: u64 = 1024 * 1024;
+const DEFAULT_LIMIT: u64 = 32 * 1024;
+
+/// Reads one page of the text of the call `id` names; offsets count the stored bytes.
+pub(super) async fn page(reads: &dyn BranchReads, id: &str, options: Option<Value>) -> Answer {
+    let mut options = Options::new("read_output", options)?;
+    let offset = options.number("offset", 0, u64::MAX)?.unwrap_or(0);
+    let limit = options
+        .number("limit", 1, MAX_LIMIT)?
+        .unwrap_or(DEFAULT_LIMIT);
+    options.finish()?;
+    let handle = OutputHandle::grant(find::find(reads, id).await?.call_id);
     let (mut bytes, held) = range(reads, handle, offset, limit)
         .await
         .map_err(|error| refused(&error))?;
-    let total = held.captured_bytes;
     let mut end = offset.saturating_add(bytes.len() as u64);
-    if end < total {
+    let more = end < held.captured_bytes;
+    if more {
         let cut = incomplete_tail(&bytes);
         if cut == bytes.len() {
             return Err(raise(
@@ -39,35 +44,30 @@ pub(super) async fn page(
     }
     let text = String::from_utf8_lossy(&bytes);
     let lossy = matches!(text, std::borrow::Cow::Owned(_));
-    let next = if end < total {
-        integer(end)
-    } else {
-        Value::None
-    };
-    let fields = [
-        ("text", Value::String(text.into_owned())),
-        ("next_offset", next),
-        ("capture", Value::String(state(held.state).to_owned())),
-        ("retained_start", integer(held.retained_start)),
-        ("captured_bytes", integer(total)),
-        (
-            "original_bytes",
-            held.original_bytes.map_or(Value::None, integer),
-        ),
+    Ok(super::map([
+        ("call_id", Value::String(handle.call_id().to_string())),
         ("truncated", Value::Bool(held.is_truncated())),
-        ("lossy_utf8", Value::Bool(lossy)),
-    ];
-    Ok(super::map(fields))
+        ("reason", reason(missing(held.state), lossy)),
+        ("text", Value::String(text.into_owned())),
+        ("next_offset", if more { integer(end) } else { Value::None }),
+    ]))
 }
 
-/// The names the declarations give the capture states.
-const fn state(state: CaptureState) -> &'static str {
+/// Why some of an output was never kept; `None` when all of it was.
+pub(super) const fn missing(state: CaptureState) -> Option<&'static str> {
     match state {
-        CaptureState::Complete => "complete",
-        CaptureState::Capped => "capped",
-        CaptureState::Incomplete => "incomplete",
-        CaptureState::Missing => "missing",
+        CaptureState::Complete => None,
+        CaptureState::Capped => Some("output_limit"),
+        CaptureState::Incomplete => Some("interrupted"),
+        CaptureState::Missing => Some("lost"),
     }
+}
+
+/// The `reason` field of a text.
+pub(super) fn reason(missing: Option<&str>, lossy: bool) -> Value {
+    missing
+        .or(lossy.then_some(value::INVALID_UTF8))
+        .map_or(Value::None, |reason| Value::String(reason.to_owned()))
 }
 
 /// Reads up to `limit` bytes at `offset`, and what is held of the whole output.
@@ -115,19 +115,42 @@ pub(in crate::run) async fn body(
             let handle = outcome.output_ref().ok_or_else(|| {
                 agent::Error::new(agent::ErrorKind::Blobs, "its output was not kept")
             })?;
-            let (mut bytes, held) = range(reads, handle, 0, MAX_INLINE_BODY).await?;
-            let cut = (bytes.len() as u64) < held.captured_bytes;
-            if cut {
-                bytes.truncate(bytes.len() - incomplete_tail(&bytes));
-            }
-            let text = String::from_utf8_lossy(&bytes);
-            Ok(Body {
-                lossy: matches!(text, std::borrow::Cow::Owned(_)),
-                text: text.into_owned(),
-                cut,
-            })
+            load(reads, handle).await
         }
     }
+}
+
+/// How much a result holds: its text, or its fields when it has none.
+pub(in crate::run) fn body_size(result: &agent::ScriptResult) -> u64 {
+    match result.body() {
+        Some(ResultBody::Text(text)) => text.len() as u64,
+        Some(ResultBody::Blob(blob)) => blob.size(),
+        None => result.structure_bytes() as u64,
+    }
+}
+
+/// Loads a stored text from its start, up to the most a result carries.
+pub(super) async fn load(
+    reads: &dyn BranchReads,
+    handle: OutputHandle,
+) -> Result<Body, agent::Error> {
+    let (mut bytes, held) = range(reads, handle, 0, MAX_INLINE_BODY).await?;
+    if held.state == CaptureState::Missing {
+        return Err(agent::Error::new(
+            agent::ErrorKind::Blobs,
+            "the output of this call was lost",
+        ));
+    }
+    let cut = (bytes.len() as u64) < held.captured_bytes;
+    if cut {
+        bytes.truncate(bytes.len() - incomplete_tail(&bytes));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(Body {
+        lossy: matches!(text, std::borrow::Cow::Owned(_)),
+        text: text.into_owned(),
+        cut,
+    })
 }
 
 /// Returns how many bytes at the end start a character that is cut off.

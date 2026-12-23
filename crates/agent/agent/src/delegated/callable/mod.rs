@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct CallableSet {
     descriptors: Arc<[ToolDescriptor]>,
+    known: Arc<[ToolDescriptor]>,
 }
 
 impl CallableSet {
@@ -32,9 +33,18 @@ impl CallableSet {
                 return Err(bad());
             }
         }
+        let descriptors: Arc<[ToolDescriptor]> = descriptors.into();
         Ok(Self {
-            descriptors: descriptors.into(),
+            known: Arc::clone(&descriptors),
+            descriptors,
         })
+    }
+
+    /// Adds every tool whose earlier results a script may read, callable or not.
+    #[must_use]
+    pub fn with_known(mut self, known: impl Into<Arc<[ToolDescriptor]>>) -> Self {
+        self.known = known.into();
+        self
     }
 
     /// Returns the declarations, in the given order.
@@ -47,5 +57,13 @@ impl CallableSet {
         self.descriptors
             .iter()
             .find(|descriptor| descriptor.name().as_str() == name)
+    }
+    /// Finds a declaration that explains an earlier result; the tool may not be callable.
+    pub fn known(&self, name: &str) -> Option<&ToolDescriptor> {
+        self.get(name).or_else(|| {
+            self.known
+                .iter()
+                .find(|descriptor| descriptor.name().as_str() == name)
+        })
     }
 }

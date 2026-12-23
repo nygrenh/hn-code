@@ -48,16 +48,13 @@ async fn output_pages_cover_every_byte_once() {
         .insert(*child(0).as_bytes(), text.clone().into_bytes());
     let id = child(0);
     let code = format!(
-        "parts = []\noffset = 0\nwhile offset is not None:\n    page = read_output('{id}', offset=offset, limit=50001)\n    parts.append(page['text'])\n    offset = page['next_offset']\ntext = ''.join(parts)\nprint(len(text), text == 'aé€😀' * 20000, page['captured_bytes'], page['lossy_utf8'])\ntry:\n    read_output('{id}', offset=1, limit=1)\nexcept ValueError as e:\n    print(e)\ntry:\n    read_output('00000000-0000-4000-8000-000000000000')\nexcept ValueError as e:\n    print(e)"
+        "parts = []\noffset = 0\nwhile offset is not None:\n    page = read_output('{id}', offset=offset, limit=50001)\n    parts.append(page['text'])\n    offset = page['next_offset']\ntext = ''.join(parts)\nprint(len(text), text == 'aé€😀' * 20000, page['truncated'], page['reason'])\ntry:\n    read_output('{id}', offset=1, limit=1)\nexcept ValueError as e:\n    print(e)\ntry:\n    read_output('00000000-0000-4000-8000-000000000000')\nexcept ValueError as e:\n    print(e)"
     );
     let outcome = run(&engine, &code).await;
     assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
     assert_eq!(
         engine.printed(),
-        format!(
-            "80000 True {} False\nlimit is smaller than the next character; use at least 4\nthe call has no output\n",
-            text.len()
-        )
+        "80000 True False None\nlimit is smaller than the next character; use at least 4\nno call has this id\n"
     );
 }
 
@@ -81,46 +78,6 @@ async fn large_bodies_cross_in_chunks() {
 }
 
 #[tokio::test]
-async fn calls_and_scripts_are_listed_page_by_page() {
-    let engine = Engine::new(|_, _| ok(""));
-    let id = child(0);
-    let code = format!(
-        r#"
-cursor = None
-for _ in range(2):
-    page = read_output('{id}', kind='calls', limit=900, cursor=cursor)
-    row = page['rows'][0]
-    print(page['total'], row['ordinal'], row['status'], row['exit_code'], row['captured_bytes'], row['summary'])
-    cursor = page['next_cursor']
-print(cursor)
-first = read_output('{id}', kind='scripts')
-print(first['rows'][0]['summary'], first['next_cursor'])
-def refused(call, *args, **options):
-    try:
-        call(*args, **options)
-    except ValueError as e:
-        print(e)
-refused(read_output, '{id}', kind='calls', cursor=first['next_cursor'])
-refused(read_output, '{id}', kind='calls', offset=1)
-refused(read_output, '{id}', cursor='x')
-refused(read_output, 'nothing', kind='scripts')
-"#
-    );
-    let outcome = run(&engine, &code).await;
-    assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
-    assert_eq!(
-        engine.printed(),
-        format!(
-            "2 0 ok 3 5 900\n2 1 running None None 900\nNone\n32768 scripts:{id}\n\
-             the cursor does not belong to this listing\n\
-             offset is for outputs; pass the last page's next_cursor as cursor\n\
-             cursor is for kind=\"calls\" and kind=\"scripts\"; page an output with offset\n\
-             kind=\"scripts\" takes a turn id\n"
-        )
-    );
-}
-
-#[tokio::test]
 async fn an_output_page_says_what_was_never_kept() {
     let engine = Engine::new(|_, _| ok(""));
     let id = child(0);
@@ -133,11 +90,11 @@ async fn an_output_page_says_what_was_never_kept() {
         original_bytes: Some(100),
     });
     let code = format!(
-        "p = read_output('{id}')\nprint(p['text'], p['capture'], p['retained_start'], p['captured_bytes'], p['original_bytes'], p['truncated'], p['next_offset'])"
+        "p = read_output('{id}')\nprint(p['text'], p['truncated'], p['reason'], p['next_offset'])"
     );
     let outcome = run(&engine, &code).await;
     assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
-    assert_eq!(engine.printed(), "tail capped 96 4 100 True None\n");
+    assert_eq!(engine.printed(), "tail True output_limit None\n");
 }
 
 #[tokio::test]

@@ -152,6 +152,7 @@ impl SessionActor {
             partial_effects,
             child_digest: None,
             capture: None,
+            result: None,
             store_manifest: None,
             environment: self.call_environment(tool_call),
         })
@@ -165,6 +166,9 @@ impl SessionActor {
         reported: Option<ToolCapture>,
     ) -> Result<(), Error> {
         use event_records::{CaptureLoss, CaptureState};
+        if launched && let Some(result) = outcome.result() {
+            event.result = Some(result::place(&*self.ports.blobs, result).await?);
+        }
         if let Some(result) = outcome.result()
             && let Some(body) = result.body()
         {
@@ -247,6 +251,8 @@ impl SessionActor {
         Ok(())
     }
 }
+
+mod result;
 
 fn missing_capture() -> ToolCapture {
     ToolCapture {

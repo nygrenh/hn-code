@@ -222,6 +222,7 @@ pub(super) fn close_running(
                             inline: None,
                         })
                     }),
+                result: None,
                 store_manifest: None,
                 environment,
                 // A started call may have had effects before it was cut off.

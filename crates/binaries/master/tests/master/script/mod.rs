@@ -3,6 +3,7 @@
 mod environment;
 mod policy;
 mod provider;
+mod recall;
 mod repair;
 mod stop;
 mod work;

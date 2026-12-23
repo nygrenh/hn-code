@@ -10,11 +10,11 @@ use serde_json::{Value as Json, json};
 const MAX_INTEGER: i64 = 9_007_199_254_740_991;
 
 /// Reason of a result whose text is longer than a script gets.
-const TEXT_LIMIT: &str = "text_limit";
+pub(crate) const TEXT_LIMIT: &str = "text_limit";
 /// Reason of a cut result whose tool gave none.
 const UNKNOWN_LIMIT: &str = "unknown_limit";
 /// Reason of a whole text in which invalid UTF-8 was replaced.
-const INVALID_UTF8: &str = "invalid_utf8";
+pub(crate) const INVALID_UTF8: &str = "invalid_utf8";
 
 /// The text of a result, as far as it is loaded.
 #[derive(Debug, Default)]

@@ -18,7 +18,7 @@ const MAX_TOTAL_DOCS: usize = 8 * 1024;
 /// Most bytes `describe_tool` returns.
 const MAX_FULL_DOC: usize = 4 * 1024;
 
-const HEADER: &str = "from typing import Any, Literal, NotRequired, TypedDict, overload
+const HEADER: &str = "from typing import Any, Literal, NotRequired, TypedDict
 
 class _result(TypedDict):
     call_id: str
@@ -28,55 +28,31 @@ class _result(TypedDict):
 ";
 
 /// Type names the declarations use themselves.
-const RESERVED: [&str; 5] = [
-    "_result",
-    "_Tools",
-    "_read_output_result",
-    "_call",
-    "_calls_page",
-];
+const RESERVED: [&str; 4] = ["_result", "_Tools", "_page", "_call"];
 
 const HELPERS: &str = r#"
-class _read_output_result(TypedDict):
+class _page(_result):
     text: str
-    next_offset: int | None  # pass as offset to read on; None at the end
-    capture: Literal["complete", "capped", "incomplete", "missing"]
-    retained_start: int
-    captured_bytes: int
-    original_bytes: int | None
-    truncated: bool  # some of the output was never kept
-    lossy_utf8: bool
+    next_offset: int | None  # pass as offset to read on
 
 class _call(TypedDict):
     call_id: str
-    turn_id: str
-    ordinal: int
+    script_id: str | None  # None for a script
     tool: str
-    subject: str
-    status: str  # "ok", "error" (also a nonzero exit), "denied", "running", ...
-    started: bool  # False means it had no effect
+    subject: str  # the command, path or pattern
+    status: str  # "ok", "error" (also a nonzero exit), "denied", "timed out", ...
     exit_code: int | None
-    summary: str
-    duration_ms: int | None
-    partial_effects: bool
-    captured_bytes: int | None
-    truncated: bool
-    calls: int | None  # how many calls a script made
+    size: int  # bytes kept of its result
+    age_s: int | None
+    changes_since: int  # edits and commands that ran after it
 
-class _calls_page(TypedDict):
-    rows: list[_call]
-    total: int
-    high_water: int
-    next_cursor: str | None  # pass as cursor to read on; None at the end
-
+def recall(call_id: str, /) -> Any: ...  # the dict that call returned, whole; runs nothing. For a script: call_id, truncated, reason and its printed text
+def recent_calls(*, tool: str = ..., contains: str = ..., script_id: str = ..., limit: int = ...) -> list[_call]: ...  # newest first, without this script's; contains looks in subject, tool="run_script" lists scripts
+def read_output(call_id: str, /, *, offset: int = ..., limit: int = ...) -> _page: ...  # pages of a text too long for recall
 def store(key: str, value: object, /) -> None: ...  # kept for later scripts if this script succeeds
 def load(key: str, /) -> Any: ...  # None when absent
 def delete(key: str, /) -> None: ...
 def describe_tool(name: str, /) -> str: ...
-@overload
-def read_output(call_id: str, /, *, kind: Literal["output"] = ..., offset: int = ..., limit: int = ...) -> _read_output_result: ...
-@overload  # the calls of a script, by its call id, or the scripts of a turn, by its turn id
-def read_output(id: str, /, *, kind: Literal["calls", "scripts"], limit: int = ..., cursor: str | None = ...) -> _calls_page: ...
 "#;
 
 /// A tool left out of the script API, and why.

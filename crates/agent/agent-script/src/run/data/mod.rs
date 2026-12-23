@@ -1,23 +1,21 @@
 //! Answers a script's requests for data of its own branch.
 use crate::prelude::*;
 
-use agent::{
-    BranchReads, MAX_STORE_VALUE_BYTES, OutputHandle, ScriptContext, StoreKey, StoreOp, StoreValue,
-    re_exports::{ToolCallId, TurnId},
-};
+use agent::{MAX_STORE_VALUE_BYTES, ScriptContext, StoreKey, StoreOp, StoreValue};
 use frame_protocol::{RaisedKind, SafeError, StateOperation};
 
 use crate::{
     catalog::{ScriptCatalog, full_description, nearest},
     value,
 };
-use options::{DEFAULT_LIMIT, Kind, Options};
+pub(super) use output::{body, body_size};
+pub(crate) use recall::Recalls;
 
-pub(super) use output::body;
-
-mod listing;
+mod find;
 mod options;
 mod output;
+mod recall;
+mod recent;
 
 type Answer = Result<Value, SafeError>;
 
@@ -28,6 +26,7 @@ pub(super) async fn answer(
     operation: StateOperation,
     key: String,
     value: Option<Value>,
+    recalls: &mut Recalls,
 ) -> Answer {
     match operation {
         StateOperation::Load => load(context, key).await,
@@ -40,7 +39,9 @@ pub(super) async fn answer(
             .map(|()| Value::None)
             .map_err(|error| refused(&error)),
         StateOperation::DescribeTool => describe(context, catalog, &key),
-        StateOperation::ReadOutput => read_output(context.reads(), &key, value).await,
+        StateOperation::ReadOutput => output::page(context.reads(), &key, value).await,
+        StateOperation::Recall => recall::recall(context, &key, recalls).await,
+        StateOperation::RecentCalls => recent::recent_calls(context, value).await,
     }
 }
 
@@ -106,35 +107,6 @@ fn describe(context: &ScriptContext<'_>, catalog: &ScriptCatalog, name: &str) ->
         }
     };
     Err(raise(RaisedKind::Value, message))
-}
-
-async fn read_output(reads: &dyn BranchReads, id: &str, options: Option<Value>) -> Answer {
-    let options = Options::parse(options)?;
-    let budget = u32::try_from(options.limit.unwrap_or(DEFAULT_LIMIT)).unwrap_or(u32::MAX);
-    let cursor = options.cursor.as_ref();
-    let page = match options.kind {
-        Kind::Output => {
-            let handle = call(id, "read_output takes a call id, as in result[\"call_id\"]")?;
-            return output::page(reads, handle, options.offset, options.limit).await;
-        }
-        Kind::Calls => {
-            let script = call(id, "kind=\"calls\" takes the call id of a script")?;
-            reads.read_calls(script, cursor, budget).await
-        }
-        Kind::Scripts => {
-            let turn = id
-                .parse::<TurnId>()
-                .map_err(|_error| raise(RaisedKind::Value, "kind=\"scripts\" takes a turn id"))?;
-            reads.read_scripts(turn, cursor, budget).await
-        }
-    };
-    page.map(listing::page).map_err(|error| refused(&error))
-}
-
-fn call(id: &str, expected: &str) -> Result<OutputHandle, SafeError> {
-    id.parse::<ToolCallId>()
-        .map(OutputHandle::grant)
-        .map_err(|_error| raise(RaisedKind::Value, expected))
 }
 
 fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {

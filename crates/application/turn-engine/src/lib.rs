@@ -31,8 +31,8 @@ error_base::define_error!(
 
 pub use config::{TurnConfig, TurnConfigParts};
 pub use context::{
-    AssembledContext, BlobTexts, ContextBudget, ContextInput, DEFAULT_CONTEXT_BYTES, ParentEnd,
-    UsageSample, assemble,
+    AssembledContext, BlobTexts, ContextBudget, ContextInput, CutOff, DEFAULT_CONTEXT_BYTES,
+    ParentEnd, UsageSample, assemble,
 };
 pub use convert::{
     effect_from_agent, effect_set_to_record, effect_to_agent, sub_call_status, usage_to_record,

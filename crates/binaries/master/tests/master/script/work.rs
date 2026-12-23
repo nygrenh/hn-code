@@ -100,11 +100,11 @@ ran = await tools.run_command(command="seq 1 300000; exit 3")
 print("exit", ran["exit_code"], "size", len(ran["output"]))
 print("ref", ran["call_id"])
 page = read_output(ran["call_id"], offset=0, limit=8)
-print(page["text"].split(), page["captured_bytes"])
+print(page["text"].split(), page["next_offset"], ran["size"])
 "#;
     let told = world.script(&session, code).await;
     assert!(told.contains("exit 3 size"), "{told}");
-    assert!(told.contains("['1', '2', '3', '4'] 1988895"), "{told}");
+    assert!(told.contains("['1', '2', '3', '4'] 8 1988895"), "{told}");
     assert!(!told.contains("truncated results"), "{told}");
     let id = told
         .split("ref ")
@@ -198,47 +198,6 @@ async fn a_command_that_cannot_start_does_not_block_the_next_one() {
     let code = r#"print("then", (await tools.run_command(command="echo script"))["output"])"#;
     let told = world.script(&session, code).await;
     assert!(told.contains("then script"), "{told}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_later_turn_lists_the_calls_of_an_earlier_script() {
-    let world = World::new(Defaults::Allow).await;
-    let session = world.session("agent").await;
-    let code = r#"
-await tools.read_file(path="README")
-ran = await tools.run_command(command="echo out; exit 4")
-"#;
-    world.script(&session, code).await;
-    let turn = world.history(&session).await.finished()["turn"]
-        .as_str()
-        .expect("turn id")
-        .to_owned();
-    let code = format!(
-        r#"
-script = read_output({turn:?}, kind="scripts")["rows"][0]
-print("script", script["tool"], script["calls"])
-page = read_output(script["call_id"], kind="calls", limit=5000)
-rows = page["rows"]
-while page["next_cursor"]:
-    page = read_output(script["call_id"], kind="calls", limit=5000, cursor=page["next_cursor"])
-    rows += page["rows"]
-print([(row["tool"], row["status"], row["exit_code"]) for row in rows], page["total"])
-print("kept", read_output(rows[1]["call_id"])["text"])
-"#
-    );
-    let told = world.script(&session, &code).await;
-    assert!(told.contains("script run_script 2"), "{told}");
-    assert!(
-        told.contains("[('read_file', 'ok', None), ('run_command', 'error', 4)] 2"),
-        "{told}"
-    );
-    assert!(told.contains("kept out"), "{told}");
-    let other = world.session("agent").await;
-    let foreign = format!("read_output({turn:?}, kind=\"scripts\")");
-    world.model.script(&foreign);
-    world.turn(&other).await;
-    let told = world.model.last_result();
-    assert!(told.contains("Error"), "another session's turn: {told}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

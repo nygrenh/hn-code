@@ -244,6 +244,7 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                 partial_effects: work_queue::Effects::None,
                 child_digest: None,
                 capture: None,
+                result: None,
                 store_manifest: None,
                 requested_seq: seq,
                 started_seq: None,

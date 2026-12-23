@@ -160,6 +160,7 @@ pub fn tool_record(
         partial_effects: session::re_exports::Effects::None,
         child_digest: None,
         capture: None,
+        result: None,
         store_manifest: None,
         requested_seq: seq(),
         started_seq: None,
@@ -652,6 +653,7 @@ impl FakePort {
                     partial_effects: session::re_exports::Effects::None,
                     child_digest: None,
                     capture: None,
+                    result: None,
                     store_manifest: None,
                     requested_seq: seq(),
                     started_seq: None,
@@ -731,7 +733,7 @@ impl TurnPort for FakePort {
         })
     }
     fn parent_end(&self) -> BoxFuture<'_, Result<Option<hn_code_turn_engine::ParentEnd>, Error>> {
-        Box::pin(async { Ok(self.state.lock().expect("lock").parent_end) })
+        Box::pin(async { Ok(self.state.lock().expect("lock").parent_end.clone()) })
     }
     fn child_digest(
         &self,
@@ -1117,26 +1119,17 @@ impl agent::BranchReads for FakeResources {
         Box::pin(async { Ok(agent::RangeRead::new(Vec::new(), 0)) })
     }
 
-    fn read_calls<'a>(
-        &'a self,
-        _parent: agent::OutputHandle,
-        _cursor: Option<&'a agent::PageCursor>,
-        _byte_limit: u32,
-    ) -> BoxFuture<'a, Result<agent::CallPage, agent::Error>> {
-        Box::pin(async {
-            Err(agent::Error::new(
-                agent::ErrorKind::InvalidRequest,
-                "not granted",
-            ))
-        })
+    fn find_calls(
+        &self,
+        _query: agent::CallQuery,
+    ) -> BoxFuture<'_, Result<Vec<agent::CallRow>, agent::Error>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn read_scripts<'a>(
-        &'a self,
-        _turn: agent::re_exports::TurnId,
-        _cursor: Option<&'a agent::PageCursor>,
-        _byte_limit: u32,
-    ) -> BoxFuture<'a, Result<agent::CallPage, agent::Error>> {
+    fn read_result(
+        &self,
+        _handle: agent::OutputHandle,
+    ) -> BoxFuture<'_, Result<agent::KeptResult, agent::Error>> {
         Box::pin(async {
             Err(agent::Error::new(
                 agent::ErrorKind::InvalidRequest,

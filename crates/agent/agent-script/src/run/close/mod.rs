@@ -43,7 +43,14 @@ where
                 (intent.kind == CallKind::Effect).then_some((intent.call_id, intent.name))
             }
         };
-        let rest = async { while self.open.next().await.is_some() {} };
+        let (open, finished) = (&mut self.open, &mut self.kept);
+        let rest = async {
+            while let Some(outcome) = open.next().await {
+                if let Some(kept) = outcome.ok().and_then(|ready| ready.kept) {
+                    finished.add(kept);
+                }
+            }
+        };
         // Children that do not close in time stay with the engine.
         let limit = Instant::now() + self.limits.drain;
         let drained = timeout_at(limit, async { tokio::join!(last, rest) }).await;
@@ -61,6 +68,8 @@ where
         };
         Finished {
             failures: self.failures.line(raised),
+            kept: self.kept.lines(&stop),
+            recalled: self.recalls.lines(),
             stop,
             output: self.printed || self.value,
             undelivered: self.children.undelivered(),

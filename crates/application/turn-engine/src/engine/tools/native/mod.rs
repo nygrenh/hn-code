@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
-use agent::{OutputHandle, SubCallOutcome, Tool, ToolContext, ToolOutcome};
+use agent::{CallIdPrefix, OutputHandle, SubCallOutcome, Tool, ToolContext, ToolOutcome};
 use session::{
     ToolDecision,
     re_exports::{
@@ -293,11 +293,10 @@ async fn invoke(
     };
     let past_deadline = || {
         let text = format!(
-            "{} ran past its deadline of {} s; read what it captured with \
-             print(read_output(\"{}\")[\"text\"])",
+            "{} ran past its deadline of {} s; recall(\"{}\") gives what it wrote before that",
             child.name,
             child.deadline.as_secs(),
-            child.id,
+            CallIdPrefix::short(child.id),
         );
         intake.abort(AbortReason::Deadline, text);
     };

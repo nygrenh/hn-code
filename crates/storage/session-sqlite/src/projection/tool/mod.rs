@@ -12,9 +12,11 @@ use crate::columns::{
 
 use super::one_row;
 
+mod heads;
 mod page;
 pub(crate) mod progress;
 mod read;
+mod result;
 
 pub(crate) use read::{read_running_tool_calls, read_tool_calls, select_tool_call};
 
@@ -170,6 +172,10 @@ pub(super) async fn end(
         .map(serde_base::encode)
         .transpose()
         .stored(ENTITY, "capture")?;
+    let result::Columns {
+        encoded: result,
+        blob: result_blob,
+    } = result::columns(event.result.as_ref())?;
     let output_media = event.output.as_ref().map(|value| value.media_type.as_str());
     let manifest_media = event
         .store_manifest
@@ -183,8 +189,9 @@ pub(super) async fn end(
         "UPDATE tool_calls SET state = 'completed', status = ?1, exit_code = ?2, summary = ?3,
            output_blob = ?4, output_preview = ?5, output_truncated = ?6, diff_blob = ?7,
            diff_files = ?8, diff_insertions = ?9, diff_deletions = ?10, duration_ms = ?11,
-           completed_seq = ?12, partial_effects = ?13, child_digest = ?14, store_manifest = ?15, capture = ?16, output_media_type = ?17, diff_media_type = ?18, manifest_media_type = ?19
-         WHERE tool_call_id = ?20 AND state <> 'completed'",
+           completed_seq = ?12, partial_effects = ?13, child_digest = ?14, store_manifest = ?15, capture = ?16, output_media_type = ?17, diff_media_type = ?18, manifest_media_type = ?19,
+           result = ?20, result_blob = ?21
+         WHERE tool_call_id = ?22 AND state <> 'completed'",
         status,
         exit_code,
         summary,
@@ -204,6 +211,8 @@ pub(super) async fn end(
         output_media,
         diff.media_type,
         manifest_media,
+        result,
+        result_blob,
         id,
     )
     .execute(&mut *conn)

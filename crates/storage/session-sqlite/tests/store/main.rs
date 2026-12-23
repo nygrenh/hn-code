@@ -13,6 +13,7 @@ mod schema_macros;
 
 mod approvals;
 mod blobs;
+mod calls;
 mod children;
 mod completion;
 mod fence;

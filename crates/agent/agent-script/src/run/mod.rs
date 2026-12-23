@@ -20,7 +20,9 @@ use calls::Ready;
 use children::Children;
 use clock::ComputeClock;
 use cuts::Cuts;
+use data::Recalls;
 use failures::Failures;
+use kept::KeptCalls;
 
 mod admission;
 mod calls;
@@ -31,6 +33,7 @@ mod close;
 mod cuts;
 mod data;
 mod failures;
+mod kept;
 
 /// Memory all held and queued calls may take.
 const MAX_PENDING_BYTES: usize = 32 * 1024 * 1024;
@@ -91,6 +94,10 @@ pub(crate) struct Finished {
     pub(crate) cuts: Cuts,
     /// One line on the failed calls the script went on after.
     pub(crate) failures: Option<String>,
+    /// Lines that name the calls whose results can be recalled.
+    pub(crate) kept: Vec<String>,
+    /// Lines on recalled results that may be stale.
+    pub(crate) recalled: Vec<String>,
     /// Names of effects that never started, in call order.
     pub(crate) unstarted: Vec<String>,
 }
@@ -116,6 +123,8 @@ pub(crate) struct Run<'a, R, W> {
     children: Children<'a>,
     cuts: Cuts,
     failures: Failures,
+    kept: KeptCalls,
+    recalls: Recalls,
     printed: bool,
     /// Whether the final value began.
     value: bool,
@@ -146,6 +155,8 @@ where
             children: Children::new(context.sub_calls()),
             cuts: Cuts::default(),
             failures: Failures::default(),
+            kept: KeptCalls::default(),
+            recalls: Recalls::default(),
             printed: false,
             value: false,
         }
@@ -210,7 +221,10 @@ where
                 self.admitted(&intent, admitted)
             }
             Some(outcome) = self.open.next() => {
-                let ready = outcome?;
+                let mut ready = outcome?;
+                if let Some(kept) = ready.kept.take() {
+                    self.kept.add(kept);
+                }
                 self.ready.insert(ready.result.call_id, ready);
                 Ok(())
             }
@@ -243,7 +257,15 @@ where
                 value,
             } => {
                 self.clock.pause();
-                let result = data::answer(self.context, self.catalog, operation, key, value).await;
+                let result = data::answer(
+                    self.context,
+                    self.catalog,
+                    operation,
+                    key,
+                    value,
+                    &mut self.recalls,
+                )
+                .await;
                 self.reply(Message::StateResult { request_id, result })
                     .await
             }
@@ -316,6 +338,7 @@ where
             kept = output.print(RESULT_HEADER);
         }
         self.printed |= !final_value;
+        self.kept.printed(text);
         if kept == OutputWrite::Truncated || output.print(text) == OutputWrite::Truncated {
             return Err(Stop::Failed(format!(
                 "the script printed more than its {} byte output limit; print less or store a summary",

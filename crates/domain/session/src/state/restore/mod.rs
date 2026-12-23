@@ -303,6 +303,7 @@ fn restore_tools(
             || call.status.is_some()
             || call.child_digest.is_some()
             || call.capture.is_some()
+            || call.result.is_some()
             || call.store_manifest.is_some()
             || call.output.is_some()
             || call.partial_effects != work_queue::Effects::None

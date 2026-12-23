@@ -22,8 +22,10 @@ pub use values::{
     SessionSnapshot, SessionSummary, TitleOrigin,
 };
 
+mod calls;
 mod script;
 mod values;
+pub use calls::{CallFilter, CallHead, subject_text};
 pub use script::{ChildCursor, ChildPage, OpenChildren, ParentTurn, ScriptCursor, ScriptPage};
 
 /// Which durable approval rows are selected.
@@ -256,6 +258,19 @@ pub trait SessionDb: Send + Sync {
         cursor: Option<ScriptCursor>,
         byte_limit: u32,
     ) -> BoxFuture<'_, Result<ScriptPage, Error>>;
+
+    /// Reads up to `limit` calls that `filter` selects on the branch ending in `leaf`,
+    /// newest request first.
+    ///
+    /// Reads only the subjects of the calls it passes over; the caller's deadline bounds that.
+    /// # Errors
+    /// Only the common errors; an unknown leaf has no calls.
+    fn branch_calls(
+        &self,
+        leaf: TurnId,
+        filter: CallFilter,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<CallHead>, Error>>;
 
     /// Reads one authoritative tool row by call identity.
     ///

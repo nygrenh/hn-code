@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tool_calls SET result = x'00' WHERE result IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "d9dfd6b9f5e5befed5dbd067ae3d6935f364225ce3b1592b19bf5e7e622ba08d"
+}

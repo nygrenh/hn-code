@@ -12,12 +12,17 @@ use crate::{
 };
 
 mod invocation;
+mod result;
 mod tool;
 pub use invocation::{
     ApprovalScope, CaptureLoss, CaptureState, ToolCapture, ToolDeadline, ToolSubject,
 };
 pub use names::{AttachmentName, GitRev, MediaType};
 pub use replay::{REPLAY_MEDIA_TYPE, ReplayBody, ReplayContent};
+pub use result::{
+    MAX_INLINE_RESULT_BYTES, MAX_RESULT_BYTES, RESULT_MEDIA_TYPE, ResultContent, ResultField,
+    ResultFields, ResultRecords, ResultScalar, ResultValue, ToolResult,
+};
 pub use tool::{
     ChildDigest, ChildGroup, ChildGroupCounts, NotableChild, RoundAdmission, RoundCutoff,
     ToolOrigin,

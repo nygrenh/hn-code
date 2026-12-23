@@ -318,6 +318,11 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             } else if event.output.is_some() {
                 return Err(violated(ValidationRule::InvalidToolCallState));
             }
+            if event.result.is_some()
+                && (tool.phase != ToolPhase::Running || tool.decision == ToolDecision::Delegated)
+            {
+                return Err(violated(ValidationRule::InvalidToolCallState));
+            }
             if event.exit_code.is_some() && tool.phase != ToolPhase::Running {
                 return Err(violated(ValidationRule::InvalidToolCallState));
             }

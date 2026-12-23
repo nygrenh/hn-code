@@ -7,7 +7,7 @@ use ruff_python_ast::{
 };
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
-const RESERVED: [&str; 7] = [
+const RESERVED: [&str; 9] = [
     "tools",
     "print",
     "store",
@@ -15,6 +15,8 @@ const RESERVED: [&str; 7] = [
     "delete",
     "describe_tool",
     "read_output",
+    "recall",
+    "recent_calls",
 ];
 
 /// Returns located findings, one per line; empty when there are none.

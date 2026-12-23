@@ -154,7 +154,6 @@ async fn a_turn_learns_how_a_parent_left_out_of_its_context_ended() {
     let failed = enqueue(&handle, &"long ".repeat(800)).await;
     let row = harness.wait_item(failed, ItemState::is_terminal).await;
     assert_eq!(row.state().kind(), StateKind::Failed);
-    let turn = finished(&events(&handle).await)[0].turn_id;
     let next = enqueue(&handle, "two").await;
     let row = harness.wait_item(next, ItemState::is_terminal).await;
     assert_eq!(row.state(), &ItemState::Succeeded);
@@ -167,10 +166,7 @@ async fn a_turn_learns_how_a_parent_left_out_of_its_context_ended() {
             _ => None,
         })
         .collect();
-    assert!(
-        sent.contains(&format!("the previous turn {turn} failed")),
-        "{sent}"
-    );
+    assert!(sent.contains("the previous turn failed"), "{sent}");
     assert!(!sent.contains("long long"), "the parent itself is left out");
 }
 

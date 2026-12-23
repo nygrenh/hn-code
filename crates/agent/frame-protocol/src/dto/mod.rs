@@ -3,7 +3,7 @@ use crate::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
-pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-3");
+pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-4");
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 32 * 1024;
 pub const MAX_TEXT_BYTES: usize = 32 * 1024 * 1024;
@@ -178,6 +178,8 @@ pub enum StateOperation {
     Delete,
     DescribeTool,
     ReadOutput,
+    Recall,
+    RecentCalls,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum TerminalStatus {

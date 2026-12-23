@@ -134,22 +134,23 @@ impl BranchReads for NoReads {
         Box::pin(async { Err(Error::new(ErrorKind::InvalidRequest, "not granted")) })
     }
 
-    fn read_calls<'a>(
-        &'a self,
-        _parent: hn_code_agent::OutputHandle,
-        _cursor: Option<&'a hn_code_agent::PageCursor>,
-        _byte_limit: u32,
-    ) -> BoxFuture<'a, Result<hn_code_agent::CallPage, Error>> {
-        Box::pin(async { Err(Error::new(ErrorKind::InvalidRequest, "not granted")) })
+    fn find_calls(
+        &self,
+        _query: hn_code_agent::CallQuery,
+    ) -> BoxFuture<'_, Result<Vec<hn_code_agent::CallRow>, Error>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn read_scripts<'a>(
-        &'a self,
-        _turn: hn_code_agent::re_exports::TurnId,
-        _cursor: Option<&'a hn_code_agent::PageCursor>,
-        _byte_limit: u32,
-    ) -> BoxFuture<'a, Result<hn_code_agent::CallPage, Error>> {
-        Box::pin(async { Err(Error::new(ErrorKind::InvalidRequest, "not granted")) })
+    fn read_result(
+        &self,
+        _handle: hn_code_agent::OutputHandle,
+    ) -> BoxFuture<'_, Result<hn_code_agent::KeptResult, Error>> {
+        Box::pin(async {
+            Err(Error::new(
+                hn_code_agent::ErrorKind::InvalidRequest,
+                "not granted",
+            ))
+        })
     }
 }
 

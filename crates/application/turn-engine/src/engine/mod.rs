@@ -212,11 +212,11 @@ impl<'a> Run<'a> {
             current: Some(self.spec.turn_id),
         };
         let view = self.guard(self.ports.port.read_branch(limits)).await?;
-        let parent = match self.parent {
+        let parent = match self.parent.take() {
             Some(parent) => parent,
             None => self.guard(self.ports.port.parent_end()).await?,
         };
-        self.parent = Some(parent);
+        self.parent = Some(parent.clone());
         let blob_texts = self
             .blob_texts(&view, budget.effective_bytes(), caps.replay_format)
             .await?;

@@ -50,6 +50,18 @@ async fn findings_are_located_and_hinted() {
         ("x = {}\nx['k']", &["script.py:2:", "KeyError"]),
         ("raise ValueError()", &["ValueError (no message)"]),
         (
+            "import json\njson.loads('[1, 2]\\nwarning: late')",
+            &["line 2 column 1 (char 7); near \"[1, 2]\\nwarning: late\""],
+        ),
+        (
+            "import json\njson.loads('')",
+            &["Expecting value: line 1 column 1 (char 0); the text is empty"],
+        ),
+        (
+            "ids = ['x']\nprint(sorted(recall(i) for i in ids))",
+            &["cannot suspend", "use a list comprehension or a loop here"],
+        ),
+        (
             "import asyncio\nawait asyncio.gather(tools.read_file(path='a'), return_exceptions=True)",
             &["try/except"],
         ),

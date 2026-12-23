@@ -5,9 +5,12 @@
 )]
 use crate::prelude::*;
 
+use std::sync::Arc;
+
 use agent::Effect;
 use serde_json::json;
 use session::re_exports::{Content, ToolStatus};
+use turn_engine::ContextBudget;
 use work_queue::{ItemState, TurnPayload};
 
 use super::super::{
@@ -70,7 +73,7 @@ async fn a_script_reads_ancestor_output_and_never_a_sibling_branchs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_script_pages_the_calls_of_ancestor_scripts_and_never_a_sibling_branchs() {
+async fn a_script_finds_the_calls_of_ancestor_scripts_and_never_a_sibling_branchs() {
     let calls = json!([
         ["read", "{}"],
         ["read", "{}"],
@@ -93,13 +96,13 @@ async fn a_script_pages_the_calls_of_ancestor_scripts_and_never_a_sibling_branch
 
     harness
         .provider
-        .push(script_round("list", json!({"list": turn.to_string()})));
+        .push(script_round("list", json!({"list": true})));
     harness.provider.push(text_round("second"));
     let second = enqueue(&handle, "list").await;
     harness
         .wait_item(second, |state| state == &ItemState::Succeeded)
         .await;
-    let ids = json!({"unlisted": [turn.to_string(), parent.to_string()]});
+    let ids = json!({"unlisted": parent.to_string()});
     harness.provider.push(script_round("sibling", ids));
     harness.provider.push(text_round("third"));
     let sibling = try_submit(&handle, turn_lane(TurnPayload::Regenerate { turn }))
@@ -123,12 +126,38 @@ async fn a_script_pages_the_calls_of_ancestor_scripts_and_never_a_sibling_branch
     assert_eq!(
         String::from_utf8(bytes.expect("stored")).expect("text"),
         concat!(
-            "script Ended(Error) Some(4)\n",
-            "0 read Ended(Ok) true None\n",
-            "1 read Ended(Ok) true None\n",
-            "2 read Ended(Ok) true None\n",
-            "3 absent Ended(NotPermitted) false None\n",
-            "pages 2\n"
+            "script Ended(Error) false\n",
+            "absent Ended(NotPermitted) false 0\n",
+            "read Ended(Ok) true 0\n",
+            "read Ended(Ok) true 0\n",
         )
     );
+}
+
+/// Its ids are gone from the request, so only a search can find the calls of the old turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_finds_the_calls_of_a_turn_that_left_the_context() {
+    let scripts = vec![
+        script_round("many", json!([["read", "{}"]])),
+        text_round("first"),
+        script_round("list", json!({"list": true})),
+        text_round("second"),
+    ];
+    let mut harness = Harness::new(scripts, config(|_| {})).await;
+    harness.with_tools(vec![tool("read", Effect::ReadWorkspace, Act::Reply)]);
+    let models = Arc::get_mut(&mut harness.models).expect("not shared yet");
+    models.budget = ContextBudget::new(5000);
+    let (handle, _exit) = harness.start().await;
+    for text in ["long ".repeat(800), "next".to_owned()] {
+        let item = enqueue(&handle, &text).await;
+        harness
+            .wait_item(item, |state| state == &ItemState::Succeeded)
+            .await;
+    }
+    let requests = harness.provider.requests.lock().expect("lock").clone();
+    let last = requests.last().expect("request");
+    assert!(!format!("{:?}", last.messages()).contains("many"));
+    let recorded = events(&handle).await;
+    let listed = parents(&recorded)[1].output_preview.as_str();
+    assert_eq!(listed, "script Ended(Ok) false\nread Ended(Ok) true 0\n");
 }

@@ -43,6 +43,7 @@ use tool::ToolSlot;
 pub(crate) use tool::lock_mode;
 
 mod operation;
+mod parent;
 mod script;
 mod spool;
 mod tool;
@@ -387,17 +388,10 @@ impl TurnPort for ActorTurnPort {
 
     fn parent_end(&self) -> BoxFuture<'_, Result<Option<ParentEnd>, turn_engine::Error>> {
         Box::pin(async move {
-            let parent = timeout(self.store_deadline, self.db.parent_turn(self.turn))
+            timeout(self.store_deadline, parent::end(&*self.db, self.turn))
                 .await
                 .map_err(|_elapsed| port_error("parent turn read timed out"))?
-                .map_err(|source| turn_engine::Error::port("parent turn read failed", source))?;
-            Ok(parent.map(|parent| ParentEnd {
-                turn: parent.turn,
-                state: parent.state,
-                failure_class: parent.failure_class,
-                effects: parent.effects,
-                omitted_calls: parent.omitted_calls,
-            }))
+                .map_err(|source| turn_engine::Error::port("parent turn read failed", source))
         })
     }
 

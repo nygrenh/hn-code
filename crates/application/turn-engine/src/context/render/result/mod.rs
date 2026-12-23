@@ -5,6 +5,7 @@
 )]
 use crate::prelude::*;
 
+use agent::CallIdPrefix;
 use session::{
     ToolCallRecord,
     re_exports::{ChildDigest, ChildGroup, RecordEffects, ToolStatus},
@@ -112,8 +113,9 @@ fn output(call: &ToolCallRecord, texts: &BlobTexts, ok: bool, lines: &mut Vec<St
     let mut note = format!("[stdout truncated: {captured} bytes captured{original}");
     if captured > 0 {
         note.push_str(&format!(
-            "; read them in a script with print(read_output(\"{}\", offset=0)[\"text\"])",
-            call.tool_call_id
+            ". Do not print them all again: filter them in a new script, for example \
+             print([line for line in recall(\"{}\")[\"text\"].splitlines() if \"error\" in line][:40])",
+            CallIdPrefix::short(call.tool_call_id)
         ));
     }
     note.push(']');
@@ -148,7 +150,13 @@ fn children(call: &ToolCallRecord, digest: &ChildDigest, ok: bool, lines: &mut V
             counts.join(", ")
         ));
     }
+    let summary = call.summary.as_ref().map_or("", |text| text.as_str());
     for child in digest.notable.iter() {
+        let id = CallIdPrefix::short(child.id);
+        // The script's own notes already name this call.
+        if summary.contains(&format!("recall(\"{id}\")]")) {
+            continue;
+        }
         let exit = child
             .exit_code
             .map_or_else(String::new, |code| format!(", exit code {code}"));
@@ -162,7 +170,7 @@ fn children(call: &ToolCallRecord, digest: &ChildDigest, ok: bool, lines: &mut V
             child.ordinal,
             group(child.group),
             status(child.status),
-            child.id
+            id
         ));
     }
     if digest.notable_omitted > 0 {
@@ -194,8 +202,8 @@ fn children(call: &ToolCallRecord, digest: &ChildDigest, ok: bool, lines: &mut V
     }
     if digest.notable_omitted > 0 || (!ok && digest.total > 0) {
         lines.push(format!(
-            "[list the calls in a script with read_output(\"{}\", kind=\"calls\")]",
-            call.tool_call_id
+            "[recent_calls(script_id=\"{}\") in a script lists its calls]",
+            CallIdPrefix::short(call.tool_call_id)
         ));
     }
 }

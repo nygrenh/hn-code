@@ -2,7 +2,6 @@
 use crate::prelude::*;
 
 use base::BoxFuture;
-use id_base::TurnId;
 use std::fmt;
 
 /// Largest bytes of one range read, the frame bound of the helper protocol.
@@ -120,35 +119,24 @@ pub trait BranchReads: Send + Sync {
         range: ByteRange,
     ) -> BoxFuture<'a, Result<RangeRead, Error>>;
 
-    /// Lists the calls script `parent` made, by ordinal, never-started ones included.
+    /// Finds calls of the current branch, newest first.
     ///
-    /// The first page takes no `cursor` and fixes how many rows are listed; later
-    /// calls need a fresh first page. `byte_limit` bounds the encoded rows.
+    /// Leaves out the asking script and its calls, unless `query` names an id.
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::InvalidRequest`] when `parent` is not a script on the
-    /// current branch ancestry, `cursor` belongs to another listing, or
-    /// `byte_limit` is too small for the next row; [`ErrorKind::Blobs`] when the
-    /// rows cannot be read. Read-only; dropping the future has no effect.
-    fn read_calls<'a>(
-        &'a self,
-        parent: OutputHandle,
-        cursor: Option<&'a PageCursor>,
-        byte_limit: u32,
-    ) -> BoxFuture<'a, Result<CallPage, Error>>;
+    /// Returns [`ErrorKind::Blobs`] when the rows cannot be read in time.
+    /// Read-only; dropping the future has no effect.
+    fn find_calls(&self, query: CallQuery) -> BoxFuture<'_, Result<Vec<CallRow>, Error>>;
 
-    /// Lists the scripts of `turn`, oldest first; paged like [`Self::read_calls`].
+    /// Reads what is kept of the ended call `handle` names.
     ///
     /// # Errors
     ///
-    /// As [`Self::read_calls`], with `turn` in place of the parent.
-    fn read_scripts<'a>(
-        &'a self,
-        turn: TurnId,
-        cursor: Option<&'a PageCursor>,
-        byte_limit: u32,
-    ) -> BoxFuture<'a, Result<CallPage, Error>>;
+    /// Returns [`ErrorKind::InvalidRequest`] for a call that does not exist, is on another
+    /// branch or has not ended, and [`ErrorKind::Blobs`] when its result is lost or cannot
+    /// be read. Read-only; dropping the future has no effect.
+    fn read_result(&self, handle: OutputHandle) -> BoxFuture<'_, Result<KeptResult, Error>>;
 }
 
 /// A validated store key.

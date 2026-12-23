@@ -1,0 +1,46 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH RECURSIVE branch(turn_id, parent_turn_id) AS (\n             SELECT turn_id, parent_turn_id FROM turns WHERE turn_id = ?1\n             UNION ALL\n             SELECT t.turn_id, t.parent_turn_id FROM turns t JOIN branch b ON t.turn_id = b.parent_turn_id\n           )\n           SELECT c.tool_call_id AS \"tool_call_id!: Vec<u8>\", c.subject AS \"subject!: Vec<u8>\", c.requested_seq AS \"requested_seq!: i64\"\n           FROM tool_calls c\n           WHERE c.turn_id IN (SELECT turn_id FROM branch)\n             AND c.requested_seq < ?2\n             AND (?3 IS NULL OR c.tool_call_id BETWEEN ?3 AND ?4)\n             AND (?5 IS NULL OR c.turn_id = ?5)\n             AND (?6 IS NULL OR c.parent_tool_call_id = ?6)\n             AND (?7 IS NULL OR c.tool_name = ?7)\n             AND (?8 IS NULL OR (c.tool_call_id <> ?8 AND c.parent_tool_call_id IS NOT ?8))\n             AND (?9 OR c.origin = 'script')\n           ORDER BY c.requested_seq DESC LIMIT ?10",
+  "describe": {
+    "columns": [
+      {
+        "name": "tool_call_id!: Vec<u8>",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "tool_call_id"
+          }
+        }
+      },
+      {
+        "name": "subject!: Vec<u8>",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "requested_seq!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "requested_seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "0194dea3b5b4c817a344ffa9dd4b103a4b5ff80d395f360e5ab47dfa3d2f135b"
+}

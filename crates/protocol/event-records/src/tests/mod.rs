@@ -6,7 +6,7 @@ use time_base::Timestamp;
 use crate::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, ArgsContent, BlobRef,
     BlockAborted, BlockCompleted, BlockStarted, BoundedText, Content, Criticality, MAX_EVENT_BYTES,
-    Mode, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, ReplayBody,
+    Mode, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, ReplayBody, ResultContent,
     RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet,
     ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UserMessage,
     WorkspaceActionFinished, WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
@@ -147,6 +147,12 @@ fn max_content_choice_is_the_larger_variant() {
     let len = |value: &dyn erased::Encode| value.encoded_len();
     assert!(len(&Content::max_instance()) > len(&blob));
     assert!(len(&ArgsContent::max_instance()) > len(&args_blob));
+    let result_blob = ResultContent::Blob(BlobRef::max_instance());
+    assert!(len(&ResultContent::max_instance()) > len(&result_blob));
+    assert_eq!(
+        len(&crate::ResultFields::max_instance()),
+        crate::MAX_INLINE_RESULT_BYTES
+    );
     let replay_blob = ReplayBody::Blob(BlobRef::max_instance());
     assert!(len(&ReplayBody::max_instance()) > len(&replay_blob));
 }

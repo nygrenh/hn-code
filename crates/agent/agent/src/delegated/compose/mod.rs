@@ -111,7 +111,7 @@ impl ToolComposition {
             .filter(|descriptor| allowed(descriptor))
             .cloned()
             .collect();
-        CallableSet::try_new(kept)
+        Ok(CallableSet::try_new(kept)?.with_known(self.native.descriptors()))
     }
 
     /// Returns the delegated tool's prompt text for `callables`.

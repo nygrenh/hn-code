@@ -5,8 +5,8 @@ use frame_protocol::Catalog;
 use monty::MontyRun;
 use monty_type_checking::{SourceFile, TypeChecker};
 use monty_types::{
-    CompileOptions, DateTimeSource, MontyException, OsPolicy, ProcessTime, RandomSeed, RandomStart,
-    SleepMode, TypeCheckingConfig, TypeCheckingFormat,
+    CompileOptions, DateTimeSource, JsonErrorData, MontyException, OsPolicy, ProcessTime,
+    RandomSeed, RandomStart, SleepMode, TypeCheckingConfig, TypeCheckingFormat,
 };
 
 use super::GLOBALS;
@@ -16,6 +16,8 @@ const STUBS: &str = "tools_stub.pyi";
 const MAX_NESTING: usize = 4096;
 /// Most diagnostics reported at once.
 const MAX_FINDINGS: usize = 8;
+/// Characters shown on each side of a parse error.
+const NEAR: usize = 30;
 
 pub(super) fn prepare(source: &str, catalog: &Catalog) -> Result<(MontyRun, CallSites), Error> {
     monty::type_check_nesting_exception(source, SCRIPT, MAX_NESTING).map_err(rejected)?;
@@ -52,10 +54,13 @@ pub(super) fn prepare(source: &str, catalog: &Catalog) -> Result<(MontyRun, Call
 
 /// Renders an exception as one located line, like the type checker's findings.
 pub(super) fn located(error: &MontyException) -> String {
-    let summary = match error.message() {
+    let mut summary = match error.message() {
         Some(message) if !message.trim().is_empty() => error.summary(),
         _ => format!("{} (no message)", error.exc_type()),
     };
+    if let Some(near) = error.json_data().and_then(near) {
+        summary.push_str(&near);
+    }
     error
         .traceback()
         .iter()
@@ -70,6 +75,18 @@ pub(super) fn located(error: &MontyException) -> String {
                 )
             },
         )
+}
+
+/// Shows the text around a parse error; a document too large to be kept shows none.
+fn near(error: &JsonErrorData) -> Option<String> {
+    let document = error.doc.as_ref()?;
+    let start = error.pos.saturating_sub(NEAR);
+    let excerpt: String = document.chars().skip(start).take(2 * NEAR).collect();
+    Some(if excerpt.is_empty() {
+        "; the text is empty".to_owned()
+    } else {
+        format!("; near {excerpt:?}")
+    })
 }
 
 fn rejected(error: MontyException) -> Error {

@@ -9,10 +9,11 @@ pub use event_records::{
     BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, CaptureLoss, CaptureState,
     ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile, DiffSummary, EffectSet,
     Effects as RecordEffects, EncodedRecord, EventHash, EventKind, EventRecord, EventSeq,
-    FinishReason, MediaType, ModelCallStatus, NotableChild, REPLAY_MEDIA_TYPE, RecoveryReason,
-    ReplayBody, ReplayContent, RoundAdmission, RoundCutoff, StopResult,
-    StopScope as StoredStopScope, StopTarget, ToolCapture, ToolDeadline, ToolOrigin, ToolStatus,
-    ToolSubject, Usage, re_exports::PicoUsd,
+    FinishReason, MediaType, ModelCallStatus, NotableChild, REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE,
+    RecoveryReason, ReplayBody, ReplayContent, ResultContent, ResultField, ResultFields,
+    ResultRecords, ResultScalar, ResultValue, RoundAdmission, RoundCutoff, StopResult,
+    StopScope as StoredStopScope, StopTarget, ToolCapture, ToolDeadline, ToolOrigin, ToolResult,
+    ToolStatus, ToolSubject, Usage, re_exports::PicoUsd,
 };
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, DeviceId, EventId, IdempotencyKey, ItemId, MasterId, MessageId,

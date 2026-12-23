@@ -473,7 +473,7 @@ class Metrics(unittest.TestCase):
 
     def test_scripts_that_recover_data_are_counted(self) -> None:
         trial = Trial()
-        sources = ('print(read_output("x")["text"])', 'load("x")', "json.load(x); my_load(x)", 'load("y")')
+        sources = ('print(read_output("x")["text"])', 'load("x")', "json.load(x); my_load(x)", 'load("y")', 'recall("x")')
         messages: list[dict[str, object]] = []
         for number, code in enumerate(sources):
             result = "tool call failed\nNo tool calls ran." if number == 3 else "ok; 0.1 s"
@@ -484,6 +484,7 @@ class Metrics(unittest.TestCase):
         trial.recording.conversation = {"messages": messages}
         found = measure(trial)
         self.assertEqual((found["scripts_reading_output"], found["scripts_loading_values"]), (1, 1))
+        self.assertEqual(found["scripts_recalling_results"], 1)
 
     def test_calls_of_an_unfinished_turn_are_unknown(self) -> None:
         trial = self.scripted([child("read_file", "{}")])

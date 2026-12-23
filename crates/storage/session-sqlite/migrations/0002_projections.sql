@@ -202,6 +202,8 @@ CREATE TABLE tool_calls (
   deadline_class   BLOB NULL CHECK (length(deadline_class) <= 64),
   deadline_ms      INTEGER NULL CHECK (deadline_ms >= 0),
   capture          BLOB NULL CHECK (length(capture) <= 32768),
+  result           BLOB NULL CHECK (length(result) BETWEEN 1 AND 4352),
+  result_blob      BLOB NULL REFERENCES blobs(digest),
   args_inline      TEXT NULL CHECK (length(CAST(args_inline AS BLOB)) <= 16384),
   args_blob        BLOB NULL REFERENCES blobs(digest),
   args_media_type TEXT NULL CHECK (length(args_media_type) BETWEEN 3 AND 127),
@@ -252,6 +254,8 @@ CREATE TABLE tool_calls (
   CHECK ((state = 'completed') = (completed_seq IS NOT NULL)),
   CHECK (state <> 'running' OR started_seq IS NOT NULL),
   CHECK (output_blob IS NULL OR capture IS NOT NULL),
+  CHECK (result_blob IS NULL OR result IS NOT NULL),
+  CHECK (result IS NULL OR (state = 'completed' AND started_seq IS NOT NULL AND decision <> 'delegated')),
   CHECK ((diff_blob IS NULL) = (diff_files IS NULL)),
   CHECK ((diff_blob IS NULL) = (diff_insertions IS NULL)),
   CHECK ((diff_blob IS NULL) = (diff_deletions IS NULL)),
@@ -263,6 +267,8 @@ CREATE INDEX tool_calls_active ON tool_calls(turn_id, round, ordinal) WHERE stat
 CREATE INDEX tool_calls_by_turn ON tool_calls(turn_id, round, ordinal);
 CREATE UNIQUE INDEX tool_calls_model_ordinal ON tool_calls(turn_id, round, ordinal) WHERE origin = 'model';
 CREATE INDEX tool_calls_scripts ON tool_calls(turn_id, requested_seq) WHERE origin = 'model' AND tool_name = 'run_script';
+-- Started calls that may change something, for the staleness of older results.
+CREATE INDEX tool_calls_changes ON tool_calls(completed_seq) WHERE started_seq IS NOT NULL AND (effects & ~33) <> 0;
 CREATE UNIQUE INDEX tool_calls_child_ordinal ON tool_calls(parent_tool_call_id, ordinal) WHERE origin = 'script';
 
 

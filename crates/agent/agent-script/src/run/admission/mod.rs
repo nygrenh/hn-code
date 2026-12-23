@@ -61,6 +61,7 @@ where
         self.ready.insert(
             call_id,
             Ready {
+                kept: None,
                 result: CallResult { call_id, result },
                 bytes: message.len(),
                 child: false,

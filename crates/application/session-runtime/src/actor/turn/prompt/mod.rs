@@ -47,7 +47,7 @@ pub(super) fn system_prompt(folder: &str, model: &str, script: &str) -> String {
          - Use run_script to call the available native workspace tools. Each native call \
          is governed by session policy and may require user approval.\n\
          - Await all calls. Gather independent reads only. Do not gather conflicting operations \
-         on the same path. Check native truncation and use read_output with call ids to read retained data.\n\
+         on the same path. Check native truncation. Every result is kept; recall gives it back.\n\
          - Script globals and imports are lost between invocations. Store values persist only \
          through successful script completion. Effects already executed are not undone if a script fails.\n\
          \n\

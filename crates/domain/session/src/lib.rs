@@ -83,10 +83,11 @@ pub use record::{
 pub use state::{RunningTurn, SessionState, ToolPhase, ToolRun};
 pub use status::{ErrorReason, SessionStatus, StatusInputs, derive_status, error_mark_from_rows};
 pub use store::{
-    ActiveParentProgress, ActorInstance, ApprovalListFilter, ChildCursor, ChildPage, EventPage,
-    Fence, Lease, OpenChildren, OpenMode, ParentTurn, QueueChange, QueueDelta, QueueMeta,
-    QueueRead, QueueSnapshot, RunningRows, RunningToolProgress, ScriptCursor, ScriptPage,
-    SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary, TitleOrigin,
+    ActiveParentProgress, ActorInstance, ApprovalListFilter, CallFilter, CallHead, ChildCursor,
+    ChildPage, EventPage, Fence, Lease, OpenChildren, OpenMode, ParentTurn, QueueChange,
+    QueueDelta, QueueMeta, QueueRead, QueueSnapshot, RunningRows, RunningToolProgress,
+    ScriptCursor, ScriptPage, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
+    SessionSummary, TitleOrigin, subject_text,
 };
 pub use tree::{TurnOrigin, TurnTree};
 

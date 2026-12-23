@@ -330,6 +330,14 @@ impl SessionDb for FaultyDb {
     ) -> BoxFuture<'_, Result<session::OpenChildren, session::Error>> {
         self.inner.read_open_children(parent, byte_limit)
     }
+    fn branch_calls(
+        &self,
+        leaf: TurnId,
+        filter: session::CallFilter,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<session::CallHead>, session::Error>> {
+        self.inner.branch_calls(leaf, filter, limit)
+    }
     fn parent_turn(
         &self,
         turn: TurnId,

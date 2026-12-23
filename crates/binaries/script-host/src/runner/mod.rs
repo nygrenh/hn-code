@@ -23,13 +23,15 @@ const VM_MEMORY: usize = 128 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 const MAX_FEED_MS: u32 = 120_000;
 const OUTPUT_EXCEEDED: &str = "script output limit exceeded";
-const GLOBALS: [&str; 6] = [
+const GLOBALS: [&str; 8] = [
     "tools",
     "store",
     "load",
     "delete",
     "describe_tool",
     "read_output",
+    "recall",
+    "recent_calls",
 ];
 
 pub(crate) fn main() -> ExitCode {

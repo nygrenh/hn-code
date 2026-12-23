@@ -6,7 +6,8 @@
 use crate::prelude::*;
 
 use agent::{
-    BranchReads, ByteRange, CallPage, OutputHandle, PageCursor, RangeRead, re_exports::BoxFuture,
+    BranchReads, ByteRange, CallQuery, CallRow, KeptResult, OutputHandle, RangeRead,
+    re_exports::BoxFuture,
 };
 use session::{ToolCallRecord, re_exports::TurnId};
 use tokio::{sync::oneshot, time::timeout};
@@ -16,7 +17,8 @@ use super::{
     Resources, rejected,
 };
 
-mod pages;
+mod result;
+mod rows;
 
 impl BranchReads for Resources {
     fn read_range(
@@ -25,16 +27,8 @@ impl BranchReads for Resources {
         range: ByteRange,
     ) -> BoxFuture<'_, Result<RangeRead, agent::Error>> {
         Box::pin(async move {
-            let row = timeout(self.deadline, self.db.tool_call(handle.call_id()))
-                .await
-                .map_err(|_elapsed| timed_out())?
-                .map_err(unreadable)?
-                .filter(|row| row.completed_seq.is_some())
-                .ok_or_else(rejected)?;
-            if !self.may_read(&row).await? {
-                return Err(rejected());
-            }
-            let capture = pages::capture(&row).ok_or_else(no_output)?;
+            let row = self.ended(handle).await?;
+            let capture = rows::capture(&row).ok_or_else(no_output)?;
             let len = usize::try_from(range.len()).unwrap_or(usize::MAX);
             if let Some(blob) = row.output {
                 let read = self.blobs.read_range(&blob, range.offset(), len);
@@ -58,26 +52,46 @@ impl BranchReads for Resources {
         })
     }
 
-    fn read_calls<'a>(
-        &'a self,
-        parent: OutputHandle,
-        cursor: Option<&'a PageCursor>,
-        byte_limit: u32,
-    ) -> BoxFuture<'a, Result<CallPage, agent::Error>> {
-        Box::pin(self.calls_page(parent, cursor, byte_limit))
+    fn find_calls(&self, query: CallQuery) -> BoxFuture<'_, Result<Vec<CallRow>, agent::Error>> {
+        Box::pin(self.find(query))
     }
 
-    fn read_scripts<'a>(
-        &'a self,
-        turn: TurnId,
-        cursor: Option<&'a PageCursor>,
-        byte_limit: u32,
-    ) -> BoxFuture<'a, Result<CallPage, agent::Error>> {
-        Box::pin(self.scripts_page(turn, cursor, byte_limit))
+    fn read_result(&self, handle: OutputHandle) -> BoxFuture<'_, Result<KeptResult, agent::Error>> {
+        Box::pin(async move {
+            let row = self.ended(handle).await?;
+            Ok(KeptResult {
+                capture: rows::capture(&row),
+                summary: row
+                    .summary
+                    .map_or_else(String::new, |text| text.as_str().to_owned()),
+                result: match row.result {
+                    Some(stored) => Some(self.structure(stored).await?),
+                    None => None,
+                },
+            })
+        })
     }
 }
 
 impl Resources {
+    /// Reads the row of an ended call of this branch, or says why there is none.
+    async fn ended(&self, handle: OutputHandle) -> Result<ToolCallRecord, agent::Error> {
+        let row = timeout(self.deadline, self.db.tool_call(handle.call_id()))
+            .await
+            .map_err(|_elapsed| timed_out())?
+            .map_err(unreadable)?
+            .ok_or_else(|| refused("no call of this conversation has this id"))?;
+        if !self.may_read(&row).await? {
+            return Err(refused(
+                "that call belongs to another branch of this session",
+            ));
+        }
+        if row.completed_seq.is_none() {
+            return Err(refused("that call has not ended"));
+        }
+        Ok(row)
+    }
+
     async fn may_read(&self, row: &ToolCallRecord) -> Result<bool, agent::Error> {
         if row.turn_id == self.turn && row.origin.parent() == Some(self.parent) {
             return Ok(true);
@@ -117,9 +131,18 @@ fn unreadable(source: impl std::error::Error + Send + Sync + 'static) -> agent::
 }
 
 fn no_output() -> agent::Error {
-    agent::Error::new(
-        agent::ErrorKind::InvalidRequest,
-        "the call recorded no output",
+    refused("the call recorded no output")
+}
+
+fn refused(message: &'static str) -> agent::Error {
+    agent::Error::new(agent::ErrorKind::InvalidRequest, message)
+}
+
+fn lost(source: impl std::error::Error + Send + Sync + 'static) -> agent::Error {
+    agent::Error::new_with_source(
+        agent::ErrorKind::Blobs,
+        "the stored result of this call is missing or damaged",
+        Some(Box::new(source)),
     )
 }
 

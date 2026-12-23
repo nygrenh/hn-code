@@ -139,6 +139,7 @@ def _scripts(conversation: Mapping[str, object]) -> dict[str, object]:
         "scripts_fixed_by_next": fixed,
         "scripts_failed_after_calls": sum(EFFECTS_REMAIN in result for _, result in seen),
         "scripts_reading_output": _using("read_output", seen),
+        "scripts_recalling_results": _using("recall", seen),
         "scripts_loading_values": _using("load", seen),
         "script_bytes": sum(size for size, _ in sizes),
         "script_escape_bytes": sum(escape for _, escape in sizes),

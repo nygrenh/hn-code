@@ -9,10 +9,11 @@ use event_records::{BlobRef, EventSeq, StopTarget};
 use id_base::{ApprovalId, ItemId, ToolCallId, TurnId};
 use integrity_base::BlobDigest;
 use session::{
-    ActorInstance, ApprovalRecord, BranchLimits, BranchView, ChildCursor, ChildPage, CommitReceipt,
-    Error, EventPage, IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenChildren,
-    OpenMode, ParentTurn, QueueRead, QueueSnapshot, ScriptCursor, ScriptPage, SessionCommit,
-    SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary,
+    ActorInstance, ApprovalRecord, BranchLimits, BranchView, CallFilter, CallHead, ChildCursor,
+    ChildPage, CommitReceipt, Error, EventPage, IdempotencyRecord, IdempotencyRef, Lease,
+    MessageRecord, OpenChildren, OpenMode, ParentTurn, QueueRead, QueueSnapshot, ScriptCursor,
+    ScriptPage, SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
+    SessionSummary,
 };
 use work_queue::{ItemHistory, WorkItem};
 
@@ -109,6 +110,15 @@ impl SessionDb for SqliteSessionDb {
         limits: BranchLimits,
     ) -> BoxFuture<'_, Result<BranchView, Error>> {
         Box::pin(self.read_branch(leaf, limits))
+    }
+
+    fn branch_calls(
+        &self,
+        leaf: TurnId,
+        filter: CallFilter,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<CallHead>, Error>> {
+        Box::pin(self.read_branch_calls(leaf, filter, limit))
     }
 
     fn tool_call(

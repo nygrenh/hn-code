@@ -45,13 +45,13 @@ pub use catalog::{
     ReasoningEfforts, ReasoningSupport, SupportedParams,
 };
 pub use delegated::{
-    BranchReads, ByteRange, CallPage, CallRow, CallState, CallableSet, CancelReason, CaptureState,
-    CorrelationKey, DelegatedTool, Dispatch, MAX_PAGE_CURSOR_BYTES, MAX_RANGE_BYTES,
-    MAX_SCRIPT_OUTPUT_BYTES, MAX_SCRIPT_SOURCE_BYTES, MAX_SCRIPT_TIMEOUT, MAX_STORE_KEY_BYTES,
-    MAX_STORE_VALUE_BYTES, OutputCapture, OutputWrite, PageCursor, RangeRead, ScriptContext,
-    ScriptOptions, ScriptOutput, ScriptPorts, ScriptReport, ScriptSource, ScriptStore, SourceSpan,
-    StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket,
-    SubCalls, ToolComposition,
+    BranchReads, ByteRange, CallIdPrefix, CallQuery, CallRow, CallState, CallableSet, CancelReason,
+    CaptureState, CorrelationKey, DelegatedTool, Dispatch, KEPT_PREFIX, KeptCall, KeptResult,
+    MAX_RANGE_BYTES, MAX_SCRIPT_OUTPUT_BYTES, MAX_SCRIPT_SOURCE_BYTES, MAX_SCRIPT_TIMEOUT,
+    MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES, OutputCapture, OutputWrite, RangeRead,
+    ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptReport, ScriptSource,
+    ScriptStore, SourceSpan, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
+    SubCallStatus, SubCallTicket, SubCalls, ToolComposition,
 };
 pub use detail::{MAX_PROVIDER_DETAIL_BYTES, ProviderDetail};
 pub use diff::{

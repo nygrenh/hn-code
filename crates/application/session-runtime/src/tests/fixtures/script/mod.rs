@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::sync::Arc;
 
 use agent::{
-    ByteRange, CallableSet, CorrelationKey, DelegatedTool, OutputHandle, PageCursor, ScriptContext,
+    ByteRange, CallableSet, CorrelationKey, DelegatedTool, OutputHandle, ScriptContext,
     StaticToolRegistry, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
     SubCallStatus, Tool, ToolArgs, ToolComposition, ToolDescriptor, ToolName, ToolOutcome,
     ToolStatus,
@@ -98,18 +98,20 @@ async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, 
         assert!(lost.bytes().is_empty() && lost.total() == 0);
         assert_eq!(lost.capture().state, agent::CaptureState::Missing);
     }
-    if let Some(turn) = code.get("list").and_then(Value::as_str) {
-        list(context, turn.parse().expect("turn id")).await?;
+    if code.get("list").is_some() {
+        list(context).await?;
     }
-    if let Some([turn, call]) = code
-        .get("unlisted")
-        .map(|ids| serde_json::from_value::<[String; 2]>(ids.clone()).expect("ids"))
-    {
-        let turn = turn.parse().expect("turn id");
-        let call = OutputHandle::grant(call.parse().expect("call id"));
-        let scripts = context.reads().read_scripts(turn, None, LIST_BYTES).await;
-        let calls = context.reads().read_calls(call, None, LIST_BYTES).await;
-        assert!(scripts.is_err() && calls.is_err(), "a sibling was listed");
+    if let Some(id) = code.get("unlisted").and_then(Value::as_str) {
+        let query = agent::CallQuery {
+            id: Some(agent::CallIdPrefix::parse(id)?),
+            limit: 1,
+            ..agent::CallQuery::default()
+        };
+        let found = context.reads().find_calls(query).await?;
+        let call = OutputHandle::grant(id.parse().expect("call id"));
+        let refused = context.reads().read_result(call).await;
+        let refused = refused.expect_err("a sibling's result was read");
+        assert!(found.is_empty() && refused.message().contains("another branch"));
     }
     let calls = code.get("calls").and_then(Value::as_array);
     let calls = calls.cloned().unwrap_or_default();
@@ -136,64 +138,25 @@ async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, 
     Ok(status)
 }
 
-/// Room for about two rows.
-const LIST_BYTES: u32 = 10 * 1024;
-
-/// Prints a line for every script of `turn` and every call each made.
-async fn list(
-    context: &ScriptContext<'_>,
-    turn: agent::re_exports::TurnId,
-) -> Result<(), agent::Error> {
-    let reads = context.reads();
-    let mut cursor = None;
-    let mut scripts = Vec::new();
-    loop {
-        let page = reads
-            .read_scripts(turn, cursor.as_ref(), LIST_BYTES)
-            .await?;
-        scripts.extend(page.rows);
-        assert!(page.next.is_some() || scripts.len() == page.total as usize);
-        cursor = page.next;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    for script in scripts {
-        let parent = OutputHandle::grant(script.call_id);
+/// Prints a line for every earlier script of the branch and every call each made.
+async fn list(context: &ScriptContext<'_>) -> Result<(), agent::Error> {
+    let find = |tool: Option<&str>, script| {
+        context.reads().find_calls(agent::CallQuery {
+            tool: tool.map(str::to_owned),
+            script,
+            limit: 3,
+            ..agent::CallQuery::default()
+        })
+    };
+    for script in find(Some("run_script"), None).await? {
         let print = |text: String| context.output().print(&text);
-        print(format!("script {:?} {:?}\n", script.state, script.children));
-        let mut pages = 0;
-        loop {
-            let page = reads
-                .read_calls(parent, cursor.as_ref(), LIST_BYTES)
-                .await?;
-            pages += 1;
-            for row in &page.rows {
-                let capture = row
-                    .capture
-                    .map(|capture| (capture.state, capture.captured_bytes));
-                print(format!(
-                    "{} {} {:?} {} {capture:?}\n",
-                    row.ordinal, row.tool, row.state, row.started
-                ));
-            }
-            cursor = page.next;
-            let Some(next) = &cursor else { break };
-            reads
-                .read_scripts(turn, Some(next), LIST_BYTES)
-                .await
-                .expect_err("refused");
-            let forged = PageCursor::try_new(next.as_str().replace("calls", "scripts"))?;
-            reads
-                .read_calls(parent, Some(&forged), LIST_BYTES)
-                .await
-                .expect_err("refused");
+        print(format!("script {:?} {}\n", script.state, script.this_turn));
+        for row in find(None, Some(script.call_id)).await? {
+            print(format!(
+                "{} {:?} {} {}\n",
+                row.tool, row.state, row.started, row.changes_since
+            ));
         }
-        print(format!("pages {pages}\n"));
-        reads
-            .read_calls(parent, None, 1)
-            .await
-            .expect_err("refused");
     }
     Ok(())
 }

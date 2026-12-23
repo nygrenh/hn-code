@@ -15,6 +15,8 @@ pub(super) fn operation(name: &str) -> Option<StateOperation> {
         "delete" => Some(StateOperation::Delete),
         "describe_tool" => Some(StateOperation::DescribeTool),
         "read_output" => Some(StateOperation::ReadOutput),
+        "recall" => Some(StateOperation::Recall),
+        "recent_calls" => Some(StateOperation::RecentCalls),
         _ => None,
     }
 }
@@ -55,40 +57,49 @@ pub(super) fn invoke<R: Read, W: Write>(
     Ok(result.map_err(super::execute::raised))
 }
 
+/// The keywords `operation` takes.
+const fn keywords(operation: StateOperation) -> &'static [&'static str] {
+    match operation {
+        StateOperation::ReadOutput => &["offset", "limit"],
+        StateOperation::RecentCalls => &["tool", "contains", "script_id", "limit"],
+        _ => &[],
+    }
+}
+
 fn parse(operation: StateOperation, call: &FunctionCall) -> Result<(String, Option<Value>), Error> {
     let mut args = call.args.args();
-    let key = args
-        .next()
-        .and_then(|value| value.as_str())
-        .ok_or_else(|| host_err!(Value, "state operation requires a string key"))?
-        .to_owned();
+    let key = if operation == StateOperation::RecentCalls {
+        String::new()
+    } else {
+        args.next()
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| host_err!(Value, "the first argument must be a string"))?
+            .to_owned()
+    };
     let mut export = Export::stored(256 * 1024);
-    let value = match operation {
+    let mut value = match operation {
         StateOperation::Store => Some(
             export.value(
                 args.next()
                     .ok_or_else(|| host_err!(Value, "store requires a value"))?,
             )?,
         ),
-        StateOperation::ReadOutput => {
-            let mut fields = Vec::new();
-            for (name, value) in call.args.kwargs() {
-                let name = name
-                    .as_str()
-                    .ok_or_else(|| host_err!(Value, "invalid argument name"))?;
-                if !matches!(name, "kind" | "offset" | "limit" | "cursor") {
-                    return Err(host_err!(Value, "unknown read_output argument"));
-                }
-                fields.push((name.to_owned(), export.value(value)?));
-            }
-            Some(Value::Map(fields))
-        }
         _ => None,
     };
-    if args.next().is_some()
-        || (operation != StateOperation::ReadOutput && call.args.kwargs().next().is_some())
-    {
-        return Err(host_err!(Value, "unexpected state operation argument"));
+    if args.next().is_some() {
+        return Err(host_err!(Value, "too many positional arguments"));
+    }
+    let allowed = keywords(operation);
+    let mut fields = Vec::new();
+    for (name, value) in call.args.kwargs() {
+        let name = name
+            .as_str()
+            .filter(|name| allowed.contains(name))
+            .ok_or_else(|| host_err!(Value, "unknown keyword argument"))?;
+        fields.push((name.to_owned(), export.value(value)?));
+    }
+    if !allowed.is_empty() {
+        value = Some(Value::Map(fields));
     }
     Ok((key, value))
 }

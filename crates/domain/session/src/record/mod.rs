@@ -4,7 +4,9 @@
 //! and reads them back into a snapshot, validating through its private row types.
 use crate::prelude::*;
 
-use event_records::{ApprovalScope, BoundedVec, ToolCapture, ToolDeadline, ToolSubject};
+use event_records::{
+    ApprovalScope, BoundedVec, ToolCapture, ToolDeadline, ToolResult, ToolSubject,
+};
 use event_records::{
     ArgsContent, AttachmentRef, BlobRef, BlockKind, BoundedText, Content, DiffSummary, EffectSet,
     EventSeq, FinishReason, ModelCallStatus, ReplayContent, ToolStatus, Usage,
@@ -264,6 +266,8 @@ pub struct ToolCallRecord {
     pub partial_effects: Effects,
     pub child_digest: Option<event_records::ChildDigest>,
     pub capture: Option<ToolCapture>,
+    /// What the tool returned to its script, apart from its text.
+    pub result: Option<ToolResult>,
     pub store_manifest: Option<BlobRef>,
     /// The `ToolCallRequested` event.
     pub requested_seq: EventSeq,

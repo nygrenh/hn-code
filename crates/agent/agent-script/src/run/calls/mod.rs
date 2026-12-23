@@ -1,10 +1,10 @@
 //! What each call's end means for the script.
 use crate::prelude::*;
 
-use agent::{Effect, SubCallOutcome, SubCallStatus};
+use agent::{CallIdPrefix, Effect, SubCallOutcome, SubCallStatus};
 use frame_protocol::{CallResult, RaisedKind};
 
-use super::{Stop, cuts::Cut, data::raise, failures::Failure};
+use super::{Stop, cuts::Cut, data::raise, failures::Failure, kept::Kept};
 use crate::{
     effects::CallKind,
     value::{self, Body},
@@ -26,6 +26,8 @@ pub(super) struct Ready {
     /// Set when the call raises.
     pub(super) failure: Option<Failure>,
     pub(super) kind: CallKind,
+    /// Set when its result can be recalled.
+    pub(super) kept: Option<Kept>,
 }
 
 /// Whether a call may start before the script awaits it: only a pure read may.
@@ -60,6 +62,13 @@ pub(super) fn settle(
         .as_ref()
         .ok()
         .and_then(|body| Cut::of(name, outcome, body));
+    let kept = Kept::of(
+        tool,
+        kind(tool),
+        subject,
+        outcome,
+        body.as_ref().ok().map(|body| body.text.as_str()),
+    );
     let result = match outcome.status() {
         SubCallStatus::Error if outcome.result().is_none() => {
             Err(raise(RaisedKind::Runtime, format!("{name} failed: {said}")))
@@ -99,12 +108,12 @@ pub(super) fn settle(
             )));
         }
         SubCallStatus::TimedOut => {
-            let page = outcome.output_ref().map_or_else(String::new, |handle| {
-                format!(
-                    "; read its partial output with print(read_output(\"{}\")[\"text\"])",
-                    handle.call_id()
-                )
-            });
+            let page = if value::has_text(tool) {
+                let id = CallIdPrefix::short(outcome.call_id());
+                format!("; recall(\"{id}\") gives what it wrote before that")
+            } else {
+                String::new()
+            };
             return Err(Stop::ChildTimedOut(format!(
                 "TimeoutError: {name} timed out: {said}{page}"
             )));
@@ -126,5 +135,6 @@ pub(super) fn settle(
         child: true,
         failure,
         kind: kind(tool),
+        kept,
     })
 }

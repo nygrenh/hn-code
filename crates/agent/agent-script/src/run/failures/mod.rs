@@ -62,7 +62,7 @@ pub(super) fn subject(intent: &Intent) -> String {
 }
 
 /// `text` on one line, cut to [`MAX_PART_BYTES`].
-fn bounded(text: &str) -> String {
+pub(super) fn bounded(text: &str) -> String {
     let line = text.replace(char::is_control, " ");
     let line = line.trim();
     if line.len() <= MAX_PART_BYTES {

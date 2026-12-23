@@ -36,8 +36,8 @@
 0x0200 ToolCallRequested noncritical record-hash = c5240f14efcf09e77dc6fc54a78f49b23dae7e6d63fcecd4f3622acf30fd22b3
 0x0201 ToolCallStarted noncritical body = ff*57 010101 ff*32 00
 0x0201 ToolCallStarted noncritical record-hash = 0c96643c7fac370ca06c9acfdb260a94e7583c869617770fcffe01b8553c855b
-0x0202 ToolCallCompleted noncritical body = ff*32 0b01 ff*4 0f8020 78*4096 01 ff*32 808080207f612f 62*125 8020 78*4096 0101 ff*32 808080207f612f 62*125 20 (8002 78*256 04 ff*4 0f ff*4 0f)*32 ff*4 0f ff*4 0f ff*4 0f01 ff*9 010201 ff*4 0f ff*4 0f00 ff*4 0f 00*9 (ff*4 0f)*4 0102 ff*4 0f ff*4 0f00 ff*4 0f 00*9 ff*4 0f 00*70 04 ff*16 00000201 ff*4 0f02 ff*16 01000201 ff*4 0f02 ff*16 02000201 ff*4 0f02 ff*16 03000201 ff*4 0f02fbffffff0f ff*4 0f04 (40 78*64)*4 0102ffdf ff*7 01802001 ff*9 01*4 8020 78*4096 01 ff*32 808080207f612f 62*125 01 ff*32 00
-0x0202 ToolCallCompleted noncritical record-hash = a2ca5baa5dded63f8104e079d89def51c31cffce5884be7b068bf289cd23b706
+0x0202 ToolCallCompleted noncritical body = ff*32 0b01 ff*4 0f8020 78*4096 01 ff*32 808080207f612f 62*125 8020 78*4096 0101 ff*32 808080207f612f 62*125 20 (8002 78*256 04 ff*4 0f ff*4 0f)*32 ff*4 0f ff*4 0f ff*4 0f01 ff*9 010201 ff*4 0f ff*4 0f00 ff*4 0f 00*9 (ff*4 0f)*4 0102 ff*4 0f ff*4 0f00 ff*4 0f 00*9 ff*4 0f 00*70 04 ff*16 00000201 ff*4 0f02 ff*16 01000201 ff*4 0f02 ff*16 02000201 ff*4 0f02 ff*16 03000201 ff*4 0f02fbffffff0f ff*4 0f04 (40 78*64)*4 0102ffdf ff*7 01802001 ff*9 01*4 8020 78*4096 01010128 78*40 000140 78*64 0003ba1f 78*4026 01 ff*32 808080207f612f 62*125 01 ff*32 00
+0x0202 ToolCallCompleted noncritical record-hash = f4ad0a216846cae9dd6e3cf621fe7dfbf156f3084d2f7145cf1e45140ba9e84d
 0x0210 ApprovalRequested noncritical body = ff*48 40 78*64 3f8010 78*2048 01 ff*32 808080207f612f 62*125 ff*41 0101 ff*32 0305028004 78*512 05028004 78*512 05028004 78*512 01feeffea1fa9d7300
 0x0210 ApprovalRequested noncritical record-hash = 3d8afd18c7318de1f5059d8c2efec002325e05596e7620fc5afc1d9fc91db91d
 0x0211 ApprovalResolved noncritical body = ff*48 05018004 78*512 01 ff*16 00

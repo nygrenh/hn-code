@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use agent::{ToolOutcome, ToolStatus};
+use agent::{MAX_TOOL_SUMMARY_BYTES, ToolOutcome, ToolStatus};
 
 use crate::run::{Finished, Stop};
 
@@ -53,6 +53,16 @@ pub(crate) fn outcome(source: &str, tools: &[String], finished: &Finished) -> To
     if matches!(finished.stop, Stop::Complete) && !finished.output {
         summary.push_str(no_output(source));
     }
+    let notes: String = finished
+        .kept
+        .iter()
+        .chain(&finished.recalled)
+        .map(|line| format!("\n{line}"))
+        .collect();
+    // The notes stay whole; a long error gives way.
+    let room = MAX_TOOL_SUMMARY_BYTES.saturating_sub(notes.len());
+    summary.truncate(summary.floor_char_boundary(room));
+    summary.push_str(&notes);
     ToolOutcome::new(status, summary.trim_start())
 }
 

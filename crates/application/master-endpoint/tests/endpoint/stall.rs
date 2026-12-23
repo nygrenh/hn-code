@@ -93,6 +93,14 @@ impl SessionDb for GatedDb {
         self.inner.read_open_children(parent, byte_limit)
     }
 
+    fn branch_calls(
+        &self,
+        leaf: TurnId,
+        filter: session::CallFilter,
+        limit: u32,
+    ) -> BoxFuture<'_, Result<Vec<session::CallHead>>> {
+        self.inner.branch_calls(leaf, filter, limit)
+    }
     fn parent_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<session::ParentTurn>>> {
         self.inner.parent_turn(turn)
     }

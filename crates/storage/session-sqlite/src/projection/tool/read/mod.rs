@@ -35,6 +35,8 @@ struct ToolRow {
     deadline_class: Option<Vec<u8>>,
     deadline_ms: Option<i64>,
     capture: Option<Vec<u8>>,
+    result: Option<Vec<u8>>,
+    result_blob: Option<Vec<u8>>,
     args_inline: Option<String>,
     args_blob: Option<Vec<u8>>,
     args_preview: Option<String>,
@@ -151,6 +153,7 @@ impl TryFrom<ToolRow> for ToolCallRecord {
                 .map(serde_base::decode_strict)
                 .transpose()
                 .stored(ENTITY, "capture")?,
+            result: super::result::read(row.result.as_deref(), row.result_blob.as_deref())?,
             args: args_from(row.args_inline, args, row.args_preview)?,
             decision: decision_from(&row.decision, row.matched_rule.as_deref())?,
             state: text_from(&row.state, ENTITY, "state")?,
@@ -208,7 +211,7 @@ pub(crate) async fn read_tool_calls(
     let rows = sqlx::query_as!(
         ToolRow,
         r#"SELECT t.tool_call_id, t.turn_id, t.round, t.ordinal, t.origin, t.parent_tool_call_id, t.line_hint, t.provider_call_id, t.tool_name,
-                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
+                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.result, t.result_blob, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
                   t.state, t.status, t.exit_code, t.summary, t.output_blob, t.output_preview,
                   t.output_truncated, t.diff_blob, t.diff_files, t.diff_insertions, t.diff_deletions,
                   t.duration_ms, t.partial_effects, t.child_digest, t.store_manifest, t.requested_seq, t.started_seq, t.completed_seq,
@@ -239,7 +242,7 @@ pub(crate) async fn read_running_tool_calls(
     let rows = sqlx::query_as!(
         ToolRow,
         r#"SELECT t.tool_call_id, t.turn_id, t.round, t.ordinal, t.origin, t.parent_tool_call_id, t.line_hint, t.provider_call_id, t.tool_name,
-                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
+                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.result, t.result_blob, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
                   t.state, t.status, t.exit_code, t.summary, t.output_blob, t.output_preview,
                   t.output_truncated, t.diff_blob, t.diff_files, t.diff_insertions, t.diff_deletions,
                   t.duration_ms, t.partial_effects, t.child_digest, t.store_manifest, t.requested_seq, t.started_seq, t.completed_seq,
@@ -270,7 +273,7 @@ pub(super) async fn next_child(
     let row = sqlx::query_as!(
         ToolRow,
         r#"SELECT t.tool_call_id, t.turn_id, t.round, t.ordinal, t.origin, t.parent_tool_call_id, t.line_hint, t.provider_call_id, t.tool_name,
-                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
+                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.result, t.result_blob, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
                   t.state, t.status, t.exit_code, t.summary, t.output_blob, t.output_preview,
                   t.output_truncated, t.diff_blob, t.diff_files, t.diff_insertions, t.diff_deletions,
                   t.duration_ms, t.partial_effects, t.child_digest, t.store_manifest, t.requested_seq, t.started_seq, t.completed_seq,
@@ -299,7 +302,7 @@ pub(super) async fn next_open_child(
     let row = sqlx::query_as!(
         ToolRow,
         r#"SELECT t.tool_call_id, t.turn_id, t.round, t.ordinal, t.origin, t.parent_tool_call_id, t.line_hint, t.provider_call_id, t.tool_name,
-                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
+                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.result, t.result_blob, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
                   t.state, t.status, t.exit_code, t.summary, t.output_blob, t.output_preview,
                   t.output_truncated, t.diff_blob, t.diff_files, t.diff_insertions, t.diff_deletions,
                   t.duration_ms, t.partial_effects, t.child_digest, t.store_manifest, t.requested_seq, t.started_seq, t.completed_seq,
@@ -327,7 +330,7 @@ pub(super) async fn next_script(
     let row = sqlx::query_as!(
         ToolRow,
         r#"SELECT t.tool_call_id, t.turn_id, t.round, t.ordinal, t.origin, t.parent_tool_call_id, t.line_hint, t.provider_call_id, t.tool_name,
-                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
+                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.result, t.result_blob, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
                   t.state, t.status, t.exit_code, t.summary, t.output_blob, t.output_preview,
                   t.output_truncated, t.diff_blob, t.diff_files, t.diff_insertions, t.diff_deletions,
                   t.duration_ms, t.partial_effects, t.child_digest, t.store_manifest, t.requested_seq, t.started_seq, t.completed_seq,
@@ -354,7 +357,7 @@ pub(crate) async fn select_tool_call(
     let id = blob(&call);
     let row = sqlx::query_as!(ToolRow,
         r#"SELECT t.tool_call_id, t.turn_id, t.round, t.ordinal, t.origin, t.parent_tool_call_id, t.line_hint, t.provider_call_id, t.tool_name,
-                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
+                  t.effects, t.subject, t.args_digest, t.args_size, t.environment, t.deadline_class, t.deadline_ms, t.capture, t.result, t.result_blob, t.args_inline, t.args_blob, t.args_preview, t.decision, t.matched_rule,
                   t.state, t.status, t.exit_code, t.summary, t.output_blob, t.output_preview,
                   t.output_truncated, t.diff_blob, t.diff_files, t.diff_insertions, t.diff_deletions,
                   t.duration_ms, t.partial_effects, t.child_digest, t.store_manifest, t.requested_seq, t.started_seq, t.completed_seq,

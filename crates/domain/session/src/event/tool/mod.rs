@@ -6,7 +6,9 @@ use std::fmt;
 use event_records::{
     self as records, ArgsContent, BlobRef, BoundedText, DiffSummary, EffectSet, ToolStatus,
 };
-use event_records::{ApprovalScope, BoundedVec, ToolCapture, ToolDeadline, ToolSubject};
+use event_records::{
+    ApprovalScope, BoundedVec, ToolCapture, ToolDeadline, ToolResult, ToolSubject,
+};
 use id_base::{ApprovalId, AttemptId, RuleId, ToolCallId, TurnId};
 use integrity_base::{BlobDigest, EnvironmentIdentity};
 use time_base::Timestamp;
@@ -136,6 +138,8 @@ pub struct ToolCallCompleted {
     pub partial_effects: Effects,
     pub child_digest: Option<event_records::ChildDigest>,
     pub capture: Option<ToolCapture>,
+    /// What the tool returned to its script, apart from its text.
+    pub result: Option<ToolResult>,
     pub store_manifest: Option<BlobRef>,
     /// The command environment of its request.
     pub environment: Option<EnvironmentIdentity>,
@@ -160,6 +164,7 @@ impl TryFrom<records::ToolCallCompleted> for ToolCallCompleted {
             partial_effects: effects_from_record(body.partial_effects)?,
             child_digest: body.child_digest,
             capture: body.capture,
+            result: body.result,
             store_manifest: body.store_manifest,
             environment: body.environment,
         })
@@ -184,6 +189,7 @@ impl TryFrom<ToolCallCompleted> for records::ToolCallCompleted {
             partial_effects: effects_to_record(event.partial_effects),
             child_digest: event.child_digest,
             capture: event.capture,
+            result: event.result,
             store_manifest: event.store_manifest,
             environment: event.environment,
             ext: records::ExtList::empty(),

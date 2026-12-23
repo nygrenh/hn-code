@@ -9,7 +9,7 @@ use session::BranchView;
 
 use render::{Rendered, message_bytes, render_turn};
 
-pub use parent::ParentEnd;
+pub use parent::{CutOff, ParentEnd};
 pub use texts::BlobTexts;
 pub(crate) use texts::decode_prefix;
 
@@ -81,7 +81,7 @@ impl Default for ContextBudget {
 }
 
 /// What one request is assembled from. `view` ends with the turn of `call`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ContextInput<'a> {
     /// The model call; its turn is the current one.
     pub call: ModelCallRef,
@@ -161,7 +161,7 @@ pub fn assemble(input: ContextInput<'_>) -> Result<AssembledContext, Error> {
             .map(ParentEnd::of)
     });
     let note = parent
-        .and_then(|parent| parent.note(!tools.is_empty()))
+        .and_then(|parent| parent.note())
         .map(|text| ChatMessage::User { text });
     let mut newest: Vec<ChatMessage> = note.into_iter().collect();
     let overhead = base.saturating_add(rendered_bytes(&newest));

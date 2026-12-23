@@ -1,13 +1,13 @@
 //! Dropped calls, continuation notes, the context cutoff and result rendering.
 
 use agent::{
-    ChatMessage, FinishReason, ModelCallRef, ModelEvent, ProviderCaps, ReasoningReplay,
-    ReplayFormat,
+    CallIdPrefix, ChatMessage, FinishReason, KeptCall, ModelCallRef, ModelEvent, ProviderCaps,
+    ReasoningReplay, ReplayFormat,
 };
 use event_records::{ChildDigest, ChildGroup, NotableChild, RoundAdmission, RoundCutoff};
 use hn_code_turn_engine::{
-    AssembledContext, BlobTexts, ContextBudget, ContextInput, Error, ErrorKind, Outcome, ParentEnd,
-    TurnFact, assemble,
+    AssembledContext, BlobTexts, ContextBudget, ContextInput, CutOff, Error, ErrorKind, Outcome,
+    ParentEnd, TurnFact, assemble,
 };
 use session::{
     BranchTurn, BranchView, RoundRecord, TurnState,
@@ -153,13 +153,10 @@ fn an_unfinished_parent_adds_one_note_before_the_message() {
     let texts = users(&context);
     let note = &texts[texts.len() - 2];
     assert!(
-        note.contains(&format!(
-            "the previous turn {PARENT} failed: the model provider timed out"
-        )),
+        note.contains("the previous turn failed: the model provider timed out"),
         "{note}"
     );
     assert!(note.contains("2 generated tool calls were omitted and never ran"));
-    assert!(note.contains(&format!("read_output(\"{PARENT}\", kind=\"scripts\")")));
     assert!(note.contains("may have changed files"));
     assert_eq!(texts.last().map(String::as_str), Some("now"));
 
@@ -168,6 +165,42 @@ fn an_unfinished_parent_adds_one_note_before_the_message() {
         let context = try_assemble(turns, CAPS, &BlobTexts::new(), None).expect("assembles");
         assert_eq!(users(&context), ["old", "now"]);
     }
+}
+
+#[test]
+fn a_cut_off_script_is_told_by_its_finished_and_unfinished_calls() {
+    let call = |byte, subject: &str, exit_code| KeptCall {
+        call_id: ToolCallId::from_bytes([byte; 16]),
+        tool: "run_command".to_owned(),
+        subject: subject.to_owned(),
+        size: 2_500,
+        exit_code,
+    };
+    let parent = ParentEnd {
+        state: TurnState::Stopped,
+        failure_class: None,
+        effects: Some(Effects::Possible),
+        omitted_calls: 0,
+        cut_off: CutOff {
+            finished: vec![call(1, "make \"all\"\n", Some(2))],
+            more: 4,
+            unfinished: vec![call(2, &"x".repeat(200), None)],
+        },
+    };
+    let turns = vec![user_turn(TURN, "now")];
+    let context = try_assemble(turns, CAPS, &BlobTexts::new(), Some(parent)).expect("assembles");
+    let long = "x".repeat(100);
+    assert_eq!(
+        users(&context)[0],
+        format!(
+            "[Note from the system: the previous turn was stopped by the user. It may have \
+             changed files or run commands; those effects are not undone. Finished before its \
+             script ended, with the result kept: run_command \"make 'all'\", 2 KB, exit 2: \
+             recall(\"01010101\"); 4 more, which recent_calls() lists. Started but not finished, \
+             so it may have done part of its work: run_command \"{long}...\", 2 KB: \
+             recall(\"02020202\"). Check the current state before repeating work.]"
+        )
+    );
 }
 
 #[test]
@@ -194,11 +227,11 @@ async fn the_port_supplies_the_note_when_the_view_lost_the_parent() {
     let port = FakePort::new("now");
     port.edit(|state| {
         state.parent_end = Some(ParentEnd {
-            turn: PARENT,
             state: TurnState::Interrupted,
             failure_class: None,
             effects: Some(Effects::None),
             omitted_calls: 0,
+            cut_off: CutOff::default(),
         });
     });
     let provider = FakeProvider::new(vec![text_round("ok")]);
@@ -318,7 +351,7 @@ fn a_failed_script_shows_output_then_the_error_then_its_calls() {
     call.duration_ms = Some(1_250);
     call.summary = Some(BoundedText::truncated("line 3: ValueError: boom"));
     call.output_preview = Some(BoundedText::truncated(
-        "head\n[... 90 bytes omitted ...]\ntail\n",
+        "head\n[... lines 2-9 of 10 not shown ...]\ntail\n",
     ));
     call.capture = Some(event_records::ToolCapture {
         state: event_records::CaptureState::Capped,
@@ -350,7 +383,7 @@ fn a_failed_script_shows_output_then_the_error_then_its_calls() {
             .expect("fits"),
         ..ChildDigest::default()
     });
-    let id = call.tool_call_id;
+    let id = CallIdPrefix::short(call.tool_call_id);
     let mut turn = user_turn(TURN, "now");
     turn.tool_calls.push(call);
     let context = try_assemble(vec![turn], CAPS, &BlobTexts::new(), None).expect("assembles");
@@ -365,16 +398,17 @@ fn a_failed_script_shows_output_then_the_error_then_its_calls() {
     let want = format!(
         "tool call failed; 1.2 s; 3 inner calls\n\
          [stdout before error]\n\
-         head\n[... 90 bytes omitted ...]\ntail\n\
-         [stdout truncated: 100 bytes captured of 120 printed; read them in a script with \
-         print(read_output(\"{id}\", offset=0)[\"text\"])]\n\
+         head\n[... lines 2-9 of 10 not shown ...]\ntail\n\
+         [stdout truncated: 100 bytes captured of 120 printed. Do not print them all again: filter them \
+         in a new script, for example print([line for line in recall(\"{id}\")[\"text\"]\
+         .splitlines() if \"error\" in line][:40])]\n\
          line 3: ValueError: boom\n\
          Calls made before failure (effects are not undone): 3 made, 2 started; 1 ok, 1 failed, 1 cancelled\n\
-         - call 1 run_command: failed, exit code 2, partial effects are possible (id {child})\n\
+         - call 1 run_command: failed, exit code 2, partial effects are possible (id 09090909)\n\
          1 command exited nonzero\n\
          Partial effects are possible; check before retrying.\n\
          1 call never awaited and did not run: write\n\
-         [list the calls in a script with read_output(\"{id}\", kind=\"calls\")]"
+         [recent_calls(script_id=\"{id}\") in a script lists its calls]"
     );
     assert_eq!(result.expect("result"), want);
 }

@@ -1,0 +1,140 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT c.turn_id, c.parent_tool_call_id, c.tool_name, c.state, c.status, c.started_seq, c.exit_code,\n                  c.partial_effects, c.capture, c.result, e.occurred_at AS \"ended_at?: i64\",\n                  (SELECT count(*) FROM tool_calls o\n                   WHERE o.started_seq IS NOT NULL AND (o.effects & ~33) <> 0\n                     AND (o.completed_seq IS NULL OR o.completed_seq > c.completed_seq))\n                  + (SELECT count(*) FROM workspace_actions w\n                     WHERE w.finished_seq IS NULL OR w.finished_seq > c.completed_seq) AS \"changes!: i64\"\n           FROM tool_calls c LEFT JOIN events e ON e.seq = c.completed_seq\n           WHERE c.tool_call_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "turn_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "name": "parent_tool_call_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "parent_tool_call_id"
+          }
+        }
+      },
+      {
+        "name": "tool_name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "tool_name"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "started_seq",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "started_seq"
+          }
+        }
+      },
+      {
+        "name": "exit_code",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "exit_code"
+          }
+        }
+      },
+      {
+        "name": "partial_effects",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "partial_effects"
+          }
+        }
+      },
+      {
+        "name": "capture",
+        "ordinal": 8,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "capture"
+          }
+        }
+      },
+      {
+        "name": "result",
+        "ordinal": 9,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tool_calls",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "name": "ended_at?: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "events",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "name": "changes!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true, false, false, true, true, true, false, true, true, true, false]
+  },
+  "hash": "dc8de795bf1c2f21a229eb26b099bdfecb1e31afeaf7a567802e6a47e2519e15"
+}

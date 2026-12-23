@@ -85,3 +85,15 @@ pub fn cut(tool: &str, args: &str, reason: &str) -> ScriptResult {
     let result = result(Truncation::Truncated, tool, args, "");
     result.with_reason(reason).unwrap()
 }
+
+/// Arguments of `tool` as a script writes them.
+pub fn args(tool: &str) -> &'static str {
+    match tool {
+        "run_command" => "command='make'",
+        "search" => "pattern='a'",
+        "find_files" => "",
+        "edit" => "path='a.txt', old='a', new='b'",
+        "write" => "path='a.txt', content='b'",
+        _ => "path='a.txt'",
+    }
+}

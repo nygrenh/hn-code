@@ -184,6 +184,7 @@ pub fn tool_completed(turn: TurnId, call: ToolCallId, status: ToolStatus) -> Too
         partial_effects: work_queue::Effects::None,
         child_digest: None,
         capture: None,
+        result: None,
         store_manifest: None,
         environment: None,
     }
