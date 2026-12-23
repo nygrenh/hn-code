@@ -100,7 +100,7 @@ The **+** on a project row starts a session in that project at once, with the sa
 
 Sessions work directly in the project folder, your own checkout. Nothing is copied, branched or committed for you.
 
-Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and removes the session's log and blobs on the master; the project folder stays. The eye button in the **Projects** header toggles **Show archived**. The search field filters the loaded sessions as you type; `Enter` searches every connected master. A master that cannot be reached shows its cached sessions and marks them `offline · cached`.
+Each session row has a menu to rename, archive, unarchive or delete it; deleting asks for confirmation and removes the session's log and blobs on the master; the project folder stays. The eye button in the **Projects** header toggles **Show archived**. The search field filters the loaded sessions as you type; `Enter` searches every connected master. A master that cannot be reached shows its cached sessions and marks them `offline, cached`.
 
 ### Command environment
 

@@ -50,7 +50,7 @@ pub(super) fn ready(app: &mut App) -> ProfileChoice {
         revision: 1,
     }];
     super::seed_offers(app, master);
-    ProfileChoice::Profile(profile, "Local model · mock-model".into())
+    ProfileChoice::Profile(profile, "Local model (mock-model)".into())
 }
 
 #[test]

@@ -66,7 +66,7 @@ fn profile_line<'a>(
     let kind = super::super::kind::label(app.catalog.offers.get(&master), profile.provider.kind());
     let mut body = column![
         ListRow::new(l, client_present::profile_name(&profile.name), actions)
-            .meta(format!("{kind} · {}", profile.model))
+            .meta(format!("{kind}, {}", profile.model))
             .badge(key)
     ];
     if let Some(check) = app
@@ -114,7 +114,7 @@ fn profile_line<'a>(
             for model in &result.models {
                 let context = model
                     .context_window_tokens
-                    .map(|n| format!(" · {n} tokens"))
+                    .map(|n| format!(" ({n} tokens)"))
                     .unwrap_or_default();
                 body = body.push(text(format!("{}{}", model.id, context)));
             }

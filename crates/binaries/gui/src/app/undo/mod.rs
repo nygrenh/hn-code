@@ -126,7 +126,7 @@ impl Undo {
 
     pub(crate) fn project_archive(project: &ProjectView, snapshot_version: u64) -> Self {
         let mut undo = Self::new(
-            format!("Project archived · {}", project.name),
+            format!("Project archived: {}", project.name),
             Change::UnarchiveProject {
                 project: project.id,
                 revision: project.revision,
@@ -138,7 +138,7 @@ impl Undo {
 
     pub(crate) fn session_archive(row: &SessionRow, snapshot_version: u64) -> Self {
         let mut undo = Self::new(
-            format!("Session archived · {}", row.title),
+            format!("Session archived: {}", row.title),
             Change::UnarchiveSession {
                 session: row.id,
                 head_seq: row.head_seq,

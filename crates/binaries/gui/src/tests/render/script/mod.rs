@@ -264,7 +264,7 @@ fn a_failed_script_reads_as_failed_and_opens_onto_its_calls() {
     let closed = texts(&mut app, "failed", WINDOW);
     assert!(has(&closed, "Ran script"));
     assert!(
-        has(&closed, "Failed · 27 calls · 2 failed · 1m23s"),
+        has(&closed, "Failed, 27 calls, 2 failed, 1m23s"),
         "{closed:#?}"
     );
     assert!(!has(&closed, "Done"));

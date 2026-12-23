@@ -65,7 +65,7 @@ impl ChoicePrompt {
             .iter()
             .map(|(key, label)| format!("{key} {label}"))
             .collect::<Vec<_>>()
-            .join(" · ");
+            .join("   ");
         let mut hints = prefixed_rows(&hint, wrap, RowStyle::Dim, HINT);
         hints.truncate(max_rows.saturating_sub(rows.len()));
         rows.extend(hints);

@@ -61,7 +61,7 @@ impl Wizard {
 pub(crate) fn choice_of(profile: &ProfileView) -> ProfileChoice {
     ProfileChoice::Profile(
         *profile.id.id(),
-        format!("{} · {}", profile.name, profile.model),
+        format!("{} ({})", profile.name, profile.model),
     )
 }
 

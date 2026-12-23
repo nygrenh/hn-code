@@ -435,7 +435,7 @@ impl Ui<'_> {
             Timestamp::now().ok(),
         );
         if self.next != TurnOverrides::default() {
-            line.push_str(" · ");
+            line.push_str("   ");
             line.push_str(&commands::next_text(&self.next));
         }
         let view = snapshot.session(self.session).cloned();

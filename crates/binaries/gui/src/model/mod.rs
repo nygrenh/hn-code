@@ -223,7 +223,7 @@ pub(crate) fn phase_text(phase: MasterPhase) -> String {
 
 pub(crate) fn master_status(master: &MasterRow) -> String {
     if master.cached && master.phase != MasterPhase::Ready {
-        "offline · cached".into()
+        "offline, cached".into()
     } else {
         phase_text(master.phase)
     }

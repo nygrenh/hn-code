@@ -81,7 +81,9 @@ fn row_view<'a>(app: &'a App, l: Ctx, session: Q<SessionId>, r: Row<'a>) -> Elem
         meta.push(human_turn_failure(class));
     }
     if r.delivery == Some(Delivery::Steer) {
-        meta.push(client_present::delivery(Delivery::Steer).headline(client_present::Case::Lower));
+        meta.push(
+            client_present::delivery(Delivery::Steer).headline(client_present::Case::Sentence),
+        );
     }
     if r.unsaved(&app.model.unsaved) {
         meta.push(client_present::UNSAVED_ROW.into());
@@ -98,7 +100,7 @@ fn row_view<'a>(app: &'a App, l: Ctx, session: Q<SessionId>, r: Row<'a>) -> Elem
     });
     let summary = ListRow::new(l, r.preview.clone(), row_action)
         .status(state_text(r.shown), state_color(p, r.shown))
-        .meta(meta.join(" · "));
+        .meta(crate::errors::sentences(meta));
     let ordinary_input = app.layers.inline().is_none();
     let mut out = column![crate::app::layers::gate(summary.into(), ordinary_input)]
         .spacing(l.space(Spacing::Xxs));

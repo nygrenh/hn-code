@@ -138,10 +138,10 @@ impl ApprovalRequest {
             ArgsState::Complete => {}
             ArgsState::Incomplete => notes.push(incomplete_args().to_owned()),
             ArgsState::Reading => {
-                notes.push(format!("{} · {}", incomplete_args(), fetching_args()));
+                notes.push(format!("{}. {}", incomplete_args(), fetching_args()));
             }
             ArgsState::Unavailable => {
-                notes.push(format!("{} · {}", incomplete_args(), args_unavailable()));
+                notes.push(format!("{}. {}", incomplete_args(), args_unavailable()));
             }
         }
         if let Some((line, text)) = self.script.as_ref().and_then(|s| s.line.as_ref()) {
@@ -149,7 +149,7 @@ impl ApprovalRequest {
         }
         if let Some((position, total)) = self.queue {
             notes.push(format!(
-                "{} · this is {position} of {total}",
+                "{}, this is {position} of {total}",
                 waiting_for_approval(total)
             ));
         }
@@ -342,22 +342,22 @@ impl ApprovalPrompt {
         rows.extend(notes.into_iter().take(max_rows.saturating_sub(kept)));
         let hint = match &self.stage {
             Stage::Choosing => {
-                let mut hint = String::from("a approve · d deny");
+                let mut hint = String::from("a approve   d deny");
                 if let Some(rule) = &request.remember {
-                    hint.push_str(&format!(" · r approve and remember {rule}"));
+                    hint.push_str(&format!("   r approve and remember {rule}"));
                 }
                 if request.queue.is_some() {
                     let next = next_approval().to_lowercase();
-                    hint.push_str(&format!(" · Tab {next}"));
+                    hint.push_str(&format!("   Tab {next}"));
                 }
                 if request.script.is_some() {
                     let all = deny_all().to_lowercase();
-                    hint.push_str(&format!(" · x {all}"));
+                    hint.push_str(&format!("   x {all}"));
                 }
-                hint.push_str(" · Esc stop");
+                hint.push_str("   Esc stop");
                 hint
             }
-            Stage::Reason(_) => String::from("Enter deny · Esc back"),
+            Stage::Reason(_) => String::from("Enter deny   Esc back"),
             Stage::Sent => String::from("answer sent"),
         };
         let left = max_rows.saturating_sub(rows.len());

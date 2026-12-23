@@ -30,7 +30,7 @@ pub(crate) fn attempt_line(a: &AttemptView) -> String {
         .finished_at
         .map_or_else(|| "running".to_owned(), |at| format!("finished {at}"));
     format!(
-        "Attempt {} · started {} · {finished} · {}",
+        "Attempt {}, started {}, {finished}, {}",
         a.attempt,
         a.started_at,
         client_present::attempt_state(a.state).headline(client_present::Case::Lower)

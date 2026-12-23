@@ -248,7 +248,7 @@ async fn follow_replay_prints_each_unit_once() {
         "Hello from the fake.",
         "Second line.",
         "─ completed",
-        "in 10 · out 5 · reason 3 · cache 2 · $0.0042 · via openai/gpt-5-mini",
+        "in 10, out 5, reason 3, cache 2, $0.0042, via openai/gpt-5-mini",
     ] {
         assert_eq!(
             plain

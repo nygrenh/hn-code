@@ -323,7 +323,7 @@ fn production_delete_layout_command_restores_named_layout_once() {
     assert!(app.workbench.saved().is_empty());
     assert_eq!(
         app.undo.as_ref().map(|undo| undo.label.as_str()),
-        Some("Layout deleted · Review layout")
+        Some("Layout deleted: Review layout")
     );
     let token = app.undo.as_ref().unwrap().token;
     undo(&mut app);

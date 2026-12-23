@@ -75,7 +75,7 @@ fn list<'a>(
         let detail = if profile.has_secret {
             profile.model.clone()
         } else {
-            format!("{} · no key saved", profile.model)
+            format!("{}, no key saved", profile.model)
         };
         cards = cards.push(choice_card(
             l,

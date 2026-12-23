@@ -155,7 +155,7 @@ fn answer_text(model: &Model, session: Q<SessionId>, answer: Answer) -> String {
     match answer {
         Answer::Won => "Answered by this device".into(),
         Answer::Late { state, by } => format!(
-            "{} by {} · answered elsewhere first",
+            "{} by {} (answered elsewhere first)",
             client_present::approval_state(state).headline,
             actor_text(model, session.master(), by, false)
         ),

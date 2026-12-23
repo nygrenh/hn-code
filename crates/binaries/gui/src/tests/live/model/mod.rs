@@ -139,7 +139,7 @@ fn an_offline_master_with_cached_rows_says_so_until_it_is_ready() {
     assert_eq!(
         status,
         vec![
-            ("desk", true, "offline · cached".into()),
+            ("desk", true, "offline, cached".into()),
             ("lab", true, "connected".into()),
             ("live", false, "connected".into()),
         ]

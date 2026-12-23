@@ -53,7 +53,7 @@ fn finished_turn_prints_one_dim_usage_line_with_cost() {
     assert_eq!(
         rows[footer + 1],
         (
-            String::from("in 12.3k · out 1.1k · reason 800 · $0.0042"),
+            String::from("in 12.3k, out 1.1k, reason 800, $0.0042"),
             RowStyle::Dim
         )
     );
@@ -70,7 +70,7 @@ fn usage_line_names_a_served_model_that_differs_and_large_counts() {
     let rows = printed(usage, vec![round("test"), round("other/model")]);
     assert!(
         rows.iter()
-            .any(|(text, _)| text == "in 2.5M · out 999 · cache 1.0M · via other/model"),
+            .any(|(text, _)| text == "in 2.5M, out 999, cache 1.0M, via other/model"),
         "{rows:#?}"
     );
     // The requested model (`test`) serving the turn is not called out.
@@ -82,7 +82,7 @@ fn usage_line_names_a_served_model_that_differs_and_large_counts() {
         vec![round("test")],
     );
     assert!(
-        same.iter().any(|(text, _)| text == "in 1 · out 0"),
+        same.iter().any(|(text, _)| text == "in 1, out 0"),
         "{same:#?}"
     );
 }

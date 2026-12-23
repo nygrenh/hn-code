@@ -51,6 +51,22 @@ pub(crate) fn human_pairing(rpc: &RpcFailure) -> String {
     }
 }
 
+/// The parts as one text; each part before another one ends as a sentence.
+pub(crate) fn sentences(parts: impl IntoIterator<Item = String>) -> String {
+    let mut text = String::new();
+    for part in parts {
+        if !text.is_empty() {
+            text.push_str(if text.ends_with(['.', '!', '?', '…']) {
+                " "
+            } else {
+                ". "
+            });
+        }
+        text.push_str(&part);
+    }
+    text
+}
+
 /// `context` with the lower layer's short reason, for errors that arrive as text.
 pub(crate) fn with_reason(context: &str, reason: &str) -> String {
     let reason = reason.trim().trim_end_matches('.');

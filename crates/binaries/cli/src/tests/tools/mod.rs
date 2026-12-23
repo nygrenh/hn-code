@@ -52,7 +52,7 @@ fn plain_sink_prompts_once_per_approval_and_prints_the_finished_tool_row() {
     let finished = sink.lines(Some(&done()));
     for needle in [
         "● run_command",
-        "done · exit 0 · 1.2s",
+        "done, exit 0, 1.2s",
         "test result: ok. 3 passed",
     ] {
         assert_eq!(

@@ -24,7 +24,7 @@ fn last_row(text: &str) -> &str {
 fn header_counts_steps_and_footer_hints_the_keys() {
     let wizard = profile_wizard();
     let text = screen(&wizard, 70, 12);
-    assert_eq!(text.lines().next(), Some("Add a model \u{b7} Step 1 of 6"));
+    assert_eq!(text.lines().next(), Some("Add a model   Step 1 of 6"));
     assert!(last_row(&text).contains("Esc cancel"));
     assert!(last_row(&text).contains("choose"));
 }

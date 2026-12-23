@@ -24,7 +24,7 @@ fn composer_distinguishes_stop_from_send_and_rename() {
         (
             MutationKind::Stop,
             PendingState::Queued,
-            "Stop requested · waiting to send",
+            "Stop requested, waiting to send",
             Availability::Disabled("Waiting to send the stop request"),
         ),
         (

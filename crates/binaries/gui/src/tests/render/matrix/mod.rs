@@ -603,7 +603,7 @@ fn activity_controls(
     case: &str,
 ) -> Option<Message> {
     let bar = activity_bar(probe, view);
-    let attribution = "Remote check · Remote";
+    let attribution = "Remote check on Remote";
     if !probe
         .text_regions(view, None)
         .any(|(_, text)| text == attribution)

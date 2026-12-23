@@ -123,7 +123,7 @@ fn line(subject: String, folder: Option<String>) -> String {
     match folder {
         Some(folder) => {
             let first = subject.lines().next().unwrap_or_default();
-            format!("{first} · {folder}")
+            format!("{first} ({folder})")
         }
         None => subject,
     }
@@ -405,14 +405,14 @@ mod tests {
     fn a_commands_folder_is_named_unless_it_is_the_top_one() {
         let args = r#"{"cwd":"crates/foo","command":"cargo test"}"#;
         let run = call("run_command", args);
-        assert_eq!(tool_line(&run), "cargo test · in crates/foo");
+        assert_eq!(tool_line(&run), "cargo test (in crates/foo)");
         assert_eq!(tool_subject(&run), "cargo test");
         assert_eq!(
             args_folder("run_command", args).as_deref(),
             Some("in crates/foo")
         );
         let long = r#"{"cwd":"sub","command":"a\nb"}"#;
-        assert_eq!(args_line("run_command", long), "a · in sub");
+        assert_eq!(args_line("run_command", long), "a (in sub)");
         for args in [
             r#"{"command":"ls"}"#,
             r#"{"cwd":"","command":"ls"}"#,

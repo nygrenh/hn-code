@@ -100,7 +100,7 @@ fn pickers_are_empty_until_the_master_answers_then_list_only_its_entries() {
     let labels: Vec<_> = profiles.iter().map(ToString::to_string).collect();
     assert_eq!(
         labels,
-        vec!["session model", "fast · fast-model", "deep · deep-model"]
+        vec!["session model", "fast (fast-model)", "deep (deep-model)"]
     );
     assert_eq!(selected, ProfileChoice::Default);
     drop(app.view());

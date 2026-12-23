@@ -87,7 +87,7 @@ fn matching_interruption_shows_effects_and_cleanup_in_activity_and_transcript() 
             let cursor = mouse::Cursor::Available(bounds.center());
             assert!(input(&mut ui, &mut renderer, press(), cursor).is_empty());
             let messages = input(&mut ui, &mut renderer, release(), cursor);
-            let expected = "Some actions may already have taken effect. · Cleanup was incomplete.";
+            let expected = "Some actions may already have taken effect. Cleanup was incomplete.";
             assert!(
                 matches!(messages.as_slice(), [Message::CopyText(text)] if &**text == expected)
             );

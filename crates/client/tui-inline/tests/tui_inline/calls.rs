@@ -7,7 +7,7 @@ use crate::vt::Vt;
 
 fn panel() -> CallsPanel {
     let rows = (1..=6).map(|n| format!("{n}. Read file_{n}.rs")).collect();
-    CallsPanel::new("script calls · Clean up")
+    CallsPanel::new("script calls: Clean up")
         .with_rows(rows)
         .with_note("calls 1–6 of 6")
 }

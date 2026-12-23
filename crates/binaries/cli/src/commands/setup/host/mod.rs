@@ -541,7 +541,7 @@ fn session_items(facts: &Facts) -> Vec<SelectItem> {
                 .find(|project| project.id == row.project)
                 .map_or("", |project| project.name.as_str());
             SelectItem::new(&row.id.to_string(), title)
-                .describe(&format!("{project} \u{b7} started {}", row.created))
+                .describe(&format!("{project}, started {}", row.created))
         })
         .collect()
 }

@@ -78,7 +78,7 @@ fn a_running_tool_row_stays_live_and_commits_once_when_complete() {
     let all = vt.all();
     for line in [
         "● run_command {\"argv\": [\"cargo\", \"test\"]}",
-        "  done · exit 0 · 1.5s",
+        "  done, exit 0, 1.5s",
         "  │ 3 passed",
         "  1 file changed, +3 −1",
         "    M src/lib.rs +3 −1",
@@ -129,7 +129,7 @@ fn workspace_actions_run_live_and_commit_when_finished() {
     ui.draw(Some(&session)).unwrap();
     let all = vt.all();
     assert_eq!(count(&all, "● run command: make lint"), 1, "{all:#?}");
-    assert_eq!(count(&all, "  succeeded · exit 0 · 250ms"), 1, "{all:#?}");
+    assert_eq!(count(&all, "  succeeded, exit 0, 250ms"), 1, "{all:#?}");
     assert_eq!(count(&all, "  │ lint clean"), 1, "{all:#?}");
     assert_eq!(has(&all, "checking"), 0, "{all:#?}");
 }
@@ -167,7 +167,7 @@ fn the_approval_prompt_replaces_the_composer_and_shows_the_rule() {
     assert_eq!(
         has(
             &screen,
-            "a approve · d deny · r approve and remember run_command:run_process:argv=cargo · Esc stop"
+            "a approve   d deny   r approve and remember run_command:run_process:argv=cargo   Esc stop"
         ),
         1,
         "{screen:#?}"
@@ -194,7 +194,7 @@ fn the_approval_prompt_replaces_the_composer_and_shows_the_rule() {
         "{screen:#?}"
     );
     assert_eq!(has(&screen, "› too slow"), 1, "{screen:#?}");
-    assert_eq!(has(&screen, "Enter deny · Esc back"), 1, "{screen:#?}");
+    assert_eq!(has(&screen, "Enter deny   Esc back"), 1, "{screen:#?}");
     assert!(!vt.cursor_hidden(), "the reason editor shows its cursor");
 
     assert_eq!(
@@ -366,7 +366,7 @@ fn a_script_row_counts_its_calls_and_a_failed_script_reads_as_failed() {
     let screen = vt.screen();
     for line in [
         "● Running script Rename the helper",
-        "  4 of 9 calls finished · 1 failed · 3 running · 2 waiting for approval",
+        "  4 of 9 calls finished, 1 failed, 3 running, 2 waiting for approval",
         "  Latest: Reading src/lib.rs",
     ] {
         assert_eq!(count(&screen, line), 1, "{line:?} in {screen:#?}");
@@ -378,8 +378,8 @@ fn a_script_row_counts_its_calls_and_a_failed_script_reads_as_failed() {
     let all = vt.all();
     for line in [
         "● Ran script Rename the helper",
-        "  9 calls · 1 failed",
-        "  failed · exit 1 · 1.5s",
+        "  9 calls, 1 failed",
+        "  failed, exit 1, 1.5s",
     ] {
         assert_eq!(count(&all, line), 1, "{line:?} in {all:#?}");
     }
@@ -404,10 +404,10 @@ fn a_script_approval_shows_its_place_its_line_and_the_missing_arguments() {
     ui.draw(None).unwrap();
     let screen = vt.screen();
     for text in [
-        "Incomplete preview of the arguments · The complete arguments could not be read.",
+        "Incomplete preview of the arguments. The complete arguments could not be read.",
         "line 7 of the script: await run(cmd)",
-        "5 waiting for approval · this is 2 of 5",
-        "Tab next approval · x deny all from this script",
+        "5 waiting for approval, this is 2 of 5",
+        "Tab next approval   x deny all from this script",
     ] {
         assert_eq!(has(&screen, text), 1, "{text:?} in {screen:#?}");
     }

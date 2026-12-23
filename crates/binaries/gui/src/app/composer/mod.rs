@@ -143,7 +143,7 @@ impl App {
             .as_ref()
             .filter(|(s, _)| Some(*s) == self.active)
         {
-            return (format!("Not sent · {error}. The draft is kept"), false);
+            return (format!("Not sent: {error}. The draft is kept"), false);
         }
         if let Some(session) = self.active
             && self.catalog.offers_failure.contains_key(&session.master())
@@ -161,7 +161,7 @@ impl App {
                     || ("No session selected".into(), true),
                     |m| {
                         let healthy = m.phase == MasterPhase::Ready;
-                        (format!("{} · {}", m.label, phase_text(m.phase)), healthy)
+                        (format!("{}: {}", m.label, phase_text(m.phase)), healthy)
                     },
                 ),
         }
@@ -256,7 +256,7 @@ impl ComposerAction {
             (Self::Send, OutboxState::Sent) => "Sending…",
             (Self::Send, OutboxState::Uncertain) => "Waiting for confirmation",
             (Self::Send, OutboxState::Conflict) => "Message needs attention",
-            (Self::Stop, OutboxState::Pending) => "Stop requested · waiting to send",
+            (Self::Stop, OutboxState::Pending) => "Stop requested, waiting to send",
             (Self::Stop, OutboxState::Sent) => "Stopping…",
             (Self::Stop, OutboxState::Uncertain) => "Waiting for stop confirmation",
             (Self::Stop, OutboxState::Conflict) => "Stop needs attention",

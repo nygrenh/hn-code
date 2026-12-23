@@ -12,9 +12,9 @@ use crate::composer::ComposerKey;
 use crate::text::prefixed_rows;
 
 /// Title row while the panel has the keys.
-const FOCUSED: &str = "queue · ↑↓ select · K/J move · s change delivery · c cancel · Esc done";
+const FOCUSED: &str = "queue: ↑↓ select   K/J move   s change delivery   c cancel   Esc done";
 /// Title row otherwise.
-const UNFOCUSED: &str = "queue · Ctrl-O edit";
+const UNFOCUSED: &str = "queue: Ctrl-O edit";
 
 /// One panel row.
 #[derive(Clone, Debug, Eq, PartialEq)]

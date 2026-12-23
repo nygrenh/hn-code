@@ -127,7 +127,7 @@ fn local_section<'a>(l: Ctx, c: &'a Connections, m: &'a MasterEntry) -> Element<
         (_, Some(Busy::Doing(action))) => action.progress().to_owned(),
         (_, Some(Busy::Checking)) => "Checking…".to_owned(),
         (LocalState::Running { address, version }, None) => {
-            format!("Running at {address}  ·  version {version}")
+            format!("Running at {address}, version {version}")
         }
         (LocalState::Stopped, None) => "Not running".to_owned(),
         (LocalState::Unknown, None) => "Status unknown".to_owned(),

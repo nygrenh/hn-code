@@ -135,5 +135,5 @@ fn print_result(result: &WorkspaceActionResult) -> Result<(), Error> {
     if let Some(code) = result.exit_code {
         parts.push(format!("exit {code}"));
     }
-    output::line(&format!("─ {}", parts.join(" · ")))
+    output::line(&format!("─ {}", parts.join(", ")))
 }

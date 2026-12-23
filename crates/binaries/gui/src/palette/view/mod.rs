@@ -26,10 +26,10 @@ fn item<'a>(ctx: Ctx, entry: &Entry, selected: bool, index: usize) -> Element<'a
     let mut title = entry.title.clone();
     if let Lead::Dot(status) = entry.lead {
         let wording = client_present::session_status(status);
-        title = format!("{title} · {}", wording.headline);
+        title = format!("{title} ({})", wording.headline);
     }
     if !entry.hint.is_empty() {
-        title = format!("{title} · {}", entry.hint);
+        title = format!("{title} ({})", entry.hint);
     }
     let mut go = Action::new(
         title,

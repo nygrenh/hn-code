@@ -202,7 +202,7 @@ impl App {
                         .project_of(row)
                         .map_or_else(String::new, |p| p.name.clone());
                     if self.active == Some(session) {
-                        detail.push_str(" · current");
+                        detail.push_str(" (current)");
                     }
                     (
                         Lead::Dot(row.status),

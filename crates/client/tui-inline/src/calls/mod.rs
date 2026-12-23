@@ -4,7 +4,7 @@ use crate::prelude::*;
 use crate::composer::ComposerKey;
 use crate::text::prefixed_rows;
 
-const KEYS: &str = "↑↓ page · ←→ script · s print source · r reload · Esc done";
+const KEYS: &str = "↑↓ page   ←→ script   s print source   r reload   Esc done";
 
 /// What a panel key asks for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -291,7 +291,7 @@ impl Action {
         }
         if !self.icon_only {
             let label = if pending {
-                format!("{} · Waiting", self.label)
+                format!("{} (waiting)", self.label)
             } else {
                 self.label
             };

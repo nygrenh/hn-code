@@ -75,7 +75,7 @@ fn usage_lines_leave_out_what_was_not_reported() {
     };
     assert_eq!(
         usage_line(&usage).as_deref(),
-        Some("in 12.3k · out 1.1k · reason 800 · $0.0042")
+        Some("in 12.3k, out 1.1k, reason 800, $0.0042")
     );
     // An unknown cost is not shown as free.
     let unbilled = UsageView {

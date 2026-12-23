@@ -40,11 +40,19 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
             let more = (*count > 1).then(|| client_present::waiting_for_approval(*count));
             // The folder comes first, where a long command cannot push it out of sight.
             let folder = client_present::args_folder(tool, args_preview);
-            let parts = [folder, Some(subject), more].into_iter().flatten();
-            let detail: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
+            let subject = Some(subject).filter(|subject| !subject.is_empty());
+            let call: Vec<_> = folder.into_iter().chain(subject).collect();
+            let more = more.map(|more| {
+                if call.is_empty() {
+                    more
+                } else {
+                    format!(" ({more})")
+                }
+            });
+            let detail = call.join(": ") + &more.unwrap_or_default();
             (
                 client_present::approval_question(client_present::tool_kind(tool)),
-                Some(detail.join(" · ")),
+                Some(detail),
             )
         }
         AttentionState::TurnFailed { turn, class } => (
@@ -187,10 +195,7 @@ fn turn_detail(turn: Option<&TurnView>, lead: Option<String>) -> String {
             TurnState::Running { .. } => None,
         })
         .unwrap_or_default();
-    lead.into_iter()
-        .chain(details)
-        .collect::<Vec<_>>()
-        .join(" · ")
+    crate::errors::sentences(lead.into_iter().chain(details))
 }
 
 /// `shown` when the row says what the call acts on; without it only refusing is safe.

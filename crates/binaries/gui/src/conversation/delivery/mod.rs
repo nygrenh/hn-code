@@ -72,7 +72,7 @@ impl DeliveryRow<'_> {
         };
         match outbox.state {
             OutboxState::Pending if matches!(outbox.send_preview, Some(SendPreview::Unsent(_))) => {
-                "Message preview · waiting to send".into()
+                "Message preview, waiting to send".into()
             }
             OutboxState::Pending => "Message waiting to retry".into(),
             OutboxState::Sent => "Sending message…".into(),

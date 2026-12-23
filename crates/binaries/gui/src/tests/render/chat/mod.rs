@@ -164,7 +164,7 @@ fn a_command_names_its_subfolder_in_its_card_and_row() {
     assert!(card.iter().any(|text| text == "cargo test"), "{card:?}");
     assert!(card.iter().any(|text| text == "in crates/foo"), "{card:?}");
     let row = shown(below, false);
-    assert!(has(&row, "cargo test · in crates/foo"), "{row:?}");
+    assert!(has(&row, "cargo test (in crates/foo)"), "{row:?}");
     let top = shown(r#"{"command":"cargo test"}"#, true);
     assert!(!has(&top, "in crates/foo"), "{top:?}");
 }

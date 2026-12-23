@@ -20,7 +20,7 @@ use crate::theme;
 use crate::ui::{Ctx, Line, MEDIUM, Tip, TipPosition};
 use crate::units::tokens;
 
-/// `in 12.3k · out 1.1k · reason 800 · cache 4k · $0.0042`; `None` without usage.
+/// `in 12.3k, out 1.1k, reason 800, cache 4k, $0.0042`; `None` without usage.
 ///
 /// A missing cost is left out rather than shown as `$0.00`.
 pub(crate) fn usage_line(usage: &UsageView) -> Option<String> {
@@ -37,7 +37,7 @@ pub(crate) fn usage_line(usage: &UsageView) -> Option<String> {
     if let Some(cost) = usage.cost {
         parts.push(format_usd(cost));
     }
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// The model that served the turn, when it differs from the requested one.
@@ -79,7 +79,7 @@ pub(super) fn meta<'a>(l: Ctx, turn: &'a TurnView) -> Option<Meta<'a>> {
 }
 
 fn model_and_duration(turn: &TurnView, active_ms: u64) -> String {
-    format!("{} · {}", turn.model, client_present::duration(active_ms))
+    format!("{}, {}", turn.model, client_present::duration(active_ms))
 }
 
 pub(super) fn working(l: Ctx, status: WorkStatus) -> Element<'static, Message> {

@@ -16,7 +16,7 @@ use crate::ui::{
     Action, ActionBar, ActionKind, ActionState, Choice, Ctx, Line, MEDIUM, SEMIBOLD, choice,
 };
 
-/// "Step N of M · Title" with a bar of one segment per step.
+/// "Step N of M: Title" with a bar of one segment per step.
 pub(crate) fn stepper<'a, M: 'a>(
     l: Ctx,
     titles: &[&'static str],
@@ -37,7 +37,7 @@ pub(crate) fn stepper<'a, M: 'a>(
     }
     column![
         l.label(
-            format!("Step {} of {total} · {title}", current + 1),
+            format!("Step {} of {total}: {title}", current + 1),
             Type::Small,
             p.muted
         )

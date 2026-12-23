@@ -224,7 +224,7 @@ impl Calls {
         let title = client_present::script_source(call)
             .map(|source| client_present::script_title(&source))
             .unwrap_or_default();
-        let panel = CallsPanel::new(format!("script calls · {title}"));
+        let panel = CallsPanel::new(format!("script calls: {title}"));
         let held = self.held();
         let failed = matches!(held.fetch, Fetch::Failed(_));
         let Some(IntentReply::Children(page)) = held.value.as_deref() else {
@@ -246,7 +246,7 @@ impl Calls {
             _ => String::from("no calls yet"),
         };
         if failed {
-            note.push_str(" · could not be refreshed");
+            note.push_str(", could not be refreshed");
         }
         Some(
             panel
@@ -272,7 +272,7 @@ fn row_text(row: &ScriptRowView) -> String {
     };
     let took = row
         .duration_ms
-        .map(|ms| format!(" · {}", client_present::duration(ms)))
+        .map(|ms| format!(", {}", client_present::duration(ms)))
         .unwrap_or_default();
     let number = row.ordinal().saturating_add(1);
     format!("{number:>3}. {verb} {subject}  ({state}{took})")

@@ -132,12 +132,12 @@ fn the_read_shows_attempts_and_retries() {
     assert_eq!(
         attempt_line(&done),
         format!(
-            "Attempt 1 · started {} · finished {} · finished",
+            "Attempt 1, started {}, finished {}, finished",
             at(1_000),
             at(2_000)
         )
     );
-    assert!(attempt_line(&running).contains("· running ·"));
+    assert!(attempt_line(&running).contains(", running, "));
     let linked = linked_line(&editing.linked).unwrap();
     assert!(linked.starts_with("Retried as ") && linked.len() == "Retried as ".len() + 8);
     assert_eq!(linked_line(&[]), None);

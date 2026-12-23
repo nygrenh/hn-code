@@ -24,7 +24,7 @@ fn first_run_keys(path: &str) -> Vec<&str> {
     ]
 }
 
-/// The `N` and `M` of a header such as `Set up hn-code · Step 3 of 9`.
+/// The `N` and `M` of a header such as `Set up hn-code   Step 3 of 9`.
 fn step_of(frame: &str) -> Option<(usize, Option<usize>)> {
     let text = plain(frame);
     let rest = text.split("Step ").nth(1)?;

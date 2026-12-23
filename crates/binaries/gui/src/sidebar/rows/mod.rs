@@ -139,7 +139,7 @@ fn badge<'a>(app: &App, l: Ctx, session: &SessionRow) -> Option<Element<'a, Mess
     let mut tip = word.to_owned();
     if session.pending_approvals > 0 {
         let count = crate::approvals::badge_text(session.pending_approvals as usize);
-        tip = format!("{tip} · {count}");
+        tip = format!("{tip}, {count}");
     }
     let body = row![
         l.status_dot(color, Control::Dot, status == SessionStatus::Running),

@@ -11,12 +11,12 @@ pub fn local_server(finding: &LocalServerFinding) -> Wording {
         LocalServerFinding::Found { base_url, models } => {
             let count = u64::try_from(models.len()).unwrap_or(u64::MAX);
             let models = if count == 0 {
-                String::from("It does not list its models")
+                String::from("it does not list its models")
             } else {
                 plural(count, "model", "models")
             };
             Wording::label("Found a model server on this computer")
-                .with_detail(format!("{base_url} · {models}"))
+                .with_detail(format!("{base_url} ({models})"))
         }
         LocalServerFinding::NeedsKey { base_url } => {
             Wording::label("A model server on this computer needs an API key").with_detail(format!(

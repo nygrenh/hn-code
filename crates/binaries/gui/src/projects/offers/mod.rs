@@ -78,7 +78,7 @@ fn profile_label(profile: &ProfileView) -> String {
     if profile.model.is_empty() || profile.model == profile.name {
         profile.name.clone()
     } else {
-        format!("{} · {}", profile.name, profile.model)
+        format!("{} ({})", profile.name, profile.model)
     }
 }
 

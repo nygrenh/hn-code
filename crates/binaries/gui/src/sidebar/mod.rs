@@ -89,7 +89,7 @@ fn list<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
         && only.cached
         && !matches!(only.phase, MasterPhase::Ready)
     {
-        let note = l.label("Offline · cached sessions", Type::Caption, p.faint);
+        let note = l.label("Offline, cached sessions", Type::Caption, p.faint);
         list = list.push(container(note).padding([l.space(Spacing::Xxs), l.space(Spacing::Md)]));
     }
     let mut shown = 0_usize;

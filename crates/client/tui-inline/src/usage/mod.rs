@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use client_state::view::{TurnView, format_usd};
 
-/// `in 12.3k · out 1.1k · reason 800 · cache 2.0k · $0.0042 · via model`, or
+/// `in 12.3k, out 1.1k, reason 800, cache 2.0k, $0.0042, via model`, or
 /// `None` when the turn reported no usage at all.
 pub(crate) fn usage_line(turn: &TurnView) -> Option<String> {
     let usage = &turn.usage;
@@ -27,7 +27,7 @@ pub(crate) fn usage_line(turn: &TurnView) -> Option<String> {
     if let Some(served) = served {
         parts.push(format!("via {served}"));
     }
-    Some(parts.join(" · "))
+    Some(parts.join(", "))
 }
 
 /// A token count: exact below 1000, else one decimal with `k` or `M`.

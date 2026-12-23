@@ -226,7 +226,7 @@ pub const fn folder_picker_title() -> Wording {
 /// A fact about a folder in the browser: Git and where it stands.
 pub fn folder_fact(head: Option<&str>) -> String {
     match head {
-        Some(head) => format!("Git · {head}"),
+        Some(head) => format!("Git, {head}"),
         None => "Git".to_owned(),
     }
 }

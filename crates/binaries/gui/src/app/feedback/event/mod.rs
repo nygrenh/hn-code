@@ -212,7 +212,7 @@ pub(crate) fn desktop_text(note: &Notification, model: &Model) -> Option<String>
 pub(crate) fn describe(note: &Notification, model: &Model) -> String {
     let title = session_title(note, model);
     let wording = client_present::notification(note);
-    let mut text = format!("{} · {title}", wording.headline);
+    let mut text = format!("{}: {title}", wording.headline);
     if let Some(detail) = wording.detail {
         text.push_str(". ");
         text.push_str(&detail);

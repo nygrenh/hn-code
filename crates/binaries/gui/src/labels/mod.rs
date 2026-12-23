@@ -5,6 +5,7 @@ use crate::prelude::*;
 use client_state::re_exports::MasterId;
 use client_state::view::{Mode, SessionRow};
 
+use crate::connection::master_place;
 use crate::model::Model;
 
 /// How a mode is called everywhere, matching the CLI.
@@ -35,14 +36,14 @@ pub(crate) fn master_label(model: &Model, master: MasterId) -> String {
         name.to_owned()
     } else {
         let fingerprint: String = master.to_string().chars().take(8).collect();
-        format!("Unnamed master · {fingerprint}")
+        format!("Unnamed master ({fingerprint})")
     }
 }
 
 /// Adds master attribution to a label used outside a master group.
 pub(crate) fn with_master(model: &Model, master: MasterId, label: String) -> String {
     if model.masters.len() > 1 {
-        format!("{label} · {}", master_label(model, master))
+        format!("{label} on {}", master_place(&master_label(model, master)))
     } else {
         label
     }

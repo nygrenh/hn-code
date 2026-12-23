@@ -110,14 +110,14 @@ fn every_notify_kind_but_a_finished_turn_shows_a_toast() {
     assert_eq!(
         shown[0],
         (
-            format!("Waiting for approval · {title}. Requested tool: run"),
+            format!("Waiting for approval: {title}. Requested tool: run"),
             Urgency::Sticky
         )
     );
     assert_eq!(
         shown[1],
         (
-            format!("Work was interrupted · {title}. No changes were reported"),
+            format!("Work was interrupted: {title}. No changes were reported"),
             Urgency::Passing
         )
     );

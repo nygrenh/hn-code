@@ -103,7 +103,7 @@ fn the_queue_panel_shows_live_items_with_the_steer_flag_above_the_status_line() 
             .position(|row| row.trim_end() == line)
             .unwrap_or_else(|| panic!("{line:?} missing from {screen:#?}"))
     };
-    let title = at("queue · ↑↓ select · K/J move · s change delivery · c cancel · Esc done");
+    let title = at("queue: ↑↓ select   K/J move   s change delivery   c cancel   Esc done");
     let lane = at("Messages");
     let running = at("   1. running now  (running)");
     let first = at("›  2. first queued");
@@ -125,7 +125,7 @@ fn an_unfocused_queue_panel_marks_no_selection_and_names_its_key() {
         .iter()
         .map(|row| row.text().trim_end().to_owned())
         .collect();
-    assert_eq!(rows[0], "queue · Ctrl-O edit");
+    assert_eq!(rows[0], "queue: Ctrl-O edit");
     assert!(rows.iter().all(|row| !row.starts_with('›')), "{rows:#?}");
 }
 
@@ -319,7 +319,7 @@ fn the_conflict_prompt_replaces_the_composer_and_takes_only_its_keys() {
         [
             "idle",
             "! queue edit conflicted: item changed meanwhile",
-            "  r rebase · d discard"
+            "  r rebase   d discard"
         ]
     );
     assert!(

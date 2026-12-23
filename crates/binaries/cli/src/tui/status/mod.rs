@@ -74,7 +74,7 @@ pub(super) fn status_line(
             .is_some_and(|queue| queue.steer_waits());
         parts.extend(session_parts(view, steering, clock, now));
     }
-    parts.join(" · ")
+    parts.join("   ")
 }
 
 /// The parts about one session; `steering` when a message waits for the running response.
@@ -104,7 +104,7 @@ pub(crate) fn session_parts(
     if steering && client_present::runs_script(view) {
         parts.push(client_present::steer_pending().to_owned());
     } else if view.status == SessionStatus::Running {
-        parts.push(String::from("Esc stop · Alt-Enter send during response"));
+        parts.push(String::from("Esc stop   Alt-Enter send during response"));
     }
     parts
 }

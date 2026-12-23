@@ -41,7 +41,7 @@ pub(crate) fn alert(notification: &Notification, shown: Q<SessionId>) -> Alert {
             wording.headline(client_present::Case::Lower)
         );
         if let Some(detail) = wording.detail {
-            text.push_str(" · ");
+            text.push_str(". ");
             text.push_str(&detail);
         }
         text

@@ -129,7 +129,7 @@ fn send_stays_pinned_and_the_row_does_not_overflow() {
             let said = harness
                 .measure()
                 .text()
-                .any(|text| text.contains(" · connected"));
+                .any(|text| text.contains(": connected"));
             assert!(!said || width == 900 && !queue, "{case}");
         }
     }

@@ -104,7 +104,7 @@ fn a_failed_script_prints_as_failed_with_its_counts() {
     let view = with_tool(view(&[], running()), call);
     let lines = PlainSink::new().lines(Some(&view)).join("\n");
     assert!(lines.contains("● Ran script Clean up"), "{lines}");
-    assert!(lines.contains("3 calls · 1 failed"), "{lines}");
+    assert!(lines.contains("3 calls, 1 failed"), "{lines}");
     assert!(!lines.contains("done"), "{lines}");
     let records = JsonSink::new().records(&view);
     let record = records.last().unwrap();

@@ -209,7 +209,7 @@ fn live_response_words_every_phase_and_uses_actual_pending_approval() {
         assert_eq!(wording.headline, expected);
         assert_eq!(
             wording.detail.as_deref(),
-            Some("Round 2 · Phase observed 2 minutes ago")
+            Some("Round 2, phase observed 2 minutes ago")
         );
     }
     work.phase = Some(TurnPhase::Streaming);
@@ -418,7 +418,7 @@ fn local_server_wording_covers_found_key_and_none() {
     assert!(
         text.detail
             .unwrap()
-            .contains("http://127.0.0.1:1234/v1 · 1 model")
+            .contains("http://127.0.0.1:1234/v1 (1 model)")
     );
     let none = local_server(&LocalServerFinding::NoneFound);
     assert_eq!(none.next, Some(NextStep::Retry));

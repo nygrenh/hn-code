@@ -134,7 +134,7 @@ impl Frame {
 
 /// Lays `wizard` out for a terminal of `size`.
 ///
-/// Header "Title · Step N of M" on top, key hints on the bottom row, the
+/// Header "Title   Step N of M" on top, key hints on the bottom row, the
 /// current step between. Content that does not fit is cut at the bottom; lists
 /// scroll to keep the selection visible.
 pub fn render(wizard: &Wizard, size: TermSize) -> Frame {
@@ -143,9 +143,9 @@ pub fn render(wizard: &Wizard, size: TermSize) -> Frame {
     let mut header = Line::styled(&wizard.title, Style::Bold);
     if let Some((number, total)) = wizard.position() {
         let text = if wizard.total_known() {
-            format!(" \u{b7} Step {number} of {total}")
+            format!("   Step {number} of {total}")
         } else {
-            format!(" \u{b7} Step {number}")
+            format!("   Step {number}")
         };
         header = header.with(&text, Style::Dim);
     }

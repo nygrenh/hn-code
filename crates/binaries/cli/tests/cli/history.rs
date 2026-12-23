@@ -355,7 +355,7 @@ async fn exec_wait_prints_the_finished_action_and_exits_with_its_outcome() {
         .await;
     assert_eq!(text.code, 0, "{text:?}");
     assert!(text.stdout.contains(EXEC_OUTPUT), "{text:?}");
-    assert!(text.stdout.contains("succeeded · exit 0"), "{text:?}");
+    assert!(text.stdout.contains("succeeded, exit 0"), "{text:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -226,12 +226,12 @@ fn lane<'a>(ctx: Ctx) -> Element<'a, Message> {
         ),
         card(
             Severity::Warning,
-            Wording::label("Approval needed · Parser refactor"),
+            Wording::label("Approval needed: Parser refactor"),
             Some("Open"),
         ),
         card(
             Severity::Warning,
-            Wording::label("Approval needed · Parser refactor ×3"),
+            Wording::label("Approval needed: Parser refactor ×3"),
             Some("Open"),
         ),
         card(
@@ -263,8 +263,8 @@ fn folders<'a>(ctx: Ctx) -> Element<'a, Message> {
         "Folder browser",
         [
             browser(FolderListing::Entries(vec![
-                entry("my-video", "main · 7 uncommitted changes", false),
-                entry("study-calc", "Git · main", true),
+                entry("my-video", "main, 7 uncommitted changes", false),
+                entry("study-calc", "Git, main", true),
                 entry("notes", "Needs Git, set up when opened", false),
             ])),
             browser(FolderListing::Loading),

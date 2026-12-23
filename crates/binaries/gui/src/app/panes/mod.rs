@@ -37,7 +37,7 @@ impl App {
                 let before = self.workbench.saved().to_vec();
                 if let Some(name) = self.workbench.delete_saved(index) {
                     let after = self.workbench.saved().to_vec();
-                    let label = format!("Layout deleted · {name}");
+                    let label = format!("Layout deleted: {name}");
                     self.set_undo(Undo::layouts(before, after, label));
                 }
             }

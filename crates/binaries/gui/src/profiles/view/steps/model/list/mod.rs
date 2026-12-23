@@ -19,7 +19,7 @@ use crate::wizard::field;
 use super::super::super::super::{ModelSearch, Picker, ProfileForm, ProfilesMsg};
 use super::super::super::{input, msg, small};
 
-/// `200k ctx · $3.00 / $15.00 per Mtok · tools · reasoning`.
+/// `200k context, $3.00 in / $15.00 out per million tokens, works with tools, can reason`.
 pub(in super::super) fn model_facts(model: &ModelView) -> String {
     let mut facts = Vec::new();
     if let Some(context) = model.context_length {
@@ -44,7 +44,7 @@ pub(in super::super) fn model_facts(model: &ModelView) -> String {
     if let Some(date) = model.expires_on {
         facts.push(format!("retires {date}"));
     }
-    facts.join(" · ")
+    facts.join(", ")
 }
 
 fn entry<'a>(
@@ -58,7 +58,7 @@ fn entry<'a>(
     let title = if model.name.is_empty() || model.name == model.id {
         model.id.clone()
     } else {
-        format!("{} · {}", model.name, model.id)
+        format!("{} ({})", model.name, model.id)
     };
     let choose = crate::ui::Action::new(
         verb,

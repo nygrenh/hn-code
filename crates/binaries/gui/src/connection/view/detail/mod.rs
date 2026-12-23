@@ -36,14 +36,14 @@ fn device_row<'a>(
     let state = row_.revoked_at.map_or_else(
         || {
             format!(
-                "{}  ·  last seen {}",
+                "{}, last seen {}",
                 client_present::device_kind(row_.kind).headline,
                 l.clock.when(row_.last_seen)
             )
         },
         |at| {
             format!(
-                "{}  ·  revoked {}",
+                "{}, revoked {}",
                 client_present::device_kind(row_.kind).headline,
                 l.clock.when(at)
             )
@@ -85,7 +85,7 @@ fn invite_row<'a>(l: Ctx, d: &'a Detail, row_: &'a InviteInfoView) -> Element<'a
         }
         (Some(at), None) => format!("used {}", l.clock.when(at)),
         _ => format!(
-            "{}  ·  {} attempts left",
+            "{}, with {} attempts left",
             l.clock.expiry(row_.expires_at),
             row_.attempts_left
         ),

@@ -64,7 +64,7 @@ fn finished(t: &ToolCallView, r: &ToolResultView) -> ToolResult {
             .chain(counts)
             .chain(took)
             .collect::<Vec<_>>()
-            .join(" · "),
+            .join(", "),
         tone,
         icon: mark,
     }
@@ -397,15 +397,13 @@ pub(super) fn view<'a>(
     let mut under = column![].spacing(l.space(Spacing::Sm)).width(Fill);
     let mut any = false;
     if !done {
-        let mut said = client_present::script_counts(&t.child_summary, false);
-        said.extend(client_present::latest_child(&t.child_summary));
+        let counts = client_present::script_counts(&t.child_summary, false).join(", ");
+        let latest = client_present::latest_child(&t.child_summary);
+        let said = [Some(counts), latest].into_iter().flatten();
+        let said = crate::errors::sentences(said.filter(|part| !part.is_empty()));
         if !said.is_empty() {
             any = true;
-            under = under.push(
-                Line::new(l, said.join(" · "))
-                    .size(Type::Small)
-                    .color(p.muted),
-            );
+            under = under.push(Line::new(l, said).size(Type::Small).color(p.muted));
         }
         let queue = cx.model.queues.get(&cx.session);
         if queue.is_some_and(|queue| queue.steer_waits()) {

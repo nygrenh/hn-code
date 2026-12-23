@@ -61,7 +61,7 @@ fn card_view<'a>(app: &'a App, ctx: Ctx, card: &Card) -> Element<'a, Message> {
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join(", ");
         if !context.is_empty() {
             details.push(context);
         }

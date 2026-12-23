@@ -89,7 +89,7 @@ fn print_local_models(
         for model in &models.models {
             let context = model
                 .context_window_tokens
-                .map(|tokens| format!(" · {tokens} tokens"))
+                .map(|tokens| format!(" ({tokens} tokens)"))
                 .unwrap_or_default();
             output::line(&format!("{}{}", model.id, context))?;
         }

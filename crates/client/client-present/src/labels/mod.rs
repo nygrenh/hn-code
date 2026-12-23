@@ -82,15 +82,15 @@ pub fn session_labels(
                 title.to_owned()
             } else if let Some(name) = project {
                 if by_project.get(&(title, project)) == Some(&1) {
-                    format!("{title} · {name}")
+                    format!("{title} in {name}")
                 } else {
                     format!(
-                        "{title} · {name} · started {}",
+                        "{title} in {name} (started {})",
                         absolute(session.created_at, offset)
                     )
                 }
             } else {
-                format!("{title} · started {}", absolute(session.created_at, offset))
+                format!("{title} (started {})", absolute(session.created_at, offset))
             };
             (session.id, label)
         })

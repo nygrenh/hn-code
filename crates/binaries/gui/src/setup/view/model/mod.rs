@@ -67,12 +67,7 @@ fn found<'a>(ctx: Ctx, props: &Props<'a>, url: &str, state: &FoundState) -> Elem
         .align_y(Center);
     let mut body = column![title].spacing(ctx.space(Spacing::Md));
     if let Some(detail) = said.detail {
-        body = body.push(para(
-            ctx,
-            format!("{name} · {detail}"),
-            Type::Small,
-            p.muted,
-        ));
+        body = body.push(para(ctx, format!("{name}: {detail}"), Type::Small, p.muted));
     }
     match state {
         FoundState::NeedsKey(check) => {

@@ -92,7 +92,7 @@ fn script_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
             parts.push(String::from("running"));
         }
     }
-    rows.extend(detail(&parts.join(" · "), width));
+    rows.extend(detail(&parts.join(", "), width));
     match result {
         Some(result) => rows.extend(result_rows(result, width)),
         None => {
@@ -175,7 +175,7 @@ fn result_rows(result: &ToolResultView, width: WrapWidth) -> Vec<Row> {
     if result.truncated {
         parts.push(String::from("output truncated"));
     }
-    let mut rows = detail(&parts.join(" · "), width);
+    let mut rows = detail(&parts.join(", "), width);
     let output = if result.output_preview.is_empty() {
         &result.summary
     } else {
@@ -205,7 +205,7 @@ fn action_result_rows(result: &WorkspaceActionResult, width: WrapWidth) -> Vec<R
     if let Some(effect) = result.effects {
         parts.push(effects(effect).headline(Case::Lower));
     }
-    let mut rows = detail(&parts.join(" · "), width);
+    let mut rows = detail(&parts.join(", "), width);
     rows.extend(output_rows(
         &result.output_preview,
         width,

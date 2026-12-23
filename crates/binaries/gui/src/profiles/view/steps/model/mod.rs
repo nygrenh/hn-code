@@ -44,7 +44,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             &[form.model.trim()],
         ));
         if let Some(picked) = form.picked_model() {
-            let text = format!("Selected: {} · {}", picked.id, model_facts(picked));
+            let text = format!("Selected: {} ({})", picked.id, model_facts(picked));
             items.push(l.label(text, Type::Small, p.muted).into());
         }
         items.push(disclosure(
@@ -73,7 +73,7 @@ pub(super) fn body<'a>(app: &'a App, l: Ctx, form: &'a ProfileForm) -> Element<'
             let rows = result.models.iter().map(|model| {
                 let context = model
                     .context_window_tokens
-                    .map(|count| format!(" · {} tokens", tokens(count.into())))
+                    .map(|count| format!(" ({} tokens)", tokens(count.into())))
                     .unwrap_or_default();
                 crate::ui::Action::new(
                     format!("{}{}", model.id, context),

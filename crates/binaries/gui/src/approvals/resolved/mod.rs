@@ -34,11 +34,11 @@ pub(crate) fn resolved_text(
         text.push_str(": ");
         text.push_str(reason);
     }
-    if r.remember_rule.is_some() {
-        text.push_str(" · rule remembered");
-    }
-    if matches!(answer, Some(Answer::Late { .. })) {
-        text.push_str(" · answered elsewhere first");
+    let remembered = r.remember_rule.is_some().then_some("rule remembered");
+    let late = matches!(answer, Some(Answer::Late { .. })).then_some("answered elsewhere first");
+    let notes: Vec<_> = remembered.into_iter().chain(late).collect();
+    if !notes.is_empty() {
+        text.push_str(&format!(" ({})", notes.join(", ")));
     }
     Some(text)
 }

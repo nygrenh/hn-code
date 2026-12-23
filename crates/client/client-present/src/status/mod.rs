@@ -76,7 +76,7 @@ pub fn work_status(work: WorkStatus, observed: &str) -> Wording {
     let detail = if work.round == 0 {
         time
     } else {
-        format!("Round {} · {time}", work.round)
+        format!("Round {}, {}", work.round, Case::Lower.apply(&time))
     };
     label.with_detail(detail)
 }
