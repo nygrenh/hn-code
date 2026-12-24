@@ -121,6 +121,21 @@ fn the_plan_is_printed_once_and_its_question_stays_above_the_composer() {
 }
 
 #[test]
+fn a_plan_that_names_a_scratch_file_says_how_to_open_it() {
+    let vt = Vt::new(24, 100);
+    let mut terminal = terminal(&vt);
+    let view = proposed("See `$HN_CODE_SCRATCH/notes.md` and /tmp/other.md.");
+    ask(&mut terminal, &view);
+    let printed = vt.all();
+    let offers: Vec<_> = printed
+        .iter()
+        .filter(|row| row.contains("/files"))
+        .collect();
+    assert_eq!(offers.len(), 1, "{printed:#?}");
+    assert!(offers[0].starts_with("/files notes.md opens this file."));
+}
+
+#[test]
 fn letters_go_to_the_message_until_tab_and_enter_answers_nothing() {
     let vt = Vt::new(24, 100);
     let mut terminal = terminal(&vt);

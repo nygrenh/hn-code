@@ -13,6 +13,7 @@ use iced::{Event, Rectangle, Size, mouse};
 use crate::app::layers::{ChoiceEntry, ChoiceMsg, ChoiceState, Choices};
 use crate::app::{App, Confirmation, Message, NameEdit, Severity};
 use crate::connection::{AddForm, ConnMsg, DeviceName, DeviceWizard, RemoveAsk};
+use crate::files::{FilesMsg, Place};
 use crate::model::Model;
 use crate::palette::PaletteMsg;
 use crate::persist::UiState;
@@ -51,6 +52,7 @@ enum Surface {
     Defaults,
     Environment,
     EnvironmentReview,
+    Files,
     SessionSettings,
     Profiles,
     NewProfile,
@@ -78,7 +80,7 @@ enum Surface {
     LocalRecovery,
 }
 
-const SURFACES: [(&str, Surface); 42] = [
+const SURFACES: [(&str, Surface); 43] = [
     ("main", Surface::Main),
     ("offline", Surface::Offline),
     ("palette", Surface::Palette),
@@ -96,6 +98,7 @@ const SURFACES: [(&str, Surface); 42] = [
     ("defaults", Surface::Defaults),
     ("environment", Surface::Environment),
     ("environment-review", Surface::EnvironmentReview),
+    ("files", Surface::Files),
     ("session-settings", Surface::SessionSettings),
     ("profiles", Surface::Profiles),
     ("new-profile", Surface::NewProfile),
@@ -311,6 +314,11 @@ fn fixture(
             let page =
                 pages.swap_remove(usize::from(matches!(surface, Surface::EnvironmentReview)));
             app.layers.set_environment(Some(page));
+        }
+        Surface::Files => {
+            let session = app.active.expect("demo session");
+            let open = FilesMsg::Open(session, Place::Folder);
+            drop(app.update(Message::Files(open)));
         }
         Surface::Profiles => drop(app.update(Message::Profiles(ProfilesMsg::Open))),
         Surface::NewProfile | Surface::EditProfile | Surface::ReplaceKey => {

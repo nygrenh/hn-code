@@ -16,6 +16,7 @@ use crate::{
 
 mod context;
 mod plan;
+mod scratch;
 
 #[test]
 fn formats_offsets_across_midnight_and_uses_supplied_now() {

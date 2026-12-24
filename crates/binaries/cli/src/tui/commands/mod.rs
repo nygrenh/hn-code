@@ -1,4 +1,4 @@
-//! Composer slash commands: `/quit`, `/stop`, `/context`, plans, and per-turn `/mode` and
+//! Composer slash commands: `/quit`, `/stop`, `/context`, `/files`, plans, and per-turn `/mode` and
 //! `/model`.
 #![expect(
     unused_imports,
@@ -32,6 +32,10 @@ pub(crate) enum Slash {
     AnswerPlan,
     /// Prints how much of the model's space is used.
     Context,
+    /// Lists a scratch folder or prints a file; empty for the scratch folder itself.
+    Files(String),
+    /// Prints the next part of it.
+    More,
     /// Not a command this UI knows; the notice to show.
     Unknown(String),
 }
@@ -42,6 +46,10 @@ pub(crate) fn parse(text: &str) -> Option<Slash> {
     let command = text.strip_prefix('/')?;
     let mut words = command.split_whitespace();
     let name = words.next().unwrap_or_default();
+    if name == "files" {
+        // A name may hold spaces.
+        return Some(Slash::Files(command.get(name.len()..)?.trim().to_owned()));
+    }
     let argument = words.next();
     let extra = words.next().is_some();
     Some(match (name, argument, extra) {
@@ -63,6 +71,7 @@ pub(crate) fn parse(text: &str) -> Option<Slash> {
             "usage: /plan makes a plan first, /plan answer opens the last plan again",
         )),
         ("context", None, false) => Slash::Context,
+        ("more", None, false) => Slash::More,
         ("model", Some("default"), false) => Slash::Model(ModelChoice::Default),
         ("model", Some(model), false) => Slash::Model(
             model
@@ -78,7 +87,7 @@ pub(crate) fn parse(text: &str) -> Option<Slash> {
             }
         )),
         _ => Slash::Unknown(format!(
-            "unknown command /{name}; try /plan, /mode, /model, /context, /stop or /quit"
+            "unknown command /{name}; try /plan, /mode, /model, /context, /files, /stop or /quit"
         )),
     })
 }

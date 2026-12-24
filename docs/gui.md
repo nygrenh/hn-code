@@ -129,6 +129,17 @@ A change saves at once. The defaults live on the master and are shared by every 
 
 Open a session, then choose **Session settings** in the sidebar or command palette. Change its default model, mode and approval timeout, or its own allow-rules (a preset or your own rules; rules apply to this session only). The page opens with **Allowed without asking right now**, read from the session's live rules (reading, editing, running commands, and a note when narrower rules exist), so it matches what the session really does. Existing rules are kept unless you remove them (with a rule present, the first preset reads **Don't add anything**), a command rule made while the project uses a captured [command environment](#command-environment) holds only there, and rules that do not apply now say so. The change waits behind work already in the session's turn lane. The session-detail API does not report the current approval timeout; blank keeps it, `unlimited` removes the deadline, and a supported duration sets a new one.
 
+### Scratch files
+
+The model's scripts keep temporary files in the session's scratch folder. To look at them, choose **Scratch files** in the session's menu in the sidebar, in **Session settings**, in the command palette or on a plan. The dialog only reads; nothing in it changes or deletes a file.
+
+- A folder lists names, sizes and times. Click a folder to open it and use the arrow beside the path to go back up. An entry that cannot be opened says why.
+- A text file shows its lines with their numbers. A line that is too long for the window goes on in the next row, without a number of its own. Control characters are written out, such as `\u{1b}`.
+- A long folder or file loads in parts. The bottom line says how much is shown, and **Show more** reads on. The dialog stops at a few megabytes and then names the CLI command that gets the whole file.
+- A file that is not text only shows its size.
+
+The dialog reads again when a script ends, and with **Refresh**. If a read fails, what was read before stays, with the reason and **Try again** above it.
+
 ### Composer and turns
 
 The composer sends to the active session; a turn that cannot be sent puts its text back into an empty composer. While work runs, **Stop** (`Ctrl .`) stops it, and a message sent meanwhile is queued.
@@ -201,6 +212,8 @@ In **Plan first** mode the model can hand in a plan. When its response is done, 
 Both ways to start switch the session to **Do the work**. No answer is preselected and Enter in the optional note does not answer. To change the plan, type what should change in the message field; the next version then replaces this one, which folds to one line.
 
 `Ctrl J` moves to the note of a waiting plan; Tab goes on to the answers. A plan that was put aside can still be accepted: open its row in the transcript. If the plan cannot be started now, for example because a message is queued, the card says why and what to do. The first answer from any client wins, and the others show it with the name of the device.
+
+A plan can name scratch files as `$HN_CODE_SCRATCH/<path>`. The card and the plan's row then have a button for each, and always one for all [scratch files](#scratch-files). These are the current files: they may have changed since the plan was written, while the plan's text never changes.
 
 Work on a plan begins with a line such as **Started fresh from the accepted plan**, which opens the plan. Your note, if you added one, follows as a message.
 

@@ -35,6 +35,7 @@ pub(crate) enum CommandId {
     NewSession,
     Defaults,
     SessionSettings(Q<SessionId>),
+    ScratchFiles(Q<SessionId>),
     ConnectDevice,
     NextApproval,
     Send,
@@ -149,6 +150,7 @@ impl CommandId {
             | Self::NewSession
             | Self::Defaults
             | Self::SessionSettings(_)
+            | Self::ScratchFiles(_)
             | Self::ConnectDevice => None,
         }
     }
@@ -411,6 +413,13 @@ impl App {
                     "Open the session first",
                 ),
             ),
+            ScratchFiles(_) => (
+                Glyph(Icon::Folder),
+                Sessions,
+                client_present::scratch_title().into(),
+                client_present::scratch_about().into(),
+                ok,
+            ),
             NextApproval => (
                 Glyph(Icon::Check),
                 Sessions,
@@ -524,6 +533,10 @@ impl CommandId {
                     crate::projects::wizard::WizardMsg::Open(session),
                 ))
             }
+            Self::ScratchFiles(session) => Message::Files(crate::files::FilesMsg::Open(
+                session,
+                crate::files::Place::Folder,
+            )),
             Self::AddMaster => Message::Connection(crate::connection::ConnMsg::AddOpen),
             Self::ConnectDevice => Message::Connection(crate::connection::ConnMsg::ConnectDevice),
         }
@@ -593,7 +606,8 @@ mod tests {
                 Palette | Session(_) | TogglePane(_) | FocusPane(_) | MovePane(_)
                 | MaximizePane(_) | PaneMenu | ApplyLayout(_) | SaveLayout | ToggleTheme
                 | ToggleSidebar | Settings | Profiles | AddMaster | NewSession | Defaults
-                | SessionSettings(_) | ConnectDevice | NextApproval | Send | Stop => false,
+                | SessionSettings(_) | ScratchFiles(_) | ConnectDevice | NextApproval | Send
+                | Stop => false,
             }
         }
 
@@ -722,6 +736,7 @@ mod tests {
             NewSession,
             Defaults,
             SessionSettings(session),
+            ScratchFiles(session),
             ConnectDevice,
             NextApproval,
             Send,

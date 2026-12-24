@@ -21,6 +21,7 @@ mod plain;
 mod plans;
 mod profiles;
 mod queue;
+mod scratch;
 mod script;
 mod secrets;
 mod store;

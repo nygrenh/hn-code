@@ -16,6 +16,7 @@ use crate::persist::UiState;
 mod approvals;
 mod attention;
 pub(super) mod delivery;
+mod files;
 mod intents;
 mod keys;
 mod model;
@@ -60,7 +61,7 @@ impl Recorder {
     }
 
     /// What was sent, without the background reads of the open session's rules.
-    fn take_ids(&self) -> Vec<(IntentId, Intent)> {
+    pub(in crate::tests) fn take_ids(&self) -> Vec<(IntentId, Intent)> {
         let mut sent = self.take_all_ids();
         sent.retain(|(_, intent)| {
             !matches!(

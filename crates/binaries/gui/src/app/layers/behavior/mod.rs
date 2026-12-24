@@ -50,6 +50,7 @@ impl Layer {
             | Self::Masters
             | Self::FolderPicker(_)
             | Self::Defaults(_)
+            | Self::Files(_)
             | Self::RevokeDevice(_)
             | Self::RemoveMaster(_)
             | Self::Sidebar

@@ -56,6 +56,13 @@ pub use queue::{
     QueuePhase, delivery, follow_up_sending, follow_up_waiting, item_kind, item_phase, lane_kind,
     outbox_state, queue_phase, queue_preview, queue_row_text,
 };
+pub use scratch::{
+    ScratchFolder, ScratchOpen, ScratchShown, ScratchStep, hidden, scratch_about,
+    scratch_beside_plan, scratch_binary, scratch_closed, scratch_empty, scratch_empty_file,
+    scratch_facts, scratch_failure, scratch_in_plan, scratch_listed, scratch_name, scratch_paths,
+    scratch_reading, scratch_shown, scratch_text, scratch_title, scripts_ended, visible_name,
+    visible_text,
+};
 pub use script::{
     ScriptPages, ahead_limits, args_unavailable, call_count, call_line, call_title,
     children_finished, deny_all, fetching_args, fetching_source, file_counts, in_flight,
@@ -94,6 +101,7 @@ mod permissions;
 mod plan;
 mod provider;
 mod queue;
+mod scratch;
 mod script;
 mod setup;
 mod status;

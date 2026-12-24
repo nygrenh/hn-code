@@ -41,6 +41,8 @@ tracing = { workspace = true }
 time = { workspace = true, features = ["local-offset"] }
 id-base = { workspace = true }
 unicode-segmentation = { workspace = true }
+# Columns of characters in the scratch file viewer.
+unicode-width = { workspace = true }
 # CommonMark parsing for transcript text; no default features (no HTML writer or CLI).
 pulldown-cmark = { workspace = true }
 

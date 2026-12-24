@@ -48,10 +48,11 @@ fn layer_index(layer: &Layer) -> usize {
         Layer::Confirmation(_) => 23,
         Layer::CloseConsent(_) => 24,
         Layer::Environment(_) => 25,
+        Layer::Files(_) => 26,
     }
 }
 
-const LAYERS: usize = 26;
+const LAYERS: usize = 27;
 
 fn demo() -> App {
     let mut app = App::new(

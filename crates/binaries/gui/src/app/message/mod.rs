@@ -163,6 +163,8 @@ pub(crate) enum Message {
     NewSession(crate::new_session::NewSessionMsg),
     Folder(crate::folder_pick::FolderMsg),
     Defaults(crate::defaults::DefaultsMsg),
+    /// A session's scratch files.
+    Files(crate::files::FilesMsg),
     /// A project's command environment.
     Environment(crate::environment::EnvironmentMsg),
 }

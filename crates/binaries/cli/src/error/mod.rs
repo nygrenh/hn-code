@@ -140,6 +140,17 @@ impl Error {
         }
     }
 
+    /// A read of a scratch folder or file that got no answer.
+    pub(crate) fn scratch(failure: &IntentFailure, folder: bool) -> Self {
+        match failure {
+            IntentFailure::Rejected(_) => {
+                let wording = client_present::scratch_failure(failure, folder, None);
+                cli_err!(Rejected, message(&wording))
+            }
+            _ => Self::intent(failure, None, None),
+        }
+    }
+
     /// The terminal could not be driven.
     pub(crate) fn terminal(message: &'static str, error: tui_inline::Error) -> Self {
         cli_err!(Terminal, message, error)
@@ -150,9 +161,20 @@ pub(crate) fn intent_message(
     failure: &IntentFailure,
     master: Option<client_state::re_exports::MasterId>,
 ) -> String {
-    let wording = client_present::failure(failure, master);
+    message(&client_present::failure(failure, master))
+}
+
+/// `wording` as sentences of their own.
+pub(crate) fn sentences(wording: &client_present::Wording) -> String {
+    match &wording.detail {
+        Some(detail) => format!("{}. {}.", wording.headline, detail.trim_end_matches('.')),
+        None => format!("{}.", wording.headline),
+    }
+}
+
+fn message(wording: &client_present::Wording) -> String {
     let headline = wording.headline(client_present::Case::Lower);
-    match wording.detail {
+    match &wording.detail {
         Some(detail) => format!("{headline}: {detail}"),
         None => headline,
     }

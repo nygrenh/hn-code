@@ -28,6 +28,20 @@ pub(crate) enum ModalSize {
 }
 
 impl ModalSize {
+    /// The room for text in a body, beside its scrollbar.
+    pub(crate) fn body_width(self, ctx: Ctx) -> f32 {
+        let chrome = chrome(ctx);
+        let panel = ctx.scaled(self.dimensions().0);
+        let panel = panel.min(ctx.window().width - 2.0 * chrome);
+        panel - 2.0 * chrome - ctx.space(Spacing::Xs) - SCROLLBAR
+    }
+
+    /// The height of a panel that takes all it may.
+    pub(crate) fn height(self, ctx: Ctx) -> f32 {
+        let height = ctx.scaled(self.dimensions().1);
+        height.min(ctx.viewport_height - 2.0 * chrome(ctx))
+    }
+
     const fn dimensions(self) -> (f32, f32) {
         match self {
             Self::Small => (400.0, 360.0),
@@ -37,6 +51,24 @@ impl ModalSize {
     }
 }
 
+/// The width of iced's scrollbar.
+const SCROLLBAR: f32 = 10.0;
+
+/// The padding of a panel, and the margin around it.
+fn chrome(ctx: Ctx) -> f32 {
+    ctx.space(match ctx.size {
+        SizeClass::Compact => Spacing::Md,
+        SizeClass::Medium | SizeClass::Wide => Spacing::Lg,
+    })
+}
+
+/// What stays in place around a body that is longer than the panel.
+struct Pinned<'a> {
+    head: Element<'a, Message>,
+    status: String,
+    on_scroll: fn(iced::widget::scrollable::Viewport) -> Message,
+}
+
 pub(crate) struct Modal<'a> {
     ctx: Ctx,
     title: String,
@@ -44,6 +76,7 @@ pub(crate) struct Modal<'a> {
     body: Element<'a, Message>,
     footer: Vec<Action>,
     dismiss: Option<Message>,
+    pinned: Option<Pinned<'a>>,
 }
 
 impl<'a> Modal<'a> {
@@ -62,7 +95,23 @@ impl<'a> Modal<'a> {
             body: body.into(),
             footer: footer.into_iter().collect(),
             dismiss,
+            pinned: None,
         }
+    }
+
+    /// Takes the whole height, with `head` above the scrolled body and `status` in the footer.
+    pub(crate) fn pinned(
+        mut self,
+        head: impl Into<Element<'a, Message>>,
+        status: impl Into<String>,
+        on_scroll: fn(iced::widget::scrollable::Viewport) -> Message,
+    ) -> Self {
+        self.pinned = Some(Pinned {
+            head: head.into(),
+            status: status.into(),
+            on_scroll,
+        });
+        self
     }
 }
 
@@ -70,11 +119,8 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
     fn from(modal: Modal<'a>) -> Self {
         let ctx = modal.ctx;
         let pal = ctx.pal;
-        let (width, height) = modal.size.dimensions();
-        let chrome = match ctx.size {
-            SizeClass::Compact => ctx.space(Spacing::Md),
-            SizeClass::Medium | SizeClass::Wide => ctx.space(Spacing::Lg),
-        };
+        let (width, _) = modal.size.dimensions();
+        let chrome = chrome(ctx);
         let header = ActionBar::new(
             ctx,
             Line::new(ctx, modal.title).font(MEDIUM).size(Type::Heading),
@@ -88,22 +134,30 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
             }),
         );
         // The panel hugs its content; the body scrolls only past the room left by header and footer.
-        let room = ctx.scaled(height).min(ctx.viewport_height - 2.0 * chrome);
+        let room = modal.size.height(ctx);
         let bands = ctx.control(Control::Lg) * 2.0 + chrome * 4.0;
-        let body = column![
-            container(header).id(HEADER_ID).width(Length::Fill),
-            Scroll::new(ctx, anchored(modal.body))
-                .id(BODY_ID)
-                .gutter()
-                .max_height((room - bands).max(0.0)),
-        ]
-        .spacing(chrome)
-        .width(Length::Fill);
-        let body = if modal.footer.is_empty() {
+        let scroll = Scroll::new(ctx, anchored(modal.body)).id(BODY_ID).gutter();
+        let head = container(header).id(HEADER_ID).width(Length::Fill);
+        let (body, status, height) = match modal.pinned {
+            Some(pinned) => {
+                let scroll = scroll.height(Length::Fill).on_scroll(pinned.on_scroll);
+                let body = column![head, pinned.head, scroll];
+                (body, Some(pinned.status), Length::Fixed(room))
+            }
+            None => {
+                let scroll = scroll.max_height((room - bands).max(0.0));
+                (column![head, scroll], None, Length::Shrink)
+            }
+        };
+        let body = body.spacing(chrome).width(Length::Fill);
+        let body = if modal.footer.is_empty() && status.is_none() {
             body
         } else {
+            let status = Line::new(ctx, status.unwrap_or_default())
+                .size(Type::Small)
+                .color(pal.muted);
             body.push(
-                container(ActionBar::new(ctx, Line::new(ctx, ""), modal.footer))
+                container(ActionBar::new(ctx, status, modal.footer))
                     .id(FOOTER_ID)
                     .width(Length::Fill),
             )
@@ -111,8 +165,9 @@ impl<'a> From<Modal<'a>> for Element<'a, Message> {
         let panel = container(body)
             .id(PANEL_ID)
             .width(Length::Fill)
+            .height(height)
             .max_width(ctx.scaled(width))
-            .max_height(ctx.scaled(height))
+            .max_height(room)
             .padding(chrome)
             .clip(true)
             .style(theme::bordered(pal, pal.surface, ctx.radius(Radius::Xl)));

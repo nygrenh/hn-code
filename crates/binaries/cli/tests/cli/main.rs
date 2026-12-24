@@ -15,6 +15,8 @@ mod defaults;
 mod environments;
 mod environments_script;
 mod fake;
+mod files;
+mod files_script;
 mod history;
 mod idempotency;
 mod json;

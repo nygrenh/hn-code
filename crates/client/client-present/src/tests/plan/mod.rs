@@ -26,7 +26,7 @@ fn at() -> Timestamp {
     Timestamp::from_unix_millis(0).expect("the epoch")
 }
 
-fn turn(id: u8, parent: Option<u8>) -> TurnView {
+pub(super) fn turn(id: u8, parent: Option<u8>) -> TurnView {
     TurnView {
         id: TurnId::from_bytes([id; 16]),
         item_id: ItemId::from_bytes([id; 16]),
@@ -79,7 +79,7 @@ fn plan(id: u8, on: u8, revises: Option<u8>, version: u32) -> PlanView {
     }
 }
 
-fn view(turns: Vec<TurnView>, plans: Vec<PlanView>) -> SessionView {
+pub(super) fn view(turns: Vec<TurnView>, plans: Vec<PlanView>) -> SessionView {
     SessionView {
         session: Q::new(
             MasterId::from_bytes([7; 32]),

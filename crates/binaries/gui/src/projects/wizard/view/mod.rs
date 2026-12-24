@@ -9,7 +9,7 @@ use iced::Element;
 use iced::widget::column;
 
 use crate::app::Severity;
-use crate::app::{App, Message};
+use crate::app::{App, CommandId, Message};
 use crate::projects::CatalogMsg;
 use crate::ui::{Action, ActionKind, ActionState, Ctx, Field, FieldState, ModalSize, Problem};
 use crate::wizard::{Nav, anchored};
@@ -47,6 +47,23 @@ pub(super) fn input<'a>(
         Some(field) => input.id(field.input_id()).into(),
         None => input.into(),
     }
+}
+
+/// The way to the session's scratch files.
+fn files<'a>(l: Ctx, w: &Wizard) -> Element<'a, Message> {
+    let press = CommandId::ScratchFiles(w.session).press();
+    column![
+        crate::ui::para(l, client_present::scratch_about(), Type::Small, l.pal.muted),
+        Action::new(
+            client_present::scratch_title(),
+            ActionKind::Secondary,
+            ActionState::Enabled(press),
+        )
+        .icon(crate::icons::Icon::Folder)
+        .view(l),
+    ]
+    .spacing(l.space(Spacing::Sm))
+    .into()
 }
 
 /// The mounted one-page form or session creation wizard.
@@ -117,6 +134,7 @@ pub(crate) fn view<'a>(
     let body: Element<'a, Message> = anchored(
         column![fields]
             .extend(progress)
+            .push(files(l, w))
             .spacing(l.space(Spacing::Lg)),
     );
     crate::form::modal(

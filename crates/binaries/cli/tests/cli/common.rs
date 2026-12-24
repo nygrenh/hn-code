@@ -100,6 +100,20 @@ impl Env {
         }
     }
 
+    /// Runs `hn-code args…`, which must succeed, and returns its stdout as it is.
+    pub(crate) async fn run_bytes(&self, args: [&str; 4]) -> Vec<u8> {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_hn-code"));
+        command
+            .args(args)
+            .env("HN_CODE_CONFIG_DIR", self.config_dir())
+            .env("HN_CODE_TIMEOUT", "10")
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(RUN_BOUND, command.output()).await;
+        let output = output.unwrap().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    }
+
     /// Runs `hn-code args…` and reads NDJSON lines until `done` holds for them,
     /// then kills it; panics when the bound passes first.
     pub(crate) async fn run_until(

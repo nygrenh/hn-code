@@ -141,6 +141,7 @@ impl Command {
                     | SessionsCommand::Ls(_)
                     | SessionsCommand::Show(_)
                     | SessionsCommand::Context(_)
+                    | SessionsCommand::Files(_)
                     | SessionsCommand::Search(_)
             ),
             Self::Projects(command) => !matches!(
@@ -180,6 +181,8 @@ pub(crate) enum SessionsCommand {
     Show(SessionArg),
     /// Show how much of the model's space the conversation uses.
     Context(SessionArg),
+    /// List a session's scratch folder, or write one of its files to stdout.
+    Files(SessionsFiles),
     /// Rename a session.
     Rename(SessionsRename),
     /// Archive an idle session.
@@ -190,6 +193,15 @@ pub(crate) enum SessionsCommand {
     Delete(SessionsDelete),
     /// Search session titles.
     Search(SessionsSearch),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SessionsFiles {
+    /// The session.
+    pub(crate) session: SessionId,
+    /// A folder or file in the scratch folder, with `/` between names.
+    #[arg(default_value = "")]
+    pub(crate) path: String,
 }
 
 #[derive(Debug, Args)]

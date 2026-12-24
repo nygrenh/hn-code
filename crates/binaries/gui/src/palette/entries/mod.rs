@@ -20,6 +20,7 @@ impl App {
         );
         ids.extend([AddMaster, Profiles, ConnectDevice, NewSession, Defaults]);
         ids.extend(self.active.map(SessionSettings));
+        ids.extend(self.active.map(ScratchFiles));
         let built = Pane::ALL.into_iter().filter(|pane| pane.is_built());
         ids.extend(built.clone().map(TogglePane));
         ids.extend(built.map(FocusPane));

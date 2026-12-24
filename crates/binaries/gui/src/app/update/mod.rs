@@ -91,10 +91,13 @@ impl App {
             self.logo_touch();
         }
         let exact = match &message {
-            Message::Client(ClientEvent::Intent { id, status, .. }) => Task::batch([
-                self.exact_observe(*id, status),
-                self.source_observe(*id, status),
-            ]),
+            Message::Client(ClientEvent::Intent { id, status, .. }) => {
+                self.files_observe(*id, status);
+                Task::batch([
+                    self.exact_observe(*id, status),
+                    self.source_observe(*id, status),
+                ])
+            }
             Message::EventsMissed => self.reads_missed(),
             _ => Task::none(),
         };
@@ -113,7 +116,7 @@ impl App {
         let task = if frame || self.close.frozen {
             task
         } else {
-            Task::batch([task, self.logo_sync()])
+            Task::batch([task, self.logo_sync(), self.files_lay()])
         };
         // The close protocol writes its own checkpoint.
         let task = if self.close.frozen {
@@ -231,6 +234,7 @@ impl App {
             Message::Folder(m) => return self.folder_update(m),
             Message::Defaults(m) => return self.defaults_update(m),
             Message::Environment(m) => return self.environment_update(m),
+            Message::Files(m) => return self.files_update(m),
             Message::RuntimeStopped => {
                 self.profile_runtime_stopped();
                 self.device_name_runtime_stopped();
@@ -238,6 +242,7 @@ impl App {
                 self.wizard_runtime_stopped();
                 self.launch_runtime_stopped();
                 self.environment_runtime_stopped();
+                self.files_missed();
                 self.live_update(Message::RuntimeStopped);
                 return self.connection_producers_settled();
             }
@@ -275,6 +280,7 @@ impl App {
                 self.connection_snapshot();
                 self.catalog_snapshot(&previous);
                 self.environment_snapshot();
+                self.files_snapshot();
                 self.edit_sync();
                 self.approvals_sync();
                 self.plans.sync(&self.model);

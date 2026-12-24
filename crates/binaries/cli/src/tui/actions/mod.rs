@@ -15,6 +15,7 @@ use super::render::{RenderMsg, UiEvent};
 use super::{Ui, attention};
 
 mod calls;
+mod files;
 pub(crate) mod plan;
 
 impl Ui<'_> {
@@ -112,6 +113,8 @@ impl Ui<'_> {
             Some(Slash::Model(ModelChoice::Name(name))) => self.lookup_profile(name).await?,
             Some(Slash::AnswerPlan) => self.reopen_plan().await?,
             Some(Slash::Context) => self.context_details().await?,
+            Some(Slash::Files(path)) => self.open_files(&path).await?,
+            Some(Slash::More) => self.more_files().await?,
             Some(Slash::Unknown(message)) => self.send(RenderMsg::Notice(message)).await?,
             None => {
                 let send = Mutation::SendTurn {

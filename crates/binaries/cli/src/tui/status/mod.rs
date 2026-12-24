@@ -45,6 +45,10 @@ impl Clock {
         Self { offset: local }
     }
 
+    pub(super) const fn offset(self) -> UtcOffset {
+        self.offset
+    }
+
     fn when(self, now: Option<Timestamp>, at: Timestamp) -> String {
         now.map_or_else(
             || client_present::absolute(at, self.offset),

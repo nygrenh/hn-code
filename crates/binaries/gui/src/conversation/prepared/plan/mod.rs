@@ -18,6 +18,8 @@ pub(crate) struct PreparedPlan {
     pub(crate) doc: Doc,
     /// Its start, when the plan is long.
     pub(crate) start: Option<Doc>,
+    /// Scratch files that it names.
+    pub(crate) files: Vec<String>,
     /// Its non-ASCII characters.
     pub(super) unusual: HashSet<char>,
 }
@@ -28,6 +30,7 @@ impl PreparedPlan {
         Self {
             doc: parse_markdown(&plan.body),
             start: start(&plan.body).map(|start| parse_markdown(&start)),
+            files: client_present::scratch_paths(&plan.body),
             unusual: text.filter(|c| !c.is_ascii()).collect(),
         }
     }

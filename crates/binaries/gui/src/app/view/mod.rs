@@ -331,6 +331,7 @@ impl App {
                 Layer::Environment(page) => {
                     Some(crate::environment::view(l, &self.environment_props(page)))
                 }
+                Layer::Files(page) => Some(crate::files::view(l, page)),
                 Layer::Choices(menu) => self
                     .layers
                     .id_of(layer)

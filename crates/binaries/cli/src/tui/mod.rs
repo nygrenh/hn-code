@@ -38,6 +38,7 @@ pub(crate) mod args;
 pub(crate) mod attention;
 pub(crate) mod calls;
 pub(crate) mod commands;
+pub(crate) mod files;
 pub(crate) mod history;
 pub(crate) mod hook;
 pub(crate) mod keys;
@@ -183,6 +184,7 @@ async fn interactive(
         asked: None,
         args: None,
         calls: None,
+        files: None,
         lookups: HashMap::new(),
         next: TurnOverrides::default(),
         guard: Some(guard),
@@ -246,6 +248,8 @@ struct Ui<'a> {
     args: Option<args::ArgsRead>,
     /// The open calls panel.
     calls: Option<calls::Calls>,
+    /// The scratch folder or file that `/files` opened last.
+    files: Option<files::Files>,
     /// Profile listings asked for by `/model NAME`, with the name.
     lookups: HashMap<IntentId, String>,
     /// Overrides for the next turn, set by `/mode` and `/model`.
@@ -287,7 +291,10 @@ impl Ui<'_> {
                     if let Update::Event(event) = update? {
                         match *event {
                             RuntimeEvent::Client(event) => self.on_client(&event).await?,
-                            RuntimeEvent::Resync { .. } => self.missed_args(),
+                            RuntimeEvent::Resync { .. } => {
+                                self.missed_args();
+                                self.missed_files().await?;
+                            }
                             RuntimeEvent::LocalStoreFailed { master, operation, message } => {
                                 let label = master.and_then(|master| self.client.label(master));
                                 let text = local_store_warning(label.as_deref(), operation, &message);
@@ -360,6 +367,7 @@ impl Ui<'_> {
         if let ClientEvent::Intent { id, status, .. } = event {
             self.on_args(*id, status);
             self.on_calls(*id, status).await?;
+            self.on_files(*id, status).await?;
         }
         if let ClientEvent::Intent { id, status, .. } = event
             && self.pending.contains(id)

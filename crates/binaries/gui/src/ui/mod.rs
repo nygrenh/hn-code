@@ -28,6 +28,7 @@ pub(crate) use code_block::CodeBlock;
 pub(crate) use ctx::{Ctx, SizeClass};
 pub(crate) use diff_view::DiffView;
 pub(crate) use feedback::{EmptyState, dismiss_action, notice, toast};
+pub(crate) use file_row::FileRow;
 pub(crate) use folder::{FolderBrowser, FolderEntry, FolderListing};
 pub(crate) use inputs::{
     Choice, Editor, EditorHeight, EditorState, Field, FieldState, Submit, SwitchState, choice,
@@ -60,6 +61,7 @@ pub(crate) use toaster::toaster;
 pub(crate) use tone::Tone;
 pub(crate) use tool_row::{ToolResult, ToolRow};
 pub(crate) use typing::typing;
+pub(crate) use uniform_rows::{Viewed, uniform_rows};
 
 mod action;
 mod approval;
@@ -69,9 +71,11 @@ mod callout;
 mod chip;
 mod choice_row;
 mod code_block;
+pub(crate) mod code_row;
 mod ctx;
 mod diff_view;
 mod feedback;
+mod file_row;
 mod folder;
 pub(crate) mod host;
 mod inputs;
@@ -98,6 +102,7 @@ mod toaster;
 mod tone;
 mod tool_row;
 mod typing;
+mod uniform_rows;
 
 /// Padding from four sides.
 pub(crate) const fn pad(top: f32, right: f32, bottom: f32, left: f32) -> Padding {

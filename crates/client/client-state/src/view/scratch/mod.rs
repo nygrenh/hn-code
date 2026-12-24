@@ -61,6 +61,18 @@ pub struct ScratchEntryView {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ScratchCursor(pub(crate) Vec<u8>);
 
+impl ScratchCursor {
+    /// The cursor with these bytes, as a master sent them.
+    pub const fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// The bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// One page of a folder, in the byte order of the names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScratchPageView {
@@ -73,6 +85,13 @@ pub struct ScratchPageView {
 /// Names one version of a file; opaque.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ScratchStamp(pub(crate) BlobDigest);
+
+impl ScratchStamp {
+    /// The stamp with these bytes, as a master sent them.
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(BlobDigest::from_bytes(bytes))
+    }
+}
 
 /// One part of a scratch file.
 #[derive(Clone, Eq, PartialEq)]

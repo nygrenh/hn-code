@@ -9,6 +9,7 @@ use crate::approvals::{Draft, Key};
 use crate::connection::{AddForm, DeviceName, DeviceWizard, RemoveAsk};
 use crate::defaults::Defaults;
 use crate::environment::EnvironmentPage;
+use crate::files::FilesPage;
 use crate::folder_pick::FolderPicker;
 use crate::new_session::NewSession;
 use crate::palette::PaletteState;
@@ -51,6 +52,7 @@ pub(crate) enum Layer {
     NewSession(Box<NewSession>),
     Defaults(Box<Defaults>),
     Environment(Box<EnvironmentPage>),
+    Files(Box<FilesPage>),
     ConnectForm(Box<AddForm>),
     DeviceRename(Box<DeviceName>),
     ProjectRename(Box<NameEdit<ProjectId>>),
@@ -572,6 +574,16 @@ surface!(
     [environment_mut],
     set_environment,
     take_environment,
+    child
+);
+
+surface!(
+    Files,
+    FilesPage,
+    [files],
+    [files_mut],
+    set_files,
+    take_files,
     child
 );
 

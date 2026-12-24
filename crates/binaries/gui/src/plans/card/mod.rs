@@ -13,6 +13,7 @@ use iced::{Center, Element, Fill};
 use crate::app::Message;
 use crate::conversation::keys::{RowId, RowKey};
 use crate::conversation::prepared::PreparedPlan;
+use crate::files::{FilesMsg, Place};
 use crate::icons::{Icon, icon};
 use crate::theme::{self, IconSize, Radius, Type};
 use crate::ui::{
@@ -60,6 +61,7 @@ pub(crate) fn card<'a>(cx: PlanCx<'a>, plan: &'a PlanView) -> Element<'a, Messag
         head,
         para(l, plan.title.as_str(), Type::Heading, p.text).font(SEMIBOLD),
         body(cx, plan, Fold::Long),
+        files(cx, plan),
         answers(cx, plan, &PlanChoice::ALL),
     ]
     .spacing(l.space(Spacing::Md))
@@ -125,6 +127,41 @@ pub(super) fn body<'a>(cx: PlanCx<'a>, plan: &'a PlanView, fold: Fold) -> Elemen
     column![text(if open { &prepared.doc } else { start }), more.view(l)]
         .spacing(l.space(Spacing::Sm))
         .into()
+}
+
+/// Opens the scratch files that the plan names, and the folder itself.
+pub(super) fn files<'a>(cx: PlanCx<'a>, plan: &PlanView) -> Element<'a, Message> {
+    let l = cx.look;
+    let session = cx.view.session;
+    let open = |label: String, icon, place| {
+        let press = Message::Files(FilesMsg::Open(session, place));
+        Action::new(label, ActionKind::Ghost, ActionState::Enabled(press))
+            .icon(icon)
+            .view(l)
+    };
+    let prepared = cx.prepared.and_then(|session| session.plan(plan.id));
+    let named = prepared.map_or(&[][..], |prepared| &prepared.files);
+    let buttons = named
+        .iter()
+        .map(|path| {
+            let label = format!("Open {}", client_present::visible_name(path));
+            open(label, Icon::File, Place::Plan(path.clone()))
+        })
+        .chain([open(
+            client_present::scratch_title().to_owned(),
+            Icon::Folder,
+            Place::Folder,
+        )]);
+    let buttons = row(buttons).spacing(l.space(Spacing::Sm)).wrap();
+    let note = (!named.is_empty()).then(|| {
+        para(
+            l,
+            client_present::scratch_in_plan(),
+            Type::Small,
+            l.pal.muted,
+        )
+    });
+    column![note, buttons].spacing(l.space(Spacing::Xs)).into()
 }
 
 /// The note, the buttons and what each does, or how the answer stands.

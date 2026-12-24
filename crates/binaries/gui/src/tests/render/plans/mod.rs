@@ -40,7 +40,7 @@ pub(in crate::tests) fn at(stage: Stage) -> App {
     long(stage, PLAN)
 }
 
-fn long(stage: Stage, body: &str) -> App {
+pub(super) fn long(stage: Stage, body: &str) -> App {
     let session = crate::demo::model().unwrap().newest().unwrap();
     showing(
         planned(
@@ -80,10 +80,12 @@ fn toggle(app: &mut App, row: RowId) {
 }
 
 /// Draws `app` in both themes and sizes and returns the texts of the last one.
-fn texts(app: &mut App, name: &str) -> Vec<String> {
+pub(super) fn texts(app: &mut App, name: &str) -> Vec<String> {
     let mut texts = Vec::new();
     for (size, (width, height)) in [("wide", WIDE), ("narrow", NARROW)] {
         app.viewport = iced::Size::new(f32::from(width), f32::from(height));
+        drop(app.update(Message::Noop));
+        crate::tests::scratch::lay(app);
         app.sidebar = size == "wide";
         for dark in [false, true] {
             app.appearance = Appearance::new(app.appearance.settings(), dark);
@@ -105,7 +107,7 @@ fn texts(app: &mut App, name: &str) -> Vec<String> {
             let pixmap = harness.draw(Pal::new(dark), iced::mouse::Cursor::Unavailable);
             if let Some(directory) = std::env::var_os("HN_CODE_RENDER_PNG_DIR") {
                 let theme = if dark { "dark" } else { "light" };
-                let name = format!("ctx7-{name}-{size}-{theme}");
+                let name = format!("{name}-{size}-{theme}");
                 write_png(&pixmap, std::path::Path::new(&directory), &name);
             }
         }
@@ -124,7 +126,7 @@ fn no_middle_dot(probe: &Measure, name: &str) {
 }
 
 #[track_caller]
-fn expect(texts: &[String], wanted: &[&str]) {
+pub(super) fn expect(texts: &[String], wanted: &[&str]) {
     for wanted in wanted {
         assert!(
             texts.iter().any(|text| text.contains(wanted)),
@@ -134,7 +136,7 @@ fn expect(texts: &[String], wanted: &[&str]) {
 }
 
 #[track_caller]
-fn expect_none(texts: &[String], unwanted: &[&str]) {
+pub(super) fn expect_none(texts: &[String], unwanted: &[&str]) {
     for unwanted in unwanted {
         assert!(
             !texts.iter().any(|text| text.contains(unwanted)),

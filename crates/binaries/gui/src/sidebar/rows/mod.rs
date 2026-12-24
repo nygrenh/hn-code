@@ -10,7 +10,7 @@ use client_state::view::{SessionRow, SessionStatus, WorkStatus};
 use iced::widget::{Space, column, container, row};
 use iced::{Center, Color, Element, Fill};
 
-use crate::app::{App, Message};
+use crate::app::{App, CommandId, Message};
 use crate::icons::Icon;
 use crate::projects::CatalogMsg;
 use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, Field, FieldState, Line, Tip};
@@ -68,6 +68,11 @@ fn menu<'a>(ctx: Ctx, session: &SessionRow, indent: f32) -> Element<'a, Message>
                 "Rename",
                 ActionKind::Secondary,
                 ActionState::Enabled(cat(CatalogMsg::StartRename(session.id))),
+            ),
+            Action::new(
+                client_present::scratch_title(),
+                ActionKind::Ghost,
+                ActionState::Enabled(CommandId::ScratchFiles(session.id).press()),
             ),
             Action::new(label, ActionKind::Ghost, ActionState::Enabled(cat(archive))),
             Action::new(

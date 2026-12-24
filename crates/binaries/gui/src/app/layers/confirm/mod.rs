@@ -105,6 +105,7 @@ impl App {
                 | Layer::FolderPicker(_)
                 | Layer::NewSession(_)
                 | Layer::Defaults(_)
+                | Layer::Files(_)
                 | Layer::CloseConsent(_),
             )
             | None => Task::none(),

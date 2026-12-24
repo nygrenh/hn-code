@@ -13,7 +13,7 @@ use crate::icons::Icon;
 use crate::theme::Type;
 use crate::ui::{Spacing, ToolRow, para};
 
-use super::card::{Fold, PlanCx, answers, body, refusal};
+use super::card::{Fold, PlanCx, answers, body, files, refusal};
 use super::{other_device, waiting};
 
 /// A folded line for every plan `turn` proposed, but not for the one the card shows.
@@ -45,7 +45,8 @@ fn line<'a>(cx: PlanCx<'a>, plan: &'a PlanView) -> Element<'a, Message> {
     let aside = cx.view.plan_standing(plan.id) == Some(PlanStanding::Rejected);
     // Folded plans build nothing of their text.
     let row = if open {
-        let mut content = column![body(cx, plan, Fold::Never)].spacing(l.space(Spacing::Md));
+        let mut content =
+            column![body(cx, plan, Fold::Never), files(cx, plan)].spacing(l.space(Spacing::Md));
         if aside && !client_present::turn_running(cx.view) {
             content = content.push(answers(cx, plan, &[PlanChoice::Here, PlanChoice::Fresh]));
         }
@@ -92,7 +93,9 @@ pub(crate) fn work<'a>(cx: PlanCx<'a>, turn: &'a TurnView) -> Option<Element<'a,
         let open = cx.toggled.contains(&toggle);
         row = row.disclosure(open, Message::ToggleRow(toggle));
         if open {
-            row = row.body(indented(cx, body(cx, plan, Fold::Never)));
+            let content = column![body(cx, plan, Fold::Never), files(cx, plan)];
+            let content = content.spacing(cx.look.space(Spacing::Md));
+            row = row.body(indented(cx, content.into()));
         }
     }
     Some(row.view(cx.look))

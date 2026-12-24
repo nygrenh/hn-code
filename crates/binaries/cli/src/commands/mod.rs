@@ -23,6 +23,7 @@ mod catalog;
 mod defaults;
 pub(crate) mod devices;
 mod environment;
+pub(crate) mod files;
 mod history;
 pub(crate) mod listing;
 mod master;
@@ -173,6 +174,9 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         }
         Some(Command::Sessions(SessionsCommand::Context(args))) => {
             sessions::context(settings, wanted, args.session, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::Files(args))) => {
+            files::run(settings, wanted, args, json).await
         }
         Some(Command::Plans(command)) => plans::run(settings, wanted, command, json).await,
         Some(Command::Sessions(SessionsCommand::Rename(args))) => {

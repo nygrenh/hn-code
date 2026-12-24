@@ -329,6 +329,7 @@ hn-code sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent] 
 hn-code sessions setup
 hn-code sessions show <session>
 hn-code sessions context <session>
+hn-code sessions files <session> [<path>]
 hn-code sessions rename <session> <title>
 hn-code sessions archive <session>
 hn-code sessions unarchive <session>
@@ -348,6 +349,13 @@ does not send a model request.
 When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master. When a connection attempt fails and no cached list can stand in, the command exits 4 at once instead of waiting for `--timeout`.
 
 `context` prints how much of the model's space the conversation uses: the share, what uses it, what is left and what is kept for the reply. A number that rests on an estimate says "about". Without a known window size there is no share. With `--json` it prints `{"context": …}` with `used_tokens`, `exact`, `window` (`tokens`, `source`, `used_percent`; `null` when unknown), `level` (`plenty`, `near`, `due`, `full` or `unknown`), `reply_reserve_tokens`, `cached_tokens` and `parts`; `context` is `null` until the master has measured it.
+
+`files` reads the session's scratch folder, where the model's scripts keep temporary files. Without a path, or with the path of a folder, it lists all entries: name, kind, size and time of the last change. With the path of a file it writes the file to stdout:
+
+- When stdout is not a terminal, the bytes go out exactly as they are: `hn-code sessions files <session> chart.png > chart.png`.
+- On a terminal, control characters are written out, such as `\u{1b}`. A file that is not text is refused with its size.
+
+A file always comes from one version of it. If it keeps changing while it is read, the command says so and exits 5. The whole file is held in memory until it is complete. With `--json` a folder is `{"folder": {"path", "entries": [{"name", "path", "exact_name", "kind", "link", "size", "modified_at"}]}}`, where `path` is `null` for a name that no request can express, and a file is `{"file": {"path", "size", "text"}}`, where `text` is `null` when the file is not text. Nothing changes or deletes scratch files.
 
 `delete` removes the session and its history, leaves the project folder alone, and needs `--yes`. `title generate` queues an automatic title in the background lane.
 
@@ -583,6 +591,8 @@ With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on s
 In the queue panel, `↑`/`k` and `↓`/`j` select an item, `K`/`J` move it up or down, `s` toggles steer, `c` or Delete cancels it, and Esc leaves the panel. When a change loses a race against another client, `r` rebases it on the current item and `d` discards it.
 
 The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|default` and `/model <profile name or id>|default`; `/mode` and `/model` apply to the next turn only. `/plan` is short for `/mode plan`. `/context` prints how much of the model's space is used and by what; the status line shows it as `space 41%`.
+
+`/files` lists the session's scratch folder, and `/files <path>` lists a folder in it or prints a file. A long folder or file is printed in parts: the last line says how much was shown, and `/more` prints the next part. They print into the scrollback, so the terminal's own scrolling and search work on them. When a plan names a file as `$HN_CODE_SCRATCH/<path>`, the line below the plan gives the command that opens it.
 
 While an approval waits, a prompt takes the composer's place:
 

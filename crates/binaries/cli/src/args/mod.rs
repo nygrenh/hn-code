@@ -23,7 +23,7 @@ pub(crate) use commands::{
     ProfilesCheck, ProfilesCommand, ProfilesUpdate, ProjectArg, ProjectsAdd, ProjectsCommand,
     ProjectsLs, ProjectsRename, ProviderArg, QueueArgs, QueueCancel, QueueCommand, QueueEdit,
     QueueLs, QueueMoveArgs, QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs, RoutingArgs,
-    ScriptsArgs, SendArgs, SessionsCommand, SessionsDelete, SessionsLs, SessionsNew,
+    ScriptsArgs, SendArgs, SessionsCommand, SessionsDelete, SessionsFiles, SessionsLs, SessionsNew,
     SessionsRename, SessionsSearch, SetupArgs, StopArgs, Switch, TitleCommand,
 };
 

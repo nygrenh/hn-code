@@ -127,6 +127,20 @@ impl ScratchFile {
         ScratchFileStep::Read(self.next_read())
     }
 
+    /// Reads on after `contents`, the last [`ScratchFileStep::Done`] of this reader, until
+    /// `max_bytes` of the file are read. A file that changed since is read again from its start.
+    pub fn resume(&mut self, contents: &ScratchContents, max_bytes: u64) -> ScratchFileStep {
+        self.data.clear();
+        self.data.extend_from_slice(contents.data());
+        self.max_bytes = max_bytes.max(1);
+        self.restarts = 0;
+        if !contents.is_cut() || len(&self.data) >= self.max_bytes {
+            self.data.clear();
+            return ScratchFileStep::Done(contents.clone());
+        }
+        ScratchFileStep::Read(self.next_read())
+    }
+
     /// Takes the part that the last read returned.
     ///
     /// # Errors

@@ -12,6 +12,7 @@ use crate::ui::shadowed;
 mod change;
 mod chat;
 mod composer;
+mod files;
 mod gallery;
 pub(super) mod harness;
 mod logo;

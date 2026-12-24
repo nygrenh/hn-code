@@ -18,7 +18,7 @@ GUI_TOKEN_PARTS = (*GUI_SOURCE_PARTS, "theme")
 GUI_HOST_PARTS = (*GUI_UI_PARTS, "host")
 # Components built only from tokens; the primitives under ui/ may name raw sizes.
 GUI_COMPONENT_DIRS = frozenset({
-    "approval", "bubble", "callout", "chip", "choice_row", "code_block", "diff_view", "folder", "markdown",
+    "approval", "bubble", "callout", "chip", "choice_row", "code_block", "diff_view", "file_row", "folder", "markdown",
     "menu", "pane_header", "popover", "pressable", "problem", "surface", "thought", "tone",
     "tool_row",
 })

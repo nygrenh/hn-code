@@ -19,9 +19,14 @@ use crate::conversation::{INPUT_ID, LIST_ID};
 use crate::demo::plan::{PLAN, Stage, planned};
 use crate::demo::{OPEN_TEXT, Spec};
 use crate::dock::Pane;
+use crate::files::{FilesMsg, Place};
+use crate::live::IntentSink;
+use crate::tests::live::Recorder;
 use crate::tests::render::harness::Harness;
+use crate::tests::scratch::Folder;
 use crate::tests::shaping;
 use crate::theme::{Control, Motion};
+use crate::ui::BODY_ID;
 use crate::ui::Look;
 
 pub(super) const SMALL: Spec = Spec {
@@ -297,4 +302,59 @@ fn a_long_plan_costs_no_more_than_its_start() {
         (work.counts.rows_built, work.counts.lines_reshaped)
     });
     assert_eq!(costs[0], costs[1]);
+}
+
+/// The dialog on `path` of `files`: what a rebuild, a scroll and the read rows cost.
+fn files_dialog(path: &str, files: &Folder) -> [Work; 2] {
+    let (mut rig, _) = open(SMALL);
+    let sent = Arc::new(Recorder::default());
+    rig.app.sink = Some(Arc::clone(&sent) as Arc<dyn IntentSink>);
+    connect(&mut rig);
+    let session = rig.app.active.unwrap();
+    let place = Place::Plan(path.to_owned());
+    rig.update(Message::Files(FilesMsg::Open(session, place)));
+    files.serve(&mut rig.app, &sent);
+    rig.rebuild(WIDTH);
+    let still = rig.rebuild(WIDTH);
+    assert!(still.shaped.is_empty(), "{:#?}", still.shaped);
+    let messages = rig.show(WIDTH, |harness| {
+        let to = scrollable::AbsoluteOffset { x: 0.0, y: 3_000.0 };
+        harness.apply(operation::scroll_to(BODY_ID, to));
+        frame(harness, &[])
+    });
+    for message in messages {
+        rig.update(message);
+    }
+    let page = rig.app.layers.files().unwrap();
+    assert!(page.viewed.offset > 2_000.0, "{:?}", page.viewed);
+    [still, rig.rebuild(WIDTH)]
+}
+
+fn connect(rig: &mut Rig) {
+    for master in &mut Arc::make_mut(&mut rig.app.model).masters {
+        master.max_blob_chunk = Some(1 << 15);
+    }
+}
+
+#[test]
+fn the_files_dialog_builds_only_the_rows_near_the_view() {
+    let folder = |entries: usize| {
+        (0..entries).fold(Folder::default(), |files, n| {
+            files.with(&format!("many/{n:04}.txt"), "x")
+        })
+    };
+    let file = |lines: usize| Folder::default().with("log.txt", "a line of text\n".repeat(lines));
+    for (path, small, large) in [
+        ("many", folder(200), folder(500)),
+        ("log.txt", file(1_000), file(16_000)),
+    ] {
+        let [small, large] = [small, large].map(|files| {
+            files_dialog(path, &files).map(|work| (work.counts.file_rows, work.counts.rebuilds))
+        });
+        assert_eq!(small, large, "{path}");
+        assert!(
+            small.iter().all(|(rows, _)| (10..80).contains(rows)),
+            "{small:?}"
+        );
+    }
 }

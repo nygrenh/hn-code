@@ -1,7 +1,9 @@
 //! What plans leave in scrollback: the proposal and the start of the work on it.
 use crate::prelude::*;
 
-use client_present::{plan_heading, plan_status, work_line, work_start};
+use client_present::{
+    plan_heading, plan_status, scratch_beside_plan, scratch_paths, work_line, work_start,
+};
 use client_state::view::{BranchPosition, PlanStanding, PlanView, SessionView, TurnView};
 
 use crate::committer::with_branch;
@@ -18,6 +20,13 @@ pub(crate) fn plan_rows(view: &SessionView, plan: &PlanView, width: WrapWidth) -
     let mut rows = wrap_rows(&heading, width, RowStyle::Bold);
     rows.push(Row::blank());
     rows.extend(wrap_rows(&plan.body, width, RowStyle::Plain));
+    // Plain output has no such command.
+    if width != WrapWidth::Unbounded {
+        for path in scratch_paths(&plan.body) {
+            let open = format!("/files {path} opens this file. {}", scratch_beside_plan());
+            rows.extend(wrap_rows(&open, width, RowStyle::Dim));
+        }
+    }
     if standing == Some(PlanStanding::Rejected) {
         rows.extend(wrap_rows(
             &plan_status(view, plan, None),

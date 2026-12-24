@@ -203,6 +203,31 @@ fn run(reader: &mut ScratchFile, replies: impl IntoIterator<Item = ServerBody>) 
     }
 }
 
+/// One part as the client sees it.
+fn part(version: u8, offset: u64, data: &[u8], total_size: u64, last: bool) -> ScratchChunkView {
+    let first = answer(
+        &mut Harness::ready(),
+        ReadRequest::ReadScratch {
+            session: qsession(),
+            path: "f".into(),
+            offset: 0,
+            len: 4,
+            stamp: None,
+        },
+        chunk(version, 0, b"", 0),
+    );
+    let IntentStatus::Completed(IntentReply::ScratchChunk(first)) = first else {
+        panic!("a part, got {first:?}");
+    };
+    ScratchChunkView {
+        offset,
+        total_size,
+        data: data.to_vec(),
+        last,
+        ..first
+    }
+}
+
 fn reader(max_bytes: u64) -> ScratchFile {
     ScratchFile::new(qsession(), "f".into(), 4, max_bytes).expect("a reader")
 }
@@ -257,46 +282,44 @@ fn a_read_may_stop_early_and_tells_the_whole_size() {
 }
 
 #[test]
-fn a_part_that_does_not_fit_ends_the_read() {
-    let view = |version: u8, offset, data: &[u8], total_size, last| {
-        let first = answer(
-            &mut Harness::ready(),
-            ReadRequest::ReadScratch {
-                session: qsession(),
-                path: "f".into(),
-                offset: 0,
-                len: 4,
-                stamp: None,
-            },
-            chunk(version, 0, b"", 0),
-        );
-        let IntentStatus::Completed(IntentReply::ScratchChunk(first)) = first else {
-            panic!("a part, got {first:?}");
-        };
-        ScratchChunkView {
-            offset,
-            total_size,
-            data: data.to_vec(),
-            last,
-            ..first
-        }
+fn a_cut_read_goes_on_from_where_it_stopped() {
+    let mut reader = reader(4);
+    let start = run(&mut reader, [chunk(1, 0, b"aaaa", 10).into()]).contents();
+    assert!(start.is_cut());
+    let ScratchFileStep::Read(ReadRequest::ReadScratch {
+        offset, len, stamp, ..
+    }) = reader.resume(&start, 6)
+    else {
+        panic!("a read");
     };
+    assert_eq!((offset, len, stamp.is_some()), (4, 2, true));
+    let more = reader.push(part(1, 4, b"aa", 10, false)).expect("a part");
+    let ScratchFileStep::Done(more) = more else {
+        panic!("as much as was asked for");
+    };
+    assert_eq!((more.data(), more.is_cut()), (&b"aaaaaa"[..], true));
+    let same = reader.resume(&more, 5);
+    assert_eq!(same, ScratchFileStep::Done(more), "nothing to read");
+}
+
+#[test]
+fn a_part_that_does_not_fit_ends_the_read() {
     let bad = [
-        view(2, 4, b"bb", 6, true),
-        view(1, 4, b"bb", 7, false),
-        view(1, 3, b"abb", 6, true),
-        view(1, 4, b"", 6, false),
-        view(1, 4, b"bb", 6, false),
-        view(1, 4, b"b", 6, true),
-        view(1, 4, b"bbb", 6, true),
+        part(2, 4, b"bb", 6, true),
+        part(1, 4, b"bb", 7, false),
+        part(1, 3, b"abb", 6, true),
+        part(1, 4, b"", 6, false),
+        part(1, 4, b"bb", 6, false),
+        part(1, 4, b"b", 6, true),
+        part(1, 4, b"bbb", 6, true),
     ];
-    for (n, part) in bad.into_iter().enumerate() {
+    for (n, misfit) in bad.into_iter().enumerate() {
         let mut reader = reader(100);
         reader.start();
         reader
-            .push(view(1, 0, b"aaaa", 6, false))
+            .push(part(1, 0, b"aaaa", 6, false))
             .expect("the first part");
-        let refused = reader.push(part).expect_err("a refusal").kind();
+        let refused = reader.push(misfit).expect_err("a refusal").kind();
         assert_eq!(refused, ErrorKind::Invalid { field: "chunk" }, "part {n}");
     }
     for (chunk_len, max_bytes, field) in [(0, 1, "chunk_len"), (1, 0, "max_bytes")] {

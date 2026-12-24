@@ -20,6 +20,8 @@ pub(crate) struct Counters {
     pub(crate) diff_rows: u64,
     /// Script calls listed: chips and history rows.
     pub(crate) script_rows: u64,
+    /// Rows of the scratch files dialog.
+    pub(crate) file_rows: u64,
     pub(crate) panes_built: u64,
     pub(crate) snapshots_applied: u64,
     /// `Line` texts shaped.
@@ -56,6 +58,7 @@ impl Counters {
             approval_cards: self.approval_cards.saturating_sub(earlier.approval_cards),
             diff_rows: self.diff_rows.saturating_sub(earlier.diff_rows),
             script_rows: self.script_rows.saturating_sub(earlier.script_rows),
+            file_rows: self.file_rows.saturating_sub(earlier.file_rows),
             panes_built: self.panes_built.saturating_sub(earlier.panes_built),
             snapshots_applied: self
                 .snapshots_applied

@@ -257,6 +257,7 @@ impl App {
         if let Some(id) = self.layers.queue_edit().and_then(|edit| edit.waiting()) {
             self.edit_observe(id, &lost);
         }
+        self.files_missed();
         Task::batch(tasks)
     }
 

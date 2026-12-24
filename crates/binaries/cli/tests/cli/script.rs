@@ -396,7 +396,8 @@ pub(crate) fn respond(
             .or_else(|| crate::queue_script::respond(shared, corr, body))
             .or_else(|| crate::profiles_script::respond(shared, corr, body))
             .or_else(|| {
-                let answer = crate::environments_script::respond(shared, body)?;
+                let answer = crate::environments_script::respond(shared, body)
+                    .or_else(|| crate::files_script::respond(body))?;
                 Some(vec![(corr, SubId(0), answer)])
             })
             .unwrap_or_default(),

@@ -17,6 +17,7 @@ mod perf;
 mod prefs;
 mod prepared;
 mod render;
+mod scratch;
 pub(crate) mod shaping;
 mod shell;
 mod smoke;

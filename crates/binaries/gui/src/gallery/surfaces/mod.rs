@@ -11,9 +11,9 @@ use crate::app::{Message, Severity};
 use crate::icons::Icon;
 use crate::theme::Extent;
 use crate::ui::{
-    Action, ActionKind, ActionState, Callout, Chip, ChoiceRow, Ctx, EmptyState, FolderBrowser,
-    FolderEntry, FolderListing, Line, Mark, Menu, PaneHeader, Popover, Problem, Side, Spacing, Tip,
-    Tone, dismiss_action, notice, toast,
+    Action, ActionKind, ActionState, Callout, Chip, ChoiceRow, Ctx, EmptyState, FileRow,
+    FolderBrowser, FolderEntry, FolderListing, Line, Mark, Menu, PaneHeader, Popover, Problem,
+    Side, Spacing, Tip, Tone, code_row, dismiss_action, notice, toast,
 };
 
 use super::group;
@@ -34,6 +34,7 @@ pub(super) fn view<'a>(ctx: Ctx) -> Element<'a, Message> {
         problems(ctx),
         lane(ctx),
         folders(ctx),
+        files(ctx),
         headers(ctx),
     ]
     .spacing(ctx.space(Spacing::Xxl))
@@ -244,6 +245,36 @@ fn lane<'a>(ctx: Ctx) -> Element<'a, Message> {
     .spacing(ctx.space(Spacing::Xs))
     .width(ctx.extent(Extent::Toast));
     group(ctx, "Notification lane", [cards.into()])
+}
+
+fn files<'a>(ctx: Ctx) -> Element<'a, Message> {
+    let row = |name: &str, facts: &str, icon, state| {
+        let row = FileRow {
+            name: name.into(),
+            facts: facts.into(),
+            icon,
+            state,
+        };
+        container(row.view(ctx)).height(FileRow::height(ctx)).into()
+    };
+    let closed = ActionState::Disabled(Wording::label("This name cannot be opened"));
+    let line = |number: &str, text: &str| code_row::code_row(ctx, number.into(), text.into());
+    group(
+        ctx,
+        "File rows and lines",
+        [
+            row("notes", "folder, 3 minutes ago", Icon::Folder, on()),
+            row("chart.png", "87.9 KiB, 1 hour ago", Icon::File, on()),
+            row(
+                "caf\u{fffd}.txt",
+                "This name cannot be opened",
+                Icon::File,
+                closed,
+            ),
+            line("1  ", "import csv"),
+            line("   ", "a long line goes on without a number"),
+        ],
+    )
 }
 
 fn folders<'a>(ctx: Ctx) -> Element<'a, Message> {
