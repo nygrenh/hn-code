@@ -370,6 +370,13 @@ impl SessionDb for FaultyDb {
     ) -> BoxFuture<'_, Result<Option<BlobRef>, session::Error>> {
         self.inner.store_manifest(turn)
     }
+
+    fn seen_files(
+        &self,
+        turn: TurnId,
+    ) -> BoxFuture<'_, Result<session::SeenFilesRecord, session::Error>> {
+        self.inner.seen_files(turn)
+    }
     fn list_approvals(
         &self,
         filter: session::ApprovalListFilter,

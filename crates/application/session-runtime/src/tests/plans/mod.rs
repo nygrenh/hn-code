@@ -34,7 +34,7 @@ mod waiting;
 
 pub(super) const BODY: &str = "1. Change the client.";
 
-fn planning_command() -> EnqueueCommand {
+pub(super) fn planning_command() -> EnqueueCommand {
     let command = turn_command("plan the retry");
     let overrides = TurnOverrides {
         profile: None,
@@ -57,7 +57,7 @@ pub(super) fn planning_rounds() -> Vec<Vec<Step>> {
     ]
 }
 
-fn proposed(events: &[SessionEvent]) -> Vec<&PlanProposed> {
+pub(super) fn proposed(events: &[SessionEvent]) -> Vec<&PlanProposed> {
     events
         .iter()
         .filter_map(|event| match event {

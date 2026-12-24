@@ -6,7 +6,7 @@ use std::fmt;
 use agent::re_exports::{BoxFuture, CommandEnvironment, OutputSpool};
 use session::{
     ContextLimits, ContextRead, Policy,
-    re_exports::{ApprovalId, BlobRef, ItemId, ToolCallId, TurnId},
+    re_exports::{ApprovalId, BlobRef, ItemId, SeenFilesUpdate, ToolCallId, TurnId},
 };
 
 pub use delta::{MAX_DELTA_BYTES, TurnDelta, TurnPhase};
@@ -246,11 +246,12 @@ pub trait ScriptResources: agent::BranchReads + agent::ScriptStore + agent::Scri
     /// returns the same port.
     fn files(&self) -> Option<&dyn agent::ScriptFiles>;
 
-    /// Returns what the script has read, for its `write` and `edit` calls. Every call
-    /// returns the same ledger.
+    /// Returns what the branch has seen of the project's files, for the script's `write`
+    /// and `edit` calls. Every call returns the same ledger.
     fn ledger(&self) -> Option<&dyn agent::ReadLedger>;
 
-    /// Seals capture and stages the manifest for a successful parent.
+    /// Seals capture, stages what the script saw of the project's files and, for a
+    /// successful parent, the manifest.
     /// The actor owns staged data through terminal acceptance, even if a waiter drops.
     /// # Errors
     /// [`ErrorKind::Port`] if sealing or staging failed.
@@ -263,6 +264,8 @@ pub struct ScriptSeal {
     pub capture: Option<session::re_exports::ToolCapture>,
     pub output: Option<agent::BlobRef>,
     pub manifest: Option<BlobRef>,
+    /// What the script saw, whether it succeeded or not.
+    pub seen_files: SeenFilesUpdate,
 }
 
 const _: () = {

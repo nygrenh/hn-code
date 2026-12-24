@@ -121,6 +121,9 @@ impl SessionDb for GatedDb {
     fn store_manifest(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<BlobRef>>> {
         self.inner.store_manifest(turn)
     }
+    fn seen_files(&self, turn: TurnId) -> BoxFuture<'_, Result<session::SeenFilesRecord>> {
+        self.inner.seen_files(turn)
+    }
 
     fn list_approvals(
         &self,

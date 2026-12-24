@@ -25,6 +25,8 @@ use super::{
 };
 use crate::{ActorConfigParts, SessionHandle};
 
+mod seen;
+
 /// One turn whose rounds run `scripts`, with the real workspace tools.
 async fn harness(scripts: Vec<Value>, change: impl FnOnce(&mut ActorConfigParts)) -> Harness {
     let mut rounds: Vec<_> = scripts
@@ -213,7 +215,7 @@ async fn a_script_writes_only_over_what_it_read_last() {
         "calls": [edit, write("a.txt", "three\n"), write("a.txt", "four\n")],
         "batch": 1,
     });
-    // Another script has read nothing, so it is not held to what the first one saw.
+    // The next script knows what the first one wrote.
     let other = json!({ "calls": [write("a.txt", "five\n")] });
     let mut harness = harness(vec![fresh, other], |_| {}).await;
     let file = harness.folder().join("a.txt");

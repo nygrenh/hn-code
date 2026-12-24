@@ -1,14 +1,16 @@
 //! What a write replaces: its base, its diff, and what the calling script has seen.
-use std::{fs, time::SystemTime};
+use std::{fs, sync::atomic::Ordering, time::SystemTime};
 
-use agent::{FileChange, LineOp, Prepared, StructuredDiff, ToolStatus};
+use agent::{
+    FileChange, LineOp, Prepared, Sighting, StructuredDiff, ToolStatus, re_exports::BlobDigest,
+};
 use folder::FileLimits;
 use serde_json::{Value, json};
 
-use crate::fixtures::{Fixture, error_message, symlink};
+use crate::fixtures::{Fixture, MemoryLedger, error_message, symlink};
 
-const READ_AGAIN: &str = "'a.txt' changed after this script read it. Read it again, redo your \
-                          change and write again.";
+const READ_AGAIN: &str = "'a.txt' changed after it was last read in this conversation. Read the \
+                          whole file again, redo your change and write again.";
 
 fn write(path: &str, content: &str) -> String {
     json!({ "path": path, "content": content }).to_string()
@@ -170,30 +172,85 @@ async fn a_script_cannot_write_from_text_that_is_out_of_date() {
 }
 
 #[tokio::test]
-async fn the_same_content_with_another_time_passes_after_a_whole_read_only() {
-    let fixture = Fixture::of_script();
-    let touch = || {
+async fn the_same_content_with_another_time_is_no_change() {
+    for read in [
+        r#"{"path":"a.txt"}"#,
+        r#"{"path":"a.txt","range":{"start":1,"end":1}}"#,
+    ] {
+        let fixture = Fixture::of_script();
+        fixture.write("a.txt", "one\ntwo\n");
+        fixture.call("read_file", read).await;
         let path = fixture.root().join("a.txt");
         let file = fs::File::options().write(true).open(path).expect("open");
         file.set_modified(SystemTime::UNIX_EPOCH).expect("touch");
-    };
-    fixture.write("a.txt", "one\ntwo\n");
+        let args = write("a.txt", "x");
+        fixture.prepare("write", &args).await.expect("prepared");
+    }
+}
+
+#[tokio::test]
+async fn a_file_is_the_same_by_every_name() {
+    let fixture = Fixture::of_script();
+    fixture.write("dir/a.txt", "one\n");
+    symlink(&fixture.root().join("dir"), &fixture.root().join("link"));
+    for (read, over) in [("link/a.txt", "dir/a.txt"), ("dir/a.txt", "link/a.txt")] {
+        fixture.write("dir/a.txt", "one\n");
+        let args = json!({ "path": read }).to_string();
+        fixture.call("read_file", &args).await;
+        fixture.write("dir/a.txt", "theirs\n");
+        let refused = fixture.prepare("write", &write(over, "x")).await;
+        assert!(refused.expect_err(read).contains("changed after"));
+    }
+}
+
+#[tokio::test]
+async fn a_file_of_unknown_version_has_to_be_read_first() {
+    let fixture = Fixture::of_script();
+    let ledger = fixture.ledger.as_ref().expect("ledger");
+    ledger.incomplete.store(true, Ordering::SeqCst);
+    fixture.write("a.txt", "theirs\n");
+    let args = write("a.txt", "x");
+    let refused = fixture.prepare("write", &args).await;
+    assert_eq!(
+        refused.expect_err("unknown"),
+        "'a.txt' may have changed: which version of it this conversation saw is not known. \
+         Read the whole file again, redo your change and write again."
+    );
+    let new = fixture.prepare("write", &write("new.txt", "x")).await;
+    new.expect("a new file replaces nothing");
     fixture.call("read_file", r#"{"path":"a.txt"}"#).await;
-    touch();
-    fixture
-        .prepare("write", &write("a.txt", "x"))
-        .await
-        .expect("prepared");
+    fixture.prepare("write", &args).await.expect("prepared");
+}
+
+#[tokio::test]
+async fn what_was_read_or_edited_is_recorded_by_its_whole_content() {
+    let mut fixture = Fixture::with_limits(FileLimits::new(8, 4096).expect("limits"));
+    fixture.ledger = Some(MemoryLedger::default());
+    let digest = |text: &str| BlobDigest::of(text.as_bytes());
     fixture.write("a.txt", "one\ntwo\n");
-    let part = r#"{"path":"a.txt","range":{"start":1,"end":1}}"#;
-    fixture.call("read_file", part).await;
+    fixture.write("large", "123456789");
+    fixture.call("read_file", r#"{"path":"a.txt"}"#).await;
     fixture
-        .prepare("write", &write("a.txt", "x"))
-        .await
-        .expect("prepared");
-    touch();
-    let refused = fixture.prepare("write", &write("a.txt", "x")).await;
-    assert_eq!(refused.expect_err("unknown rest"), READ_AGAIN);
+        .call("read_file", r#"{"path":"a.txt","limit":2}"#)
+        .await;
+    fixture.call("read_file", r#"{"path":"large"}"#).await;
+    let edit = r#"{"path":"a.txt","old":"two","new":"six"}"#;
+    fixture.call("edit", edit).await;
+    let seen = fixture.ledger.as_ref().expect("ledger").seen.lock();
+    let seen: Vec<_> = seen.expect("seen").iter().map(|(_, seen)| *seen).collect();
+    let whole = digest("one\ntwo\n");
+    assert_eq!(
+        seen,
+        [
+            Sighting::Whole(whole),
+            Sighting::Part(Some(whole)),
+            Sighting::Part(None),
+            Sighting::Edit {
+                from: whole,
+                to: digest("one\nsix\n")
+            },
+        ]
+    );
 }
 
 #[tokio::test]

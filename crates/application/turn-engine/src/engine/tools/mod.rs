@@ -6,7 +6,7 @@ use session::{
     Policy, ToolDecision,
     re_exports::{
         AttemptId, BoundedText, EffectSet, Effects, FileCounts, Mode, RoundAdmission, RoundCutoff,
-        ToolCallId, ToolDeadline, ToolOrigin, ToolStatus, ToolSubject,
+        SeenFilesUpdate, ToolCallId, ToolDeadline, ToolOrigin, ToolStatus, ToolSubject,
     },
 };
 use tokio::time::{Instant, timeout_at};
@@ -330,6 +330,7 @@ impl Run<'_> {
             child_digest: Some(digest),
             capture: sealed.capture,
             store_manifest: manifest,
+            seen_files: sealed.seen_files,
             plan: plan.filter(|_| status == ToolStatus::Ok),
         };
         let acked = if halt.is_some() {
@@ -383,6 +384,7 @@ fn refused(id: ToolCallId, status: ToolStatus, text: &str) -> TurnFact {
         child_digest: None,
         capture: None,
         store_manifest: None,
+        seen_files: SeenFilesUpdate::Unchanged,
         plan: None,
     }
 }

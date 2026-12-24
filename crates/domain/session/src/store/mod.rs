@@ -13,7 +13,7 @@ use work_queue::{ItemHistory, WorkItem};
 
 use crate::{
     ApprovalRecord, BranchTurn, CommitReceipt, ContextLimits, ContextRead, IdempotencyRecord,
-    IdempotencyRef, MessageRecord, SessionCommit,
+    IdempotencyRef, MessageRecord, SeenFilesRecord, SessionCommit,
 };
 
 pub use values::{
@@ -295,6 +295,12 @@ pub trait SessionDb: Send + Sync {
     /// # Errors
     /// Unknown turn and common errors.
     fn store_manifest(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<BlobRef>, Error>>;
+
+    /// Reads which list of seen files a turn has now.
+    ///
+    /// # Errors
+    /// Unknown turn and common errors.
+    fn seen_files(&self, turn: TurnId) -> BoxFuture<'_, Result<SeenFilesRecord, Error>>;
 
     /// Reads a turn's user message, for regenerate.
     ///

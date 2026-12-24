@@ -107,6 +107,10 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                 store_manifest: parent
                     .and_then(|id| state.tree().turn(id))
                     .and_then(|turn| turn.store_manifest.clone()),
+                seen_files: parent
+                    .and_then(|id| state.tree().turn(id))
+                    .map(|turn| turn.seen_files.clone())
+                    .unwrap_or_default(),
                 usage: Usage::default(),
                 active_ms: None,
                 started_seq: seq,

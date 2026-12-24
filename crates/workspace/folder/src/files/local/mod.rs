@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use super::{
-    EntryInfo, FileLimits, FileRead, FileStamp, Links, Listing, ReadWindow, Tree, TreeLimits,
-    WalkLimits, WorkspaceHandle, WorkspacePath,
+    EntryInfo, FileLimits, FileRead, Links, Listing, ReadWindow, Tree, TreeLimits, WalkLimits,
+    WorkspaceHandle, WorkspacePath,
     confined::{Confined, is_missing},
     path::Folder,
     walk,
@@ -50,7 +50,7 @@ impl LocalWorkspaceHandle {
         self
     }
 
-    fn write_new(&self, target: &Path, contents: &[u8]) -> Result<FileStamp, Error> {
+    fn write_new(&self, target: &Path, contents: &[u8]) -> Result<(), Error> {
         let parent = target
             .parent()
             .ok_or_else(|| folder_err!(Internal, "resolved path has no parent"))?;
@@ -74,17 +74,12 @@ impl LocalWorkspaceHandle {
                 None => Ok(()),
             })
             .and_then(|()| file.sync_all())
-            .and_then(|()| fs::rename(&temp, target))
-            // Read from the open file, so another writer's version is never taken for ours.
-            .and_then(|()| file.metadata());
-        match written {
-            Ok(metadata) => Ok(FileStamp::from(&metadata)),
-            Err(error) => {
-                // The primary error wins; a leftover temp file is documented.
-                let _cleanup = fs::remove_file(&temp);
-                Err(self.folder.error(error))
-            }
-        }
+            .and_then(|()| fs::rename(&temp, target));
+        written.map_err(|error| {
+            // The primary error wins; a leftover temp file is documented.
+            let _cleanup = fs::remove_file(&temp);
+            self.folder.error(error)
+        })
     }
 
     fn create_temp(&self, parent: &Path, name: &OsStr) -> Result<(PathBuf, File), Error> {
@@ -126,7 +121,7 @@ impl WorkspaceHandle for LocalWorkspaceHandle {
         self.folder.read_whole(path.as_path(), limit)
     }
 
-    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<FileStamp, Error> {
+    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<(), Error> {
         let limit = self.limits.max_write_bytes();
         if contents.len() as u64 > limit {
             return Err(folder_err!(

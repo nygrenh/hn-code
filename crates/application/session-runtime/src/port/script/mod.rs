@@ -10,10 +10,11 @@ use std::{
 use agent::{
     OutputWrite, ScriptOutput, ScriptStore, StoreKey, StoreOp, StoreValue, re_exports::BoxFuture,
 };
+use event_records::{MAX_BLOB_BYTES, SEEN_FILES_MEDIA_TYPE, SeenFilesUpdate};
 use runtime_base::TaskOwner;
 use session::{
     SessionDb,
-    re_exports::{BlobDigest, MediaType, ToolCallId, ToolCapture, TurnId},
+    re_exports::{BlobDigest, BlobRef, MediaType, ToolCallId, ToolCapture, TurnId},
 };
 use tokio::{
     sync::Notify,
@@ -21,7 +22,10 @@ use tokio::{
 };
 use turn_engine::{ScriptResources, ScriptSeal};
 
-use crate::{SessionBlobs, SessionSpool, script_files::SessionFiles};
+use crate::{
+    SessionBlobs, SessionSpool,
+    script_files::{SeenFiles, SessionFiles},
+};
 
 use super::{ActorTurnPort, ChildMessage, operation::CallOperations, port_error};
 
@@ -67,20 +71,11 @@ impl Resources {
             .map_err(|source| turn_engine::Error::port("manifest read failed", source))?;
         let mut state = State::default();
         if let Some(blob) = manifest {
-            let bytes = timeout(
-                port.store_deadline,
-                port.blobs.read_prefix(&blob, manifest::MAX_BYTES),
-            )
-            .await
-            .map_err(|_elapsed| port_error("manifest read timed out"))?
-            .map_err(|source| turn_engine::Error::port("manifest read failed", source))?
-            .ok_or_else(|| port_error("manifest missing"))?;
-            if bytes.len() as u64 != blob.size || BlobDigest::of(&bytes) != blob.digest {
-                return Err(port_error("manifest integrity failure"));
-            }
+            let bytes = read_branch_blob(port, &blob, manifest::MAX_BYTES).await?;
             state.store = manifest::Manifest::decode(&bytes)
                 .map_err(|source| turn_engine::Error::port("invalid manifest", source))?;
         }
+        let seen = seen_files(port).await?;
         let spool = timeout(port.store_deadline, port.spools.open(parent.into()))
             .await
             .map_err(|_elapsed| port_error("script spool open timed out"))?
@@ -91,7 +86,7 @@ impl Resources {
             slot.spool = Some(Arc::clone(&spool));
             CallOperations::of(slot, &port.operations)
         };
-        let files = port.files.open(parent, Box::new(operations));
+        let files = port.files.open(parent, Box::new(operations), seen);
         let state = Arc::new(Mutex::new(state));
         let ready = Arc::new(Notify::new());
         let mut writer = TaskOwner::new("script-output", NonZeroUsize::MIN);
@@ -121,6 +116,57 @@ impl Resources {
             files,
         })
     }
+
+    /// Stores state of the branch, which the script's completion then names.
+    async fn stage_blob(
+        &self,
+        media_type: &str,
+        bytes: Vec<u8>,
+    ) -> Result<BlobRef, turn_engine::Error> {
+        let media = MediaType::new(media_type)
+            .map_err(|source| turn_engine::Error::port("branch data media type failed", source))?;
+        timeout(self.deadline, self.blobs.put(media, bytes))
+            .await
+            .map_err(|_elapsed| port_error("branch data write timed out"))?
+            .map_err(|source| turn_engine::Error::port("branch data write failed", source))
+    }
+}
+
+/// Reads a whole blob that holds state of the branch, and checks it.
+async fn read_branch_blob(
+    port: &ActorTurnPort,
+    blob: &BlobRef,
+    max_bytes: usize,
+) -> Result<Vec<u8>, turn_engine::Error> {
+    let read = port.blobs.read_prefix(blob, max_bytes);
+    let bytes = timeout(port.store_deadline, read)
+        .await
+        .map_err(|_elapsed| port_error("branch data read timed out"))?
+        .map_err(|source| turn_engine::Error::port("branch data read failed", source))?
+        .ok_or_else(|| port_error("branch data missing"))?;
+    if bytes.len() as u64 != blob.size || BlobDigest::of(&bytes) != blob.digest {
+        return Err(port_error("branch data integrity failure"));
+    }
+    Ok(bytes)
+}
+
+/// What the branch of the running turn has seen of the project's files.
+async fn seen_files(port: &ActorTurnPort) -> Result<SeenFiles, turn_engine::Error> {
+    let record = timeout(port.store_deadline, port.db.seen_files(port.turn))
+        .await
+        .map_err(|_elapsed| port_error("seen files read timed out"))?
+        .map_err(|source| turn_engine::Error::port("seen files read failed", source))?;
+    let stored = match &record.blob {
+        Some(blob) => {
+            let bytes = read_branch_blob(port, blob, MAX_BLOB_BYTES as usize).await?;
+            let stored = event_records::SeenFiles::decode(&bytes)
+                .map_err(|source| turn_engine::Error::port("invalid seen files", source))?;
+            Some(stored)
+        }
+        None => None,
+    };
+    SeenFiles::restore(stored.as_ref(), record.lost)
+        .map_err(|source| turn_engine::Error::port("invalid seen files", source))
 }
 
 fn rejected() -> agent::Error {
@@ -252,25 +298,25 @@ impl ScriptResources for Resources {
                 inline: None,
             };
             let manifest = match manifest {
-                Some(bytes) => {
-                    let media = MediaType::new("application/json").map_err(|source| {
-                        turn_engine::Error::port("manifest media type failed", source)
-                    })?;
-                    Some(
-                        timeout(self.deadline, self.blobs.put(media, bytes))
-                            .await
-                            .map_err(|_elapsed| port_error("manifest write timed out"))?
-                            .map_err(|source| {
-                                turn_engine::Error::port("manifest write failed", source)
-                            })?,
-                    )
-                }
+                Some(bytes) => Some(self.stage_blob("application/json", bytes).await?),
                 None => None,
+            };
+            let seen = self.files.seen().unsaved();
+            let seen = seen.map_err(|source| turn_engine::Error::port("seen files", source))?;
+            let seen_files = match seen {
+                Some(seen) => {
+                    let bytes = seen.encode().map_err(|source| {
+                        turn_engine::Error::port("seen files encoding failed", source)
+                    })?;
+                    SeenFilesUpdate::Stored(self.stage_blob(SEEN_FILES_MEDIA_TYPE, bytes).await?)
+                }
+                None => SeenFilesUpdate::Unchanged,
             };
             Ok(ScriptSeal {
                 capture: Some(capture),
                 output: Some(output),
                 manifest,
+                seen_files,
             })
         })
     }

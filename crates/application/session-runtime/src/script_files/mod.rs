@@ -77,17 +77,19 @@ impl ScriptFileAccess {
         }
     }
 
-    /// The files of the script `call`, whose work `operations` supervises.
+    /// The files of the script `call`, whose work `operations` supervises and whose branch
+    /// has seen `seen`.
     pub(crate) fn open(
         &self,
         call: ToolCallId,
         operations: Box<dyn OperationSupervisor>,
+        seen: SeenFiles,
     ) -> SessionFiles {
         SessionFiles {
             access: self.clone(),
             call,
             operations,
-            seen: Arc::new(SeenFiles::default()),
+            seen: Arc::new(seen),
             counts: Mutex::new(FileCounts::default()),
         }
     }

@@ -15,6 +15,7 @@ mod context;
 mod cut;
 mod invocation;
 mod result;
+mod seen;
 mod tool;
 pub use context::{ContextSeed, KeptMessage, SummaryFailure, SummarySeed};
 pub use cut::{OutputLimit, ReplyCut};
@@ -27,6 +28,7 @@ pub use result::{
     MAX_INLINE_RESULT_BYTES, MAX_RESULT_BYTES, RESULT_MEDIA_TYPE, ResultContent, ResultField,
     ResultFields, ResultRecords, ResultScalar, ResultValue, ToolResult,
 };
+pub use seen::{SEEN_FILES_MEDIA_TYPE, SeenFile, SeenFiles, SeenFilesUpdate, SeenVersion};
 pub use tool::{
     ChildDigest, ChildGroup, ChildGroupCounts, FileCounts, NotableChild, RoundAdmission,
     RoundCutoff, ToolOrigin,

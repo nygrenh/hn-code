@@ -226,5 +226,5 @@ pub(super) async fn end(
             .execute(&mut *conn).await.sql(ENTITY)?.rows_affected();
         one_row(changed, SessionEntity::Turn, "turn is not running")?;
     }
-    Ok(())
+    super::turn::update_seen_files(conn, event.turn_id, &event.seen_files).await
 }

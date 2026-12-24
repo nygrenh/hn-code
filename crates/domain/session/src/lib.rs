@@ -88,7 +88,8 @@ pub use proposal::{
 };
 pub use record::{
     AllowRuleRecord, ApprovalRecord, BlockRecord, BlockState, MessageOrigin, MessageRecord,
-    ModelCallRecord, ToolCallRecord, ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
+    ModelCallRecord, SeenFilesRecord, ToolCallRecord, ToolCallState, TurnRecord, TurnState,
+    WorkspaceActionRecord,
 };
 pub use state::{RunningTurn, SessionState, ToolPhase, ToolRun};
 pub use status::{ErrorReason, SessionStatus, StatusInputs, derive_status, error_mark_from_rows};

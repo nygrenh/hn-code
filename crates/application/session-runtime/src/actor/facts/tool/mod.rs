@@ -8,7 +8,7 @@ use session::{
     ApprovalRequested, ContentPlacement, SpoolOwner, ToolCallCompleted, place_args,
     re_exports::{
         ArgsContent, BlobRef, BoundedText, BoundedVec, DiffFile, DiffSummary, Effects, MediaType,
-        ToolCallId, ToolCapture, ToolStatus, TurnId,
+        SeenFilesUpdate, ToolCallId, ToolCapture, ToolStatus, TurnId,
     },
 };
 use tokio::time::Instant;
@@ -170,6 +170,7 @@ impl SessionActor {
             capture: None,
             result: None,
             store_manifest: None,
+            seen_files: SeenFilesUpdate::Unchanged,
             environment: self.call_environment(tool_call),
         })
     }

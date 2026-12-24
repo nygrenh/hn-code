@@ -35,7 +35,7 @@ impl SessionActor {
     }
 
     /// Accepts a script's success only while the turn runs and no steer waits: otherwise
-    /// it closes cancelled without its store, keeping its output and effects. Once
+    /// it closes cancelled without its store, keeping its output, its effects and what it saw. Once
     /// accepted, a later Stop does not change it.
     pub(super) fn settle_success(&self, event: &mut SessionEvent) {
         let SessionEvent::ToolCallCompleted(completed) = event else {

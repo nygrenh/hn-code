@@ -12,8 +12,8 @@ use session::{
     ActorInstance, ApprovalRecord, BranchTurn, CallFilter, CallHead, ChildCursor, ChildPage,
     CommitReceipt, ContextLimits, ContextRead, Error, EventPage, IdempotencyRecord, IdempotencyRef,
     Lease, MessageRecord, OpenChildren, OpenMode, ParentTurn, QueueRead, QueueSnapshot,
-    ScriptCursor, ScriptPage, SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
-    SessionSummary,
+    ScriptCursor, ScriptPage, SeenFilesRecord, SessionCommit, SessionDb, SessionMeta,
+    SessionSnapshot, SessionStore, SessionSummary,
 };
 use work_queue::{ItemHistory, WorkItem};
 
@@ -175,6 +175,16 @@ impl SessionDb for SqliteSessionDb {
                 .await?
                 .ok_or_else(|| crate::error::not_found(SessionEntity::Turn))?;
             Ok(row.store_manifest)
+        })
+    }
+
+    fn seen_files(&self, turn: TurnId) -> BoxFuture<'_, Result<SeenFilesRecord, Error>> {
+        Box::pin(async move {
+            let mut tx = self.begin_read().await?;
+            let row = crate::projection::select_turn(&mut tx, turn)
+                .await?
+                .ok_or_else(|| crate::error::not_found(SessionEntity::Turn))?;
+            Ok(row.seen_files)
         })
     }
 

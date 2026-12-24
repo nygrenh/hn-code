@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use event_log::ChainHead;
 use event_records::{
     ArgsContent, BlobRef, ChainLink, Content, DiffSummary, EncodedRecord, EventBody, EventRecord,
-    EventSeq, RecordMeta, ReplayBody, ReplayContent, ResultContent, ToolResult,
+    EventSeq, RecordMeta, ReplayBody, ReplayContent, ResultContent, SeenFilesUpdate, ToolResult,
 };
 use id_base::{AttemptId, EventId, ItemId};
 use time_base::Timestamp;
@@ -413,6 +413,9 @@ fn event_blobs(event: &SessionEvent) -> Vec<&BlobRef> {
         SessionEvent::ToolCallCompleted(event) => {
             blobs.extend(event.output.iter());
             blobs.extend(event.store_manifest.iter());
+            if let SeenFilesUpdate::Stored(blob) = &event.seen_files {
+                blobs.push(blob);
+            }
             if let Some(ToolResult {
                 fields: ResultContent::Blob(blob),
                 ..

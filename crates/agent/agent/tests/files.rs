@@ -9,10 +9,10 @@
 use base::BoxFuture;
 use hn_code_agent::{
     FileAccess, FileCounts, FileData, FileError, FileErrorKind, FileForm, FilePlace, FileReply,
-    FileRequest, FileVersion, ReadLedger, ScratchChange, ScriptFiles, ScriptFolders,
-    re_exports::{BlobDigest, CancellationToken, FileStamp, ScratchPath, WorkspacePath},
+    FileRequest, ReadLedger, ScratchChange, ScriptFiles, ScriptFolders, Sighting, Standing,
+    re_exports::{BlobDigest, CancellationToken, ScratchPath, WorkspacePath},
 };
-use std::{collections::HashMap, error::Error as _, io, sync::Mutex};
+use std::{collections::HashMap, error::Error as _, sync::Mutex};
 
 /// Holds one project file and answers scratch writes without storing them.
 struct OneFile {
@@ -80,15 +80,19 @@ impl ScriptFiles for OneFile {
 }
 
 #[derive(Default)]
-struct MapLedger(Mutex<HashMap<WorkspacePath, FileVersion>>);
+struct MapLedger(Mutex<HashMap<WorkspacePath, Sighting>>);
 
 impl ReadLedger for MapLedger {
-    fn record(&self, path: &WorkspacePath, version: FileVersion) {
-        self.0.lock().unwrap().insert(path.clone(), version);
+    fn record(&self, path: &WorkspacePath, sighting: Sighting) {
+        self.0.lock().unwrap().insert(path.clone(), sighting);
     }
 
-    fn last(&self, path: &WorkspacePath) -> Option<FileVersion> {
-        self.0.lock().unwrap().get(path).copied()
+    fn compare(&self, path: &WorkspacePath, present: &BlobDigest) -> Standing {
+        match self.0.lock().unwrap().get(path) {
+            None => Standing::Unseen,
+            Some(Sighting::Whole(version)) if version == present => Standing::Current,
+            Some(_) => Standing::Changed,
+        }
     }
 }
 
@@ -137,35 +141,14 @@ fn a_file_error_keeps_its_kind_text_and_source() {
     assert!(error.source().is_some());
 }
 
-/// The version of a file holding `text`, written a moment after any earlier one.
-fn version(path: &std::path::Path, text: &str) -> io::Result<FileVersion> {
-    std::fs::write(path, text)?;
-    let stamp = FileStamp::from(&std::fs::metadata(path)?);
-    Ok(FileVersion::read_whole(
-        stamp,
-        BlobDigest::of(text.as_bytes()),
-    ))
-}
-
 #[test]
-fn a_ledger_tells_a_changed_file_from_a_touched_one() {
-    let path = std::env::temp_dir().join(format!("hn-code-ledger-{}", std::process::id()));
-    let first = version(&path, "one").unwrap();
-    let longer = version(&path, "longer").unwrap();
-    std::fs::remove_file(&path).unwrap();
-
+fn a_ledger_is_used_through_its_object_safe_port() {
     let ledger: &dyn ReadLedger = &MapLedger::default();
     let name = WorkspacePath::new("a.txt").unwrap();
-    assert_eq!(ledger.last(&name), None);
-    ledger.record(&name, first);
-    let seen = ledger.last(&name).expect("recorded");
-    assert!(seen.is_same(&first));
-    assert!(!seen.is_same(&longer), "other content");
-    let touched = FileVersion::read_whole(*longer.stamp(), *first.digest().unwrap());
-    assert!(seen.is_same(&touched), "same content with another stamp");
-    let partial = FileVersion::stamped(*longer.stamp());
-    assert!(
-        !seen.is_same(&partial),
-        "without a digest the stamp decides"
-    );
+    let one = BlobDigest::of(b"one");
+    assert_eq!(ledger.compare(&name, &one), Standing::Unseen);
+    ledger.record(&name, Sighting::Whole(one));
+    assert_eq!(ledger.compare(&name, &one), Standing::Current);
+    let other = BlobDigest::of(b"other");
+    assert_eq!(ledger.compare(&name, &other), Standing::Changed);
 }

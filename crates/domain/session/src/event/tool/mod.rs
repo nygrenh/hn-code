@@ -141,6 +141,8 @@ pub struct ToolCallCompleted {
     /// What the tool returned to its script, apart from its text.
     pub result: Option<ToolResult>,
     pub store_manifest: Option<BlobRef>,
+    /// What the call did to the files its branch has seen.
+    pub seen_files: event_records::SeenFilesUpdate,
     /// The command environment of its request.
     pub environment: Option<EnvironmentIdentity>,
 }
@@ -166,6 +168,7 @@ impl TryFrom<records::ToolCallCompleted> for ToolCallCompleted {
             capture: body.capture,
             result: body.result,
             store_manifest: body.store_manifest,
+            seen_files: body.seen_files,
             environment: body.environment,
         })
     }
@@ -191,6 +194,7 @@ impl TryFrom<ToolCallCompleted> for records::ToolCallCompleted {
             capture: event.capture,
             result: event.result,
             store_manifest: event.store_manifest,
+            seen_files: event.seen_files,
             environment: event.environment,
             ext: records::ExtList::empty(),
         })

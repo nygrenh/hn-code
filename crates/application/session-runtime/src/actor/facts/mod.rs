@@ -264,6 +264,7 @@ impl SessionActor {
                 child_digest,
                 capture,
                 store_manifest,
+                seen_files,
                 plan: _,
             } => {
                 after.output_done = Some(tool_call);
@@ -297,6 +298,7 @@ impl SessionActor {
                         .await?;
                 }
                 event.store_manifest = store_manifest;
+                event.seen_files = seen_files;
                 event.into()
             }
             TurnFact::RoundAdmissionClosed { round, admission } => session::RoundAdmissionClosed {

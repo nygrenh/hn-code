@@ -1,6 +1,5 @@
 //! A temporary folder, in-memory spool and blob ports, and a call runner.
 use std::{
-    collections::HashMap,
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -12,11 +11,11 @@ use std::{
 };
 
 use agent::{
-    BlobRef, BlobSink, FieldValue, FileVersion, OperationLedger, Prepared, ReadLedger, ToolArgs,
-    ToolContext, ToolOutcome, ToolPorts, ToolRegistry, ToolStatus, Truncation,
-    re_exports::{BoxFuture, OutputProgress, OutputSpool, OutputStream, WorkspacePath},
+    BlobRef, BlobSink, FieldValue, OperationLedger, Prepared, ReadLedger, Sighting, Standing,
+    ToolArgs, ToolContext, ToolOutcome, ToolPorts, ToolRegistry, ToolStatus, Truncation,
+    re_exports::{BlobDigest, BoxFuture, OutputProgress, OutputSpool, OutputStream, WorkspacePath},
 };
-use exec::{BlobDigest, SpooledOutput};
+use exec::SpooledOutput;
 use exec_local::{LocalExecutor, LocalExecutorConfig};
 use folder::{FileLimits, LocalWorkspaceHandle, WorkspaceHandle};
 use hn_code_tools_workspace::WorkspaceTools;
@@ -280,17 +279,37 @@ pub fn symlink(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).expect("symlink");
 }
 
+/// Keeps every sighting, and answers with the version that the newest one names.
 #[derive(Default)]
-pub struct MemoryLedger(Mutex<HashMap<WorkspacePath, FileVersion>>);
+pub struct MemoryLedger {
+    pub seen: Mutex<Vec<(WorkspacePath, Sighting)>>,
+    /// Answers for files without a sighting, instead of "never seen".
+    pub incomplete: AtomicBool,
+}
 
 impl ReadLedger for MemoryLedger {
-    fn record(&self, path: &WorkspacePath, version: FileVersion) {
-        let mut seen = self.0.lock().expect("ledger");
-        seen.insert(path.clone(), version);
+    fn record(&self, path: &WorkspacePath, sighting: Sighting) {
+        self.seen
+            .lock()
+            .expect("ledger")
+            .push((path.clone(), sighting));
     }
 
-    fn last(&self, path: &WorkspacePath) -> Option<FileVersion> {
-        self.0.lock().expect("ledger").get(path).copied()
+    fn compare(&self, path: &WorkspacePath, present: &BlobDigest) -> Standing {
+        let seen = self.seen.lock().expect("ledger");
+        let newest = seen.iter().rev().find(|(seen, _)| seen == path);
+        let version = match newest {
+            None if self.incomplete.load(Ordering::SeqCst) => return Standing::Unknown,
+            None => return Standing::Unseen,
+            Some((_, Sighting::Part(None))) => return Standing::Unknown,
+            Some((_, Sighting::Whole(version) | Sighting::Part(Some(version)))) => version,
+            Some((_, Sighting::Edit { to, .. })) => to,
+        };
+        if version == present {
+            Standing::Current
+        } else {
+            Standing::Changed
+        }
     }
 }
 

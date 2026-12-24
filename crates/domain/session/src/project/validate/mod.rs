@@ -3,7 +3,7 @@
 //! Rows about work items and commit composition are in `commit::check`.
 use crate::prelude::*;
 
-use event_records::{BranchCause, ItemState as StoredState, ToolStatus};
+use event_records::{BranchCause, ItemState as StoredState, SeenFilesUpdate, ToolStatus};
 use id_base::TurnId;
 use work_queue::FailureClass;
 
@@ -280,6 +280,8 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
                     && !tool.effects.contains(event_records::Effect::RunProcess))
                 || (event.store_manifest.is_some()
                     && (tool.decision != ToolDecision::Delegated || event.status != ToolStatus::Ok))
+                || (event.seen_files != SeenFilesUpdate::Unchanged
+                    && (tool.decision != ToolDecision::Delegated || tool.attempt.is_none()))
             {
                 return Err(violated(ValidationRule::InvalidToolCallState));
             }

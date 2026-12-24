@@ -197,8 +197,8 @@ fn a_whole_read_has_its_own_limit_and_the_files_stamp() {
     assert_eq!(*read.stamp(), stamp());
     let more = handle.read_whole(&path("a"), 4).expect_err("too large");
     assert_eq!(more.kind(), ErrorKind::TooLarge { limit: 4 });
-    let written = handle.write(&path("a"), b"new").expect("write");
-    assert_eq!(written, stamp());
+    handle.write(&path("a"), b"new").expect("write");
+    assert_ne!(*read.stamp(), stamp());
 }
 
 /// Measures a listing at the entry limit; run by hand with `--ignored --nocapture`.

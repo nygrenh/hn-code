@@ -31,7 +31,7 @@ use crate::SessionHandle;
 mod crash;
 mod undo;
 
-const SUMMARY: &str = "## Goal\nTidy.\n## What the user asked for\nTidying.\n## Decisions\nNone\n\
+pub(super) const SUMMARY: &str = "## Goal\nTidy.\n## What the user asked for\nTidying.\n## Decisions\nNone\n\
 ## State of the work\nHalf done.\n## Files\na.rs\n## Open steps\nThe rest.\n## Useful results\nNone";
 
 fn long_round(name: &str) -> Vec<Step> {

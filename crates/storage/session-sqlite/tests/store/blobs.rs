@@ -344,6 +344,11 @@ async fn successful_script_manifest_is_inherited_by_the_next_turn_and_rebuild() 
     };
     completed.child_digest = Some(digest);
     completed.store_manifest = Some(manifest.clone());
+    let seen = BlobRef {
+        media_type: MediaType::new(event_records::SEEN_FILES_MEDIA_TYPE).unwrap(),
+        ..blob_ref(34)
+    };
+    completed.seen_files = event_records::SeenFilesUpdate::Stored(seen.clone());
     fixture.event(completed).await;
     fixture
         .complete(item, session::CompletionPath::Completed)
@@ -352,15 +357,36 @@ async fn successful_script_manifest_is_inherited_by_the_next_turn_and_rebuild() 
         fixture.db.store_manifest(turn).await.unwrap(),
         Some(manifest.clone())
     );
-    let (_, next) = fixture.start_turn().await;
+    let (next_item, next) = fixture.start_turn().await;
     assert_eq!(
         fixture.db.store_manifest(next).await.unwrap(),
         Some(manifest.clone())
     );
+    let mut record = session::SeenFilesRecord {
+        blob: Some(seen),
+        lost: false,
+    };
+    assert_eq!(fixture.db.seen_files(next).await.unwrap(), record);
     fixture.assert_reloads().await;
     crate::rebuild::assert_rebuild_matches(&fixture).await;
     assert_eq!(
         fixture.db.store_manifest(next).await.unwrap(),
         Some(manifest)
     );
+
+    // A cut-off script leaves the list as it was, and descendants know that it may miss files.
+    let round = fixture.open_round(next).await;
+    fixture.ensure_parent(next, round).await;
+    let failed = session::CompletionPath::Failed {
+        class: work_queue::FailureClass::Internal,
+        message: None,
+        detail: None,
+    };
+    fixture.complete(next_item, failed).await;
+    record.lost = true;
+    assert_eq!(fixture.db.seen_files(next).await.unwrap(), record);
+    let (_, last) = fixture.start_turn().await;
+    assert_eq!(fixture.db.seen_files(last).await.unwrap(), record);
+    fixture.assert_reloads().await;
+    crate::rebuild::assert_rebuild_matches(&fixture).await;
 }

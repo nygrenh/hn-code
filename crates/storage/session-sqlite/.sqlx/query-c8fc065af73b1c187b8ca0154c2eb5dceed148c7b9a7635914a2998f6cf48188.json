@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE turns SET seen_files = ?1, seen_media_type = ?2, seen_lost = 0\n                 WHERE turn_id = ?3 AND state = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c8fc065af73b1c187b8ca0154c2eb5dceed148c7b9a7635914a2998f6cf48188"
+}

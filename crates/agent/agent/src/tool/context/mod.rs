@@ -125,7 +125,7 @@ pub struct ToolPorts<'a> {
     pub blobs: &'a dyn BlobSink,
     /// Owns physical work until it ends, even when a call's future is dropped.
     pub operations: &'a dyn OperationSupervisor,
-    /// What the calling script has read; `None` when the model calls the tool itself.
+    /// What the calling script's branch has seen; `None` when the model calls the tool itself.
     pub ledger: Option<&'a dyn ReadLedger>,
     /// The session's scratch folder; `None` when the session has none.
     pub scratch: Option<&'a Path>,
@@ -239,7 +239,7 @@ impl<'a> ToolContext<'a> {
         self.progress
     }
 
-    /// Returns what the calling script has read; `None` when the model made this call.
+    /// Returns what the calling script's branch has seen; `None` when the model made this call.
     pub const fn ledger(&self) -> Option<&'a dyn ReadLedger> {
         self.ports.ledger
     }

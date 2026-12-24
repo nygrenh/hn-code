@@ -15,8 +15,8 @@ use session::{
     re_exports::{
         ApprovalId, ApprovalScope, AttemptId, BlobRef, BlockId, BlockKind, BoundedVec, ChildDigest,
         EffectSet, Effects, EnvironmentIdentity, FailureClass, FinishReason, ModelCallStatus,
-        RoundAdmission, ToolCallId, ToolCapture, ToolDeadline, ToolOrigin, ToolStatus, ToolSubject,
-        Usage,
+        RoundAdmission, SeenFilesUpdate, ToolCallId, ToolCapture, ToolDeadline, ToolOrigin,
+        ToolStatus, ToolSubject, Usage,
     },
 };
 
@@ -128,6 +128,8 @@ pub enum TurnFact {
         capture: Option<ToolCapture>,
         /// Published branch store manifest.
         store_manifest: Option<BlobRef>,
+        /// What a script did to the files its branch has seen.
+        seen_files: SeenFilesUpdate,
         /// The plan a successful script proposed; stored with this fact or not at all.
         plan: Option<PlanDraft>,
     },

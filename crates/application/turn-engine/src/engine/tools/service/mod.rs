@@ -44,7 +44,7 @@ pub(super) struct ChildService<'a, 'p> {
 }
 
 impl ChildService<'_, '_> {
-    /// The turn's ports, with this script's read ledger.
+    /// The turn's ports, with what this script's branch has seen of the files.
     pub(super) fn tool_ports(&self) -> ToolPorts<'_> {
         ToolPorts {
             ledger: self.ledger,

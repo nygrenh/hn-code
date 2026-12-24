@@ -9,9 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use agent::{OperationEnd, ToolArgs, ToolRegistry, ToolStatus};
+use agent::{OperationEnd, Sighting, ToolArgs, ToolRegistry, ToolStatus};
 use folder::{
-    EntryInfo, FileLimits, FileRead, FileStamp, Links, Listing, OperationControl, ReadWindow, Tree,
+    EntryInfo, FileLimits, FileRead, Links, Listing, OperationControl, ReadWindow, Tree,
     TreeLimits, WalkLimits, WorkspaceHandle, WorkspacePath,
 };
 use runtime_base::CancellationToken;
@@ -55,7 +55,7 @@ impl WorkspaceHandle for Gated {
         self.inner.read(path, window)
     }
 
-    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<FileStamp, folder::Error> {
+    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<(), folder::Error> {
         self.inner.write(path, contents)
     }
 
@@ -169,7 +169,7 @@ async fn dropping_the_future_leaves_the_job_supervised_until_it_ends() {
 
 #[tokio::test]
 async fn a_pre_cancelled_call_never_starts_physical_work() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::of_script();
     let token = CancellationToken::new();
     token.cancel();
     let outcome = fixture
@@ -182,6 +182,10 @@ async fn a_pre_cancelled_call_never_starts_physical_work() {
         .await;
     assert_eq!(outcome.status(), &ToolStatus::Cancelled);
     assert!(!fixture.root().join("n.txt").exists());
+    // The script cannot tell whether a stopped write landed.
+    let seen = fixture.ledger.as_ref().expect("ledger").seen.lock();
+    let seen = seen.expect("seen").first().map(|(_, sighting)| *sighting);
+    assert_eq!(seen, Some(Sighting::Part(None)));
     settled(&fixture).await;
     assert_eq!(fixture.operations.ended(OperationEnd::Completed), 1);
 }

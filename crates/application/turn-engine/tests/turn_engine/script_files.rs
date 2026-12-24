@@ -2,7 +2,8 @@
 
 use agent::{
     FileAccess, FileCounts, FileError, FileErrorKind, FilePlace, FileReply, FileRequest,
-    FileVersion, ReadLedger, ScriptFiles, ScriptFolders,
+    ReadLedger, ScriptFiles, ScriptFolders, Sighting, Standing,
+    re_exports::BlobDigest,
     re_exports::{BoxFuture, CancellationToken, WorkspacePath},
 };
 use hn_code_turn_engine::TurnFact;
@@ -58,10 +59,10 @@ impl ScriptFiles for FakeFiles {
 }
 
 impl ReadLedger for FakeFiles {
-    fn record(&self, _path: &WorkspacePath, _version: FileVersion) {}
+    fn record(&self, _path: &WorkspacePath, _sighting: Sighting) {}
 
-    fn last(&self, _path: &WorkspacePath) -> Option<FileVersion> {
-        None
+    fn compare(&self, _path: &WorkspacePath, _present: &BlobDigest) -> Standing {
+        Standing::Unseen
     }
 }
 

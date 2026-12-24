@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use event_records::{
-    BlockAbortReason, BoundedText, Content, DiffSummary, ModelCallStatus, ReplyCut, StopResult,
-    ToolStatus, Usage,
+    BlockAbortReason, BoundedText, Content, DiffSummary, ModelCallStatus, ReplyCut,
+    SeenFilesUpdate, StopResult, ToolStatus, Usage,
 };
 use id_base::{BlockId, ItemId};
 use time_base::Timestamp;
@@ -235,6 +235,11 @@ pub(super) fn close_running(
                     }),
                 result: None,
                 store_manifest: None,
+                seen_files: if launched && child_digest.is_some() {
+                    SeenFilesUpdate::Lost
+                } else {
+                    SeenFilesUpdate::Unchanged
+                },
                 environment,
                 // A started call may have had effects before it was cut off.
                 partial_effects: if started

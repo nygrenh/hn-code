@@ -7,8 +7,8 @@ use time_base::Timestamp;
 
 use crate::{
     ApprovalOutcome, ApprovalScope, ArgsContent, BlobRef, BoundedText, BoundedVec, ChildDigest,
-    DiffSummary, EffectSet, Effects, PolicyDecision, ToolCapture, ToolDeadline, ToolOrigin,
-    ToolResult, ToolStatus, ToolSubject,
+    DiffSummary, EffectSet, Effects, PolicyDecision, SeenFilesUpdate, ToolCapture, ToolDeadline,
+    ToolOrigin, ToolResult, ToolStatus, ToolSubject,
 };
 
 event_body!(
@@ -63,6 +63,7 @@ event_body!(
         capture: Option<ToolCapture>,
         result: Option<ToolResult>,
         store_manifest: Option<BlobRef>,
+        seen_files: SeenFilesUpdate,
         #[serde(with = "crate::serde_with::option_environment")]
         environment: Option<EnvironmentIdentity>,
     }

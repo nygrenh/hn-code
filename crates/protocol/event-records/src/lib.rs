@@ -95,8 +95,9 @@ pub use shared::{
     DiffSummary, FileCounts, GitRev, KeptMessage, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES,
     MAX_RESULT_BYTES, MediaType, NotableChild, OutputLimit, REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE,
     ReplayBody, ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields, ResultRecords,
-    ResultScalar, ResultValue, RoundAdmission, RoundCutoff, StopTarget, SummaryFailure,
-    SummarySeed, ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolSubject, Usage,
+    ResultScalar, ResultValue, RoundAdmission, RoundCutoff, SEEN_FILES_MEDIA_TYPE, SeenFile,
+    SeenFiles, SeenFilesUpdate, SeenVersion, StopTarget, SummaryFailure, SummarySeed, ToolCapture,
+    ToolDeadline, ToolOrigin, ToolResult, ToolSubject, Usage,
 };
 pub use text::{BoundedBytes, BoundedText};
 pub use vec::BoundedVec;

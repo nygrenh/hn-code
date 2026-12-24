@@ -12,8 +12,9 @@ pub use event_records::{
     FileCounts, FinishReason, MediaType, ModelCallStatus, NotableChild, OutputLimit,
     REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE, RecoveryReason, ReplayBody, ReplayContent, ReplyCut,
     ResultContent, ResultField, ResultFields, ResultRecords, ResultScalar, ResultValue,
-    RoundAdmission, RoundCutoff, StopResult, StopScope as StoredStopScope, StopTarget, ToolCapture,
-    ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, Usage, re_exports::PicoUsd,
+    RoundAdmission, RoundCutoff, SeenFilesUpdate, StopResult, StopScope as StoredStopScope,
+    StopTarget, ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, Usage,
+    re_exports::PicoUsd,
 };
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, ContextRootId, DeviceId, EventId, IdempotencyKey, ItemId,

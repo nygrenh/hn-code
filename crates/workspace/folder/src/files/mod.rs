@@ -86,13 +86,13 @@ pub trait WorkspaceHandle: Send + Sync {
     ///
     /// The bytes go to a temporary file in the same directory, which is synced
     /// and renamed over the target, so the file holds either its old or its new
-    /// contents. An existing file keeps its permissions. Returns the stamp of the new file.
+    /// contents. An existing file keeps its permissions.
     ///
     /// # Errors
     ///
     /// `TooLarge{limit}` above the write bound, `PathEscape`, `IsDirectory`, `Io`. A failure may leave created parent
     /// directories, and, if its own cleanup fails, the temporary file.
-    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<FileStamp, Error>;
+    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<(), Error>;
 
     /// Describes the entry at `path` without following a final symlink.
     ///

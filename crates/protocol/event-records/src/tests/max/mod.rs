@@ -22,9 +22,10 @@ use crate::{
     MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode, ModelCallStatus, NotableChild, OutputLimit,
     PlanDecision, PlanStart, PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ReplyCut,
     ResultContent, ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission,
-    RoundCutoff, StopResult, StopScope, StopTarget, SummaryCause, SummaryFailure, SummaryMethod,
-    SummarySeed, TitleSource, ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolStatus,
-    ToolSubject, TurnOrigin, TurnOutcome, Usage, WorkspaceOutcome,
+    RoundCutoff, SEEN_FILES_MEDIA_TYPE, SeenFilesUpdate, StopResult, StopScope, StopTarget,
+    SummaryCause, SummaryFailure, SummaryMethod, SummarySeed, TitleSource, ToolCapture,
+    ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage,
+    WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -91,6 +92,7 @@ max_value!(
     ResultContent => ResultContent::Inline(MaxInstance::max_instance()),
     // One text that fills the inline bound with its name and the lengths and tags around it.
     ResultFields => ResultFields::new(vec![ResultField { name: MaxInstance::max_instance(), value: ResultValue::Scalar(ResultScalar::Text(BoundedText::new("x".repeat(MAX_INLINE_RESULT_BYTES - 70)).expect("text within its bound"))) }]).expect("valid fields"),
+    SeenFilesUpdate => SeenFilesUpdate::Stored(BlobRef { media_type: MediaType::new(SEEN_FILES_MEDIA_TYPE).unwrap(), ..MaxInstance::max_instance() }),
     RoundAdmission => RoundAdmission { admitted: u32::MAX, cutoff: Some(RoundCutoff::Budget) },
     ReplyCut => ReplyCut::OutputLimit { output_tokens: u64::MAX, reasoning_tokens: u64::MAX, limit: OutputLimit::ContextWindow { tokens: u64::MAX } },
     ToolOrigin => ToolOrigin::Model { provider_call_id: MaxInstance::max_instance(), ordinal: u32::MAX },

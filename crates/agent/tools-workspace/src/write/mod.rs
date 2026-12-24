@@ -2,8 +2,9 @@
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, Effect, FileChange, FileVersion, OutputKind, PolicySubject, Prepared, StructuredDiff,
-    Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolPorts, re_exports::BlobDigest,
+    BodyKind, Effect, FileChange, OutputKind, PolicySubject, Prepared, Sighting, Standing,
+    StructuredDiff, Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolPorts,
+    re_exports::BlobDigest,
 };
 use base::BoxFuture;
 use folder::{WorkspaceHandle, WorkspacePath};
@@ -17,7 +18,7 @@ use crate::{
     edit::{WRITE_RESULT, diff_outcome},
     registry::{describe, path_subject},
     report::{Meta, finish, refused, unfinished},
-    seen::{note, whole},
+    seen::{known_as, note},
     shape::{Decl, REQ, Ty, signature},
 };
 
@@ -60,7 +61,7 @@ struct Planned {
 /// The file before a write.
 struct Current {
     text: String,
-    version: FileVersion,
+    version: BlobDigest,
 }
 
 /// Writes a whole file; see the crate docs.
@@ -98,12 +99,16 @@ impl WriteTool {
         .await;
         match unfinished(step, NAME) {
             Ok(written) => {
-                let (created, diff, version) = written?;
-                note(&context, &path, version);
+                let (created, diff, real, version) = written?;
+                note(&context, &real, Sighting::Whole(version));
                 let verb = if created { "created" } else { "wrote" };
                 diff_outcome(verb, diff, Meta::default().flag("created", created))
             }
-            Err(stopped) => Ok(stopped.into()),
+            Err(stopped) => {
+                // The write may still land.
+                note(&context, &path, Sighting::Part(None));
+                Ok(stopped.into())
+            }
         }
     }
 }
@@ -143,38 +148,54 @@ impl fmt::Debug for WriteTool {
     }
 }
 
-/// Compares the file with what the script last saw of it, and works out the change.
+/// Compares the file with what the conversation last saw of it, and works out the change.
 async fn plan(ports: ToolPorts<'_>, args: ToolArgs) -> Result<Prepared, Error> {
     let Args { path, content } = parse(&args)?;
-    let (path, current, diff, content) = check(&ports, "plan-write", move |workspace| {
+    let (path, real, current, diff, content) = check(&ports, "plan-write", move |workspace| {
         let path = workspace.locate(Path::new(&path)).map_err(from_folder)?;
         fits(&path, &content, workspace.limits().max_write_bytes())?;
         let current = current(workspace, &path)?;
         let diff = change(&path, current.as_ref(), &content);
-        Ok((path, current.map(|current| current.version), diff, content))
+        let current = current.map(|current| current.version);
+        Ok((
+            path.clone(),
+            known_as(workspace, &path),
+            current,
+            diff,
+            content,
+        ))
     })
     .await?;
-    let seen = ports.ledger.and_then(|ledger| ledger.last(&path));
     // A file that is gone has no text that this write could undo.
-    if let (Some(seen), Some(current)) = (seen, current)
-        && !seen.is_same(&current)
-    {
-        let message = format!(
-            "'{}' changed after this script read it. Read it again, redo your change and write \
-             again.",
-            slash_path(&path)
-        );
-        return Err(tools_workspace_err!(Changed, message));
+    if let (Some(ledger), Some(current)) = (ports.ledger, &current) {
+        refuse_unseen(&path, ledger.compare(&real, current))?;
     }
     let args = written(&Planned {
         path: slash_path(&path),
-        base: base(current.as_ref()),
+        base: current.map(|current| current.to_string()),
         content,
     })?;
     Ok(Prepared {
         args,
         diff: Some(diff),
     })
+}
+
+/// Refuses to replace content that the conversation has not seen but may think it has.
+fn refuse_unseen(path: &WorkspacePath, standing: Standing) -> Result<(), Error> {
+    let path = slash_path(path);
+    let message = match standing {
+        Standing::Unseen | Standing::Current => return Ok(()),
+        Standing::Changed => format!(
+            "'{path}' changed after it was last read in this conversation. Read the whole file \
+             again, redo your change and write again."
+        ),
+        Standing::Unknown => format!(
+            "'{path}' may have changed: which version of it this conversation saw is not known. \
+             Read the whole file again, redo your change and write again."
+        ),
+    };
+    Err(tools_workspace_err!(Changed, message))
 }
 
 fn fits(path: &WorkspacePath, content: &str, limit: u64) -> Result<(), Error> {
@@ -189,12 +210,6 @@ fn fits(path: &WorkspacePath, content: &str, limit: u64) -> Result<(), Error> {
         limit.div_ceil(MIB)
     );
     Err(tools_workspace_err!(TooLarge, message))
-}
-
-fn base(current: Option<&FileVersion>) -> Option<String> {
-    current
-        .and_then(FileVersion::digest)
-        .map(BlobDigest::to_string)
 }
 
 /// The file at `path` now; `None` when it does not exist.
@@ -216,7 +231,7 @@ fn current(
     };
     Ok(Some(Current {
         text: String::from_utf8_lossy(read.bytes()).into_owned(),
-        version: whole(*read.stamp(), read.bytes()),
+        version: BlobDigest::of(read.bytes()),
     }))
 }
 
@@ -229,15 +244,16 @@ fn change(path: &WorkspacePath, current: Option<&Current>, content: &str) -> Str
 }
 
 /// Writes the file if it still is what `planned` replaces. The caller holds the folder lock,
-/// so only another program can come in between. Returns whether the file is new, the change
-/// and the new version.
+/// so only another program can come in between. Returns whether the file is new, the change,
+/// the file without links in its path and the new version.
 fn overwrite(
     workspace: &dyn WorkspaceHandle,
     path: &WorkspacePath,
     planned: &Planned,
-) -> Result<(bool, StructuredDiff, FileVersion), Error> {
+) -> Result<(bool, StructuredDiff, WorkspacePath, BlobDigest), Error> {
     let current = current(workspace, path)?;
-    if base(current.as_ref().map(|current| &current.version)) != planned.base {
+    let present = current.as_ref().map(|current| current.version.to_string());
+    if present != planned.base {
         let message = format!(
             "'{}' changed after this write was checked. Read it again, redo your change and \
              write again.",
@@ -246,7 +262,8 @@ fn overwrite(
         return Err(tools_workspace_err!(Changed, message));
     }
     let content = planned.content.as_bytes();
-    let stamp = workspace.write(path, content).map_err(from_folder)?;
+    workspace.write(path, content).map_err(from_folder)?;
     let diff = change(path, current.as_ref(), &planned.content);
-    Ok((current.is_none(), diff, whole(stamp, content)))
+    let version = BlobDigest::of(content);
+    Ok((current.is_none(), diff, known_as(workspace, path), version))
 }

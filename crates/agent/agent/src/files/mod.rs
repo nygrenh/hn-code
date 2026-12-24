@@ -10,7 +10,7 @@ use folder::{ScratchPath, WorkspacePath};
 use runtime_base::CancellationToken;
 
 pub use error::{FileError, FileErrorKind};
-pub use ledger::{FileVersion, ReadLedger};
+pub use ledger::{ReadLedger, Sighting, Standing};
 pub use reply::{
     FileCounts, FileKind, FileReply, FileStat, FileTree, MAX_TREE_ENTRIES, TreeEntry, TreeFolder,
 };

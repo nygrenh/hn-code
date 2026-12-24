@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, Effect, FileVersion, OutputKind, PolicySubject, Prepared, Tool, ToolArgs,
-    ToolContext, ToolDescriptor, ToolOutcome, ToolPorts,
+    BodyKind, Effect, OutputKind, PolicySubject, Prepared, Sighting, Tool, ToolArgs, ToolContext,
+    ToolDescriptor, ToolOutcome, ToolPorts, re_exports::BlobDigest,
 };
 use base::BoxFuture;
 use folder::{FileStamp, ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -15,7 +15,7 @@ use crate::{
     bounded::{Stop, blocking},
     registry::{describe, path_subject},
     report::{INVALID_UTF8, Meta, finish, refused, text, unfinished},
-    seen::{note, whole},
+    seen::{known_as, note, part},
     shape::{Decl, OPT, REQ, Ty, signature},
 };
 
@@ -102,8 +102,8 @@ struct Read {
     truncated: bool,
     lossy: bool,
     meta: Meta,
-    /// What the script then knows of the file.
-    version: FileVersion,
+    /// The file without links in its path, and what the script then knows of it.
+    seen: (WorkspacePath, Sighting),
 }
 
 /// Reads a text file; see the crate docs.
@@ -174,7 +174,8 @@ impl ReadFileTool {
         let Some(read) = read else {
             return Ok(stopped(&context).into());
         };
-        note(&context, &path, read.version);
+        let (real, sighting) = &read.seen;
+        note(&context, real, *sighting);
         let meta = read
             .meta
             .text("path", &shown)
@@ -239,13 +240,19 @@ fn stopped(context: &ToolContext<'_>) -> crate::report::Stopped {
     }
 }
 
-/// Only a read of the whole file tells its content apart later.
-fn version(stamp: FileStamp, bytes: &[u8], complete: bool) -> FileVersion {
-    if complete {
-        whole(stamp, bytes)
+/// What a read of `bytes` from the version with `stamp` shows of the file.
+fn seen(
+    workspace: &dyn WorkspaceHandle,
+    path: &WorkspacePath,
+    (stamp, bytes): (&FileStamp, &[u8]),
+    complete: bool,
+) -> (WorkspacePath, Sighting) {
+    let sighting = if complete {
+        Sighting::Whole(BlobDigest::of(bytes))
     } else {
-        FileVersion::stamped(stamp)
-    }
+        part(workspace, path, stamp)
+    };
+    (known_as(workspace, path), sighting)
 }
 
 fn read_lines(
@@ -259,9 +266,10 @@ fn read_lines(
     else {
         return Ok(None);
     };
-    let version = version(
-        selected.stamp,
-        &selected.bytes,
+    let seen = seen(
+        workspace,
+        path,
+        (&selected.stamp, &selected.bytes),
         selected.bytes.len() as u64 == selected.file_size,
     );
     let decoded = String::from_utf8_lossy(&selected.bytes);
@@ -291,7 +299,7 @@ fn read_lines(
         truncated: selected.cut,
         lossy,
         meta,
-        version,
+        seen,
     }))
 }
 
@@ -326,9 +334,10 @@ fn read_bytes(
     let consumed = decoded.consumed as u64;
     let next = offset + consumed;
     let next_offset = (next < size).then_some(next);
-    let version = version(
-        *read.stamp(),
-        read.bytes(),
+    let seen = seen(
+        workspace,
+        path,
+        (read.stamp(), read.bytes()),
         offset == 0 && next_offset.is_none(),
     );
     let wanted = limit.unwrap_or(u64::MAX).min(size - offset);
@@ -355,6 +364,6 @@ fn read_bytes(
         truncated,
         lossy: decoded.lossy,
         meta,
-        version,
+        seen,
     }))
 }

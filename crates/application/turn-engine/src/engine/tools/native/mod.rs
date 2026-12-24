@@ -7,8 +7,8 @@ use agent::{CallIdPrefix, OutputHandle, SubCallOutcome, Tool, ToolContext, ToolO
 use session::{
     ToolDecision,
     re_exports::{
-        ApprovalId, AttemptId, CaptureLoss, CaptureState, Effects, ToolCapture, ToolDeadline,
-        ToolStatus,
+        ApprovalId, AttemptId, CaptureLoss, CaptureState, Effects, SeenFilesUpdate, ToolCapture,
+        ToolDeadline, ToolStatus,
     },
 };
 use tokio::{
@@ -112,6 +112,7 @@ pub(super) async fn lifecycle(
             child_digest: None,
             capture,
             store_manifest: None,
+            seen_files: SeenFilesUpdate::Unchanged,
             plan: None,
         })
         .await?;

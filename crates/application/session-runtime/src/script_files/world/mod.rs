@@ -8,8 +8,8 @@ use crate::prelude::*;
 use std::{fs::Metadata, sync::Arc};
 
 use agent::{
-    FileData, FileError, FileErrorKind, FileForm, FilePlace, FileReply, FileVersion, ReadLedger,
-    ScanRequest, ScratchChange, re_exports::BlobDigest,
+    FileData, FileError, FileErrorKind, FileForm, FilePlace, FileReply, ReadLedger, ScanRequest,
+    ScratchChange, Sighting, re_exports::BlobDigest,
 };
 use folder::{
     FileRead, Links, OperationControl, ScratchFolder, ScratchPath, Tree, TreeLimits,
@@ -91,8 +91,10 @@ impl World {
         })?;
         let version = match place {
             FilePlace::Project(path) => {
-                let digest = BlobDigest::of(read.bytes());
-                Some((path, FileVersion::read_whole(*read.stamp(), digest)))
+                // Without links, so that every name of a file means the same one.
+                let real = self.project.real_path(path);
+                let real = real.unwrap_or_else(|_gone| path.clone());
+                Some((real, BlobDigest::of(read.bytes())))
             }
             FilePlace::Scratch(_) => None,
         };
@@ -105,7 +107,7 @@ impl World {
                 .map_err(|error| text::not_utf8(&self.shown(place), error))?,
         };
         if let Some((path, version)) = version {
-            seen.record(path, version);
+            seen.record(&path, Sighting::Whole(version));
         }
         Ok((reply, size))
     }

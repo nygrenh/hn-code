@@ -351,6 +351,9 @@ impl SessionState {
                 {
                     turn.store_manifest = Some(manifest.clone());
                 }
+                if let Some(turn) = self.tree.turn_mut(event.turn_id) {
+                    turn.seen_files.update(&event.seen_files);
+                }
                 if let Some(running) = &mut self.running {
                     running.apply(change);
                 }

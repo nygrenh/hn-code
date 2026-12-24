@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE turns SET seen_lost = 1 WHERE turn_id = ?1 AND state = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "7398c836d6f7131e41b15280a2427d95e1dd4289b03e24842a62c0b9a2b989a3"
+}

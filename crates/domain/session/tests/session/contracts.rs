@@ -82,6 +82,7 @@ fn ports_are_object_safe_and_futures_are_send(
     ));
     send(db.read_scripts(turn, None, 1024));
     send(db.store_manifest(turn));
+    send(db.seen_files(turn));
     send(db.tool_call(hn_code_session::re_exports::ToolCallId::from_bytes([1; 16])));
     send(db.user_message(turn));
     send(db.approval(approval));

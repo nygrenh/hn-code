@@ -463,6 +463,7 @@ fn every_event() -> Vec<SessionEvent> {
             }),
             result: None,
             store_manifest: None,
+            seen_files: records::SeenFilesUpdate::Lost,
             environment: None,
         }
         .into(),

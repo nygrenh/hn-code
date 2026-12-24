@@ -198,6 +198,7 @@ pub fn tool_completed(turn: TurnId, call: ToolCallId, status: ToolStatus) -> Too
         capture: None,
         result: None,
         store_manifest: None,
+        seen_files: event_records::SeenFilesUpdate::Unchanged,
         environment: None,
     }
 }

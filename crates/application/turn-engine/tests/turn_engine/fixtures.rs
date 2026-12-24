@@ -63,6 +63,7 @@ pub fn turn_record(turn_id: TurnId) -> TurnRecord {
         failure_class: None,
         ending_effects: None,
         store_manifest: None,
+        seen_files: session::SeenFilesRecord::default(),
         rounds: 0,
         usage: Usage::default(),
         active_ms: None,
@@ -1380,6 +1381,7 @@ impl hn_code_turn_engine::ScriptResources for FakeResources {
                 capture: None,
                 output: None,
                 manifest: None,
+                seen_files: session::re_exports::SeenFilesUpdate::Unchanged,
             })
         })
     }

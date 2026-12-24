@@ -14,8 +14,8 @@ use std::{
 
 use agent::re_exports::BoxFuture;
 use folder::{
-    EntryInfo, FileLimits, FileRead, FileStamp, Links, Listing, LocalWorkspaceHandle,
-    OperationControl, ReadWindow, Tree, TreeLimits, WalkLimits, WorkspaceHandle, WorkspacePath,
+    EntryInfo, FileLimits, FileRead, Links, Listing, LocalWorkspaceHandle, OperationControl,
+    ReadWindow, Tree, TreeLimits, WalkLimits, WorkspaceHandle, WorkspacePath,
 };
 use session::re_exports::MediaType;
 
@@ -78,7 +78,7 @@ impl WorkspaceHandle for LazyHandle {
         self.handle()?.read(path, window)
     }
 
-    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<FileStamp, folder::Error> {
+    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<(), folder::Error> {
         self.handle()?.write(path, contents)
     }
 

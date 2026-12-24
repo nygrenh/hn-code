@@ -239,6 +239,8 @@ impl Rows {
                     self.turns.get_mut(&event.turn_id).unwrap().store_manifest =
                         Some(manifest.clone());
                 }
+                let turn = self.turns.get_mut(&event.turn_id).unwrap();
+                turn.seen_files.update(&event.seen_files);
                 call.completed_seq = Some(*completed_seq);
             }
             Change::ToolProgressChanged { turn_id, progress } => {

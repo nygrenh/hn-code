@@ -14,7 +14,7 @@ use std::{
 use agent::{
     FileAccess, FileCounts, FileData, FileError, FileErrorKind, FileForm, FileKind, FilePlace,
     FileReply, FileRequest, OperationLedger, ReadLedger, ScanRequest, ScratchChange, ScriptFiles,
-    re_exports::Links,
+    Standing, re_exports::Links,
 };
 use folder::{FileLimits, ScratchPath};
 use runtime_base::{BlockingPool, BlockingPoolLimits, CancellationToken};
@@ -86,6 +86,7 @@ impl World {
         .open(
             ToolCallId::from_bytes([1; 16]),
             Box::new(self.operations.clone()),
+            super::SeenFiles::default(),
         )
     }
 }
@@ -198,8 +199,8 @@ async fn reads_are_counted_and_known_to_the_ledger() {
     assert_eq!(text(read(&files, "sub/a.txt").await), "one");
     assert_eq!(text(read(&files, "full").await).len(), 64);
     let path = folder::WorkspacePath::new("sub/a.txt").expect("path");
-    let seen = files.seen().last(&path).expect("recorded");
-    assert!(seen.digest().is_some());
+    let one = agent::re_exports::BlobDigest::of(b"one");
+    assert_eq!(files.seen().compare(&path, &one), Standing::Current);
     let place = files.locate("bytes").expect("place");
     let form = FileForm::Bytes;
     let bytes = ask(&files, FileRequest::Read { place, form }).await;

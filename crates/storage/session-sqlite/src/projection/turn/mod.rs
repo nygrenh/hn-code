@@ -1,13 +1,13 @@
 //! `turns`.
 use crate::prelude::*;
 
-use event_records::Usage;
+use event_records::{SeenFilesUpdate, Usage};
 use id_base::TurnId;
-use session::{AutoHold, ContextStart, ParentTurn, TurnEnded, TurnRecord};
+use session::{AutoHold, ContextStart, ParentTurn, SeenFilesRecord, TurnEnded, TurnRecord};
 use work_queue::{Effects, FailureClass};
 
 use crate::columns::{
-    JoinedBlob, UsageColumns, blob, bounded, bytes_from, int_from, optional_blob,
+    JoinedBlob, UsageColumns, blob, bounded, bytes_from, flag_from, int_from, optional_blob,
     optional_bytes_from, optional_int, optional_int_from, optional_seq, optional_seq_from,
     optional_text_from, optional_time_from, seq, seq_from, text_from, time_from,
 };
@@ -48,6 +48,10 @@ struct TurnRow {
     store_manifest: Option<Vec<u8>>,
     manifest_size: Option<i64>,
     manifest_media_type: Option<String>,
+    seen_files: Option<Vec<u8>>,
+    seen_size: Option<i64>,
+    seen_media_type: Option<String>,
+    seen_lost: i64,
     active_ms: Option<i64>,
     started_seq: i64,
     finished_seq: Option<i64>,
@@ -123,6 +127,15 @@ impl TryFrom<TurnRow> for TurnRecord {
                 media_type: row.manifest_media_type,
             }
             .into_ref(ENTITY, "store_manifest")?,
+            seen_files: SeenFilesRecord {
+                blob: JoinedBlob {
+                    digest: row.seen_files,
+                    size: row.seen_size,
+                    media_type: row.seen_media_type,
+                }
+                .into_ref(ENTITY, "seen_files")?,
+                lost: flag_from(row.seen_lost, ENTITY, "seen_lost")?,
+            },
             active_ms: optional_int_from(row.active_ms, ENTITY, "active_ms")?,
             started_seq: seq_from(row.started_seq, ENTITY, "started_seq")?,
             finished_seq: optional_seq_from(row.finished_seq, ENTITY, "finished_seq")?,
@@ -164,10 +177,13 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
             provider_kind, model, mode, failure_class, ending_effects, rounds, usage_input,
             usage_output, usage_reasoning, usage_cache_read, usage_cache_write, usage_cost,
             usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, entry_root_id,
-            entry_hold, exit_root_id, exit_hold, plan_id, store_manifest, manifest_media_type)
+            entry_hold, exit_root_id, exit_hold, plan_id, store_manifest, manifest_media_type,
+            seen_files, seen_media_type, seen_lost)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
                  ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
-                 (SELECT store_manifest FROM turns WHERE turn_id = ?3), (SELECT manifest_media_type FROM turns WHERE turn_id = ?3))",
+                 (SELECT store_manifest FROM turns WHERE turn_id = ?3), (SELECT manifest_media_type FROM turns WHERE turn_id = ?3),
+                 (SELECT seen_files FROM turns WHERE turn_id = ?3), (SELECT seen_media_type FROM turns WHERE turn_id = ?3),
+                 COALESCE((SELECT seen_lost FROM turns WHERE turn_id = ?3), 0))",
         id,
         item,
         parent,
@@ -236,6 +252,41 @@ pub(super) async fn set_usage(
     .sql(ENTITY)?
     .rows_affected();
     one_row(changed, ENTITY, "unknown turn")
+}
+
+/// Applies what a script of the running `turn` did to the files its branch has seen.
+pub(super) async fn update_seen_files(
+    conn: &mut SqliteConnection,
+    turn: TurnId,
+    update: &SeenFilesUpdate,
+) -> StoreResult<()> {
+    let id = blob(&turn);
+    let changed = match update {
+        SeenFilesUpdate::Unchanged => return Ok(()),
+        SeenFilesUpdate::Stored(stored) => {
+            let digest = blob(&stored.digest);
+            let media_type = stored.media_type.as_str();
+            sqlx::query!(
+                "UPDATE turns SET seen_files = ?1, seen_media_type = ?2, seen_lost = 0
+                 WHERE turn_id = ?3 AND state = 'running'",
+                digest,
+                media_type,
+                id,
+            )
+            .execute(&mut *conn)
+            .await
+        }
+        SeenFilesUpdate::Lost => {
+            sqlx::query!(
+                "UPDATE turns SET seen_lost = 1 WHERE turn_id = ?1 AND state = 'running'",
+                id,
+            )
+            .execute(&mut *conn)
+            .await
+        }
+    };
+    let changed = changed.sql(ENTITY)?.rows_affected();
+    one_row(changed, ENTITY, "turn is not running")
 }
 
 pub(super) async fn set_starts(
@@ -315,8 +366,10 @@ pub(crate) async fn select_turn(
                 exit_hold, plan_id, failure_class, ending_effects, rounds,
                 usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,
                 usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,
-                b.size AS "manifest_size?", turns.manifest_media_type AS "manifest_media_type?"
-         FROM turns LEFT JOIN blobs b ON b.digest = turns.store_manifest WHERE turn_id = ?1"#,
+                b.size AS "manifest_size?", turns.manifest_media_type AS "manifest_media_type?",
+                seen_files, seen_media_type, seen_lost, s.size AS "seen_size?"
+         FROM turns LEFT JOIN blobs b ON b.digest = turns.store_manifest
+           LEFT JOIN blobs s ON s.digest = turns.seen_files WHERE turn_id = ?1"#,
         id,
     )
     .fetch_optional(&mut *conn)

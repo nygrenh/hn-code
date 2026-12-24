@@ -135,11 +135,36 @@ print(file.write_text("mine"))
     assert_told(
         &told,
         &[
-            "'a.txt' changed after this script read it. Read it again",
+            "'a.txt' changed after it was last read in this conversation. Read the whole file",
             "theirs\n",
             "4\n",
         ],
     );
+    assert_eq!(world.read("a.txt"), "mine");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_of_the_user_between_two_scripts_is_not_overwritten() {
+    let world = World::new(Defaults::Allow).await;
+    let session = world.session("agent").await;
+    fs::write(world.repo.join("a.txt"), "old").unwrap();
+    let read = "from pathlib import Path\nprint(Path('a.txt').read_text())";
+    assert_told(&world.script(&session, read).await, &["old\n"]);
+    fs::write(world.repo.join("a.txt"), "theirs").unwrap();
+    let code = r#"
+from pathlib import Path
+try:
+    Path("a.txt").write_text("mine")
+except OSError as error:
+    print(error)
+print(Path("a.txt").read_text())
+"#;
+    let told = world.script(&session, code).await;
+    let refused =
+        "'a.txt' changed after it was last read in this conversation. Read the whole file";
+    assert_told(&told, &[refused, "theirs\n"]);
+    let code = "from pathlib import Path\nprint(Path('a.txt').write_text('mine'))";
+    assert_told(&world.script(&session, code).await, &["4\n"]);
     assert_eq!(world.read("a.txt"), "mine");
 }
 

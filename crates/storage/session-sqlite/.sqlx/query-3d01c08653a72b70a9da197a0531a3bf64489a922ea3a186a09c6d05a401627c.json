@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,\n                profile_id, provider_kind, model, mode, entry_root_id, entry_hold, exit_root_id,\n                exit_hold, plan_id, failure_class, ending_effects, rounds,\n                usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,\n                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,\n                b.size AS \"manifest_size?\", turns.manifest_media_type AS \"manifest_media_type?\"\n         FROM turns LEFT JOIN blobs b ON b.digest = turns.store_manifest WHERE turn_id = ?1",
+  "query": "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,\n                profile_id, provider_kind, model, mode, entry_root_id, entry_hold, exit_root_id,\n                exit_hold, plan_id, failure_class, ending_effects, rounds,\n                usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,\n                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,\n                b.size AS \"manifest_size?\", turns.manifest_media_type AS \"manifest_media_type?\",\n                seen_files, seen_media_type, seen_lost, s.size AS \"seen_size?\"\n         FROM turns LEFT JOIN blobs b ON b.digest = turns.store_manifest\n           LEFT JOIN blobs s ON s.digest = turns.seen_files WHERE turn_id = ?1",
   "describe": {
     "columns": [
       {
@@ -376,6 +376,50 @@
             "name": "manifest_media_type"
           }
         }
+      },
+      {
+        "name": "seen_files",
+        "ordinal": 34,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "seen_files"
+          }
+        }
+      },
+      {
+        "name": "seen_media_type",
+        "ordinal": 35,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "seen_media_type"
+          }
+        }
+      },
+      {
+        "name": "seen_lost",
+        "ordinal": 36,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "seen_lost"
+          }
+        }
+      },
+      {
+        "name": "seen_size?",
+        "ordinal": 37,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
       }
     ],
     "parameters": {
@@ -415,8 +459,12 @@
       true,
       true,
       true,
+      true,
+      true,
+      true,
+      false,
       true
     ]
   },
-  "hash": "bde676776d52f462ea8e52fd8fb887892d8852b98469e7c1df72d6a5157c2fa8"
+  "hash": "3d01c08653a72b70a9da197a0531a3bf64489a922ea3a186a09c6d05a401627c"
 }

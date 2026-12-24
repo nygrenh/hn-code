@@ -203,6 +203,7 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
         child_digest: None,
         capture: None,
         store_manifest: None,
+        seen_files: event_records::SeenFilesUpdate::Unchanged,
         plan: None,
     })
     .await

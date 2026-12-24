@@ -90,6 +90,31 @@ pub struct AllowRuleRecord {
     pub added_by: Actor,
 }
 
+/// Where a turn's list of seen files is. Descendants inherit it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SeenFilesRecord {
+    /// A blob of encoded [`event_records::SeenFiles`]; `None` before the first one.
+    pub blob: Option<BlobRef>,
+    /// Whether a script was cut off since, so that the list may miss what it saw.
+    pub lost: bool,
+}
+
+impl SeenFilesRecord {
+    /// Applies what one script did.
+    pub fn update(&mut self, update: &event_records::SeenFilesUpdate) {
+        match update {
+            event_records::SeenFilesUpdate::Unchanged => {}
+            event_records::SeenFilesUpdate::Stored(blob) => {
+                *self = Self {
+                    blob: Some(blob.clone()),
+                    lost: false,
+                };
+            }
+            event_records::SeenFilesUpdate::Lost => self.lost = true,
+        }
+    }
+}
+
 /// One `turns` row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TurnRecord {
@@ -129,6 +154,8 @@ pub struct TurnRecord {
     pub rounds: u32,
     /// Latest immutable store manifest inherited by descendants.
     pub store_manifest: Option<BlobRef>,
+    /// The project files the branch has seen up to this turn's last script.
+    pub seen_files: SeenFilesRecord,
     /// Accumulated usage.
     pub usage: Usage,
     /// Active time when finished.
