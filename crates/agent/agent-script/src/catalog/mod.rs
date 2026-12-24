@@ -18,7 +18,8 @@ const MAX_TOTAL_DOCS: usize = 8 * 1024;
 /// Most bytes `describe_tool` returns.
 const MAX_FULL_DOC: usize = 4 * 1024;
 
-const HEADER: &str = "from typing import Any, Literal, NotRequired, TypedDict
+const HEADER: &str = "from pathlib import Path
+from typing import Any, Literal, NotRequired, TypedDict
 
 class _result(TypedDict):
     call_id: str
@@ -31,6 +32,7 @@ class _result(TypedDict):
 const RESERVED: [&str; 4] = ["_result", "_Tools", "_page", "_call"];
 
 const HELPERS: &str = r#"
+SCRATCH: Path  # a private folder for temporary files
 class _page(_result):
     text: str
     next_offset: int | None  # pass as offset to read on

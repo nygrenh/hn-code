@@ -173,12 +173,12 @@ async fn a_large_text_is_described_and_oversized_values_are_refused() {
     let refused = "the value is too large for shape(); pass the text it came from, or a slice of it\nwent on\n";
     for (value, wanted) in [
         ("'took 5ms\\n' * 4000000", "True\nwent on\n"),
-        ("'took 5ms\\n' * 10000000", "True\nwent on\n"),
-        ("'took 5ms\\n' * 13000000", refused),
+        ("'took 5ms\\n' * 17000000", "True\nwent on\n"),
+        ("'took 5ms\\n' * 21000000", refused),
         ("list(range(1000000))", "True\nwent on\n"),
-        ("list(range(3000000))", refused),
-        ("[[n] for n in range(700000)]", refused),
-        ("['é' * 1000 + str(n) for n in range(40000)]", refused),
+        ("list(range(4000000))", refused),
+        ("[[n] for n in range(1100000)]", refused),
+        ("['é' * 1000 + str(n) for n in range(60000)]", refused),
     ] {
         let out = printed(&engine, &format!("x = {value}{caught}")).await;
         assert_eq!(out, wanted, "{value}");

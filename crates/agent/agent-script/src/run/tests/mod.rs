@@ -12,9 +12,7 @@ use crate::prelude::*;
 use std::time::Duration;
 
 use agent::CancelReason;
-use frame_protocol::{
-    FileFailureKind, FileForm, FilePath, FileRequest, Message, Phase, TerminalStatus,
-};
+use frame_protocol::{Message, Phase, TerminalStatus};
 use tokio::time::timeout;
 
 use super::{Finished, Limits, Run, Stop};
@@ -22,6 +20,7 @@ use crate::{catalog::ScriptCatalog, wire::Wire};
 use peer::{Peer, SCRIPT};
 use ports::{Ports, context};
 
+mod files;
 mod peer;
 mod ports;
 
@@ -200,40 +199,6 @@ async fn success_leaves_held_effects_unstarted() {
     .unwrap();
     assert_eq!(finished.stop, Stop::Complete);
     assert_eq!(finished.unstarted, ["change"]);
-    assert!(ports.admitted.lock().unwrap().is_empty());
-}
-
-/// A refused file request is an answer: the script may catch it and go on.
-#[tokio::test]
-async fn a_file_request_is_refused_and_the_script_goes_on() {
-    let ports = Ports::default();
-    let finished = against(&ports, LIMITS, async |mut peer: Peer| {
-        peer.reach_compute().await;
-        let request = Message::File {
-            request_id: 3,
-            range: CHANGE,
-            request: FileRequest::Read {
-                path: FilePath::try_new("src/a.rs").unwrap(),
-                form: FileForm::Text,
-            },
-        };
-        peer.send(Phase::Compute, request).await;
-        let Some(Message::FileResult {
-            request_id: 3,
-            result: Err(failure),
-        }) = peer.receive().await
-        else {
-            panic!("a refusal");
-        };
-        assert_eq!(failure.kind, FileFailureKind::Permission);
-        assert!(failure.text.contains("tools.read_file"), "{failure:?}");
-        assert_eq!(peer.receive().await, Some(Message::Resume));
-        peer.send(Phase::Compute, terminal()).await;
-        peer
-    })
-    .await
-    .unwrap();
-    assert_eq!(finished.stop, Stop::Complete);
     assert!(ports.admitted.lock().unwrap().is_empty());
 }
 

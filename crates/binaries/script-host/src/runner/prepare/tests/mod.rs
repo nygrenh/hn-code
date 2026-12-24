@@ -23,7 +23,7 @@ fn findings(code: &str) -> String {
         names: vec!["a".to_owned(), "b".to_owned()],
         stubs: TOOLS.to_owned(),
     };
-    match prepare(&format!("import asyncio\n{code}"), &catalog) {
+    match prepare(&format!("import asyncio\n{code}"), &catalog, None) {
         Ok(_) => String::new(),
         Err(error) => {
             assert_eq!(error.kind(), ErrorKind::Check, "{error}");

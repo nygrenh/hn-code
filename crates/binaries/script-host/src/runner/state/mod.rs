@@ -37,7 +37,7 @@ pub(super) fn invoke<R: Read, W: Write>(
             return Ok(Err(MontyException::new(kind, Some(error.to_string()))));
         }
     };
-    let request_id = u64::from(call.call_id);
+    let request_id = wire.request_id();
     wire.send(Message::State {
         request_id,
         operation,

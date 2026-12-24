@@ -6,8 +6,8 @@ use std::{
 };
 
 use frame_protocol::{
-    self as frame, Catalog, Conversation, Endpoint, Envelope, Message, ScriptId, Sequence,
-    TransferKind, TransferReceiver,
+    self as frame, Catalog, Conversation, Endpoint, Envelope, FilesStart, Message, ScriptId,
+    Sequence, TransferKind, TransferReceiver,
 };
 
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -19,7 +19,17 @@ pub(crate) struct Wire<R, W> {
     conversation: Conversation,
     next: u64,
     transfer_id: u64,
+    request_id: u64,
     waited: Duration,
+}
+
+/// What the master hands over to run.
+pub(crate) struct Input {
+    pub(crate) source: String,
+    pub(crate) catalog: Catalog,
+    pub(crate) max_output_bytes: u32,
+    /// The folders of the script; `None` when it has no file access.
+    pub(crate) files: Option<FilesStart>,
 }
 
 impl<R: Read, W: Write> Wire<R, W> {
@@ -37,6 +47,7 @@ impl<R: Read, W: Write> Wire<R, W> {
             conversation,
             next: 0,
             transfer_id: 0,
+            request_id: 0,
             waited: Duration::ZERO,
         };
         wire.send(Message::HelloAck {
@@ -46,12 +57,12 @@ impl<R: Read, W: Write> Wire<R, W> {
         Ok(wire)
     }
 
-    pub(crate) fn run_input(&mut self) -> Result<(String, Catalog, u32), Error> {
+    pub(crate) fn run_input(&mut self) -> Result<Input, Error> {
         let Message::Run {
             source_bytes,
             catalog_bytes,
             max_output_bytes,
-            files: _,
+            files,
         } = self.receive()?
         else {
             return Err(host_err!(Protocol, "missing run input"));
@@ -70,7 +81,18 @@ impl<R: Read, W: Write> Wire<R, W> {
         let catalog =
             frame::decode_catalog(&raw_catalog, frame::MAX_TEXT_BYTES).map_err(protocol)?;
         self.send(Message::StartupAck)?;
-        Ok((source, catalog, max_output_bytes))
+        Ok(Input {
+            source,
+            catalog,
+            max_output_bytes,
+            files,
+        })
+    }
+
+    /// Returns a number for the next request about state or files.
+    pub(crate) const fn request_id(&mut self) -> u64 {
+        self.request_id += 1;
+        self.request_id
     }
 
     pub(crate) fn send(&mut self, message: Message) -> Result<(), Error> {

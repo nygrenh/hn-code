@@ -44,6 +44,10 @@ pub(crate) fn outcome(source: &str, tools: &ScriptCatalog, finished: &Finished) 
         summary.push('\n');
         summary.push_str(line);
     }
+    if let Some(line) = &finished.unwritten {
+        summary.push('\n');
+        summary.push_str(line);
+    }
     if let Some(names) = unstarted(finished) {
         summary.push_str(&names);
     }

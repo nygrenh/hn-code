@@ -6,14 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use frame_protocol::{Catalog, Message, RaisedKind, SafeError};
+use frame_protocol::{Catalog, FilesStart, Message, RaisedKind, SafeError};
 use monty::{FunctionCall, MontyRun, OsCall, ResolveFutures, RunProgress};
 use monty_types::{
     ExcType, ExtFunctionResult, MontyException, MontyObject, MontyUuid, NameLookupResult,
     OsFunctionCall, PrintWriter, ResourceLimits, ResourceTracker,
 };
 
-use super::{GLOBALS, PROCESS_MEMORY, VM_MEMORY, output::Output, resume, state};
+use super::{GLOBALS, PROCESS_MEMORY, VM_MEMORY, files, output::Output, resume, state};
 use crate::{shape, sites::CallSites, values, wire::Wire};
 
 const MEMORY: shape::Limits = shape::Limits {
@@ -51,6 +51,7 @@ pub(super) struct Execution<'a, R, W> {
     pub(super) wire: &'a mut Wire<R, W>,
     pub(super) output: &'a mut Output,
     pub(super) catalog: &'a Catalog,
+    pub(super) files: Option<&'a FilesStart>,
     pub(super) source: &'a str,
     pub(super) sites: &'a CallSites,
 }
@@ -70,7 +71,7 @@ impl<R: Read, W: Write> Execution<'_, R, W> {
             feed,
         };
         let mut progress = run.start(
-            inputs(self.catalog),
+            inputs(self.catalog, self.files),
             tracker,
             PrintWriter::Callback(&mut self.output.callback(self.wire)),
         );
@@ -93,6 +94,14 @@ impl<R: Read, W: Write> Execution<'_, R, W> {
                     NameLookupResult::Undefined,
                     PrintWriter::Callback(&mut self.output.callback(self.wire)),
                 ),
+                Ok(RunProgress::OsCall(call))
+                    if self.files.is_some() && files::handles(&call.function_call) =>
+                {
+                    match self.file(call, clock)? {
+                        Some(progress) => progress,
+                        None => return Ok(Ending::OutOfTime),
+                    }
+                }
                 Ok(RunProgress::OsCall(call)) => self.os(call),
                 Err(error) => {
                     let expired = error.exc_type() == ExcType::TimeoutError
@@ -200,6 +209,25 @@ impl<R: Read, W: Write> Execution<'_, R, W> {
         ))
     }
 
+    /// Asks the master for a file operation; `None` when the computing time ran out.
+    fn file(&mut self, mut call: OsCall, clock: Clock) -> Result<Option<Progress>, Error> {
+        let range = self
+            .range(&call.position)?
+            .unwrap_or(SourceRange { start: 0, end: 0 });
+        // Taken out, so that large data is not copied; resuming does not look at it.
+        let request = std::mem::replace(&mut call.function_call, OsFunctionCall::GetEnviron);
+        let is_late = |waited| clock.expired(waited);
+        let result = match files::answer(self.wire, range, request, &is_late)? {
+            Ok(value) => ExtFunctionResult::Return(value),
+            Err(files::Failed::Raised(error)) => ExtFunctionResult::Error(error),
+            Err(files::Failed::OutOfTime) => return Ok(None),
+        };
+        Ok(Some(call.resume(
+            result,
+            PrintWriter::Callback(&mut self.output.callback(self.wire)),
+        )))
+    }
+
     fn os(&mut self, call: OsCall) -> Progress {
         let print = PrintWriter::Callback(&mut self.output.callback(self.wire));
         match &call.function_call {
@@ -248,7 +276,7 @@ pub(super) fn raised(error: SafeError) -> MontyException {
     MontyException::new(kind, Some(error.message))
 }
 
-fn inputs(catalog: &Catalog) -> Vec<MontyObject> {
+fn inputs(catalog: &Catalog, files: Option<&FilesStart>) -> Vec<MontyObject> {
     let tools = MontyObject::module(
         "tools",
         MontyUuid::from_u128(0x7001),
@@ -266,5 +294,6 @@ fn inputs(catalog: &Catalog) -> Vec<MontyObject> {
                 .skip(1)
                 .map(|name| MontyObject::function(*name, None)),
         )
+        .chain(files.map(|files| MontyObject::path(files.scratch_root.as_str())))
         .collect()
 }

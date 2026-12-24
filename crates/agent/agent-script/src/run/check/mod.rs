@@ -7,7 +7,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{Run, Stop};
+use super::{Run, Stop, files};
 
 impl<'a, R, W> Run<'a, R, W>
 where
@@ -21,9 +21,11 @@ where
             stubs: self.catalog.stubs().to_owned(),
         };
         let source = self.context.source().as_str();
+        let files = self.context.files().map(files::start).transpose()?;
         timeout(
             self.limits.startup,
-            self.wire.start(source, &catalog, self.limits.output_bytes),
+            self.wire
+                .start(source, &catalog, files, self.limits.output_bytes),
         )
         .await
         .map_err(|error| {

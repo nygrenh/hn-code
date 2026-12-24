@@ -1,7 +1,7 @@
 //! Compiles, checks and configures a script before any of it runs.
 use crate::prelude::*;
 
-use frame_protocol::Catalog;
+use frame_protocol::{Catalog, FilesStart};
 use monty::MontyRun;
 use monty_type_checking::{SourceFile, TypeChecker};
 use monty_types::{
@@ -9,7 +9,7 @@ use monty_types::{
     RandomSeed, RandomStart, SleepMode, TypeCheckingConfig, TypeCheckingFormat,
 };
 
-use super::GLOBALS;
+use super::{GLOBALS, SCRATCH};
 use crate::{preflight, shape, sites::CallSites};
 
 const STUBS: &str = "tools_stub.pyi";
@@ -28,17 +28,25 @@ const MAX_FINDINGS: usize = 8;
 /// Characters shown on each side of a parse error.
 const NEAR: usize = 30;
 
-pub(super) fn prepare(source: &str, catalog: &Catalog) -> Result<(MontyRun, CallSites), Error> {
+pub(super) fn prepare(
+    source: &str,
+    catalog: &Catalog,
+    files: Option<&FilesStart>,
+) -> Result<(MontyRun, CallSites), Error> {
     monty::type_check_nesting_exception(source, SCRIPT, MAX_NESTING)
         .map_err(|error| rejected(&error, ""))?;
     let lead = shape::lead(source);
-    let run = MontyRun::new(
+    let globals = GLOBALS.iter().copied().chain(files.map(|_| SCRATCH));
+    let mut run = MontyRun::new(
         format!("{lead}{source}"),
         SCRIPT,
-        GLOBALS.iter().map(|name| (*name).to_owned()).collect(),
+        globals.map(str::to_owned).collect(),
         CompileOptions::default(),
     )
     .map_err(|error| rejected(&error, lead))?;
+    if let Some(files) = files {
+        run.set_cwd(files.project_root.as_str());
+    }
     let parsed = ruff_python_parser::parse_module(source)
         .map_err(|error| host_err!(Check, format!("invalid python source: {error}")))?;
     let findings = preflight::check(source, &parsed, MAX_FINDINGS);

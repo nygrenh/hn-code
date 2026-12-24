@@ -114,6 +114,11 @@ impl Intents {
         Some(intent)
     }
 
+    /// Returns the calls that wait for admission.
+    pub fn queued(&self) -> impl Iterator<Item = &Intent> {
+        self.queue.iter()
+    }
+
     /// Returns the effects that never started, in call order.
     pub fn unstarted_effects(&self) -> impl Iterator<Item = &Intent> {
         let queued = self

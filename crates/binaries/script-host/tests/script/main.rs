@@ -11,6 +11,7 @@
 
 mod data;
 mod effects;
+mod files;
 mod forms;
 mod lifecycle;
 mod limits;

@@ -1,10 +1,13 @@
 //! Drives one script from its first frame to its last child.
 use crate::prelude::*;
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use agent::{OutputWrite, ScriptContext, SubCallTicket, re_exports::BoxFuture};
-use frame_protocol::{FileFailure, FileFailureKind, Message, TerminalStatus};
+use frame_protocol::{Message, TerminalStatus};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -22,6 +25,7 @@ use clock::ComputeClock;
 use cuts::Cuts;
 use data::Recalls;
 use failures::Failures;
+use files::Filing;
 pub(crate) use forms::Form;
 use kept::KeptCalls;
 
@@ -34,6 +38,7 @@ mod close;
 mod cuts;
 mod data;
 mod failures;
+mod files;
 mod forms;
 mod kept;
 
@@ -45,10 +50,6 @@ const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 const RESULT_HEADER: &str = "Result:\n";
 /// A helper that broke the protocol; its claims are not repeated.
 const BROKEN: &str = "the script engine sent an invalid request and was stopped";
-
-/// Answers every file request; no helper sends one while scripts have no file access.
-const NO_FILES: &str =
-    "Python file access is not available; use tools.read_file, tools.write or tools.edit";
 
 /// Bounds of one script run.
 #[derive(Clone, Copy, Debug)]
@@ -108,10 +109,19 @@ pub(crate) struct Finished {
     pub(crate) recalled: Vec<String>,
     /// Names of effects that never started, in call order.
     pub(crate) unstarted: Vec<String>,
+    /// Says that a file was not written because the script ended.
+    pub(crate) unwritten: Option<String>,
 }
 
 type Submission<'a> = BoxFuture<'a, (Intent, Result<SubCallTicket, agent::Error>)>;
-type Outcome<'a> = BoxFuture<'a, Result<Ready, Stop>>;
+type Outcome<'a> = BoxFuture<'a, Settled>;
+
+/// What the end of a child means.
+struct Settled {
+    /// Set for the write of a file: why it did not happen, if so.
+    write: Option<Option<String>>,
+    result: Result<Ready, Stop>,
+}
 
 /// One script while it runs.
 pub(crate) struct Run<'a, R, W> {
@@ -126,6 +136,12 @@ pub(crate) struct Run<'a, R, W> {
     /// Every open child; all are polled together.
     open: FuturesUnordered<Outcome<'a>>,
     ready: BTreeMap<u64, Ready>,
+    /// The commands that are being admitted or still run.
+    commands: BTreeSet<u64>,
+    /// The file request that the script waits for.
+    filing: Option<Filing<'a>>,
+    /// Says that a file was not written, once that ended the script.
+    unwritten: Option<String>,
     /// Whether the script waits for results.
     blocked: bool,
     children: Children<'a>,
@@ -159,6 +175,9 @@ where
             submitting: None,
             open: FuturesUnordered::new(),
             ready: BTreeMap::new(),
+            commands: BTreeSet::new(),
+            filing: None,
+            unwritten: None,
             blocked: false,
             children: Children::new(context.sub_calls()),
             cuts: Cuts::default(),
@@ -201,8 +220,16 @@ where
         if self.blocked && !self.ready.is_empty() {
             return self.answer().await;
         }
-        if self.submitting.is_none() {
-            self.submitting = self.intents.pop().map(|intent| self.submission(intent));
+        if let Some(answer) = self.written() {
+            return self.reply(answer).await;
+        }
+        if self.submitting.is_none()
+            && let Some(intent) = self.intents.pop()
+        {
+            if intent.name == files::RUN_COMMAND {
+                self.commands.insert(intent.call_id);
+            }
+            self.submitting = Some(self.submission(intent));
         }
         if self.blocked && self.submitting.is_none() && self.open.is_empty() {
             return Err(Stop::Stalled);
@@ -229,12 +256,19 @@ where
                 self.admitted(&intent, admitted)
             }
             Some(outcome) = self.open.next() => {
-                let mut ready = outcome?;
+                let mut ready = outcome.result.inspect_err(|_stop| {
+                    self.unwritten = outcome.write.flatten();
+                })?;
+                self.commands.remove(&ready.result.call_id);
                 if let Some(kept) = ready.kept.take() {
                     self.kept.add(kept);
                 }
                 self.ready.insert(ready.result.call_id, ready);
                 Ok(())
+            }
+            (request_id, result) = files::answered(&mut self.filing) => {
+                self.filing = None;
+                self.reply(Message::FileResult { request_id, result }).await
             }
             message = self.wire.receive() => {
                 let message = message.map_err(|error| lost(&error))?;
@@ -277,13 +311,13 @@ where
                 self.reply(Message::StateResult { request_id, result })
                     .await
             }
-            Message::File { request_id, .. } => {
+            Message::File {
+                request_id,
+                range,
+                request,
+            } => {
                 self.clock.pause();
-                let result = Err(FileFailure {
-                    kind: FileFailureKind::Permission,
-                    text: NO_FILES.to_owned(),
-                });
-                self.reply(Message::FileResult { request_id, result }).await
+                self.file(request_id, range, request)
             }
             Message::Print { bytes, final_value } => self.print(&bytes, final_value),
             Message::Terminal { status, diagnostic } => {

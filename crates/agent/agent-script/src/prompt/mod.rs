@@ -28,8 +28,13 @@ run_script runs Python with these rules:
 - A failed call raises and stops the script, also inside gather. That is usually right. Only for independent reads where a missing item is acceptable, catch `RuntimeError` in an async function per call, and print what was skipped. A command that exits with an error does not raise: check `result["exit_code"]`. A denied call ends the script. Calls that ran are never undone.
 - Every script starts with no variables or imports. `store(key, value)` keeps a JSON-like value for later scripts if this script succeeds; `load(key)` returns it or None.
 - Never calculate in your head: do every calculation, such as counts, sums, percentages, dates and unit conversions, in a script and print the result. Check any number you worked out yourself this way before you state it or write it to a file. Use a script you run anyway, or else one that calls no tools.
-- A Python subset with json, re, asyncio, math and similar modules. No files, network, processes, sleep, classes with inheritance from exceptions, or `return` at top level. Use tools instead.
+- A Python subset with json, re, asyncio, math and similar modules. No network, processes, sleep, classes with inheritance from exceptions, or `return` at top level. Use tools instead.
 - The source is type checked before it runs; a finding means nothing ran.
+- Read project files with normal Python: `open(p)`, `Path(p).read_text()` without arguments, `Path.glob`, `os.walk`. Paths start at the project root. Do not start Python with `run_command` only to read files.
+- Change project files with `Path(p).write_text(text)` or `tools.edit`. `write_text` creates missing folders. `open(p, "w")` works only in `SCRATCH`.
+- `SCRATCH` is a private folder for temporary files, helper scripts and downloads. Commands reach it as `$HN_CODE_SCRATCH`. Commands that use it usually need approval.
+- Files, also those in `SCRATCH`, can be written only in the mode "Do the work".
+- Listings include git-ignored files; `tools.find_files` skips them.
 "#;
 
 /// Examples, each with the tools it needs. Tests run every one of them.

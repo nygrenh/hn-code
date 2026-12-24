@@ -9,17 +9,23 @@ use std::{
 
 use frame_protocol::{Message, TerminalStatus, Value};
 
-use crate::{shape, values::Export, wire::Wire};
+use crate::{
+    shape,
+    values::Export,
+    wire::{Input, Wire},
+};
 use execute::{Ending, Execution};
 
 mod execute;
+mod files;
 mod output;
 mod prepare;
 mod state;
 
 const STACK: usize = 16 * 1024 * 1024;
-const PROCESS_MEMORY: usize = 256 * 1024 * 1024;
-const VM_MEMORY: usize = 128 * 1024 * 1024;
+const PROCESS_MEMORY: usize = 384 * 1024 * 1024;
+/// Holds a walk over the largest listing with paths of about 90 bytes.
+const VM_MEMORY: usize = 256 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 const MAX_FEED_MS: u32 = 120_000;
 const OUTPUT_EXCEEDED: &str = "script output limit exceeded";
@@ -35,6 +41,8 @@ const GLOBALS: [&str; 10] = [
     "propose_plan",
     shape::HOST,
 ];
+/// The scratch folder's path, which only a script with file access has.
+const SCRATCH: &str = "SCRATCH";
 
 pub(crate) fn main() -> ExitCode {
     if let Err(error) = monty_alloc::set_hard_limit(Some(PROCESS_MEMORY)) {
@@ -80,8 +88,13 @@ pub(crate) fn main() -> ExitCode {
 
 fn serve(reader: impl Read, writer: impl Write) -> Result<(), Error> {
     let mut wire = Wire::connect(reader, writer)?;
-    let (source, catalog, max_output_bytes) = wire.run_input()?;
-    let (run, sites) = match prepare::prepare(&source, &catalog) {
+    let Input {
+        source,
+        catalog,
+        max_output_bytes,
+        files,
+    } = wire.run_input()?;
+    let (run, sites) = match prepare::prepare(&source, &catalog, files.as_ref()) {
         Ok(prepared) => prepared,
         Err(error) if error.kind() == ErrorKind::Check => {
             return terminal(&mut wire, TerminalStatus::Error, Some(error.to_string()));
@@ -101,6 +114,7 @@ fn serve(reader: impl Read, writer: impl Write) -> Result<(), Error> {
         wire: &mut wire,
         output: &mut output,
         catalog: &catalog,
+        files: files.as_ref(),
         source: &source,
         sites: &sites,
     }

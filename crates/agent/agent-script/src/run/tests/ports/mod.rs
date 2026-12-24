@@ -21,6 +21,8 @@ pub(super) struct Ports {
     pub(super) admitted: Mutex<Vec<String>>,
     pub(super) cancelled: Mutex<Option<CancelReason>>,
     pub(super) token: Arc<CancellationToken>,
+    /// The script's file access, if it has any.
+    pub(super) files: Option<super::files::Files>,
 }
 
 impl SubCalls for Ports {
@@ -117,6 +119,7 @@ pub(super) fn context<'a>(ports: &'a Ports, source: &str) -> agent::ScriptContex
     let tools = vec![
         tool("look", Effect::ReadWorkspace),
         tool("change", Effect::WriteWorkspace),
+        tool("write", Effect::WriteWorkspace),
     ];
     agent::ScriptContext::new(
         SessionId::from_bytes([1; 16]),
@@ -130,7 +133,7 @@ pub(super) fn context<'a>(ports: &'a Ports, source: &str) -> agent::ScriptContex
             store: ports,
             output: ports,
             proposals: None,
-            files: None,
+            files: ports.files.as_ref().map(|files| files as _),
         },
         CancellationToken::new(),
     )

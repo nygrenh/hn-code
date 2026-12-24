@@ -14,7 +14,7 @@ use serde::{
 
 const MAX_DEPTH: usize = 64;
 const MAX_INTEGER: i64 = 9_007_199_254_740_991;
-const MAX_ARGS: usize = 4 * 1024 * 1024;
+const MAX_ARGS: usize = 8 * 1024 * 1024;
 
 /// The value budget charges every visited node, including shared subgraphs.
 pub(crate) struct Export {

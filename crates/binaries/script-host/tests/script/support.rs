@@ -12,7 +12,7 @@ use std::{
 use agent::{
     BranchReads, ByteRange, CallQuery, CallRow, CallState, CallableSet, CancelReason,
     DelegatedTool, KeptResult, OperationLedger, OperationSupervisor, OutputCapture, OutputHandle,
-    OutputWrite, RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts,
+    OutputWrite, RangeRead, ScriptContext, ScriptFiles, ScriptOptions, ScriptOutput, ScriptPorts,
     ScriptProposals, ScriptResult, ScriptSource, ScriptStore, StoreKey, StoreOp, StoreValue,
     SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket, SubCalls, ToolOutcome,
     re_exports::{BoxFuture, CancellationToken, SessionId, ToolCallId},
@@ -20,7 +20,7 @@ use agent::{
 use agent_script::{ScriptTool, ScriptToolConfig, SessionOperations};
 use process_tree_base::{ReaperWorker, TreeReaper};
 
-use crate::shapes;
+use crate::{files::world::World, shapes};
 
 pub const BOUND: Duration = Duration::from_secs(90);
 
@@ -69,6 +69,8 @@ pub struct Engine {
     pub capture: Mutex<Option<OutputCapture>>,
     /// Whether scripts may propose a plan.
     pub plan_mode: bool,
+    /// The files of the script, if it has any.
+    pub files: Option<World>,
     /// Proposed plans, as title and text.
     pub plans: Mutex<Vec<(String, String)>>,
 }
@@ -90,8 +92,15 @@ impl Engine {
             calls: Mutex::default(),
             capture: Mutex::default(),
             plan_mode: false,
+            files: None,
             plans: Mutex::default(),
         }
+    }
+
+    /// Gives scripts file access to `files`.
+    pub fn with_files(mut self, files: World) -> Self {
+        self.files = Some(files);
+        self
     }
 
     pub fn started(&self) -> Vec<String> {
@@ -402,7 +411,7 @@ fn context_with<'a>(
             store: engine,
             output: engine,
             proposals: if engine.plan_mode { Some(engine) } else { None },
-            files: None,
+            files: engine.files.as_ref().map(|files| files as &dyn ScriptFiles),
         },
         cancellation,
     )

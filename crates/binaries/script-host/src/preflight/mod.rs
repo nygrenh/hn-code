@@ -10,6 +10,8 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::sites::Names;
 
+mod files;
+
 /// Functions that answer at once, so their value is never awaited.
 const DIRECT: [&str; 9] = [
     "store",
@@ -24,7 +26,7 @@ const DIRECT: [&str; 9] = [
 ];
 
 /// Names a script cannot rebind. `shape` is left out: it is a common variable name.
-const RESERVED: [&str; 10] = [
+const RESERVED: [&str; 11] = [
     "tools",
     "print",
     "store",
@@ -35,6 +37,7 @@ const RESERVED: [&str; 10] = [
     "recall",
     "recent_calls",
     "propose_plan",
+    "SCRATCH",
 ];
 
 /// Returns findings, one per line; empty when there are none. The first `located` say where.
@@ -45,6 +48,7 @@ pub(crate) fn check(source: &str, parsed: &Parsed<ModModule>, located: usize) ->
         names: &names,
         located,
         depth: 0,
+        unread: Vec::new(),
         findings: Vec::new(),
     };
     scan.visit_body(&parsed.syntax().body);
@@ -72,6 +76,8 @@ struct Scan<'a> {
     located: usize,
     /// Enclosing functions and classes; reserved names matter only at module level.
     depth: usize,
+    /// Open files whose only use follows, so nothing has read them.
+    unread: Vec<String>,
     findings: Vec<String>,
 }
 
@@ -168,16 +174,21 @@ impl<'a> Visitor<'a> for Scan<'a> {
             Stmt::ClassDef(class) => self.bound(class.name.as_str(), class.name.range()),
             Stmt::Import(import) => {
                 for alias in &import.names {
+                    self.file_module(alias.name.as_str(), alias.range());
                     let name = alias.asname.as_ref().unwrap_or(&alias.name);
                     self.bound(name.as_str(), name.range());
                 }
             }
             Stmt::ImportFrom(import) => {
+                if let Some(module) = import.module.as_ref().filter(|_| import.level == 0) {
+                    self.file_module(module.as_str(), module.range());
+                }
                 for alias in &import.names {
                     let name = alias.asname.as_ref().unwrap_or(&alias.name);
                     self.bound(name.as_str(), name.range());
                 }
             }
+            Stmt::With(with) => self.opened(with),
             _ => {}
         }
         let nested = usize::from(matches!(stmt, Stmt::FunctionDef(_) | Stmt::ClassDef(_)));
@@ -193,6 +204,7 @@ impl<'a> Visitor<'a> for Scan<'a> {
             Expr::Call(call) => {
                 self.sleep(call);
                 self.gathered(call);
+                self.file_call(call);
             }
             _ => {}
         }

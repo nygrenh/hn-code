@@ -15,7 +15,7 @@ const MAX_MESSAGE: usize = 1200;
 const MAX_LINE_CHARS: usize = 160;
 const FILE: &str = "script.py:";
 
-const MODULES: [&str; 12] = [
+const MODULES: [&str; 13] = [
     "asyncio",
     "collections",
     "dataclasses",
@@ -24,6 +24,7 @@ const MODULES: [&str; 12] = [
     "itertools",
     "json",
     "math",
+    "os",
     "pathlib",
     "re",
     "sys",

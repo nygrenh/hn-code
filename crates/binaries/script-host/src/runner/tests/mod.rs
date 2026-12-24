@@ -3,12 +3,14 @@ use crate::prelude::*;
 use std::io::Cursor;
 
 use frame_protocol::{
-    self as frame, CallResult, Catalog, Envelope, Message, Phase, ScriptId, Sequence,
+    self as frame, CallResult, Catalog, Envelope, FilesStart, Message, Phase, ScriptId, Sequence,
     TerminalStatus, TransferKind, Value,
 };
 
+mod files;
+
 const SCRIPT_ID: ScriptId = ScriptId([7; 16]);
-const STUB: &str = "from typing import TypedDict\nclass _Tools:\n    async def read_file(self, *, path: str) -> str: ...\n    async def write(self, *, path: str, content: str) -> str: ...\ntools: _Tools\n";
+const STUB: &str = "from typing import TypedDict\nclass _Tools:\n    async def read_file(self, *, path: str) -> str: ...\n    async def write(self, *, path: str, content: str) -> str: ...\ntools: _Tools\ndef load(key: str, /) -> object: ...\n";
 
 fn frame_bytes(sequence: u64, phase: Phase, message: Message, input: &mut Vec<u8>) {
     input.extend(
@@ -22,7 +24,7 @@ fn frame_bytes(sequence: u64, phase: Phase, message: Message, input: &mut Vec<u8
     );
 }
 
-fn input(source: &str, responses: Vec<(Phase, Message)>) -> Vec<u8> {
+fn input(source: &str, files: Option<FilesStart>, responses: Vec<(Phase, Message)>) -> Vec<u8> {
     let catalog = frame::encode_catalog(
         &Catalog {
             names: vec!["read_file".into(), "write".into()],
@@ -41,7 +43,7 @@ fn input(source: &str, responses: Vec<(Phase, Message)>) -> Vec<u8> {
             source_bytes: source.len() as u32,
             catalog_bytes: catalog.len() as u32,
             max_output_bytes: frame::MAX_PRINT_BYTES,
-            files: None,
+            files,
         },
         Message::TransferStart {
             transfer_id: 0,
@@ -87,12 +89,19 @@ fn input(source: &str, responses: Vec<(Phase, Message)>) -> Vec<u8> {
 }
 
 fn run(source: &str, responses: Vec<(Phase, Message)>) -> Vec<Message> {
-    let input = input(source, responses);
+    let input = input(source, None, responses);
+    let (ending, messages) = served(input);
+    ending.expect("serve");
+    messages
+}
+
+/// Serves `input` and returns how that ended with what the helper sent.
+fn served(input: Vec<u8>) -> (Result<(), Error>, Vec<Message>) {
     std::thread::Builder::new()
         .stack_size(super::STACK)
         .spawn(move || {
             let mut bytes = Vec::new();
-            super::serve(Cursor::new(input), &mut bytes).expect("serve");
+            let ending = super::serve(Cursor::new(input), &mut bytes);
             let mut stream = Cursor::new(bytes);
             let mut messages = Vec::new();
             while stream.position() < stream.get_ref().len() as u64 {
@@ -102,7 +111,7 @@ fn run(source: &str, responses: Vec<(Phase, Message)>) -> Vec<Message> {
                         .message,
                 );
             }
-            messages
+            (ending, messages)
         })
         .expect("test thread")
         .join()

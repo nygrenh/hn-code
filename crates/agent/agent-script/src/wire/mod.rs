@@ -4,8 +4,9 @@ use crate::prelude::*;
 use std::time::{Duration, Instant};
 
 use frame_protocol::{
-    self as frame, BUILD_ID, Catalog, Conversation, Endpoint, Envelope, MAX_CHUNK_BYTES,
-    MAX_TEXT_BYTES, Message, PROTOCOL_VERSION, ScriptId, Sequence, TransferKind, TransferReceiver,
+    self as frame, BUILD_ID, Catalog, Conversation, Endpoint, Envelope, FilesStart,
+    MAX_CHUNK_BYTES, MAX_TEXT_BYTES, Message, PROTOCOL_VERSION, ScriptId, Sequence, TransferKind,
+    TransferReceiver,
 };
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
@@ -59,6 +60,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Wire<R, W> {
         &mut self,
         source: &str,
         catalog: &Catalog,
+        files: Option<FilesStart>,
         max_output_bytes: u32,
     ) -> Result<(), Error> {
         self.send(Message::Hello {
@@ -73,8 +75,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Wire<R, W> {
             source_bytes: length(source.as_bytes())?,
             catalog_bytes: length(&catalog)?,
             max_output_bytes,
-            // Scripts have no file access yet.
-            files: None,
+            files,
         })
         .await?;
         self.send_body(TransferKind::Source, source.as_bytes())
