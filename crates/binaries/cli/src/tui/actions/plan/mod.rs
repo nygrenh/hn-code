@@ -116,10 +116,9 @@ impl Ui<'_> {
     /// `/context`: how much of the model's space is used and by what.
     pub(super) async fn context_details(&mut self) -> Result<(), Error> {
         let snapshot = self.client.handle().snapshot();
-        let usage = snapshot
-            .session(self.session)
-            .and_then(|view| view.context_usage());
-        for line in output::context_lines(usage) {
+        let view = snapshot.session(self.session).map(AsRef::as_ref);
+        let usage = view.and_then(SessionView::context_usage);
+        for line in output::context_lines(usage, view) {
             self.send(RenderMsg::Notice(line)).await?;
         }
         Ok(())

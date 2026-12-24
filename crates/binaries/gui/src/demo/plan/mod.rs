@@ -35,7 +35,7 @@ them.\n\n1. Add `RetryPolicy` to `upload/client.rs` with a limit and a growing p
 on lost connections and `503`, never on `4xx`.\n3. Test with a server that fails twice.\n\n**Not \
 part of this:** resuming a half-sent file.";
 
-fn finished() -> Result<TurnState, Error> {
+pub(super) fn finished() -> Result<TurnState, Error> {
     Ok(TurnState::Finished(TurnFinish {
         outcome: TurnOutcome::Completed,
         cut: None,
@@ -209,6 +209,7 @@ pub(crate) fn usage(used: u64, level: UsageLevel) -> ContextUsage {
             conversation: used.saturating_sub(15_000),
             latest_results: 9_000,
         },
+        reads_from: None,
         head_seq: 9,
         leaf: None,
         root: None,

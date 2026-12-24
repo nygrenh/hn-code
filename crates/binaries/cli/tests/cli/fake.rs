@@ -43,6 +43,8 @@ pub(crate) struct Options {
     pub(crate) scripts: bool,
     /// Script a turn that proposed a plan, at this stage.
     pub(crate) plan: Option<crate::plans_script::Stage>,
+    /// Script a session that can be summarised, and what comes of it.
+    pub(crate) summaries: Option<crate::summaries_script::Writes>,
     /// The project's command environment at first.
     pub(crate) environment: Environment,
 }
@@ -57,6 +59,7 @@ impl Default for Options {
             write: None,
             scripts: false,
             plan: None,
+            summaries: None,
             environment: Environment::default(),
         }
     }
@@ -72,6 +75,8 @@ pub(crate) struct Shared {
     pub(crate) responses: Mutex<Vec<protocol::RespondApproval>>,
     /// Every answer to a plan received.
     pub(crate) plan_answers: Mutex<Vec<protocol::RespondPlan>>,
+    /// The session that can be summarised.
+    pub(crate) summaries: Mutex<crate::summaries_script::Session>,
     /// Every workspace-lane request received.
     pub(crate) workspace: Mutex<Vec<protocol::ExecuteItem>>,
     /// Every lifecycle, queue and history request received.
@@ -205,6 +210,7 @@ impl FakeMaster {
             secrets: Mutex::new(Vec::new()),
             responses: Mutex::new(Vec::new()),
             plan_answers: Mutex::new(Vec::new()),
+            summaries: Mutex::default(),
             workspace: Mutex::new(Vec::new()),
             seen: Mutex::new(Vec::new()),
             committed: Mutex::new(HashMap::new()),
@@ -247,6 +253,10 @@ impl FakeMaster {
 
     pub(crate) fn plan_answers(&self) -> Vec<protocol::RespondPlan> {
         self.shared.plan_answers.lock().unwrap().clone()
+    }
+
+    pub(crate) fn summary_focus(&self) -> Vec<Option<String>> {
+        self.shared.summaries.lock().unwrap().focus.clone()
     }
 
     pub(crate) fn workspace(&self) -> Vec<protocol::ExecuteItem> {

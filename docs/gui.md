@@ -148,7 +148,9 @@ In the composer, a model chip and a mode chip (**How hn-code works**) override t
 
 Beside the model chip, a small ring with a number says how much of the model's space the next message uses, for example **41%**. It gains a `!` when the space runs low and an `x` when it is full; when the size of the model's window is not known it shows the used tokens and no ring. Press it for the details: what uses the space, how much is left and what is kept for the reply. Numbers that rest on an estimate say "about", and one that a newer value is about to replace is dimmed and says **(updating)**.
 
-Under a finished turn, a footer shows the model and the active time; its tooltip holds the token usage (input, output, reasoning and cache reads), followed by the billed cost when the provider reported it; an unknown cost is left out rather than shown as zero. When routing served the turn with another model, such as an OpenRouter fallback, a **served by** chip names it. A turn that did not complete also shows its outcome and reason. Hovering a turn, or tabbing to it, shows icons to copy the response and, on the last turn, to regenerate it; a message of yours shows icons to copy and edit it.
+When the oldest messages no longer fit, the model does not read them. The number then has a `!`, a line above the composer says so and offers **Summarise now**, and the details name the first message that the model still reads.
+
+Under a finished turn, a footer shows the model and the active time; its tooltip holds the token usage (input, output, reasoning and cache reads), followed by the billed cost when the provider reported it; an unknown cost is left out rather than shown as zero. On the newest turn it also holds the cost of the whole session, summaries and all branches included. When routing served the turn with another model, such as an OpenRouter fallback, a **served by** chip names it. A turn that did not complete also shows its outcome and reason. Hovering a turn, or tabbing to it, shows icons to copy the response and, on the last turn, to regenerate it; a message of yours shows icons to copy and edit it.
 
 On a finished turn you can **regenerate** it, or **edit** its message and resend it; both create a sibling branch. Where a turn has siblings, arrows step between them, which switches the session's active branch.
 
@@ -216,6 +218,18 @@ Both ways to start switch the session to **Do the work**. No answer is preselect
 A plan can name scratch files as `$HN_CODE_SCRATCH/<path>` or by their absolute path. A path with spaces has to be in backticks. The card and the plan's row then have a button for each, and always one for all [scratch files](#scratch-files). These are the current files: they may have changed since the plan was written, while the plan's text never changes.
 
 Work on a plan begins with a line such as **Started fresh from the accepted plan**, which opens the plan. Your note, if you added one, follows as a message.
+
+## Summaries
+
+A summary frees space: the model writes down what the conversation is about and reads that instead of the older messages. You keep them all. Ask for one with the button beside the number for the model's space, with **Summarise now** in its details or in the command palette, or by sending `/summarise`. Words after the command say what the summary should pay attention to, for example `/summarise the retry limits`. It is written by the session's model, so it costs money like a response, and it waits until the current response is done.
+
+While it is written, a box at the end of the conversation says so, and **Stop** ends it. When it is done the box stays as a marker, at the place from where the model reads the summary instead:
+
+- **Show summary** opens the text, who wrote it, and which messages the model still reads word for word.
+- **Undo summary** lets the model read the older messages again. **Use summary again** takes that back. Neither is offered while a response runs, and the way back only until you send the next message.
+- Work that started fresh from a plan has such a marker too, which can be undone in the same way.
+
+If no summary could be written, the box says why, that nothing was removed, and offers **Try again**. If there was nothing to summarise, a card says so; nothing was sent to the model and nothing changed.
 
 ## Approvals
 

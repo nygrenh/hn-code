@@ -189,6 +189,7 @@ async fn interactive(
         args: None,
         calls: None,
         files: None,
+        summaries: actions::summary::Summaries::default(),
         lookups: HashMap::new(),
         next: TurnOverrides::default(),
         guard: Some(guard),
@@ -254,6 +255,8 @@ struct Ui<'a> {
     calls: Option<calls::Calls>,
     /// The scratch folder or file that `/files` opened last.
     files: Option<files::Files>,
+    /// Summaries asked for, and the one in use when last painted.
+    summaries: actions::summary::Summaries,
     /// Profile listings asked for by `/model NAME`, with the name.
     lookups: HashMap<IntentId, String>,
     /// Overrides for the next turn, set by `/mode` and `/model`.
@@ -298,6 +301,7 @@ impl Ui<'_> {
                             RuntimeEvent::Resync { .. } => {
                                 self.missed_args();
                                 self.missed_files().await?;
+                                self.missed_summary().await?;
                             }
                             RuntimeEvent::LocalStoreFailed { master, operation, message } => {
                                 let label = master.and_then(|master| self.client.label(master));
@@ -372,6 +376,7 @@ impl Ui<'_> {
             self.on_args(*id, status);
             self.on_calls(*id, status).await?;
             self.on_files(*id, status).await?;
+            self.on_summaries(*id, status).await?;
         }
         if let ClientEvent::Intent { id, status, .. } = event
             && self.pending.contains(id)
@@ -503,6 +508,8 @@ impl Ui<'_> {
         let calls = self.calls.as_ref().zip(view.as_deref());
         let calls = calls.and_then(|(calls, view)| calls.panel(view));
         let queue = snapshot.queue(self.session).cloned();
+        self.follow_summaries(view.as_deref(), queue.as_deref())
+            .await?;
         self.send(RenderMsg::View(view)).await?;
         self.send(RenderMsg::Queue(queue)).await?;
         self.send(RenderMsg::Calls(calls)).await?;

@@ -82,6 +82,8 @@ pub struct ContextUsageW {
     pub cached: Option<u64>,
     /// What the used tokens are for.
     pub parts: UsagePartsW,
+    /// The oldest turn the request holds, when older ones no longer fit and are left out.
+    pub reads_from_turn_id: Option<TurnId>,
     /// Head sequence the value was read at.
     pub head_seq: u64,
     /// The active leaf it was measured for.

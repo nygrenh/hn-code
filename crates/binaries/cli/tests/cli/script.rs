@@ -68,6 +68,11 @@ pub(crate) fn respond(
     {
         return replies;
     }
+    if let Some(writes) = shared.options.summaries
+        && let Some(replies) = crate::summaries_script::respond(shared, writes, (corr, sub), body)
+    {
+        return replies;
+    }
     let reply = |body| vec![(corr, SubId(0), body)];
     match body {
         ClientBody::GetMasterInfo(_) => reply(ServerBody::MasterInfo(protocol::MasterInfo {

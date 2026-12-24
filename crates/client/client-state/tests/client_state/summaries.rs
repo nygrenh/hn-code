@@ -8,8 +8,8 @@ use event_records::{
 };
 use hn_code_client_state::view::{
     ContentView, ContextAnchor, ContextChoice, ContextPlace, ContextSeed as Seed, CostView,
-    FailureClass, IntegrityFault, Mutation, ProjectionState, SessionChange, SessionView,
-    SummaryCause, SummaryProblem, SummaryState,
+    FailureClass, IntegrityFault, Mutation, ProjectionState, RootStanding, SessionChange,
+    SessionView, SummaryCause, SummaryMark, SummaryProblem, SummaryState,
 };
 use id_base::{ContextRootId, ItemId, MessageId, ProfileId, SummaryId, TurnId};
 use protocol::{ClientBody, ServerBody, SessionEvents, SubId};
@@ -277,6 +277,37 @@ fn undo_goes_back_one_root_and_redo_brings_the_newest_one_back() {
     script.send(turn_started(THIRD, Some(SECOND), None));
     script.send(finished(THIRD, usage(1, 1)));
     assert_eq!(script.view().redo_root(), None);
+}
+
+#[test]
+fn every_mark_has_its_place_and_says_whether_it_is_in_use() {
+    let mut script = Script::new();
+    script.send(started(1, None));
+    script.send(failed(1, 1));
+    for (id, previous) in [(2, None), (3, Some(2))] {
+        script.send(started(id, None));
+        script.send(created(id, previous, 1));
+    }
+    let view = script.view();
+    let marks: Vec<_> = view.summaries.marks().collect();
+    assert!(marks.iter().all(|(place, _)| place.turn == SECOND));
+    assert!(matches!(marks[0].1, SummaryMark::Run(failed) if failed.id == run(1)));
+    assert!(matches!(marks[1].1, SummaryMark::Root(made) if made.id == root(2)));
+    assert!(matches!(marks[2].1, SummaryMark::Root(made) if made.id == root(3)));
+    let standing = |view: &SessionView| [2, 3].map(|id| view.root_standing(root(id)));
+    let (used, replaced) = (Some(RootStanding::InUse), Some(RootStanding::Replaced));
+    assert_eq!(standing(&view), [replaced, used]);
+    script.send(selected(SECOND, Some(root(2))));
+    let undone = Some(RootStanding::Undone);
+    assert_eq!(standing(&script.view()), [used, undone]);
+    script.send(selected(SECOND, None));
+    assert_eq!(standing(&script.view()), [undone, undone]);
+    // Another version of the second message has nothing of it.
+    script.send(turn_started(THIRD, Some(FIRST), None));
+    let events = vec![crate::branches::set_leaf(&mut script.chain, THIRD)];
+    let body = ServerBody::SessionEvents(SessionEvents { events });
+    script.harness.push(script.sub, body);
+    assert_eq!(standing(&script.view()), [None, None]);
 }
 
 #[test]

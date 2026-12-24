@@ -37,6 +37,7 @@ impl App {
             Settings,
             NextApproval,
             Stop,
+            Summarise,
         ]);
         ids.into_iter()
             .filter_map(|cmd| {

@@ -87,6 +87,7 @@ fn every_event(model: &Model) -> Vec<Event> {
         Event::App(AppTrouble::Task),
         Event::App(AppTrouble::Renderer(crate::renderer::Backend::Software)),
         Event::Hint(Hint::UndoUnavailable),
+        Event::Refused(session, client_present::Wording::label("Not summarised")),
         Event::Undo(UndoOffer {
             token: UndoToken::new(1),
             label: "Session archived".into(),
@@ -402,6 +403,7 @@ fn routing_table_for_everything_else() {
             | Event::Request(_)
             | Event::App(_)
             | Event::Hint(_)
+            | Event::Refused(..)
             | Event::Undo(_) => Passing,
         };
         assert_eq!(urgency(&event), expected, "{event:?}");

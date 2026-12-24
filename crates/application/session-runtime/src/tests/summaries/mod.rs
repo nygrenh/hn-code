@@ -201,7 +201,7 @@ async fn nothing_is_paid_for_when_there_is_nothing_to_summarise() {
     let (handle, _exit) = harness.start().await;
     let nothing = (
         FailureClass::Rejected,
-        "There is nothing new to summarise.".to_owned(),
+        "There is nothing new to summarise. The newest response always stays as it is, so try again after the next one.".to_owned(),
     );
     let item = summarise(&handle, None).await;
     assert_eq!(failed(&harness, item).await, nothing, "no turn yet");
@@ -210,7 +210,7 @@ async fn nothing_is_paid_for_when_there_is_nothing_to_summarise() {
     assert_eq!(failed(&harness, item).await, nothing, "the last step stays");
     run(&harness, &handle, "b").await;
     let item = summarise(&handle, None).await;
-    let short = "This conversation is too short: a summary would not free any space.";
+    let short = "This conversation is too short: a summary would not free any space. Try again when it is longer.";
     assert_eq!(
         failed(&harness, item).await,
         (FailureClass::Rejected, short.to_owned())
@@ -269,7 +269,7 @@ async fn a_second_command_waits_and_then_has_nothing_to_do() {
     assert_eq!(ended(&harness, next).await, ItemState::Succeeded);
     assert_eq!(
         failed(&harness, second).await.1,
-        "There is nothing new to summarise."
+        "There is nothing new to summarise. The newest response always stays as it is, so try again after the next one."
     );
     assert_eq!(ended(&harness, message).await, ItemState::Succeeded);
     assert!(

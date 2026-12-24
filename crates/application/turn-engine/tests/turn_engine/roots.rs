@@ -181,6 +181,8 @@ fn trimming_counts_the_root_and_never_drops_it() {
         assembly.budget = ContextBudget::new(budget);
         let context = assembly.assemble(1).expect("assembles");
         assert_eq!((context.turns, context.trimmed), (turns, turns == 1));
+        let usage = measure(&assembly.input()).expect("measures");
+        assert_eq!(usage.reads_from, (turns == 1).then_some(TURN));
         let first = user(context.request.messages(), 0);
         assert!(first.starts_with(NOTE), "{first}");
     }

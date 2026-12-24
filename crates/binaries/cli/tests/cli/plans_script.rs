@@ -138,6 +138,7 @@ fn usage() -> ContextUsageW {
             conversation: 38_000,
             latest_results: 9_000,
         },
+        reads_from_turn_id: None,
         head_seq: 5,
         leaf_turn_id: Some(TURN),
         context_root_id: None,

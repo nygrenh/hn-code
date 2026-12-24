@@ -5,7 +5,8 @@ use client_runtime::re_exports::{
     ClientConfig,
     view::{
         ContextChoice, Delivery, DeltaPreference, FailureClass, FollowMode, Intent, IntentReply,
-        ItemKind, ItemState, Mutation, Q, SummaryState, TurnOverrides, TurnState, UsageFreshness,
+        ItemKind, ItemState, Mutation, Q, SessionStatus, SummaryState, TurnOverrides, TurnState,
+        UsageFreshness,
     },
 };
 use id_base::{ContextRootId, SessionId};
@@ -125,9 +126,13 @@ async fn a_client_summarises_undoes_and_restores() {
             refused,
             (
                 FailureClass::Rejected,
-                String::from("There is nothing new to summarise.")
+                String::from("There is nothing new to summarise. The newest response always stays as it is, so try again after the next one.")
             )
         );
+        session_view(&mut connected.handle, shown, |view| {
+            view.status == SessionStatus::Idle
+        })
+        .await;
         connected.stop().await;
         master.stop().await;
     })

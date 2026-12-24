@@ -266,6 +266,7 @@ async fn follow_replay_prints_each_unit_once() {
             "cache_read_tokens": 2,
             "cache_write_tokens": 0,
             "cost_usd": "0.0042",
+            "session_cost_usd": "0.0042",
             "upstream_cost_usd": null,
             "served_model": SERVED_MODEL,
         })

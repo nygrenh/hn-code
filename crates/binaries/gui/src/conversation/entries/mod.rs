@@ -33,7 +33,7 @@ use crate::ui::{
 
 use super::branch;
 use super::keys::{RowId, RowKey, row_id};
-use super::prepared::{PreparedSession, PreparedTurn, TextKey, content_text};
+use super::prepared::{PreparedSession, PreparedTurn, Spot, TextKey, content_text};
 use super::tool;
 
 /// What the rows need besides the turn.
@@ -58,6 +58,7 @@ pub(super) struct TranscriptCtx<'a> {
     pub(super) regenerate: Option<TurnId>,
     /// What plan lines need.
     pub(super) plans: crate::plans::PlanCx<'a>,
+    pub(super) summaries: &'a crate::summaries::SummariesUi,
     /// A message being edited for resend.
     pub(super) edit: Option<&'a EditDraft>,
 }
@@ -255,7 +256,17 @@ pub(super) fn turn<'a>(
             gate(work, cx.layers.inline().is_none()),
         ));
     }
-    for entry in &turn.entries {
+    let summaries = crate::summaries::SummaryCx {
+        plans: cx.plans,
+        summaries: cx.summaries,
+    };
+    let marks = |spot| {
+        crate::summaries::marks(summaries, turn, spot)
+            .map(|(row, mark)| (key(row), gate(mark, cx.layers.inline().is_none())))
+    };
+    rows.extend(marks(Spot::Opening));
+    for (index, entry) in turn.entries.iter().enumerate() {
+        rows.extend(marks(Spot::Entry(index)));
         // Work on a plan may start without a note; the line above says what it is.
         if working && says_nothing(entry) {
             continue;
@@ -293,6 +304,7 @@ pub(super) fn turn<'a>(
             rows.push((key(id), owned));
         }
     }
+    rows.extend(marks(Spot::Entry(turn.entries.len())));
     for (id, plan) in crate::plans::under_turn(cx.plans, turn) {
         rows.push((key(id), gate(plan, cx.layers.inline().is_none())));
     }
@@ -322,9 +334,10 @@ pub(super) fn turn<'a>(
             gate(footer, cx.layers.inline().is_none()),
         ));
     }
-    crate::perf::count(|c| c.rows_built += rows.len() as u64);
+    let after: Vec<_> = marks(Spot::After).collect();
+    crate::perf::count(|c| c.rows_built += (rows.len() + after.len()) as u64);
     let column = keyed_column(rows).spacing(l.space(Spacing::Sm)).width(Fill);
-    match (live.is_none())
+    let turn = match (live.is_none())
         .then(|| branch::actions(cx, turn))
         .flatten()
     {
@@ -337,5 +350,11 @@ pub(super) fn turn<'a>(
         )
         .into(),
         None => column.into(),
+    };
+    if after.is_empty() {
+        return turn;
     }
+    // Outside the turn, so that its hover actions stay at its own end.
+    let after = keyed_column(after).spacing(l.space(Spacing::Sm));
+    column![turn, after].spacing(l.space(Spacing::Xl)).into()
 }

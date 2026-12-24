@@ -35,6 +35,8 @@ pub struct ContextUsage {
     pub cached: Option<u64>,
     /// What `used` is made of.
     pub parts: UsageParts,
+    /// The oldest turn the model still reads, when older ones no longer fit and are left out.
+    pub reads_from: Option<TurnId>,
     /// The head this was measured at.
     pub head_seq: u64,
     /// The active leaf it was measured on.

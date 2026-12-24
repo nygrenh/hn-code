@@ -24,6 +24,7 @@ mod notify;
 mod plans;
 pub(super) mod queue;
 mod status;
+mod summaries;
 
 /// Records intents with ids that never repeat; fails every submit when `fail` is set.
 #[derive(Debug, Default)]

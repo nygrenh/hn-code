@@ -1,13 +1,229 @@
-//! Every reason a summary was not written says so in its own words.
+//! What a marker, a refusal and the total say, and every reason that a summary was not written.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
 )]
 use crate::prelude::*;
 
-use client_state::view::{FailureClass, SummaryProblem};
+use std::sync::Arc;
 
-use crate::{failure_class, summary_problem};
+use client_state::re_exports::{DeviceId, ItemId, MessageId, ProfileId, TurnId};
+use client_state::view::{
+    Actor, ContentView, ContextAnchor, ContextPlace, ContextRootView, ContextSeed, CostView,
+    FailureClass, ItemKind, ItemState, KeptMessageView, LaneKind, MessageOrigin, Q, SessionView,
+    SummaryCause, SummaryProblem, SummarySpent, SummaryState, SummaryView, TranscriptEntry,
+    UsageView, UserMessageView, WorkItemView,
+};
+use id_base::{ContextRootId, SummaryId};
+use time_base::Timestamp;
+
+use super::plan::{turn, view};
+use crate::{
+    SummariseText, failure_class, kept_word_for_word, root_marker, run_marker, session_cost,
+    summarise_text, summary_author, summary_problem, summary_refusal,
+};
+
+const RUN: SummaryId = SummaryId::from_bytes([1; 16]);
+const ROOT: ContextRootId = ContextRootId::from_bytes([2; 16]);
+
+fn at() -> Timestamp {
+    Timestamp::from_unix_millis(0).expect("the epoch")
+}
+
+fn spent(cents: u64) -> SummarySpent {
+    SummarySpent {
+        usage: UsageView {
+            cost: Some(CostView::from_pico(cents * 10_000_000_000)),
+            ..UsageView::default()
+        },
+        ..SummarySpent::default()
+    }
+}
+
+fn run(state: SummaryState) -> SummaryView {
+    SummaryView {
+        id: RUN,
+        item: ItemId::from_bytes([1; 16]),
+        place: ContextPlace {
+            turn: TurnId::from_bytes([2; 16]),
+            before_round: None,
+        },
+        cause: SummaryCause::Command,
+        focus: Some(String::from("the parser")),
+        profile: ProfileId::from_bytes([1; 16]),
+        provider_kind: String::from("openai"),
+        model: String::from("gpt-6"),
+        tokens_before: 99_000,
+        by: Actor::Device(DeviceId::from_bytes([9; 32])),
+        started_at: at(),
+        state,
+    }
+}
+
+fn failed(problem: SummaryProblem, message: Option<&str>) -> SummaryState {
+    SummaryState::Failed {
+        problem,
+        message: message.map(str::to_owned),
+        spent: spent(1),
+        at: at(),
+    }
+}
+
+/// Two responses, of which a summary covers the first.
+fn summarised() -> SessionView {
+    let mut turns = vec![turn(1, None), turn(2, Some(1))];
+    for (turn, text) in turns
+        .iter_mut()
+        .zip(["fix the parser\nand test it", "go on"])
+    {
+        turn.usage.cost = Some(CostView::from_pico(20_000_000_000));
+        turn.entries = vec![TranscriptEntry::User(UserMessageView {
+            message_id: MessageId::from_bytes(*turn.id.as_bytes()),
+            origin: MessageOrigin::TurnStart,
+            content: ContentView::Inline(text.to_owned()),
+            attachments: Vec::new(),
+            sent_by: Actor::Master,
+            at: at(),
+        })];
+    }
+    let last = turns.last_mut().expect("the sample has turns");
+    last.context_root = Some(ROOT);
+    let mut view = view(turns, Vec::new());
+    let written = SummaryState::Written {
+        root: ROOT,
+        spent: spent(3),
+        at: at(),
+    };
+    view.summaries.runs = vec![Arc::new(run(written))];
+    view.summaries.roots = vec![Arc::new(ContextRootView {
+        id: ROOT,
+        previous: None,
+        place: ContextPlace {
+            turn: TurnId::from_bytes([2; 16]),
+            before_round: None,
+        },
+        anchor: ContextAnchor {
+            turn: TurnId::from_bytes([1; 16]),
+            round: None,
+        },
+        seed: ContextSeed::Summary {
+            run: RUN,
+            text: ContentView::Inline(String::from("## Goal")),
+        },
+        plan: None,
+        kept: vec![KeptMessageView {
+            message: MessageId::from_bytes([1; 16]),
+            kept_bytes: None,
+        }],
+        at: at(),
+    })];
+    view
+}
+
+fn line(marker: &crate::SummaryMarker, at: usize) -> &str {
+    marker.lines.get(at).expect("the marker has this line")
+}
+
+#[test]
+fn a_marker_says_who_wrote_what_the_model_reads_and_what_stays() {
+    let mut view = summarised();
+    let root = Arc::clone(
+        view.summaries
+            .roots
+            .first()
+            .expect("the sample has a summary"),
+    );
+    let marker = root_marker(&view, &root);
+    assert_eq!(marker.title, "Earlier messages summarised by gpt-6");
+    assert!(line(&marker, 0).starts_with("The model reads the summary instead"));
+    assert_eq!(line(&marker, 1), "About 99k tokens before, cost $0.03");
+    let author = summary_author(&view, &root).expect("a model wrote it");
+    assert!(author.contains("model gpt-6"), "{author}");
+    assert_eq!(
+        kept_word_for_word(&view, &root),
+        [
+            "Your message \"fix the parser…\"",
+            "The last message, with its response"
+        ]
+    );
+    Arc::make_mut(view.turns.last_mut().expect("the sample has turns")).context_root = None;
+    let marker = root_marker(&view, &root);
+    assert!(line(&marker, 0).starts_with("Undone."), "{marker:?}");
+}
+
+#[test]
+fn a_run_that_wrote_nothing_says_that_nothing_was_removed_and_what_to_do() {
+    let running = run_marker(&run(SummaryState::Running));
+    assert!(running.title.starts_with("Summarising"));
+    assert_eq!(running.lines, ["With attention to: the parser"]);
+    let class = SummaryProblem::Model(FailureClass::ProviderAuth);
+    let marker = run_marker(&run(failed(class, Some("no such key"))));
+    assert!(marker.title.ends_with("Nothing was removed."));
+    let said = marker.lines.join(" ");
+    assert!(said.contains("no such key.") && said.contains("then try again."));
+    let stopped = run_marker(&run(failed(SummaryProblem::Stopped, None)));
+    assert!(stopped.title.starts_with("The summary was stopped"));
+}
+
+#[test]
+fn the_total_counts_the_summary_and_is_left_out_when_one_response_is_all() {
+    let mut view = summarised();
+    let last = Arc::clone(view.turns.last().expect("the sample has turns"));
+    let total = session_cost(&view, &last);
+    assert_eq!(total.as_deref(), Some("$0.07 for the whole session"));
+    view.summaries.runs.clear();
+    view.turns.remove(0);
+    assert_eq!(session_cost(&view, &last), None);
+}
+
+#[test]
+fn the_typed_command_takes_either_spelling_and_a_focus() {
+    let ask = |focus: Option<&str>| Some(SummariseText::Ask(focus.map(str::to_owned)));
+    assert_eq!(summarise_text(" /summarise "), ask(None));
+    assert_eq!(
+        summarise_text("/summarize the  parser"),
+        ask(Some("the  parser"))
+    );
+    assert_eq!(summarise_text("/summarised"), None);
+    assert_eq!(summarise_text("please /summarise"), None);
+    let long = format!("/summarise {}", "x".repeat(2_049));
+    assert_eq!(summarise_text(&long), Some(SummariseText::FocusTooLong));
+}
+
+#[test]
+fn a_refusal_repeats_the_reason_and_a_failed_run_is_left_to_its_marker() {
+    let item = |kind, class, message: &str| WorkItemView {
+        id: Q::new(summarised().session.master(), ItemId::from_bytes([1; 16])),
+        lane: LaneKind::Turn,
+        lane_key: None,
+        kind,
+        position: 0,
+        state: ItemState::Failed,
+        failure_class: Some(class),
+        effects: None,
+        outcome_message: Some(message.to_owned()),
+        ended_by: None,
+        revision: 1,
+        delivery: None,
+        overrides: None,
+        preview: String::new(),
+        turn: None,
+        retry_of: None,
+        submitted_by: Actor::Master,
+        submitted_at: at(),
+        last_edited_by: None,
+        updated_at: at(),
+    };
+    let said = |item: &WorkItemView| summary_refusal(item).and_then(|wording| wording.detail);
+    let nothing = item(ItemKind::Summarise, FailureClass::Rejected, "nothing new.");
+    assert_eq!(said(&nothing).as_deref(), Some("Nothing new."));
+    let none = item(ItemKind::Summarise, FailureClass::NoProfile, "No model.");
+    assert!(said(&none).is_some_and(|text| text.contains("try again")));
+    let ran = item(ItemKind::Summarise, FailureClass::SummaryFailed, "");
+    assert_eq!(said(&ran), None);
+    let message = item(ItemKind::Turn, FailureClass::Rejected, "gone");
+    assert_eq!(said(&message), None);
+}
 
 #[test]
 fn every_problem_has_its_own_words_and_a_models_failure_those_of_its_class() {

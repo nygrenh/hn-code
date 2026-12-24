@@ -37,6 +37,7 @@ pub(super) fn usage(used: u64, level: UsageLevel, basis: TokenBasis) -> ContextU
             conversation: used.saturating_sub(15_000),
             latest_results: 9_000,
         },
+        reads_from: None,
         head_seq: 1,
         leaf: None,
         root: None,
@@ -135,7 +136,7 @@ fn an_unknown_window_gets_no_percentage() {
     assert_eq!(summary.text, "About 52k tokens used, window size unknown");
     assert_eq!(summary.status, "about 52k tokens used");
     assert_eq!((summary.percent, summary.mark), (None, None));
-    let details = context_details(&usage);
+    let details = context_details(&usage, None);
     assert!(details.iter().all(|line| !line.value.contains('%')));
     assert!(details.iter().all(|line| line.label != "Left"));
     assert!(context_advice(&usage).is_some_and(|text| text.contains("window size")));
@@ -151,10 +152,10 @@ fn an_old_value_says_so() {
 }
 
 #[test]
-fn details_add_up_and_never_promise_a_summary() {
+fn details_add_up_and_the_advice_names_the_summary() {
     let mut usage = usage(53_000, UsageLevel::Due, TokenBasis::Adjusted);
     let lines = |usage: &ContextUsage| {
-        context_details(usage)
+        context_details(usage, None)
             .into_iter()
             .map(|line| (line.label, line.value))
             .collect::<Vec<_>>()
@@ -172,14 +173,37 @@ fn details_add_up_and_never_promise_a_summary() {
     .map(|(label, value)| (label, value.to_owned()));
     assert_eq!(lines(&usage), expected);
     usage.parts.root = 3_000;
-    assert!(lines(&usage).contains(&("Accepted plan", String::from("about 3k"))));
+    assert!(lines(&usage).contains(&("Summary or plan", String::from("about 3k"))));
     for level in [UsageLevel::Due, UsageLevel::Full] {
         usage.level = level;
         let said = context_advice(&usage).unwrap_or_default();
-        assert!(!said.is_empty() && !said.to_lowercase().contains("summar"));
+        assert!(said.contains("Summarise the conversation"));
     }
     usage.reply_reserve = 100_000;
     assert!(context_advice(&usage).is_some_and(|text| text.contains("reply limit")));
+}
+
+#[test]
+fn messages_that_are_left_out_are_mentioned_at_every_level() {
+    let mut usage = usage(86_000, UsageLevel::Plenty, TokenBasis::Reported);
+    let first = super::plan::turn(2, Some(1));
+    usage.reads_from = Some(first.id);
+    let summary = context_usage(&usage, UsageFreshness::Current);
+    assert_eq!(summary.text, "67% used, oldest messages left out");
+    assert_eq!(summary.status, "space 67%, oldest messages left out");
+    assert_eq!(summary.mark, Some("!"));
+    assert_eq!(context_advice(&usage), Some(crate::context_left_out()));
+    let view = super::plan::view(vec![super::plan::turn(1, None), first], Vec::new());
+    let left_out = |view| {
+        let details = context_details(&usage, view);
+        let line = details.into_iter().find(|line| line.label == "Left out");
+        line.map(|line| line.value)
+    };
+    assert_eq!(left_out(None).as_deref(), Some("The oldest messages"));
+    assert_eq!(
+        left_out(Some(&view)).as_deref(),
+        Some("The oldest messages")
+    );
 }
 
 #[test]

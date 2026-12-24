@@ -63,6 +63,7 @@ fn context_usage() -> ContextUsageW {
             conversation: u64::MAX,
             latest_results: u64::MAX,
         },
+        reads_from_turn_id: Some(TurnId::from_bytes(ID)),
         head_seq: u64::MAX,
         leaf_turn_id: Some(TurnId::from_bytes(ID)),
         context_root_id: Some(ContextRootId::from_bytes(ID)),

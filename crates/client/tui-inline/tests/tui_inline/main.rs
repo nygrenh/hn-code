@@ -15,6 +15,7 @@ mod plans;
 mod properties;
 mod queue;
 mod scenarios;
+mod summaries;
 mod tools;
 mod usage;
 mod vt;

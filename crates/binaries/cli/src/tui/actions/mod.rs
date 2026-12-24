@@ -17,6 +17,7 @@ use super::{Ui, attention};
 mod calls;
 mod files;
 pub(crate) mod plan;
+pub(crate) mod summary;
 
 impl Ui<'_> {
     /// Handles one render-thread event; `false` quits.
@@ -113,6 +114,10 @@ impl Ui<'_> {
             Some(Slash::Model(ModelChoice::Name(name))) => self.lookup_profile(name).await?,
             Some(Slash::AnswerPlan) => self.reopen_plan().await?,
             Some(Slash::Context) => self.context_details().await?,
+            Some(Slash::Summarise(ask)) => self.summarise(ask).await?,
+            Some(Slash::Summary) => self.print_summary().await?,
+            Some(Slash::UndoSummary) => self.undo_summary().await?,
+            Some(Slash::RedoSummary) => self.redo_summary().await?,
             Some(Slash::Files(path)) => self.open_files(&path).await?,
             Some(Slash::More) => self.more_files().await?,
             Some(Slash::Unknown(message)) => self.send(RenderMsg::Notice(message)).await?,

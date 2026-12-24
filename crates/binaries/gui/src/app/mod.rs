@@ -110,6 +110,7 @@ pub(crate) struct App {
     pub(crate) approvals: crate::approvals::ApprovalsUi,
     /// Notes typed on plan cards.
     pub(crate) plans: crate::plans::PlansUi,
+    pub(crate) summaries: crate::summaries::SummariesUi,
     /// Whether the details of the used space are open.
     pub(crate) context_open: bool,
     /// The pages of open scripts.
@@ -202,6 +203,7 @@ impl App {
             toggled: HashSet::new(),
             approvals: crate::approvals::ApprovalsUi::default(),
             plans: crate::plans::PlansUi::default(),
+            summaries: crate::summaries::SummariesUi::default(),
             context_open: false,
             scripts: crate::conversation::script::ScriptsUi::default(),
             sidebar: state.sidebar,

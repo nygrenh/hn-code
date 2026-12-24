@@ -69,10 +69,12 @@ impl SummaryStart {
                 }
                 Self::Ready(model, draft)
             }
-            Ok(SummaryPlan::NothingNew) => rejected("There is nothing new to summarise."),
-            Ok(SummaryPlan::TooShort) => {
-                rejected("This conversation is too short: a summary would not free any space.")
-            }
+            Ok(SummaryPlan::NothingNew) => rejected(
+                "There is nothing new to summarise. The newest response always stays as it is, so try again after the next one.",
+            ),
+            Ok(SummaryPlan::TooShort) => rejected(
+                "This conversation is too short: a summary would not free any space. Try again when it is longer.",
+            ),
             Err(error) => {
                 observe_base::tracing::warn!(%error, "conversation to summarise was not read");
                 Self::Refused(

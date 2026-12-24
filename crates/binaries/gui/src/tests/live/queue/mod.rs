@@ -26,7 +26,12 @@ fn item_id(n: u8) -> ItemId {
     ItemId::from_bytes([n; 16])
 }
 
-fn item(session: Q<SessionId>, n: u8, state: ItemState, revision: u32) -> WorkItemView {
+pub(in crate::tests) fn item(
+    session: Q<SessionId>,
+    n: u8,
+    state: ItemState,
+    revision: u32,
+) -> WorkItemView {
     let at = Timestamp::from_unix_millis(i64::from(n) * 1_000).unwrap();
     WorkItemView {
         id: Q::new(session.master(), item_id(n)),
@@ -52,7 +57,7 @@ fn item(session: Q<SessionId>, n: u8, state: ItemState, revision: u32) -> WorkIt
     }
 }
 
-fn entry(item: WorkItemView) -> QueueEntry {
+pub(in crate::tests) fn entry(item: WorkItemView) -> QueueEntry {
     QueueEntry::Item(Box::new(QueueItemRow {
         item,
         pending: Vec::new(),
@@ -60,7 +65,7 @@ fn entry(item: WorkItemView) -> QueueEntry {
     }))
 }
 
-fn queue_view(session: Q<SessionId>, entries: Vec<QueueEntry>) -> QueueView {
+pub(in crate::tests) fn queue_view(session: Q<SessionId>, entries: Vec<QueueEntry>) -> QueueView {
     QueueView {
         session,
         loaded: true,
@@ -94,7 +99,7 @@ fn three(session: Q<SessionId>) -> QueueView {
 }
 
 /// Publishes `view` as the active session's queue.
-fn show(app: &mut App, view: QueueView) {
+pub(in crate::tests) fn show(app: &mut App, view: QueueView) {
     let mut model = (*app.model).clone();
     model.queues.insert(view.session, Arc::new(view));
     drop(app.update(Message::Snapshot(Arc::new(model))));

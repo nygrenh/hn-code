@@ -2,12 +2,14 @@
 use crate::prelude::*;
 
 use time_base::Timestamp;
-use work_queue::{ItemState, LaneKind, QueueChangeKind, QueueMutation, WorkQueue};
+use work_queue::{
+    FailureClass, ItemKind, ItemState, LaneKind, QueueChangeKind, QueueMutation, WorkQueue,
+};
 
 text_enum!(
     /// `session_state.error_reason`.
     ErrorReason, "error_reason" {
-        /// The last turn- or workspace-lane item failed.
+        /// The last turn- or workspace-lane item failed; refusals and summaries do not count.
         Failed = "failed",
         /// The last turn- or workspace-lane item was interrupted.
         Interrupted = "interrupted",
@@ -121,7 +123,7 @@ pub(crate) fn next_error_mark(
     {
         return mark;
     }
-    error_of(item.state())
+    error_of(item.kind(), item.state())
 }
 
 /// Recomputes the mark from rows, for a projection rebuild.
@@ -129,18 +131,25 @@ pub(crate) fn next_error_mark(
 /// `last_terminal` is the newest terminal turn- or workspace-lane item; a later
 /// `latest_submitted` means something was enqueued after it.
 pub fn error_mark_from_rows(
-    last_terminal: Option<(&ItemState, Timestamp)>,
+    last_terminal: Option<(ItemKind, &ItemState, Timestamp)>,
     latest_submitted: Option<Timestamp>,
 ) -> Option<ErrorReason> {
-    let (state, finished_at) = last_terminal?;
+    let (kind, state, finished_at) = last_terminal?;
     if latest_submitted.is_some_and(|submitted| submitted > finished_at) {
         return None;
     }
-    error_of(state)
+    error_of(kind, state)
 }
 
-fn error_of(state: &ItemState) -> Option<ErrorReason> {
+fn error_of(kind: ItemKind, state: &ItemState) -> Option<ErrorReason> {
     match state {
+        // A refused change did no work, so nothing about the session is broken.
+        ItemState::Failed {
+            class: FailureClass::Rejected,
+            ..
+        } => None,
+        // Without its summary the conversation goes on as before.
+        ItemState::Failed { .. } if kind == ItemKind::Summarise => None,
         ItemState::Failed { .. } => Some(ErrorReason::Failed),
         ItemState::Interrupted { .. } => Some(ErrorReason::Interrupted),
         _ => None,

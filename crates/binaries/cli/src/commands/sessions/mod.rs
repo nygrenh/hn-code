@@ -72,7 +72,8 @@ pub(crate) async fn context(
     if json {
         output::json_line(&json!({ "context": usage.map(output::context) }))?;
     } else {
-        for line in output::context_lines(usage.map(|usage| (usage, UsageFreshness::Current))) {
+        let usage = usage.map(|usage| (usage, UsageFreshness::Current));
+        for line in output::context_lines(usage, None) {
             output::line(&line)?;
         }
     }

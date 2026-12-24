@@ -51,8 +51,9 @@ pub(super) struct Meta<'a> {
     pub(super) served: Option<Element<'a, Message>>,
 }
 
-/// Model and time, with the usage in a tip; `None` while the turn runs.
-pub(super) fn meta<'a>(l: Ctx, turn: &'a TurnView) -> Option<Meta<'a>> {
+/// Model and time, with the usage and the session's `total` cost in a tip; `None` while the
+/// turn runs.
+pub(super) fn meta<'a>(l: Ctx, turn: &'a TurnView, total: Option<&str>) -> Option<Meta<'a>> {
     let p = l.pal;
     let TurnState::Finished(f) = &turn.state else {
         return None;
@@ -61,7 +62,10 @@ pub(super) fn meta<'a>(l: Ctx, turn: &'a TurnView) -> Option<Meta<'a>> {
         .size(Type::Caption)
         .color(p.muted)
         .into();
-    let line = match usage_line(&turn.usage) {
+    let usage = usage_line(&turn.usage).into_iter();
+    let usage: Vec<_> = usage.chain(total.map(str::to_owned)).collect();
+    let usage = (!usage.is_empty()).then(|| usage.join("\n"));
+    let line = match usage {
         Some(usage) => Tip::new(usage).position(TipPosition::Top).wrap(l, line),
         None => line,
     };

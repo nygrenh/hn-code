@@ -1,7 +1,8 @@
 //! The dim usage line under a finished turn's footer.
 use crate::prelude::*;
 
-use client_state::view::{TurnView, format_usd};
+use client_present::session_cost;
+use client_state::view::{SessionView, TurnView, format_usd};
 
 /// `in 12.3k, out 1.1k, reason 800, cache 2.0k, $0.0042, via model`, or
 /// `None` when the turn reported no usage at all.
@@ -44,8 +45,13 @@ pub(crate) fn tokens(count: u64) -> String {
     format!("{}.{}M", tenths / 10, tenths % 10)
 }
 
-pub(crate) fn usage_rows(turn: &TurnView, width: WrapWidth) -> Vec<Row> {
-    usage_line(turn).map_or_else(Vec::new, |line| {
-        crate::text::wrap_rows(&line, width, RowStyle::Dim)
-    })
+/// The usage of `turn`; the newest one also says what the whole session cost.
+pub(crate) fn usage_rows(view: &SessionView, turn: &TurnView, width: WrapWidth) -> Vec<Row> {
+    let newest = view.active_leaf == Some(turn.id);
+    let total = newest.then(|| session_cost(view, turn)).flatten();
+    let parts: Vec<String> = usage_line(turn).into_iter().chain(total).collect();
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    crate::text::wrap_rows(&parts.join(", "), width, RowStyle::Dim)
 }

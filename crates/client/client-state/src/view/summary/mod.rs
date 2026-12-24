@@ -7,7 +7,9 @@ use id_base::{ContextRootId, ItemId, MessageId, PlanId, ProfileId, SummaryId, Tu
 use time_base::Timestamp;
 
 use super::codes::{FailureClass, SummaryCause};
-use super::session::{Actor, ContentView, SessionView, UsageView};
+use super::session::{
+    Actor, ContentView, MessageOrigin, SessionView, TranscriptEntry, TurnView, UsageView,
+};
 
 /// A place between two steps of a branch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -166,6 +168,26 @@ pub struct SummariesView {
     pub roots: Vec<Arc<ContextRootView>>,
 }
 
+/// Whether later requests start from a context root.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RootStanding {
+    /// The next message starts from it.
+    InUse,
+    /// A later root took it in.
+    Replaced,
+    /// The conversation goes on without it.
+    Undone,
+}
+
+/// What stands at a place in the transcript.
+#[derive(Clone, Copy, Debug)]
+pub enum SummaryMark<'a> {
+    /// A run that wrote nothing, or not yet.
+    Run(&'a SummaryView),
+    /// Later requests start from here, or did.
+    Root(&'a ContextRootView),
+}
+
 /// What to send as [`Mutation::SelectContextRoot`](super::Mutation::SelectContextRoot).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContextChoice {
@@ -173,6 +195,23 @@ pub struct ContextChoice {
     pub turn: TurnId,
     /// The root to start from; `None` reads the whole branch.
     pub root: Option<ContextRootId>,
+}
+
+impl ContextPlace {
+    /// The index of the entry of `turn` that comes right after this place; its number of entries
+    /// when none does yet. `None` for a place after the turn.
+    pub fn index_in(&self, turn: &TurnView) -> Option<usize> {
+        let place = self.before_round?;
+        let after = turn.entries.iter().position(|entry| match entry {
+            TranscriptEntry::User(message) => match message.origin {
+                MessageOrigin::Steer { before_round, .. } => before_round >= place,
+                _ => false,
+            },
+            TranscriptEntry::Block(block) => block.round >= place,
+            TranscriptEntry::Tool(call) => call.round >= place,
+        });
+        Some(after.unwrap_or(turn.entries.len()))
+    }
 }
 
 impl SummaryView {
@@ -207,6 +246,24 @@ impl SummariesView {
             .map(Arc::as_ref)
     }
 
+    /// Every mark with its place; those of one place are oldest first.
+    pub fn marks(&self) -> impl Iterator<Item = (ContextPlace, SummaryMark<'_>)> {
+        // A plan opens its turn, so no run comes before it at the same place.
+        let plans = self.roots.iter().filter(|it| it.seed == ContextSeed::Plan);
+        let plans = plans.map(|root| (root.place, SummaryMark::Root(root)));
+        let runs = self.runs.iter().map(|run| {
+            let root = match run.state {
+                SummaryState::Written { root, .. } => self.root(root),
+                SummaryState::Running | SummaryState::Failed { .. } => None,
+            };
+            (
+                run.place,
+                root.map_or(SummaryMark::Run(run), SummaryMark::Root),
+            )
+        });
+        plans.chain(runs)
+    }
+
     /// `root` and what it replaced, newest first. A root names only older ones.
     fn chain(&self, root: Option<ContextRootId>) -> impl Iterator<Item = &ContextRootView> {
         let first = root.and_then(|id| self.root(id));
@@ -219,6 +276,20 @@ impl SessionView {
     pub fn current_root(&self) -> Option<&ContextRootView> {
         let leaf = self.turn(self.active_leaf?)?;
         self.summaries.root(leaf.context_root?)
+    }
+
+    /// How the root `id` stands on the active branch; `None` when it belongs to another one.
+    pub fn root_standing(&self, id: ContextRootId) -> Option<RootStanding> {
+        let root = self.summaries.root(id)?;
+        if !self.is_on_active_path(root.place.turn) {
+            return None;
+        }
+        let current = self.current_root().map(|current| current.id);
+        Some(match current {
+            Some(current) if current == id => RootStanding::InUse,
+            _ if self.summaries.chain(current).any(|root| root.id == id) => RootStanding::Replaced,
+            _ => RootStanding::Undone,
+        })
     }
 
     /// The choice that undoes [`Self::current_root`]; `None` while a turn runs.
@@ -241,6 +312,13 @@ impl SessionView {
             turn,
             root: Some(undone.id),
         })
+    }
+
+    /// The root to show when the user asks for the summary: [`Self::current_root`], else the
+    /// undone one that can come back.
+    pub fn readable_root(&self) -> Option<&ContextRootView> {
+        self.current_root()
+            .or_else(|| self.summaries.root(self.redo_root()?.root?))
     }
 
     /// What the whole session used: every turn and every summary, on all branches.

@@ -7,7 +7,8 @@ use client_runtime::AttentionFeed;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::SessionId;
 use client_state::view::{
-    ConflictPolicy, IncludeArchived, Intent, IntentReply, Mutation, Q, ReadRequest,
+    BlobRefView, BlobText, BlobTextStep, ConflictPolicy, IncludeArchived, Intent, IntentReply,
+    Mutation, Q, ReadRequest,
 };
 use observe_base::tracing::debug;
 
@@ -36,6 +37,7 @@ pub(crate) mod queue;
 mod scripts;
 mod sessions;
 mod setup;
+mod summaries;
 pub(crate) mod turns;
 pub(crate) mod workspace;
 
@@ -178,6 +180,20 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Sessions(SessionsCommand::Files(args))) => {
             files::run(settings, wanted, args, json).await
         }
+        Some(Command::Sessions(SessionsCommand::Summarise(args))) => {
+            summaries::summarise(settings, wanted, args, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::Summary(args))) => {
+            summaries::show(settings, wanted, args.session, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::UndoSummary(args))) => {
+            let change = summaries::Change::Undo;
+            summaries::change(settings, wanted, (args.session, change), json).await
+        }
+        Some(Command::Sessions(SessionsCommand::RedoSummary(args))) => {
+            let change = summaries::Change::Redo;
+            summaries::change(settings, wanted, (args.session, change), json).await
+        }
         Some(Command::Plans(command)) => plans::run(settings, wanted, command, json).await,
         Some(Command::Sessions(SessionsCommand::Rename(args))) => {
             sessions::rename(settings, wanted, args, json).await
@@ -288,6 +304,29 @@ fn blob_chunk(client: &Client, master: MasterId) -> Result<u32, Error> {
         .connection(master)
         .and_then(|connection| connection.max_blob_chunk)
         .ok_or_else(|| cli_err!(Runtime, "the master does not serve stored content"))
+}
+
+/// Reads stored text whole and checks it against its digest; `failed` says what a bad read means.
+async fn stored_text(
+    client: &mut Client,
+    session: Q<SessionId>,
+    blob: &BlobRefView,
+    failed: &'static str,
+) -> Result<String, Error> {
+    let invalid = |error| cli_err!(Runtime, failed, error);
+    let chunk = blob_chunk(client, session.master())?;
+    let mut reader = BlobText::new(session, blob.clone(), chunk).map_err(invalid)?;
+    let mut step = reader.start().map_err(invalid)?;
+    loop {
+        let read = match step {
+            BlobTextStep::Done(text) => return Ok(text),
+            BlobTextStep::Read(read) => read,
+        };
+        let IntentReply::BlobChunk(range) = client.request(Intent::Read(read)).await? else {
+            return Err(unexpected());
+        };
+        step = reader.push(range).map_err(invalid)?;
+    }
 }
 
 /// Resolves when the user presses Ctrl-C; never when the signal cannot be watched.

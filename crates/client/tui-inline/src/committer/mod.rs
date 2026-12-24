@@ -8,16 +8,17 @@ use client_state::re_exports::{
     BlockId, ItemId, MessageId, ProfileId, SessionId, ToolCallId, TurnId,
 };
 use client_state::view::{
-    BlockKind, BlockState, BlockView, BranchPosition, ContentView, MessageOrigin, OpenBlock,
-    PlanView, Q, SessionView, ToolCallState, ToolCallView, TranscriptEntry, TurnFinish, TurnState,
-    TurnView, UserMessageView, WorkspaceActionState,
+    BlockKind, BlockState, BlockView, BranchPosition, ContentView, ContextSeed, MessageOrigin,
+    OpenBlock, PlanView, Q, SessionView, SummaryMark, SummaryState, ToolCallState, ToolCallView,
+    TranscriptEntry, TurnFinish, TurnState, TurnView, UserMessageView, WorkspaceActionState,
 };
 
-use id_base::PlanId;
+use id_base::{ContextRootId, PlanId, SummaryId};
 
 use crate::failure::wording_lines;
 use crate::plan::{plan_rows, work_rows};
 use crate::spill::stable_cut;
+use crate::summary::mark_rows;
 use crate::text::{prefixed_rows, wrap_rows};
 use crate::tool::{action_rows, tool_rows};
 use crate::usage::usage_rows;
@@ -36,6 +37,8 @@ enum CommitKey {
     TurnEnd(TurnId),
     Plan(PlanId),
     Work(TurnId),
+    Run(SummaryId),
+    Root(ContextRootId),
 }
 
 /// A transcript unit in display order.
@@ -46,11 +49,13 @@ enum Item<'a> {
     User(&'a UserMessageView, Option<BranchPosition>),
     Block(&'a BlockView),
     Tool(&'a ToolCallView),
-    TurnEnd(&'a TurnView, &'a TurnFinish),
+    TurnEnd(&'a SessionView, &'a TurnView, &'a TurnFinish),
     /// A plan, after the turn that proposed it.
     Plan(&'a SessionView, &'a PlanView),
     /// The start of a turn that carries out a plan. It has the position when no message does.
     Work(&'a SessionView, &'a TurnView, Option<BranchPosition>),
+    /// A summary where it applies, or a run that wrote none.
+    Summary(&'a SessionView, SummaryMark<'a>),
 }
 
 impl Item<'_> {
@@ -59,9 +64,11 @@ impl Item<'_> {
             Self::User(message, _) => CommitKey::Message(message.message_id),
             Self::Block(block) => CommitKey::Block(block.id),
             Self::Tool(call) => CommitKey::Tool(call.id),
-            Self::TurnEnd(turn, _) => CommitKey::TurnEnd(turn.id),
+            Self::TurnEnd(_, turn, _) => CommitKey::TurnEnd(turn.id),
             Self::Plan(_, plan) => CommitKey::Plan(plan.id),
             Self::Work(_, turn, _) => CommitKey::Work(turn.id),
+            Self::Summary(_, SummaryMark::Run(run)) => CommitKey::Run(run.id),
+            Self::Summary(_, SummaryMark::Root(root)) => CommitKey::Root(root.id),
         }
     }
 
@@ -70,6 +77,8 @@ impl Item<'_> {
             Self::User(..) | Self::TurnEnd(..) | Self::Plan(..) | Self::Work(..) => true,
             Self::Block(block) => !matches!(block.state, BlockState::Open(_)),
             Self::Tool(call) => matches!(call.state, ToolCallState::Completed(_)),
+            Self::Summary(_, SummaryMark::Run(run)) => !matches!(run.state, SummaryState::Running),
+            Self::Summary(_, SummaryMark::Root(_)) => true,
         }
     }
 }
@@ -116,7 +125,7 @@ impl Advance {
 ///
 /// Units commit in active-branch order: user messages at once, blocks when they
 /// complete or abort, tool calls when they complete, and a footer with a usage
-/// line when the turn finishes, followed by the plans it proposed. Workspace actions are a separate stream: each commits when it
+/// line when the turn finishes, followed by the plans it proposed and the summaries made there. Workspace actions are a separate stream: each commits when it
 /// finishes, and running ones show below the transcript tail. A unit after a
 /// non-final one waits. When the live tail does not fit, an open block's oldest
 /// stable lines spill to scrollback and its completion prints only the rest.
@@ -260,9 +269,12 @@ impl Committer {
             Item::User(message, branch) => user_rows(message, *branch, width),
             Item::Block(block) => self.block_rows(block, width),
             Item::Tool(call) => tool_rows(call, width),
-            Item::TurnEnd(turn, finish) => footer_rows(turn, finish, width, &self.profile_names),
+            Item::TurnEnd(view, turn, finish) => {
+                footer_rows(view, (turn, finish), width, &self.profile_names)
+            }
             Item::Plan(view, plan) => plan_rows(view, plan, width),
             Item::Work(view, turn, branch) => work_rows(view, turn, *branch, width),
+            Item::Summary(view, mark) => mark_rows(view, mark, width),
         };
         rows.push(Row::blank());
         rows
@@ -330,8 +342,13 @@ impl Committer {
                     rows.extend(tool_rows(call, width));
                     rows.push(Row::blank());
                 }
-                Item::TurnEnd(turn, finish) => {
-                    rows.extend(footer_rows(turn, finish, width, &self.profile_names));
+                Item::TurnEnd(view, turn, finish) => {
+                    let names = &self.profile_names;
+                    rows.extend(footer_rows(view, (turn, finish), width, names));
+                }
+                Item::Summary(view, mark) => {
+                    rows.extend(mark_rows(view, mark, width));
+                    rows.push(Row::blank());
                 }
                 Item::Plan(view, plan) => {
                     rows.extend(plan_rows(view, plan, width));
@@ -394,7 +411,20 @@ impl Committer {
 /// The active branch as commit units.
 fn items(view: &SessionView) -> Vec<Item<'_>> {
     let mut items = Vec::new();
+    // The line that starts the work on a plan already says when it starts from the plan alone.
+    let marks = view.summaries.marks().filter(
+        |(_, mark)| !matches!(mark, SummaryMark::Root(root) if root.seed == ContextSeed::Plan),
+    );
+    let marks: Vec<_> = marks.collect();
     for turn in view.active_turns() {
+        let here = marks.iter().filter(|(place, _)| place.turn == turn.id);
+        let here: Vec<_> = here
+            .map(|(place, mark)| (place.index_in(turn), Item::Summary(view, *mark)))
+            .collect();
+        let at = |index| {
+            let found = here.iter().filter(move |(place, _)| *place == index);
+            found.map(|(_, mark)| *mark)
+        };
         let branch = view
             .branch_position(turn.id)
             .filter(|position| position.count > 1);
@@ -405,7 +435,8 @@ fn items(view: &SessionView) -> Vec<Item<'_>> {
             });
             items.push(Item::Work(view, turn, branch.filter(|_| !noted)));
         }
-        for entry in &turn.entries {
+        for (index, entry) in turn.entries.iter().enumerate() {
+            items.extend(at(Some(index)));
             match entry {
                 // Work on a plan without a note has nothing to say here.
                 TranscriptEntry::User(message)
@@ -418,11 +449,13 @@ fn items(view: &SessionView) -> Vec<Item<'_>> {
                 TranscriptEntry::Tool(call) => items.push(Item::Tool(call)),
             }
         }
+        items.extend(at(Some(turn.entries.len())));
         if let TurnState::Finished(finish) = &turn.state {
-            items.push(Item::TurnEnd(turn, finish));
+            items.push(Item::TurnEnd(view, turn, finish));
             let plans = view.plans.all.iter().filter(|plan| plan.turn == turn.id);
             items.extend(plans.map(|plan| Item::Plan(view, plan)));
         }
+        items.extend(at(None));
     }
     items
 }
@@ -446,8 +479,8 @@ pub(crate) fn with_branch(branch: Option<BranchPosition>, text: &str) -> String 
 }
 
 fn footer_rows(
-    turn: &TurnView,
-    finish: &TurnFinish,
+    view: &SessionView,
+    (turn, finish): (&TurnView, &TurnFinish),
     width: WrapWidth,
     names: &HashMap<ProfileId, String>,
 ) -> Vec<Row> {
@@ -477,7 +510,7 @@ fn footer_rows(
     if let Some(quote) = ending.provider_detail.as_deref() {
         rows.extend(wrap_rows(&provider_quote(quote), width, RowStyle::Dim));
     }
-    rows.extend(usage_rows(turn, width));
+    rows.extend(usage_rows(view, turn, width));
     rows
 }
 

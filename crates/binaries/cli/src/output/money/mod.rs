@@ -7,7 +7,7 @@
 use crate::prelude::*;
 
 use client_state::view::{
-    CostView, ModelPageView, ModelView, PriceView, TurnView, UsageView, format_usd,
+    CostView, ModelPageView, ModelView, PriceView, SessionView, TurnView, UsageView, format_usd,
 };
 use serde_json::{Map, Value, json};
 
@@ -66,6 +66,19 @@ fn per_mtok_text(price: PriceView) -> String {
 /// Usage fields of a finished turn's JSON record. `served_model` is set only
 /// when a round was served by another model than the requested one.
 pub(crate) fn usage_fields(turn: &TurnView) -> Map<String, Value> {
+    let served = turn.served_model().filter(|served| *served != turn.model);
+    let mut fields = usage(turn.usage);
+    fields.insert(String::from("served_model"), json!(served));
+    fields
+}
+
+/// What every response and every summary of the session cost together, in US dollars.
+pub(crate) fn session_cost(view: &SessionView) -> Value {
+    json!(view.total_usage().cost.map(usd))
+}
+
+/// Tokens and cost, as a turn or a summary reports them.
+pub(super) fn usage(usage: UsageView) -> Map<String, Value> {
     let UsageView {
         input,
         output,
@@ -74,8 +87,7 @@ pub(crate) fn usage_fields(turn: &TurnView) -> Map<String, Value> {
         cache_write,
         cost,
         upstream_cost,
-    } = turn.usage;
-    let served = turn.served_model().filter(|served| *served != turn.model);
+    } = usage;
     let mut fields = Map::new();
     fields.insert(String::from("input_tokens"), json!(input));
     fields.insert(String::from("output_tokens"), json!(output));
@@ -87,7 +99,6 @@ pub(crate) fn usage_fields(turn: &TurnView) -> Map<String, Value> {
         String::from("upstream_cost_usd"),
         json!(upstream_cost.map(usd)),
     );
-    fields.insert(String::from("served_model"), json!(served));
     fields
 }
 

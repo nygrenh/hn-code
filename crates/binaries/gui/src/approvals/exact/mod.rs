@@ -258,6 +258,7 @@ impl App {
             self.edit_observe(id, &lost);
         }
         self.files_missed();
+        self.summaries_missed();
         Task::batch(tasks)
     }
 

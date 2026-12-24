@@ -33,13 +33,6 @@ struct LaneRows {
     terminal: Vec<QueueItemRow>,
 }
 
-const fn is_terminal(state: ItemState) -> bool {
-    !matches!(
-        state,
-        ItemState::Queued | ItemState::Running | ItemState::Stopping
-    )
-}
-
 fn lane_key(item: &WorkItemView) -> LaneKey {
     (item.lane.code(), item.lane_key.clone())
 }
@@ -352,7 +345,7 @@ pub(crate) fn queue_view<'a>(
             conflicts: Vec::new(),
         };
         let lane = lanes.entry(lane_key(&known.item)).or_default();
-        if is_terminal(known.item.state) {
+        if known.item.state.is_over() {
             lane.terminal.push(row);
         } else {
             lane.active.push(row);

@@ -20,7 +20,7 @@ pub(crate) struct Waiting {
     pub(crate) state: String,
 }
 
-/// The messages of `session` that are queued or still being sent, oldest first.
+/// The messages and summaries of `session` that are queued or still being sent, oldest first.
 pub(crate) fn waiting(app: &App, session: Q<SessionId>) -> Vec<Waiting> {
     let Some(view) = app.model.queue(session) else {
         return Vec::new();
@@ -28,8 +28,18 @@ pub(crate) fn waiting(app: &App, session: Q<SessionId>) -> Vec<Waiting> {
     crate::queue::lanes(view)
         .into_iter()
         .flat_map(|lane| lane.rows)
-        .filter(|row| row.kind == Some(ItemKind::Turn))
         .filter_map(|row| {
+            // A summary waits only for the response before it.
+            if row.kind == Some(ItemKind::Summarise) && row.shown == Shown::Item(ItemState::Queued)
+            {
+                return Some(Waiting {
+                    text: client_present::summary_waits().to_owned(),
+                    state: String::new(),
+                });
+            }
+            if row.kind != Some(ItemKind::Turn) {
+                return None;
+            }
             let state = match row.shown {
                 Shown::Item(ItemState::Queued) => client_present::follow_up_waiting(row.delivery),
                 Shown::Sending(state) => client_present::follow_up_sending(state),

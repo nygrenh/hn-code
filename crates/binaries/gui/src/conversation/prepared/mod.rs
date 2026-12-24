@@ -20,10 +20,12 @@ pub(crate) use plan::PreparedPlan;
 #[cfg(test)]
 pub(crate) use script::MAX_RUNNING;
 pub(crate) use script::{RunningChild, ScriptFacts, WaitingChild, cut};
+pub(crate) use summary::{MarkId, PreparedMark, PreparedSummaries, Spot};
 
 mod estimate;
 mod plan;
 mod script;
+mod summary;
 
 /// Which markdown text of a turn.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -131,6 +133,7 @@ impl PreparedTurn {
 pub(crate) struct PreparedSession {
     turns: HashMap<TurnId, Arc<PreparedTurn>>,
     plans: HashMap<PlanId, Arc<PreparedPlan>>,
+    summaries: PreparedSummaries,
     /// The scratch files that each plan names, given `scratch_root`.
     plan_files: HashMap<PlanId, Arc<[String]>>,
     scratch_root: Option<Arc<str>>,
@@ -176,12 +179,13 @@ impl PreparedSession {
         Self {
             turns,
             plans,
+            summaries: PreparedSummaries::new(view, previous.map(|previous| &previous.summaries)),
             plan_files,
             scratch_root: view.scratch_root.clone(),
         }
     }
 
-    /// Non-ASCII characters of the turns and plans not shared with `previous`.
+    /// Non-ASCII characters of the turns, plans and summaries not shared with `previous`.
     pub(crate) fn new_characters<'a>(
         &'a self,
         previous: Option<&'a Self>,
@@ -196,6 +200,14 @@ impl PreparedSession {
         fresh
             .flat_map(|(_, turn)| turn.unusual.iter().copied())
             .chain(plans.flat_map(|(_, plan)| plan.unusual.iter().copied()))
+            .chain(
+                self.summaries
+                    .new_characters(previous.map(|previous| &previous.summaries)),
+            )
+    }
+
+    pub(crate) const fn summaries(&self) -> &PreparedSummaries {
+        &self.summaries
     }
 
     pub(crate) fn plan(&self, plan: PlanId) -> Option<&PreparedPlan> {

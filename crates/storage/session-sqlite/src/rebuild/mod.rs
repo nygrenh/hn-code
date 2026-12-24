@@ -182,7 +182,7 @@ async fn rebuilt_summary(
             let finished = item
                 .finished_at()
                 .ok_or_else(|| corrupt(SessionEntity::WorkItem, "finished_at"))?;
-            Some((item.state(), finished))
+            Some((item.kind(), item.state(), finished))
         }
     };
     let mark = error_mark_from_rows(last_terminal, submitted);

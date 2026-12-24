@@ -21,6 +21,7 @@ mod matrix;
 pub(super) mod plans;
 mod script;
 mod sidebar;
+mod summaries;
 mod toaster;
 mod top_bar;
 mod widgets;

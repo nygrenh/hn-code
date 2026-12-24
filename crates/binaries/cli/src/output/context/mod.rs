@@ -5,14 +5,17 @@
 )]
 use crate::prelude::*;
 
-use client_state::view::{ContextUsage, TokenBasis, UsageFreshness, UsageWindow};
+use client_state::view::{ContextUsage, SessionView, TokenBasis, UsageFreshness, UsageWindow};
 use serde_json::{Value, json};
 
 /// Columns of the bar.
 const BAR: usize = 40;
 
-/// The details, one line each.
-pub(crate) fn context_lines(usage: Option<(&ContextUsage, UsageFreshness)>) -> Vec<String> {
+/// The details, one line each. `view` says more about the conversation.
+pub(crate) fn context_lines(
+    usage: Option<(&ContextUsage, UsageFreshness)>,
+    view: Option<&SessionView>,
+) -> Vec<String> {
     let Some((usage, freshness)) = usage else {
         return vec![client_present::context_unknown().to_owned()];
     };
@@ -24,7 +27,7 @@ pub(crate) fn context_lines(usage: Option<(&ContextUsage, UsageFreshness)>) -> V
             .percent
             .map(|percent| client_present::context_bar(percent, BAR)),
     );
-    let details: Vec<_> = client_present::context_details(usage)
+    let details: Vec<_> = client_present::context_details(usage, view)
         .into_iter()
         .map(|line| {
             let inset = if line.part { "    " } else { "  " };
@@ -65,10 +68,11 @@ pub(crate) fn context(usage: &ContextUsage) -> Value {
         "cached_tokens": usage.cached,
         "parts": {
             "instructions": usage.parts.instructions,
-            "accepted_plan": usage.parts.root,
+            "summary_or_plan": usage.parts.root,
             "conversation": usage.parts.conversation,
             "latest_results": usage.parts.latest_results,
         },
+        "reads_from_turn": usage.reads_from.map(|turn| turn.to_string()),
         "model": usage.model,
         "profile": usage.profile.to_string(),
         "leaf": usage.leaf.map(|turn| turn.to_string()),

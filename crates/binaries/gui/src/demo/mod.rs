@@ -27,6 +27,8 @@ pub(crate) mod plan;
 mod script;
 #[cfg(test)]
 mod stress;
+#[cfg(test)]
+pub(crate) mod summary;
 mod tools;
 mod transcript;
 

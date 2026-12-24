@@ -141,6 +141,7 @@ impl Command {
                     | SessionsCommand::Ls(_)
                     | SessionsCommand::Show(_)
                     | SessionsCommand::Context(_)
+                    | SessionsCommand::Summary(_)
                     | SessionsCommand::Files(_)
                     | SessionsCommand::Search(_)
             ),
@@ -181,6 +182,15 @@ pub(crate) enum SessionsCommand {
     Show(SessionArg),
     /// Show how much of the model's space the conversation uses.
     Context(SessionArg),
+    /// Let the model summarise the older messages and read the summary instead of them. Waits
+    /// until it is written, or prints why it was not.
+    Summarise(SessionsSummarise),
+    /// Show the summary that the model reads instead of the older messages.
+    Summary(SessionArg),
+    /// Let the model read the older messages again instead of the summary.
+    UndoSummary(SessionArg),
+    /// Use an undone summary again.
+    RedoSummary(SessionArg),
     /// List a session's scratch folder, or write one of its files to stdout.
     Files(SessionsFiles),
     /// Rename a session.
@@ -193,6 +203,15 @@ pub(crate) enum SessionsCommand {
     Delete(SessionsDelete),
     /// Search session titles.
     Search(SessionsSearch),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SessionsSummarise {
+    /// The session.
+    pub(crate) session: SessionId,
+    /// What the summary should pay attention to.
+    #[arg(long, default_value = "")]
+    pub(crate) focus: String,
 }
 
 #[derive(Debug, Args)]

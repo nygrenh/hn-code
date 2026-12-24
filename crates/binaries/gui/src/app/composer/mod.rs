@@ -4,8 +4,8 @@ use crate::prelude::*;
 
 use client_state::re_exports::SessionId;
 use client_state::view::{
-    MasterPhase, Mode, MutationKind, OutboxState, PendingState, Q, SessionStatus, SyncState,
-    Target, TurnPhase, WorkStatus,
+    ItemState, MasterPhase, Mode, MutationKind, OutboxState, PendingState, Q, SessionStatus,
+    SyncState, Target, TurnPhase, WorkStatus,
 };
 
 use crate::model::phase_text;
@@ -60,6 +60,14 @@ impl App {
         if let Some(view) = self.model.transcript(id) {
             if let Some(work) = WorkStatus::of(view) {
                 return if work.phase == Some(TurnPhase::Stopping) {
+                    StopControl::Stopping
+                } else {
+                    StopControl::Ready
+                };
+            }
+            if let Some(run) = view.summaries.running() {
+                let row = self.model.queue(id).and_then(|queue| queue.row(run.item));
+                return if row.is_some_and(|row| row.item.state == ItemState::Stopping) {
                     StopControl::Stopping
                 } else {
                     StopControl::Ready

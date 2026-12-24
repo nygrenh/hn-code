@@ -5,7 +5,7 @@ use crate::prelude::*;
 
 use client_state::re_exports::{BlockId, MessageId, SessionId, ToolCallId, TurnId};
 use client_state::view::{Q, TranscriptEntry, TurnView};
-use id_base::PlanId;
+use id_base::{ContextRootId, PlanId, SummaryId};
 
 /// What a row shows, by its own durable id.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -26,6 +26,10 @@ pub(crate) enum RowId {
     PlanWhole(PlanId),
     /// The plan a turn carries out.
     Work(TurnId),
+    /// Where the model reads a summary or a plan instead of the older messages.
+    Root(ContextRootId),
+    /// A summary that is being written, or was not.
+    Summary(SummaryId),
     /// How a turn ended.
     Ending(TurnId),
     /// The files a turn changed, collapsed to one line.

@@ -79,7 +79,8 @@ pub use session::{
 };
 pub use summary::{
     ContextAnchor, ContextChoice, ContextPlace, ContextRootView, ContextSeed, KeptMessageView,
-    SummariesView, SummaryProblem, SummarySpent, SummaryState, SummaryView,
+    RootStanding, SummariesView, SummaryMark, SummaryProblem, SummarySpent, SummaryState,
+    SummaryView,
 };
 pub use tool::{
     ApprovalCardState, ApprovalResolution, ApprovalView, ChildSummaryView, DiffFileView,

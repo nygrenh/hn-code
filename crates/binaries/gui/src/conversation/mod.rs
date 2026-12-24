@@ -119,6 +119,7 @@ fn transcript<'a>(
             work: client_state::view::WorkStatus::of(view),
             regenerate: branch::regenerate_target(view),
             plans: plan_cx(app, l, view),
+            summaries: &app.summaries,
             edit: app.layers.resend(),
         };
         let positions = view.branch_positions();
@@ -264,10 +265,20 @@ fn frame(app: &App, l: Ctx, view: &SessionView, turns: &[&TurnView]) -> std::rc:
                 .and_then(|prepared| prepared.turn(turn))
                 .map_or_else(|| Estimate::of(turn), |turn| turn.estimate())
                 .height(l, width)
+                + marks_height(l, prepared.map(AsRef::as_ref), turn)
         })
     };
     let ids = turns.iter().map(|turn| turn.id).collect();
     app.scroll.frame(ids, estimate, span(app, l), pinned)
+}
+
+/// The likely height of the summary markers of `turn`.
+fn marks_height(l: Ctx, prepared: Option<&prepared::PreparedSession>, turn: &TurnView) -> f32 {
+    // A closed marker: its title, two lines and the buttons.
+    let rows = [Control::Md, Control::Md, Control::Md, Control::Md];
+    let marks = prepared.map_or(0, |it| it.summaries().marks(turn.id).len());
+    let height: f32 = rows.into_iter().map(|row| l.control(row)).sum();
+    height * f32::from(u16::try_from(marks).unwrap_or(u16::MAX))
 }
 
 /// What the empty message field says.
@@ -400,9 +411,15 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     };
     let pending = app
         .active
-        .and_then(|id| pending::view(app, l, id))
-        .map(|lines| {
-            container(lines)
+        .map(|id| {
+            (
+                pending::view(app, l, id),
+                crate::summaries::left_out(app, l),
+            )
+        })
+        .filter(|(lines, left_out)| lines.is_some() || left_out.is_some())
+        .map(|(lines, left_out)| {
+            container(column![left_out, lines].spacing(l.space(Spacing::Sm)))
                 .max_width(l.extent(Extent::Column))
                 .padding(iced::padding::horizontal(l.space(gutter(l))).bottom(l.space(Spacing::Sm)))
         });

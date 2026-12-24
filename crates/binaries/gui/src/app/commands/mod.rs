@@ -40,6 +40,8 @@ pub(crate) enum CommandId {
     NextApproval,
     Send,
     Stop,
+    /// Asks for a summary of the open session.
+    Summarise,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -151,7 +153,8 @@ impl CommandId {
             | Self::Defaults
             | Self::SessionSettings(_)
             | Self::ScratchFiles(_)
-            | Self::ConnectDevice => None,
+            | Self::ConnectDevice
+            | Self::Summarise => None,
         }
     }
 
@@ -444,6 +447,13 @@ impl App {
                 String::new(),
                 self.stop_blocked().map_or(ok, Availability::Disabled),
             ),
+            Summarise => (
+                Glyph(Icon::Fold),
+                Sessions,
+                client_present::summarise_label().into(),
+                client_present::summarise_effect().into(),
+                self.summarise_blocked().map_or(ok, Availability::Disabled),
+            ),
         };
         Command {
             lead,
@@ -512,6 +522,7 @@ impl CommandId {
             Self::PaneMenu => Message::PaneMenu,
             Self::Send => Message::Send,
             Self::Stop => Message::Stop,
+            Self::Summarise => Message::Summary(crate::summaries::SummaryMsg::Ask(None)),
             Self::NextApproval => Message::Approval(crate::approvals::ApprovalMsg::Next),
             Self::MaximizePane(pane) => Message::PaneMaximize(pane),
             Self::Session(id) => Message::SelectSession(id),
@@ -579,6 +590,10 @@ impl App {
         }
         match id {
             // Send is the composer's one filled action; Stop is a labelled secondary.
+            CommandId::Summarise => {
+                let tip = tip.detail(command.detail);
+                Action::icon_only(glyph, tip, ActionKind::Ghost, state)
+            }
             CommandId::Send => Action::icon_only(glyph, tip, ActionKind::Primary, state),
             CommandId::Stop => Action::new("Stop", ActionKind::Secondary, state)
                 .icon(glyph)
@@ -607,7 +622,7 @@ mod tests {
                 | MaximizePane(_) | PaneMenu | ApplyLayout(_) | SaveLayout | ToggleTheme
                 | ToggleSidebar | Settings | Profiles | AddMaster | NewSession | Defaults
                 | SessionSettings(_) | ScratchFiles(_) | ConnectDevice | NextApproval | Send
-                | Stop => false,
+                | Stop | Summarise => false,
             }
         }
 
@@ -741,6 +756,7 @@ mod tests {
             NextApproval,
             Send,
             Stop,
+            Summarise,
         ];
         let mut icons = Vec::new();
         for id in commands.into_iter().chain(Pane::ALL.map(TogglePane)) {

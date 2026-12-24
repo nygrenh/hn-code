@@ -9,8 +9,6 @@ workspace = true
 
 [dependencies]
 client-state = { workspace = true }
+id-base = { workspace = true }
 time = { workspace = true }
 time-base = { workspace = true }
-
-[dev-dependencies]
-id-base = { workspace = true }

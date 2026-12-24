@@ -80,7 +80,7 @@ fn toggle(app: &mut App, row: RowId) {
 }
 
 /// Draws `app` in both themes and sizes and returns the texts of the last one.
-pub(super) fn texts(app: &mut App, name: &str) -> Vec<String> {
+pub(in crate::tests) fn texts(app: &mut App, name: &str) -> Vec<String> {
     let mut texts = Vec::new();
     for (size, (width, height)) in [("wide", WIDE), ("narrow", NARROW)] {
         app.viewport = iced::Size::new(f32::from(width), f32::from(height));
@@ -126,7 +126,7 @@ fn no_middle_dot(probe: &Measure, name: &str) {
 }
 
 #[track_caller]
-pub(super) fn expect(texts: &[String], wanted: &[&str]) {
+pub(in crate::tests) fn expect(texts: &[String], wanted: &[&str]) {
     for wanted in wanted {
         assert!(
             texts.iter().any(|text| text.contains(wanted)),
@@ -136,7 +136,7 @@ pub(super) fn expect(texts: &[String], wanted: &[&str]) {
 }
 
 #[track_caller]
-pub(super) fn expect_none(texts: &[String], unwanted: &[&str]) {
+pub(in crate::tests) fn expect_none(texts: &[String], unwanted: &[&str]) {
     for unwanted in unwanted {
         assert!(
             !texts.iter().any(|text| text.contains(unwanted)),
@@ -319,7 +319,7 @@ fn the_space_shows_as_a_number_with_a_mark() {
     for (name, used, level, figure, advice) in [
         ("near", 86_000, UsageLevel::Near, "67% !", "67% used"),
         ("due", 100_000, UsageLevel::Due, "78% !", "oldest messages"),
-        ("full", 112_000, UsageLevel::Full, "87% x", "new session"),
+        ("full", 112_000, UsageLevel::Full, "87% x", "Summarise the"),
     ] {
         let mut app = with_usage(|held| {
             *held = ContextUsage {

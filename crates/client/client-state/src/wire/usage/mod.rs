@@ -46,6 +46,7 @@ pub(crate) fn context_usage(usage: ContextUsageW) -> ContextUsage {
             conversation: usage.parts.conversation,
             latest_results: usage.parts.latest_results,
         },
+        reads_from: usage.reads_from_turn_id,
         head_seq: usage.head_seq,
         leaf: usage.leaf_turn_id,
         root: usage.context_root_id,

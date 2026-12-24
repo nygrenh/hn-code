@@ -4,9 +4,8 @@ use crate::prelude::*;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ApprovalId, DeviceId, EnvironmentIdentity, SessionId};
 use client_state::view::{
-    AllowRule, ApprovalDecision, ApprovalFilter, ApprovalSummaryView, BlobText, BlobTextStep,
-    DiffSummaryView, Intent, IntentReply, Mutation, Q, ReadRequest, ToolArgsOf, ToolArgsText,
-    ToolEffect,
+    AllowRule, ApprovalDecision, ApprovalFilter, ApprovalSummaryView, BlobTextStep, Intent,
+    IntentReply, Mutation, Q, ReadRequest, ToolArgsOf, ToolArgsText, ToolEffect,
 };
 use serde_json::json;
 
@@ -100,7 +99,9 @@ async fn list_on(
             read.args = Some(exact_args(client, master, &approval).await?);
         }
         if let Some(diff) = approval.proposed_diff.as_ref().filter(|_| full) {
-            read.diff = Some(stored_diff(client, approval.session, diff).await?);
+            let failed = "the approval's change could not be read";
+            read.diff =
+                Some(super::stored_text(client, approval.session, &diff.blob, failed).await?);
         }
         rows.push((approval, read));
     }
@@ -130,28 +131,6 @@ async fn exact_args(
             BlobTextStep::Read(read) => read,
         };
         let IntentReply::ToolArgs(range) = client.request(Intent::Read(read)).await? else {
-            return Err(unexpected());
-        };
-        step = reader.push(range).map_err(invalid)?;
-    }
-}
-
-/// Reads the stored diff of one approval, checked against its digest.
-async fn stored_diff(
-    client: &mut Client,
-    session: Q<SessionId>,
-    diff: &DiffSummaryView,
-) -> Result<String, Error> {
-    let invalid = |error| cli_err!(Runtime, "the approval's change could not be read", error);
-    let chunk = super::blob_chunk(client, session.master())?;
-    let mut reader = BlobText::new(session, diff.blob.clone(), chunk).map_err(invalid)?;
-    let mut step = reader.start().map_err(invalid)?;
-    loop {
-        let read = match step {
-            BlobTextStep::Done(text) => return Ok(text),
-            BlobTextStep::Read(read) => read,
-        };
-        let IntentReply::BlobChunk(range) = client.request(Intent::Read(read)).await? else {
             return Err(unexpected());
         };
         step = reader.push(range).map_err(invalid)?;

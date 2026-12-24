@@ -43,6 +43,7 @@ mod plan;
 mod queue;
 mod screen;
 mod spill;
+mod summary;
 mod terminal;
 mod text;
 mod tool;

@@ -95,6 +95,9 @@ pub(crate) fn session_parts(
             |phase| turn_phase(phase).headline(Case::Lower),
         );
         parts.push(format!("{phase} ({})", clock.when(now, work.since)));
+    } else if let Some(run) = view.summaries.running() {
+        let since = clock.when(now, run.started_at);
+        parts.push(format!("summarising earlier messages ({since})"));
     } else {
         parts.push(session_status(view.status).headline(Case::Lower));
     }
@@ -110,6 +113,8 @@ pub(crate) fn session_parts(
     }
     if steering && client_present::runs_script(view) {
         parts.push(client_present::steer_pending().to_owned());
+    } else if view.summaries.running().is_some() {
+        parts.push(String::from("Esc stop"));
     } else if view.status == SessionStatus::Running {
         parts.push(String::from("Esc stop   Alt-Enter send during response"));
     }

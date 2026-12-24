@@ -73,6 +73,7 @@ fn proposed(body: &str) -> SessionView {
             conversation: 47_000,
             latest_results: 0,
         },
+        reads_from: None,
         head_seq: 0,
         leaf: view.active_leaf,
         root: None,

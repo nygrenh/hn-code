@@ -278,13 +278,24 @@ impl App {
         }
         let Some(session) = self.active else { return };
         let markdown = self.input.text().trim().to_owned();
+        if let Some(ask) = client_present::summarise_text(&markdown) {
+            let sent = self.summarise_typed(session, ask);
+            self.sent(session, sent);
+            return;
+        }
         let intent = Intent::Mutate(Mutation::SendTurn {
             session,
             markdown,
             overrides: self.turn_overrides(session),
             delivery: Delivery::NextTurn,
         });
-        match self.try_submit(intent) {
+        let sent = self.try_submit(intent);
+        self.sent(session, sent);
+    }
+
+    /// Empties the composer once its text was sent, or says why it was not.
+    fn sent(&mut self, session: Q<SessionId>, sent: Result<IntentId, Error>) {
+        match sent {
             Ok(_) => {
                 self.send_failure = None;
                 self.input = text_editor::Content::new();

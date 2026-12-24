@@ -37,6 +37,7 @@ pub(crate) fn usage(leaf: Option<TurnId>, root: Option<ContextRootId>) -> Contex
             conversation: 80_000,
             latest_results: 0,
         },
+        reads_from_turn_id: leaf,
         head_seq: 2,
         leaf_turn_id: leaf,
         context_root_id: root,
@@ -68,6 +69,8 @@ fn a_value_is_stale_once_its_leaf_or_root_is_not_the_views() {
     assert!(harness.session_view().context_usage().is_none());
     push(&mut harness, sub, usage(None, None));
     assert_eq!(freshness(&harness), UsageFreshness::Current);
+    let view = harness.session_view();
+    assert_eq!(view.context_usage().unwrap().0.reads_from, None);
 
     feed(&mut harness, &|chain| {
         chain.event(turn_started(TURN, None, None))
@@ -75,6 +78,8 @@ fn a_value_is_stale_once_its_leaf_or_root_is_not_the_views() {
     assert_eq!(freshness(&harness), UsageFreshness::Stale, "another leaf");
     push(&mut harness, sub, usage(Some(TURN), None));
     assert_eq!(freshness(&harness), UsageFreshness::Current);
+    let view = harness.session_view();
+    assert_eq!(view.context_usage().unwrap().0.reads_from, Some(TURN));
 
     feed(&mut harness, &|chain| {
         chain.event(

@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use session::{AutoHold, ContextStart};
+use session::{AutoHold, ContextStart, re_exports::TurnId};
 
 use super::{
     ASSUMED_BYTES_PER_TOKEN, ContextInput, ContextWindow,
@@ -112,6 +112,8 @@ pub struct ContextUsage {
     pub cached: Option<u64>,
     /// What the used tokens are for.
     pub parts: UsageParts,
+    /// The oldest turn the request holds, when older ones no longer fit and are left out.
+    pub reads_from: Option<TurnId>,
 }
 
 impl ContextUsage {
@@ -187,6 +189,7 @@ pub(super) fn measure(input: &ContextInput<'_>, selection: &Selection) -> Contex
         level,
         cached: sample::latest(view, input.model).map(|call| call.usage.usage.cache_read),
         parts: parts(selection, used.tokens, tokens),
+        reads_from: selection.reads_from,
     }
 }
 

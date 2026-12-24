@@ -329,6 +329,10 @@ hn-code sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent] 
 hn-code sessions setup
 hn-code sessions show <session>
 hn-code sessions context <session>
+hn-code sessions summarise <session> [--focus <text>]
+hn-code sessions summary <session>
+hn-code sessions undo-summary <session>
+hn-code sessions redo-summary <session>
 hn-code sessions files <session> [<path>]
 hn-code sessions rename <session> <title>
 hn-code sessions archive <session>
@@ -348,7 +352,9 @@ does not send a model request.
 
 When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master. When a connection attempt fails and no cached list can stand in, the command exits 4 at once instead of waiting for `--timeout`.
 
-`context` prints how much of the model's space the conversation uses: the share, what uses it, what is left and what is kept for the reply. A number that rests on an estimate says "about". Without a known window size there is no share. With `--json` it prints `{"context": …}` with `used_tokens`, `exact`, `window` (`tokens`, `source`, `used_percent`; `null` when unknown), `level` (`plenty`, `near`, `due`, `full` or `unknown`), `reply_reserve_tokens`, `cached_tokens` and `parts`; `context` is `null` until the master has measured it.
+`context` prints how much of the model's space the conversation uses: the share, what uses it, what is left and what is kept for the reply. A number that rests on an estimate says "about". Without a known window size there is no share. With `--json` it prints `{"context": …}` with `used_tokens`, `exact`, `window` (`tokens`, `source`, `used_percent`; `null` when unknown), `level` (`plenty`, `near`, `due`, `full` or `unknown`), `reply_reserve_tokens`, `cached_tokens`, `reads_from_turn` and `parts`; `context` is `null` until the master has measured it. When the oldest messages no longer fit, the model does not read them: the text says so and what to do, and `reads_from_turn` names the first turn that is still read (`null` when all are).
+
+`summarise` lets the session's model summarise the older messages, and from then on it reads the summary instead of them. The history stays. `--focus` says what the summary should pay attention to. The command waits until the summary is written; Ctrl-C ends the wait, not the summary, which `hn-code stop` ends. It exits 8 when none could be written, 9 when it was stopped and 10 when it was interrupted; nothing is removed then. It exits 5 with the reason when there is nothing to summarise. `summary` prints the summary, who wrote it and which messages the model still reads word for word. `undo-summary` lets the model read the older messages again, and `redo-summary` takes that back, until the next message is sent. With `--json`, `summarise` prints `{"run", "root", "session_cost_usd", "replayed"}` and `summary` prints `{"root": …}` with the `text`; `root` is `null` when there is none.
 
 `files` reads the session's scratch folder, where the model's scripts keep temporary files. Without a path, or with the path of a folder, it lists all entries: name, kind, size and time of the last change. With the path of a file it writes the file to stdout:
 
@@ -420,7 +426,9 @@ hn-code follow --session <id> [--replay-only | --stream]
 
 `follow` prints the transcript as it commits. `--stream` also prints live records once each, in arrival order: text deltas, tool and workspace-action output (`output`, UTF-8 text with byte offsets), tool-argument text (`tool_args_delta`) and gaps; it implies NDJSON.
 
-With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `cut`, `message`, `provider_detail` (the provider's own error text, untrusted and only for quoting) and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). The inline TUI shows the same usage as a dim line under the finished turn.
+With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `cut`, `message`, `provider_detail` (the provider's own error text, untrusted and only for quoting) and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). `session_cost_usd` is what the whole session cost when the record was printed, summaries and all branches included. The inline TUI shows the same usage as a dim line under the finished turn, with the session's cost at the end.
+
+A summary prints a `summary` record at the place from where the model reads it. Its `root` has the `text`, `kept_messages`, the `run` that wrote it and `standing` (`in_use`, `replaced` or `undone`). A summary that was not written prints `summary_failed` with its `run`, whose `problem` says why.
 
 A turn whose last reply was cut off has the outcome `cut_off` and a `cut` object; `cut` is `null` for every other outcome. Its `reason` is `output_limit` or `content_filter`. For an output limit it also has `output_tokens`, `reasoning_tokens`, `limit` (`profile`, `context_window`, `provider` or `unknown`: whose limit it was) and `limit_tokens` (`null` when not known). What the reply wrote is kept, nothing is retried, and the next message continues the conversation.
 
@@ -537,23 +545,23 @@ hn-code exec <session> [--cwd <dir>] [--timeout-s <seconds>] [--wait] -- <argv>.
 
 ## Exit codes
 
-| code | meaning                                                                                            |
-| ---- | -------------------------------------------------------------------------------------------------- |
-| 0    | success; with `--wait`, the turn or workspace action succeeded                                     |
-| 1    | internal failure (runtime, terminal, protocol)                                                     |
-| 2    | usage error: bad arguments or no master/session to act on                                          |
-| 3    | local configuration or store failure (`client.db`, key store)                                      |
-| 4    | the master could not be reached, or refuses this device                                            |
-| 5    | the master rejected the request                                                                    |
-| 6    | pairing failed                                                                                     |
-| 7    | the deadline passed; a change may or may not have been applied                                     |
-| 8    | `--wait`: the turn or workspace action failed; `projects env capture`: the capture failed          |
-| 9    | `--wait`: the turn or workspace action was stopped; `projects env capture`: it was cancelled       |
-| 10   | `--wait`: the turn or workspace action was interrupted; `projects env capture`: the master stopped |
-| 11   | `approve`/`deny`: the approval was already resolved                                                |
-| 12   | conflict: nothing changed (see below)                                                              |
-| 13   | `--wait`: the turn's last reply was cut off, by an output limit or the content filter              |
-| 130  | interrupted by Ctrl-C                                                                              |
+| code | meaning                                                                                                                                 |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | success; with `--wait`, the turn or workspace action succeeded                                                                          |
+| 1    | internal failure (runtime, terminal, protocol)                                                                                          |
+| 2    | usage error: bad arguments or no master/session to act on                                                                               |
+| 3    | local configuration or store failure (`client.db`, key store)                                                                           |
+| 4    | the master could not be reached, or refuses this device                                                                                 |
+| 5    | the master rejected the request                                                                                                         |
+| 6    | pairing failed                                                                                                                          |
+| 7    | the deadline passed; a change may or may not have been applied                                                                          |
+| 8    | `--wait`: the turn or workspace action failed; `projects env capture`: the capture failed; `sessions summarise`: no summary was written |
+| 9    | `--wait`: the turn or workspace action was stopped; `projects env capture`: it was cancelled                                            |
+| 10   | `--wait`: the turn or workspace action was interrupted; `projects env capture`: the master stopped                                      |
+| 11   | `approve`/`deny`: the approval was already resolved                                                                                     |
+| 12   | conflict: nothing changed (see below)                                                                                                   |
+| 13   | `--wait`: the turn's last reply was cut off, by an output limit or the content filter                                                   |
+| 130  | interrupted by Ctrl-C                                                                                                                   |
 
 Exit 12 covers every refused precondition and lost race:
 
@@ -590,7 +598,9 @@ With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on s
 
 In the queue panel, `↑`/`k` and `↓`/`j` select an item, `K`/`J` move it up or down, `s` toggles steer, `c` or Delete cancels it, and Esc leaves the panel. When a change loses a race against another client, `r` rebases it on the current item and `d` discards it.
 
-The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|default` and `/model <profile name or id>|default`; `/mode` and `/model` apply to the next turn only. `/plan` is short for `/mode plan`. `/context` prints how much of the model's space is used and by what; the status line shows it as `space 41%`.
+The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|default` and `/model <profile name or id>|default`; `/mode` and `/model` apply to the next turn only. `/plan` is short for `/mode plan`. `/context` prints how much of the model's space is used and by what; the status line shows it as `space 41%`. When the oldest messages no longer fit and the model does not read them, both say so.
+
+`/summarise` lets the model summarise the older messages and read the summary instead of them; words after it say what the summary should pay attention to. While it is written the status line says so, and Esc or `/stop` stops it. A marker in the scrollback then says from where the model reads the summary. `/summary` prints the text and what the model still reads word for word. `/summary undo` lets the model read the older messages again, and `/summary redo` takes that back, until the next message is sent.
 
 `/files` lists the session's scratch folder, and `/files <path>` lists a folder in it or prints a file. A long folder or file is printed in parts: the last line says how much was shown, and `/more` prints the next part. They print into the scrollback, so the terminal's own scrolling and search work on them. When a plan names a file as `$HN_CODE_SCRATCH/<path>` or by its absolute path, the line below the plan gives the command that opens it.
 

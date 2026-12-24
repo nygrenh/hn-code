@@ -108,7 +108,7 @@ pub(crate) async fn enqueue_turn(
             Ok(finished_turn(view, item_id).map(|(turn, finish)| {
                 (
                     finish.clone(),
-                    turn_json(turn, finish, &reply_text(&own)),
+                    turn_json(view, (turn, finish), &reply_text(&own)),
                     turn.profile,
                 )
             }))
@@ -157,7 +157,11 @@ pub(crate) fn auth_hint(profile: Option<&str>) -> String {
     }
 }
 
-fn turn_json(turn: &TurnView, finish: &TurnFinish, text: &str) -> serde_json::Value {
+fn turn_json(
+    view: &SessionView,
+    (turn, finish): (&TurnView, &TurnFinish),
+    text: &str,
+) -> serde_json::Value {
     let mut fields = serde_json::Map::from_iter([
         (String::from("outcome"), json!(finish.outcome.wire_name())),
         (
@@ -176,6 +180,7 @@ fn turn_json(turn: &TurnView, finish: &TurnFinish, text: &str) -> serde_json::Va
         (String::from("text"), json!(text)),
     ]);
     fields.extend(output::usage_fields(turn));
+    fields.insert(String::from("session_cost_usd"), output::session_cost(view));
     serde_json::Value::Object(fields)
 }
 

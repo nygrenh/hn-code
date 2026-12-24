@@ -123,8 +123,12 @@ pub(super) fn footer<'a>(
 ) -> Option<Element<'a, Message>> {
     let l = cx.look;
     let nav = position.and_then(|position| nav(cx, turn, position));
-    let (line, served) =
-        super::ending::meta(l, turn).map_or((None, None), |meta| (Some(meta.line), meta.served));
+    let total = cx
+        .prepared
+        .filter(|_| cx.plans.view.active_leaf == Some(turn.id))
+        .and_then(|prepared| prepared.summaries().cost.as_deref());
+    let (line, served) = super::ending::meta(l, turn, total)
+        .map_or((None, None), |meta| (Some(meta.line), meta.served));
     if nav.is_none() && line.is_none() {
         return None;
     }

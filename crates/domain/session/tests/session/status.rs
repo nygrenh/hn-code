@@ -4,7 +4,10 @@ use hn_code_session::{
     CompletionPath, ErrorReason, SessionStatus, StatusInputs, derive_status, error_mark_from_rows,
     re_exports::{FailureClass, ItemState},
 };
-use work_queue::{Delivery, EnqueueCommand, Lane, TurnOverrides};
+use work_queue::{
+    Delivery, EnqueueCommand, FinishOutcome, ItemKind, ItemPayload, Lane, TurnOverrides,
+    TurnPayload,
+};
 
 use crate::fixtures::{Harness, at, turn_payload};
 
@@ -225,21 +228,60 @@ fn the_error_mark_can_be_recomputed_from_rows() {
     let finished = at(100);
     assert_eq!(error_mark_from_rows(None, None), None);
     assert_eq!(
-        error_mark_from_rows(Some((&failed, finished)), Some(at(50))),
+        error_mark_from_rows(Some((ItemKind::Turn, &failed, finished)), Some(at(50))),
         Some(ErrorReason::Failed)
     );
     assert_eq!(
-        error_mark_from_rows(Some((&interrupted, finished)), None),
+        error_mark_from_rows(Some((ItemKind::Turn, &interrupted, finished)), None),
         Some(ErrorReason::Interrupted)
     );
     assert_eq!(
-        error_mark_from_rows(Some((&failed, finished)), Some(at(101))),
+        error_mark_from_rows(Some((ItemKind::Turn, &failed, finished)), Some(at(101))),
         None
     );
     assert_eq!(
-        error_mark_from_rows(Some((&ItemState::Succeeded, finished)), None),
+        error_mark_from_rows(
+            Some((ItemKind::Turn, &ItemState::Succeeded, finished)),
+            None
+        ),
         None
     );
+}
+
+#[test]
+fn a_refusal_or_a_failed_summary_does_not_make_the_session_look_broken() {
+    let failed = |class| ItemState::Failed {
+        class,
+        message: None,
+    };
+    let summarise = ItemPayload::Turn(TurnPayload::Summarise { focus: None });
+    for (payload, class) in [
+        (turn_payload(), FailureClass::Rejected),
+        (summarise.clone(), FailureClass::NoProfile),
+        (summarise, FailureClass::SummaryFailed),
+    ] {
+        let mut harness = Harness::new();
+        let kind = payload.kind();
+        let item = harness.enqueue(payload);
+        let outcome = FinishOutcome::Failed {
+            class,
+            message: None,
+        };
+        let by = harness.by();
+        let queue = harness.session.queue();
+        let mutations = queue.claim_and_finish(item, outcome, by).unwrap();
+        let commit = harness.build(|builder, _| {
+            builder.queue_all(mutations);
+            Ok(())
+        });
+        harness.commit(commit.unwrap());
+        assert_eq!(status(&harness), SessionStatus::Idle);
+        let row = failed(class);
+        assert_eq!(
+            error_mark_from_rows(Some((kind, &row, at(100))), None),
+            None
+        );
+    }
 }
 
 #[test]

@@ -8,10 +8,10 @@ use client_present::{ToolKind, tool_kind};
 use client_state::re_exports::{ApprovalId, BlockId, ItemId, MessageId, ToolCallId, TurnId};
 use client_state::view::{
     ApprovalCardState, ApprovalView, BlockState, BlockView, ContentView, OpenBlock, SessionView,
-    ToolCallState, ToolCallView, ToolStatus, TranscriptEntry, TurnState, TurnView,
-    WorkspaceActionState,
+    SummaryMark, SummaryState, ToolCallState, ToolCallView, ToolStatus, TranscriptEntry, TurnState,
+    TurnView, WorkspaceActionState,
 };
-use id_base::PlanId;
+use id_base::{ContextRootId, PlanId, SummaryId};
 use serde_json::{Value, json};
 
 use super::content_text;
@@ -29,6 +29,8 @@ enum Emitted {
     Action(ItemId),
     TurnFinished(TurnId),
     Plan(PlanId),
+    Run(SummaryId),
+    Root(ContextRootId),
 }
 
 /// Final transcript units as NDJSON records, each exactly once.
@@ -105,7 +107,8 @@ impl JsonSink {
             if self.emitted.insert(Emitted::TurnStarted(turn.id)) {
                 records.push(turn_started(turn));
             }
-            for entry in &turn.entries {
+            for (index, entry) in turn.entries.iter().enumerate() {
+                self.summaries(view, turn, Some(index), &mut records);
                 match entry {
                     TranscriptEntry::User(message) => {
                         if self.emitted.insert(Emitted::Message(message.message_id)) {
@@ -145,6 +148,7 @@ impl JsonSink {
                     }
                 }
             }
+            self.summaries(view, turn, Some(turn.entries.len()), &mut records);
             let TurnState::Finished(finish) = &turn.state else {
                 return records;
             };
@@ -173,6 +177,7 @@ impl JsonSink {
                     ),
                 ]);
                 record.extend(output::usage_fields(turn));
+                record.insert(String::from("session_cost_usd"), output::session_cost(view));
                 records.push(Value::Object(record));
             }
             for plan in view.plans.all.iter().filter(|plan| plan.turn == turn.id) {
@@ -180,8 +185,36 @@ impl JsonSink {
                     records.push(json!({ "type": "plan", "plan": output::plan(view, plan) }));
                 }
             }
+            self.summaries(view, turn, None, &mut records);
         }
         records
+    }
+
+    /// What starts or failed to start at one place of `turn`; `index` is that of the next entry.
+    fn summaries(
+        &mut self,
+        view: &SessionView,
+        turn: &TurnView,
+        index: Option<usize>,
+        records: &mut Vec<Value>,
+    ) {
+        let marks = view.summaries.marks();
+        let marks =
+            marks.filter(|(place, _)| place.turn == turn.id && place.index_in(turn) == index);
+        for (_, mark) in marks {
+            let record = match mark {
+                SummaryMark::Run(run) => (run.state != SummaryState::Running
+                    && self.emitted.insert(Emitted::Run(run.id)))
+                .then(|| json!({ "type": "summary_failed", "run": output::summary_run(run) })),
+                SummaryMark::Root(root) => self.emitted.insert(Emitted::Root(root.id)).then(|| {
+                    let text = client_present::root_text(view, root);
+                    let text = text.as_ref().map(content_text);
+                    let root = output::context_root(view, root, text.as_deref());
+                    json!({ "type": "summary", "root": root })
+                }),
+            };
+            records.extend(record);
+        }
     }
 }
 

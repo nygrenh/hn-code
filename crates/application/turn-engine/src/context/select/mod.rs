@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use agent::{ChatMessage, MAX_CHAT_REQUEST_BYTES};
-use session::BranchTurn;
+use session::{BranchTurn, re_exports::TurnId};
 
 use super::{
     ContextInput, byte_count, notes, parent,
@@ -19,6 +19,8 @@ pub(super) struct Selection {
     pub(super) turns: u32,
     /// Whether older turns were left out.
     pub(super) trimmed: bool,
+    /// The oldest included turn, when older ones were left out.
+    pub(super) reads_from: Option<TurnId>,
     /// Bytes of the system prompt and the tools.
     pub(super) instructions: u64,
     /// Bytes of the notes that open turns.
@@ -80,6 +82,7 @@ pub(super) fn select(input: &ContextInput<'_>, scope: Scope) -> Result<Selection
     let mut selected: Vec<Opened> = Vec::new();
     // The mode of the oldest selected turn, which it needs once it is the first one sent.
     let mut first_mode = None;
+    let mut first_turn = None;
     let mut trimmed = input.view.trimmed;
     let mut before = input.view.view.turns.as_slice();
     while let Some((turn, older)) = before.split_last() {
@@ -135,6 +138,7 @@ pub(super) fn select(input: &ContextInput<'_>, scope: Scope) -> Result<Selection
         };
         used = used.saturating_add(opened.bytes());
         first_mode = Some(mode);
+        first_turn = Some(turn.turn.turn_id);
         selected.push(opened);
         before = older;
     }
@@ -158,6 +162,7 @@ pub(super) fn select(input: &ContextInput<'_>, scope: Scope) -> Result<Selection
         messages,
         turns,
         trimmed,
+        reads_from: first_turn.filter(|_| trimmed),
         instructions,
         root,
         steps,

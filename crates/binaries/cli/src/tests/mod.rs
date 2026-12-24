@@ -25,6 +25,7 @@ mod scratch;
 mod script;
 mod secrets;
 mod store;
+mod summaries;
 mod terminal;
 mod tools;
 mod transcript;

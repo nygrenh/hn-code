@@ -102,7 +102,7 @@ pub(crate) fn route(event: &Event, viewer: &Viewer, _model: &Model) -> Delivery 
                 card(Urgency::Passing, Severity::Warning)
             }
         },
-        Event::Hint(_) => card(Urgency::Passing, Severity::Warning),
+        Event::Hint(_) | Event::Refused(..) => card(Urgency::Passing, Severity::Warning),
         Event::Undo(_) => card(Urgency::Passing, Severity::Info),
     }
 }

@@ -1,4 +1,4 @@
-//! Composer slash commands: `/quit`, `/stop`, `/context`, `/files`, plans, and per-turn `/mode` and
+//! Composer slash commands: `/quit`, `/stop`, `/context`, `/files`, summaries, plans, and per-turn `/mode` and
 //! `/model`.
 #![expect(
     unused_imports,
@@ -6,6 +6,7 @@
 )]
 use crate::prelude::*;
 
+use client_present::{SummariseText, summarise_text};
 use client_state::re_exports::ProfileId;
 use client_state::view::{Mode, TurnOverrides};
 
@@ -32,6 +33,14 @@ pub(crate) enum Slash {
     AnswerPlan,
     /// Prints how much of the model's space is used.
     Context,
+    /// Asks for a summary.
+    Summarise(SummariseText),
+    /// Prints the summary the model reads.
+    Summary,
+    /// Lets the model read the older messages again.
+    UndoSummary,
+    /// Uses an undone summary again.
+    RedoSummary,
     /// Lists a scratch folder or prints a file; empty for the scratch folder itself.
     Files(String),
     /// Prints the next part of it.
@@ -43,6 +52,9 @@ pub(crate) enum Slash {
 /// The command `text` names, or `None` for a message to send.
 pub(crate) fn parse(text: &str) -> Option<Slash> {
     let text = text.trim();
+    if let Some(ask) = summarise_text(text) {
+        return Some(Slash::Summarise(ask));
+    }
     let command = text.strip_prefix('/')?;
     let mut words = command.split_whitespace();
     let name = words.next().unwrap_or_default();
@@ -71,6 +83,12 @@ pub(crate) fn parse(text: &str) -> Option<Slash> {
             "usage: /plan makes a plan first, /plan answer opens the last plan again",
         )),
         ("context", None, false) => Slash::Context,
+        ("summary", None, false) => Slash::Summary,
+        ("summary", Some("undo"), false) => Slash::UndoSummary,
+        ("summary", Some("redo"), false) => Slash::RedoSummary,
+        ("summary", _, _) => Slash::Unknown(String::from(
+            "usage: /summary prints the summary, /summary undo lets the model read the older messages again, /summary redo uses the summary again; /summarise writes one",
+        )),
         ("more", None, false) => Slash::More,
         ("model", Some("default"), false) => Slash::Model(ModelChoice::Default),
         ("model", Some(model), false) => Slash::Model(
@@ -87,7 +105,7 @@ pub(crate) fn parse(text: &str) -> Option<Slash> {
             }
         )),
         _ => Slash::Unknown(format!(
-            "unknown command /{name}; try /plan, /mode, /model, /context, /files, /stop or /quit"
+            "unknown command /{name}; try /plan, /mode, /model, /context, /summarise, /summary, /files, /stop or /quit"
         )),
     })
 }

@@ -410,6 +410,13 @@ impl ApprovalState {
     }
 }
 
+impl ItemState {
+    /// Whether the item runs no more.
+    pub const fn is_over(self) -> bool {
+        !matches!(self, Self::Queued | Self::Running | Self::Stopping)
+    }
+}
+
 impl ToolEffect {
     /// The effects in a stored bitset, in code order; unknown bits are kept.
     pub(crate) fn from_bits(bits: u32) -> Vec<Self> {

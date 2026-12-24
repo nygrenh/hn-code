@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use client_present::{NextStep, Wording};
 use client_runtime::LocalStoreOperation;
-use client_state::re_exports::MasterId;
+use client_state::re_exports::{MasterId, SessionId};
 use client_state::view::{
-    ClientEvent, IntentFailure, MutationKind, Notification, NotifyKind, Target,
+    ClientEvent, IntentFailure, MutationKind, Notification, NotifyKind, Q, Target,
 };
 
 use crate::app::LinkDown;
@@ -35,6 +35,8 @@ pub(crate) enum Event {
     Local(LocalFailure),
     /// A request to a master failed.
     Request(RequestFailure),
+    /// A master took a request and then refused it, with the reason.
+    Refused(Q<SessionId>, Wording),
     /// The app itself has trouble.
     App(AppTrouble),
     /// An action was refused for a reason the user can fix.
@@ -124,6 +126,7 @@ impl Event {
             Self::Master(master, _) => Some(*master),
             Self::Store(master, _) => *master,
             Self::Request(request) => request.master,
+            Self::Refused(session, _) => Some(session.master()),
             Self::Local(_) | Self::App(_) | Self::Hint(_) | Self::Undo(_) => None,
         }
     }
@@ -152,6 +155,7 @@ impl Event {
                 Wording::label(local.operation.title()).with_detail(local.source.to_string())
             }
             Self::Request(request) => request.wording(),
+            Self::Refused(_, wording) => wording.clone(),
             Self::App(trouble) => trouble.wording(),
             Self::Hint(Hint::UndoUnavailable) => Wording::label("Undo is no longer available"),
             Self::Undo(offer) => plain(offer.label.clone()),

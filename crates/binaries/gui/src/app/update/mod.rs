@@ -96,6 +96,7 @@ impl App {
                 Task::batch([
                     self.exact_observe(*id, status),
                     self.source_observe(*id, status),
+                    self.summary_observe(*id, status),
                 ])
             }
             Message::EventsMissed => self.reads_missed(),
@@ -285,6 +286,7 @@ impl App {
                 self.edit_sync();
                 self.approvals_sync();
                 self.plans.sync(&self.model);
+                self.summaries_sync();
                 self.scroll.stick();
             }
             Message::Started(result) => {
@@ -308,6 +310,7 @@ impl App {
                 self.refresh_permissions();
                 self.open_active();
                 self.approvals_sync();
+                self.summaries_sync();
             }
             Message::ToggleProject(p) => {
                 if !self.collapsed.remove(&p) {
@@ -329,6 +332,7 @@ impl App {
                     self.toggled.insert(key);
                 }
                 self.script_toggled(key);
+                self.summaries_sync();
                 // Following keeps the end in view; otherwise layout holds the view still.
                 self.scroll.stick();
             }
@@ -336,6 +340,7 @@ impl App {
             Message::ToggleTheme => self.appearance.toggle_theme(Instant::now()),
             Message::Approval(m) => return self.approval_update(m),
             Message::Plan(m) => return self.plan_update(m),
+            Message::Summary(m) => return self.summary_update(m),
             Message::ContextDetails(open) => self.context_open = open,
             Message::Script(m) => self.script_update(m),
             Message::Feedback(m) => self.feedback_update(m),
