@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use event_records::re_exports::BlobDigest;
 use id_base::{
-    BlockId, DeviceId, ItemId, MessageId, ProfileId, ProjectId, SessionId, ToolCallId, TurnId,
+    BlockId, ContextRootId, DeviceId, ItemId, MessageId, PlanId, ProfileId, ProjectId, SessionId,
+    ToolCallId, TurnId,
 };
 use time_base::Timestamp;
 
@@ -15,7 +16,9 @@ use super::codes::{
 };
 use super::event::IntegrityFailure;
 use super::money::CostView;
+use super::plan::PlansView;
 use super::tool::{ApprovalView, DiffSummaryView, ToolCallView, WorkspaceActionView};
+use super::usage::ContextUsage;
 
 pub use branch::BranchPosition;
 
@@ -285,6 +288,10 @@ pub struct TurnView {
     pub model: String,
     /// Mode for this turn.
     pub mode: Mode,
+    /// The accepted plan it carries out.
+    pub plan: Option<PlanId>,
+    /// The context root follow-ups start from; `None` reads the whole branch.
+    pub context_root: Option<ContextRootId>,
     /// Who submitted it.
     pub submitted_by: Actor,
     /// When it started.
@@ -437,6 +444,10 @@ pub struct SessionView {
     pub kept_records: Vec<KeptRecordView>,
     /// Execute items, in start order.
     pub workspace_actions: Vec<Arc<WorkspaceActionView>>,
+    /// Every plan of the session, and which one waits.
+    pub plans: PlansView,
+    /// The last measured context usage; [`Self::context_usage`] says whether it still holds.
+    pub context: Option<Box<ContextUsage>>,
 }
 
 impl SessionView {

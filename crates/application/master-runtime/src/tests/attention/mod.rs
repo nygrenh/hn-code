@@ -14,8 +14,10 @@ use work_queue::{Effects, FailureClass, InterruptReason};
 
 use crate::{
     AttentionItem, AttentionKind,
-    attention::{Seen, Transition, transition},
+    attention::{Notices, Seen, Transition, transition},
 };
+
+mod plans;
 
 fn approval() -> ApprovalId {
     ApprovalId::random().expect("entropy")
@@ -60,9 +62,13 @@ fn step(
     transition(
         seen,
         status,
-        turn,
-        notice,
-        notice.filter(|notice| matches!(notice, ApprovalNotice::Requested { .. })),
+        Notices {
+            last_turn: turn,
+            last_approval: notice,
+            oldest_pending: notice
+                .filter(|notice| matches!(notice, ApprovalNotice::Requested { .. })),
+            waiting_plan: None,
+        },
         now(),
     )
     .expect("transition")
@@ -274,18 +280,24 @@ fn resolving_one_of_several_approvals_keeps_waiting_on_the_next_oldest() {
     let opened = transition(
         Seen::fresh(SessionStatus::Running),
         waiting(first, 1),
-        None,
-        None,
-        Some(&first_request),
+        Notices {
+            last_turn: None,
+            last_approval: None,
+            oldest_pending: Some(&first_request),
+            waiting_plan: None,
+        },
         now(),
     )
     .expect("transition");
     let grown = transition(
         opened.seen,
         waiting(first, 2),
-        None,
-        None,
-        Some(&first_request),
+        Notices {
+            last_turn: None,
+            last_approval: None,
+            oldest_pending: Some(&first_request),
+            waiting_plan: None,
+        },
         now(),
     )
     .expect("transition");
@@ -299,9 +311,12 @@ fn resolving_one_of_several_approvals_keeps_waiting_on_the_next_oldest() {
     let next = transition(
         grown.seen,
         waiting(second, 1),
-        None,
-        Some(&answered),
-        Some(&second_request),
+        Notices {
+            last_turn: None,
+            last_approval: Some(&answered),
+            oldest_pending: Some(&second_request),
+            waiting_plan: None,
+        },
         now(),
     )
     .expect("transition");
@@ -318,9 +333,12 @@ fn resolving_one_of_several_approvals_keeps_waiting_on_the_next_oldest() {
     let again = transition(
         next.seen,
         waiting(second, 1),
-        None,
-        Some(&answered),
-        Some(&second_request),
+        Notices {
+            last_turn: None,
+            last_approval: Some(&answered),
+            oldest_pending: Some(&second_request),
+            waiting_plan: None,
+        },
         now(),
     )
     .expect("transition");
@@ -335,9 +353,12 @@ fn a_pending_status_without_its_request_is_an_error() {
         let error = transition(
             Seen::fresh(SessionStatus::Running),
             waiting(oldest, 1),
-            None,
-            None,
-            pending,
+            Notices {
+                last_turn: None,
+                last_approval: None,
+                oldest_pending: pending,
+                waiting_plan: None,
+            },
             now(),
         )
         .expect_err("inconsistent update");

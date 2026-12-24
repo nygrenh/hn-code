@@ -206,6 +206,7 @@ impl App {
                     | IntentReply::Scripts(..)
                     | IntentReply::ToolArgs(..)
                     | IntentReply::ApprovalResponded(..)
+                    | IntentReply::PlanResponded(..)
                     | IntentReply::QueueItemEdited(..)
                     | IntentReply::SessionDeleted(..)
                     | IntentReply::Queue { .. }

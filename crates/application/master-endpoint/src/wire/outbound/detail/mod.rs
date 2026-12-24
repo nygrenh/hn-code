@@ -17,8 +17,8 @@ use session::{AllowRule, ApprovalRecord, ApprovalResolution};
 use work_queue::{AllowMatcher, Effect};
 
 use super::{
-    actor, environment::environment_id, failure_class, millis, queue_actor, session_detail_base,
-    truncate,
+    actor, context_usage, environment::environment_id, failure_class, millis, queue_actor,
+    session_detail_base, truncate,
 };
 
 /// `GetSession`: the index row plus the session database's head and policy.
@@ -37,6 +37,7 @@ pub(crate) fn session_detail(
     detail.policy.approval_timeout_s = readout
         .approval_timeout
         .map(|timeout| u32::try_from(timeout.as_millis() / 1_000).unwrap_or(u32::MAX));
+    detail.context = readout.context.as_ref().map(context_usage);
     detail
 }
 
@@ -187,6 +188,15 @@ pub(crate) fn attention_entry(item: &AttentionItem) -> Option<AttentionEntryW> {
             count: *count,
             tool: tool.clone(),
             args_preview: truncate(args_preview, 512),
+        },
+        AttentionKind::PlanReady {
+            plan_id,
+            turn_id,
+            title,
+        } => protocol::AttentionState::PlanReady {
+            plan_id: *plan_id,
+            turn_id: *turn_id,
+            title: title.clone(),
         },
         AttentionKind::TurnFinished { turn_id } => {
             protocol::AttentionState::TurnFinished { turn_id: *turn_id }

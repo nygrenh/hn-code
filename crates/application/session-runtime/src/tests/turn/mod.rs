@@ -133,9 +133,10 @@ async fn a_provider_failure_records_its_detail_apart_from_the_message() {
 #[tokio::test(flavor = "multi_thread")]
 async fn turn_without_a_profile_fails_no_profile_at_claim() {
     let mut harness = Harness::new(vec![text_round("unused")], config(|_| {})).await;
-    Arc::get_mut(&mut harness.models)
-        .expect("unshared")
-        .no_profile = true;
+    harness
+        .models
+        .no_profile
+        .store(true, std::sync::atomic::Ordering::SeqCst);
     let (handle, _exit) = harness.start().await;
     let item = enqueue(&handle, "hello").await;
     let row = harness.wait_item(item, ItemState::is_terminal).await;

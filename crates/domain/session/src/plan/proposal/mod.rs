@@ -9,8 +9,8 @@ use work_queue::{
 
 use crate::{
     ConflictCurrent, IdSource, IdempotencyRecord, PlanAnswer, PlanChoice, PlanConflict,
-    PlanDecided, PlanDecision, PlanDraft, PlanProposed, PlanStanding, PlannedCommit, Session,
-    convert::queue_error, failure::violated,
+    PlanDecided, PlanDecision, PlanDraft, PlanHead, PlanProposed, PlanStanding, PlannedCommit,
+    Session, convert::queue_error, failure::violated,
 };
 
 impl Session {
@@ -21,6 +21,13 @@ impl Session {
                 if work.plan == plan)
         });
         self.state.tree().standing(plan, starting)
+    }
+
+    /// Returns the plan of the active branch that waits for a decision.
+    pub fn waiting_plan(&self) -> Option<&PlanHead> {
+        let tree = self.state.tree();
+        let newest = tree.newest_plan(tree.active_leaf()?)?;
+        (self.plan_standing(newest.plan_id) == Some(PlanStanding::Proposed)).then_some(newest)
     }
 
     /// Builds the event of a plan the running script `tool_call_id` proposed.

@@ -145,6 +145,8 @@ pub struct SessionDetailView {
     pub approval_timeout: Option<std::time::Duration>,
     /// Live allow-rules of the session policy.
     pub allow_rules: Vec<SessionRuleView>,
+    /// How full the model's context is; `None` when the master could not measure it.
+    pub context: Option<super::ContextUsage>,
 }
 
 /// What a session may do without asking, from its live rules.

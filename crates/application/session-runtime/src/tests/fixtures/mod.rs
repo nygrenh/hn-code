@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -256,8 +256,12 @@ impl MasterResources for FakeResources {
 pub(crate) struct FakeModels {
     provider: Arc<FakeProvider>,
     pub(crate) title: Arc<FakeProvider>,
-    pub(crate) no_profile: bool,
+    pub(crate) no_profile: AtomicBool,
     pub(crate) budget: ContextBudget,
+    /// How often a turn, a title or a measurement asked for a model.
+    pub(crate) resolved: AtomicUsize,
+    /// Lookups wait here while it is closed to them.
+    pub(crate) gate: Semaphore,
 }
 
 impl FakeModels {
@@ -266,7 +270,8 @@ impl FakeModels {
         provider: &Arc<FakeProvider>,
         profile: Option<ProfileId>,
     ) -> Option<ResolvedModel> {
-        profile.filter(|_| !self.no_profile).map(|profile_id| {
+        let none = self.no_profile.load(Ordering::SeqCst);
+        profile.filter(|_| !none).map(|profile_id| {
             let provider: Arc<dyn ModelProvider> = Arc::clone(provider) as _;
             ResolvedModel {
                 choice: ModelChoice {
@@ -287,8 +292,12 @@ impl ModelResolver for FakeModels {
         &self,
         profile: Option<ProfileId>,
     ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>> {
+        self.resolved.fetch_add(1, Ordering::SeqCst);
         let resolved = self.resolved(&self.provider, profile);
-        Box::pin(async move { Ok(resolved) })
+        Box::pin(async move {
+            let _open = self.gate.acquire().await.expect("gate");
+            Ok(resolved)
+        })
     }
 
     fn resolve_title(
@@ -434,8 +443,10 @@ impl Harness {
             models: Arc::new(FakeModels {
                 provider: Arc::clone(&provider),
                 title: Arc::new(FakeProvider::new(title_scripts)),
-                no_profile: false,
+                no_profile: AtomicBool::new(false),
                 budget: ContextBudget::new(1 << 20),
+                resolved: AtomicUsize::new(0),
+                gate: Semaphore::new(1),
             }),
             provider,
             resources: Arc::new(FakeResources::new()),

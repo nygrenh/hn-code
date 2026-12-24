@@ -162,7 +162,10 @@ impl App {
             tracing::warn!(source = %local.source, operation = ?local.operation, "desktop action failed");
         }
         if let Event::Attention(note) = &event
-            && matches!(note.kind, NotifyKind::TurnFinished { .. })
+            && matches!(
+                note.kind,
+                NotifyKind::PlanReady { .. } | NotifyKind::TurnFinished { .. }
+            )
         {
             self.feedback.unseen.mark(note.session, &viewer);
         }

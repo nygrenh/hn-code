@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use observe_base::tracing::debug;
 use protocol::{
-    Corr, DeltaGap, EndReason, Follow, GapTarget, Kind, MAX_BODY, ResetReason, ServerBody,
-    SessionEvents, SessionStatusPush, SubHead, SubId, SubscribeSession, ToolArgsDelta,
+    ContextUsagePush, Corr, DeltaGap, EndReason, Follow, GapTarget, Kind, MAX_BODY, ResetReason,
+    ServerBody, SessionEvents, SessionStatusPush, SubHead, SubId, SubscribeSession, ToolArgsDelta,
     ToolOutputDelta, TurnPhase, TurnProgress, WireBytes, WireCodec, WireEvent,
 };
 use session_runtime::{DeltaTarget, SubscriptionItem, re_exports::EncodedRecord};
@@ -160,11 +160,18 @@ impl Pump {
                     status: outbound::live_status(view.status),
                     pending_approvals: view.pending_approval_count,
                     oldest_approval: view.pending_approval,
+                    waiting_plan: view.waiting_plan,
                     flags: self.flags,
                     head_seq: view.head_seq.get(),
                 };
                 self.state(StateKey::Status, ServerBody::SessionStatusPush(push))
             }
+            SubscriptionItem::Usage(view) => self.state(
+                StateKey::Usage,
+                ServerBody::ContextUsagePush(ContextUsagePush {
+                    usage: outbound::context_usage(&view),
+                }),
+            ),
             SubscriptionItem::BlockSnapshot(snapshot) => {
                 self.blocks.snapshot(&snapshot);
                 let body = super::blocks::wire_snapshot(conn.wire, &snapshot);
@@ -217,7 +224,6 @@ impl Pump {
                         }
                     },
                     round: u16::try_from(round).unwrap_or(u16::MAX),
-                    usage: None,
                 };
                 self.state(
                     StateKey::Progress(turn_id),

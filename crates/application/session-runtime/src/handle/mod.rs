@@ -10,7 +10,10 @@ use tokio::sync::{
 };
 use work_queue::{Actor, EnqueueCommand, StateKind, StopScope, Title, WorkItem};
 
-use crate::{Inbox, IndexWatch, StatusWatch, SubscribeRequest, Subscription};
+use crate::{
+    ContextMeter, Inbox, IndexWatch, StatusWatch, SubscribeRequest, Subscription,
+    context_usage::UsageTarget,
+};
 
 pub use approval::{ApprovalResponded, RespondApprovalRequest};
 pub use blobs::{BlobsCollected, CollectBlobsRequest};
@@ -21,6 +24,7 @@ mod approval;
 mod blobs;
 mod proposal;
 mod queue;
+mod usage;
 
 /// Enqueue a work item (work inbox).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -112,6 +116,10 @@ pub(crate) enum Control {
         session::re_exports::ApprovalId,
         Reply<Option<session::ApprovalRecord>>,
     ),
+    /// What to measure, answered at once; the asker measures.
+    ContextUsage(Reply<(Arc<ContextMeter>, UsageTarget)>),
+    /// The profile behind the session changed.
+    MeasureUsage,
     OpenScript(Reply<Option<session::re_exports::ToolCallId>>),
     Edit(Box<EditRequest>, Reply<Edited>),
     SubscribeQueue(

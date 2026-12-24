@@ -347,6 +347,7 @@ async fn revoke_self(client: &mut Client, master: MasterId) -> Result<(), Error>
         | IntentReply::Scripts(..)
         | IntentReply::ToolArgs(..)
         | IntentReply::ApprovalResponded(..)
+        | IntentReply::PlanResponded(..)
         | IntentReply::QueueItemEdited(..)
         | IntentReply::SessionDeleted(..)
         | IntentReply::Queue { .. }

@@ -30,6 +30,7 @@ impl SessionActor {
     async fn close_steps(&mut self) -> Result<(), Error> {
         self.accepting = false;
         self.admission = None;
+        self.usage.shutdown().await;
         let deadline = Instant::now() + self.config.parts().stop_drain_deadline;
         if let Some(child) = self.turn.as_ref() {
             child.owner.cancel();
@@ -130,6 +131,7 @@ impl SessionActor {
         if let Some(mut job) = self.background.take() {
             let _report = job.owner.shutdown(Instant::now().into_std()).await;
         }
+        self.usage.shutdown().await;
         Err(error)
     }
 }

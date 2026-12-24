@@ -17,11 +17,11 @@ use crate::view::{
     AttemptState, AttemptView, BlobChunkView, BlobRefView, ContentView, CreatedInvite, Delivery,
     DeviceInfoView, DeviceKind, DiffFileView, DiffSummaryView, Effects, FailureClass, FileChange,
     IntentReply, InviteInfoView, InviteLink, ItemKind, ItemState, LaneKind, MasterInfoView, Mode,
-    NotFoundEntity, PageCursor, PairingSecret, Permission, PreconditionView, ProjectView,
-    ProviderKind, Replayed, RpcCode, RpcFailure, RpcFailureDetail, RuleMatcher, SessionDefaults,
-    SessionDetailView, SessionRow, SessionRuleView, SessionStatus, StopAcceptedView,
-    StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides, WorkItemDetailView,
-    WorkItemView,
+    NotFoundEntity, PageCursor, PairingSecret, Permission, PlanOutcome, PlanRefusal,
+    PreconditionView, ProjectView, ProviderKind, Replayed, RpcCode, RpcFailure, RpcFailureDetail,
+    RuleMatcher, SessionDefaults, SessionDetailView, SessionRow, SessionRuleView, SessionStatus,
+    StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides,
+    WorkItemDetailView, WorkItemView,
 };
 use provider::{local_models, model_page, profile_view};
 
@@ -226,6 +226,7 @@ fn session_detail(master: MasterId, detail: SessionDetail) -> Result<SessionDeta
         default_profile: detail.policy.default_profile,
         active_leaf: detail.active_leaf,
         approval_timeout,
+        context: detail.context.map(super::usage::context_usage),
         allow_rules: detail.policy.allow_rules.iter().map(session_rule).collect(),
     })
 }
@@ -374,6 +375,9 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
             },
             replayed(body.replayed),
         ),
+        ServerBody::PlanResponded(body) => {
+            IntentReply::PlanResponded(super::plan::plan_responded(&body), replayed(body.replayed))
+        }
         ServerBody::DeviceList(body) => IntentReply::Devices(
             body.devices
                 .into_iter()
@@ -532,6 +536,20 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
                 state: ApprovalState::from_code(outcome.get()),
                 by: by.map(actor),
             }
+        }
+        PreconditionCurrent::PlanDecided { outcome, by } => {
+            PreconditionView::PlanRefused(PlanRefusal::Decided {
+                outcome: PlanOutcome::from_code(outcome.get()),
+                by: by.map(actor),
+            })
+        }
+        PreconditionCurrent::PlanSuperseded => {
+            PreconditionView::PlanRefused(PlanRefusal::Superseded)
+        }
+        PreconditionCurrent::LeafMoved => PreconditionView::PlanRefused(PlanRefusal::LeafMoved),
+        PreconditionCurrent::TurnRunning => PreconditionView::PlanRefused(PlanRefusal::TurnRunning),
+        PreconditionCurrent::LaneNotEmpty => {
+            PreconditionView::PlanRefused(PlanRefusal::LaneNotEmpty)
         }
         PreconditionCurrent::ItemState(state) => {
             PreconditionView::ItemState(ItemState::from_code(state.state.get()))

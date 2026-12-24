@@ -15,7 +15,7 @@ const ROOT: TurnId = TurnId::from_bytes([50; 16]);
 const REGEN: TurnId = TurnId::from_bytes([51; 16]);
 const CHILD: TurnId = TurnId::from_bytes([52; 16]);
 
-fn set_leaf(chain: &mut Chain, leaf: TurnId) -> protocol::WireEvent {
+pub(crate) fn set_leaf(chain: &mut Chain, leaf: TurnId) -> protocol::WireEvent {
     chain.event(
         ActiveBranchSet {
             leaf_turn_id: leaf,

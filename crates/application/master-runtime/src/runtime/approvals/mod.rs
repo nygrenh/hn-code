@@ -12,7 +12,7 @@ use session::{
     OpenMode, ScriptCursor, ScriptPage, SessionDb, SessionSnapshot, ToolCallRecord,
     re_exports::{ArgsContent, BlobRef, ChainHead},
 };
-use session_runtime::{ApprovalResponded, RespondApprovalRequest};
+use session_runtime::{ApprovalResponded, ContextUsageView, RespondApprovalRequest};
 use work_queue::ApprovalTimeout;
 
 use super::MasterRuntime;
@@ -81,6 +81,9 @@ pub struct SessionReadout {
     pub allow_rules: Vec<AllowRuleRecord>,
     /// The approval timeout; `None` waits indefinitely.
     pub approval_timeout: Option<ApprovalTimeout>,
+    /// How full the model's window is with the next request; `None` without a usable
+    /// profile, or when it could not be measured in time.
+    pub context: Option<ContextUsageView>,
 }
 
 impl MasterRuntime {
@@ -543,7 +546,7 @@ impl MasterRuntime {
         })
     }
 
-    /// Reads the head and policy of a session from its database.
+    /// Reads the head and policy of a session from its database and measures its context.
     ///
     /// # Errors
     ///
@@ -556,6 +559,7 @@ impl MasterRuntime {
     pub async fn session_readout(&self, session_id: SessionId) -> Result<SessionReadout, Error> {
         let snapshot = self.read_snapshot(session_id).await?;
         let summary = snapshot.summary;
+        let context = self.context_of(session_id, &summary).await;
         Ok(SessionReadout {
             head: summary.head,
             active_leaf: summary.active_leaf,
@@ -565,6 +569,7 @@ impl MasterRuntime {
                 .filter(|rule| rule.removed_seq.is_none())
                 .collect(),
             approval_timeout: summary.approval_timeout,
+            context,
         })
     }
 
@@ -594,7 +599,7 @@ impl MasterRuntime {
         .await
     }
 
-    async fn available(&self, session_id: SessionId) -> Result<(), Error> {
+    pub(super) async fn available(&self, session_id: SessionId) -> Result<(), Error> {
         let entry = self.get_session(session_id).await?;
         match entry.parts().availability {
             SessionAvailability::Ok => Ok(()),
@@ -605,7 +610,10 @@ impl MasterRuntime {
     }
 
     /// The shared read-only handle of the session.
-    async fn read_only(&self, session_id: SessionId) -> Result<Arc<dyn SessionDb>, Error> {
+    pub(super) async fn read_only(
+        &self,
+        session_id: SessionId,
+    ) -> Result<Arc<dyn SessionDb>, Error> {
         self.available(session_id).await?;
         let path = session_db(&self.shared.dir.session_dir(session_id));
         let store = &self.shared.ports.session_store;

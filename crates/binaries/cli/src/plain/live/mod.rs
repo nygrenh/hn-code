@@ -84,6 +84,9 @@ impl LiveSink {
             | SessionChange::ToolStarted { .. }
             | SessionChange::ApprovalRequested { .. }
             | SessionChange::ApprovalResolved { .. }
+            | SessionChange::PlanProposed { .. }
+            | SessionChange::PlanDecided(..)
+            | SessionChange::ContextUsage
             | SessionChange::WorkspaceActionStarted(..)
             | SessionChange::WorkspaceActionFinished { .. } => None,
         }

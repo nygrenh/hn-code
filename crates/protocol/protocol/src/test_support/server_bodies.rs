@@ -40,6 +40,37 @@ fn event() -> WireEvent {
     }
 }
 
+fn context_usage() -> ContextUsageW {
+    ContextUsageW {
+        window: UsageWindowW::Known {
+            tokens: u64::MAX,
+            source: WindowSourceCode::new(u16::MAX),
+            used_percent: u16::MAX,
+            summary_percent: u16::MAX,
+        },
+        used: u64::MAX,
+        basis: TokenBasisCode::new(u16::MAX),
+        reply_reserve: u64::MAX,
+        summary_reserve: u64::MAX,
+        hold: SummaryHoldW::Until(u64::MAX),
+        summary_at: u64::MAX,
+        until_summary: u64::MAX,
+        level: UsageLevelCode::new(u16::MAX),
+        cached: Some(u64::MAX),
+        parts: UsagePartsW {
+            instructions: u64::MAX,
+            root: u64::MAX,
+            conversation: u64::MAX,
+            latest_results: u64::MAX,
+        },
+        head_seq: u64::MAX,
+        leaf_turn_id: Some(TurnId::from_bytes(ID)),
+        context_root_id: Some(ContextRootId::from_bytes(ID)),
+        profile_id: ProfileId::from_bytes(ID),
+        model: s(128),
+    }
+}
+
 pub fn server_bodies() -> Vec<ServerBody> {
     let master = MasterId::from_bytes([0xFF; 32]);
     let device_id = DeviceId::from_bytes([0xFF; 32]);
@@ -156,6 +187,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
             head_hash: Some(hash()),
             active_leaf: Some(TurnId::from_bytes(ID)),
             policy: policy(),
+            context: Some(context_usage()),
         }
         .into(),
         SessionPolicyInfo { policy: policy() }.into(),
@@ -237,6 +269,15 @@ pub fn server_bodies() -> Vec<ServerBody> {
             outcome: ApprovalOutcome::new(u16::MAX),
             by: actor(),
             resolved_seq: u64::MAX,
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        PlanResponded {
+            plan_id: PlanId::from_bytes(ID),
+            decision: PlanDecisionW::Accepted {
+                start: PlanStart::new(u16::MAX),
+                item_id: ItemId::from_bytes(ID),
+            },
             replayed: Replayed::Yes,
         }
         .into(),
@@ -380,6 +421,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
         .into(),
         SessionStatusPush {
             oldest_approval: Some(ApprovalId::from_bytes(ID)),
+            waiting_plan: Some(PlanId::from_bytes(ID)),
             pending_approvals: u32::MAX,
             status: SessionStatus::new(u16::MAX),
             flags: SessionFlags {
@@ -387,6 +429,10 @@ pub fn server_bodies() -> Vec<ServerBody> {
                 unavailable: Availability::Unavailable,
             },
             head_seq: u64::MAX,
+        }
+        .into(),
+        ContextUsagePush {
+            usage: context_usage(),
         }
         .into(),
         SubscriptionReset {
@@ -430,10 +476,6 @@ pub fn server_bodies() -> Vec<ServerBody> {
             turn_id: TurnId::from_bytes(ID),
             phase: TurnPhase::new(u16::MAX),
             round: u16::MAX,
-            usage: Some(UsageW {
-                input: u64::MAX,
-                output: u64::MAX,
-            }),
         }
         .into(),
         DeltaGap {

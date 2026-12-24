@@ -30,6 +30,7 @@ use crate::{ErrorKind, PlanResponded, RespondPlanRequest, SessionHandle};
 
 mod crash;
 mod refused;
+mod waiting;
 
 const BODY: &str = "1. Change the client.";
 

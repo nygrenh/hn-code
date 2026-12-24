@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT session_id AS \"session_id!\", project_id, lifecycle, availability,\n                availability_reason, title, title_source, status, error_reason, mode,\n                default_profile_id, queued_count, pending_approval_id, attention_kind,\n                attention_turn_id, attention_at, attention_seq, attention_approval_id,\n                attention_detail, last_resolved_approval_id, last_resolved_outcome,\n                last_resolved_by, pending_approvals, last_activity_at, indexed_through_seq,\n                summary_version, open_epoch, created_by_kind, created_by_device, created_at,\n                archived_at, archived_by_kind, archived_by_device, delete_requested_at,\n                deleted_by_kind, deleted_by_device, change_seq\n               FROM sessions WHERE attention_seq > ?1 ORDER BY attention_seq LIMIT ?2",
+  "query": "SELECT session_id AS \"session_id!\", project_id, lifecycle, availability,\n                availability_reason, title, title_source, status, error_reason, mode,\n                default_profile_id, queued_count, pending_approval_id, attention_kind,\n                attention_turn_id, attention_at, attention_seq, attention_approval_id,\n                attention_plan_id, attention_detail, last_resolved_approval_id, last_resolved_outcome,\n                last_resolved_by, last_resolved_plan_id, pending_approvals, last_activity_at, indexed_through_seq,\n                summary_version, open_epoch, created_by_kind, created_by_device, created_at,\n                archived_at, archived_by_kind, archived_by_device, delete_requested_at,\n                deleted_by_kind, deleted_by_device, change_seq\n               FROM sessions WHERE attention_seq > ?1 ORDER BY attention_seq LIMIT ?2",
   "describe": {
     "columns": [
       {
@@ -202,8 +202,19 @@
         }
       },
       {
-        "name": "attention_detail",
+        "name": "attention_plan_id",
         "ordinal": 18,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "attention_plan_id"
+          }
+        }
+      },
+      {
+        "name": "attention_detail",
+        "ordinal": 19,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -214,7 +225,7 @@
       },
       {
         "name": "last_resolved_approval_id",
-        "ordinal": 19,
+        "ordinal": 20,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -225,7 +236,7 @@
       },
       {
         "name": "last_resolved_outcome",
-        "ordinal": 20,
+        "ordinal": 21,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -236,7 +247,7 @@
       },
       {
         "name": "last_resolved_by",
-        "ordinal": 21,
+        "ordinal": 22,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -246,8 +257,19 @@
         }
       },
       {
+        "name": "last_resolved_plan_id",
+        "ordinal": 23,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_resolved_plan_id"
+          }
+        }
+      },
+      {
         "name": "pending_approvals",
-        "ordinal": 22,
+        "ordinal": 24,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -258,7 +280,7 @@
       },
       {
         "name": "last_activity_at",
-        "ordinal": 23,
+        "ordinal": 25,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -269,7 +291,7 @@
       },
       {
         "name": "indexed_through_seq",
-        "ordinal": 24,
+        "ordinal": 26,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -280,7 +302,7 @@
       },
       {
         "name": "summary_version",
-        "ordinal": 25,
+        "ordinal": 27,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -291,7 +313,7 @@
       },
       {
         "name": "open_epoch",
-        "ordinal": 26,
+        "ordinal": 28,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -302,7 +324,7 @@
       },
       {
         "name": "created_by_kind",
-        "ordinal": 27,
+        "ordinal": 29,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -313,7 +335,7 @@
       },
       {
         "name": "created_by_device",
-        "ordinal": 28,
+        "ordinal": 30,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -324,7 +346,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 29,
+        "ordinal": 31,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -335,7 +357,7 @@
       },
       {
         "name": "archived_at",
-        "ordinal": 30,
+        "ordinal": 32,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -346,7 +368,7 @@
       },
       {
         "name": "archived_by_kind",
-        "ordinal": 31,
+        "ordinal": 33,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -357,7 +379,7 @@
       },
       {
         "name": "archived_by_device",
-        "ordinal": 32,
+        "ordinal": 34,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -368,7 +390,7 @@
       },
       {
         "name": "delete_requested_at",
-        "ordinal": 33,
+        "ordinal": 35,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -379,7 +401,7 @@
       },
       {
         "name": "deleted_by_kind",
-        "ordinal": 34,
+        "ordinal": 36,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -390,7 +412,7 @@
       },
       {
         "name": "deleted_by_device",
-        "ordinal": 35,
+        "ordinal": 37,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -401,7 +423,7 @@
       },
       {
         "name": "change_seq",
-        "ordinal": 36,
+        "ordinal": 38,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -437,6 +459,8 @@
       true,
       true,
       true,
+      true,
+      true,
       false,
       false,
       false,
@@ -454,5 +478,5 @@
       false
     ]
   },
-  "hash": "d7c515bafe9395f97229dc826421ded189c56642ebf08995c70e594c4fb11ae1"
+  "hash": "c7d6d2cf3b181256707af684ef5f9136edc0c394fec241dea7dabb66b4391077"
 }

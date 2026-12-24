@@ -1,9 +1,5 @@
 //! Loads the blobs the context shows: user messages, scripts, their outputs and replay states.
 //! A fixed limit per kind bounds each text, so its rendering never depends on the space left.
-#![expect(
-    unused_imports,
-    reason = "convention prelude import; this module uses no prelude item"
-)]
 use crate::prelude::*;
 
 use session::{
@@ -16,13 +12,13 @@ use agent::{
     ReplayFormat,
 };
 
-use super::{Halt, Run};
+use super::ContextLoader;
 use crate::{
-    BlobTexts, TrimmedView,
+    BlobTexts, ContextReads, TrimmedView,
     context::{MAX_USER_TEXT_BYTES, carries_args, decode_prefix, has_args, is_exact, too_large},
 };
 
-/// A blob text read earlier in this turn: the longest prefix read, and whether it is all.
+/// A blob text read earlier: the longest prefix read, and whether it is all.
 pub(super) struct Cached {
     text: String,
     complete: bool,
@@ -57,17 +53,18 @@ impl Kind {
     }
 }
 
-impl Run<'_> {
+impl ContextLoader {
     /// Texts of the view's blobs: the root's, then newest turn first.
     ///
     /// Once the loaded texts pass `limit`, the next older turn cannot fit in the request, so
     /// it leaves `view` with everything before it and nothing of it is read.
     pub(super) async fn blob_texts(
         &mut self,
+        reads: &dyn ContextReads,
         view: &mut TrimmedView,
         limit: u64,
         replay: Option<ReplayFormat>,
-    ) -> Result<BlobTexts, Halt> {
+    ) -> Result<BlobTexts, Error> {
         let mut texts = BlobTexts::new();
         let limit = usize::try_from(limit)
             .unwrap_or(usize::MAX)
@@ -75,7 +72,7 @@ impl Run<'_> {
         let mut shown = 0_usize;
         let mut cut = 0;
         for wanted in view.view.root.iter().flat_map(root_blobs) {
-            shown = shown.saturating_add(self.add(&mut texts, &wanted).await?);
+            shown = shown.saturating_add(self.add(reads, &mut texts, &wanted).await?);
         }
         'turns: for (index, turn) in view.view.turns.iter().enumerate().rev() {
             let current = index + 1 == view.view.turns.len();
@@ -89,9 +86,9 @@ impl Run<'_> {
                 {
                     continue;
                 }
-                shown = shown.saturating_add(self.add(&mut texts, &wanted).await?);
+                shown = shown.saturating_add(self.add(reads, &mut texts, &wanted).await?);
                 if current && shown > MAX_CHAT_REQUEST_BYTES {
-                    return Err(Halt::from_error(too_large(), &self.cancel));
+                    return Err(too_large());
                 }
             }
         }
@@ -100,7 +97,12 @@ impl Run<'_> {
     }
 
     /// Loads one blob and returns how many of its bytes the request surely shows.
-    async fn add(&mut self, texts: &mut BlobTexts, wanted: &Wanted) -> Result<usize, Halt> {
+    async fn add(
+        &mut self,
+        reads: &dyn ContextReads,
+        texts: &mut BlobTexts,
+        wanted: &Wanted,
+    ) -> Result<usize, Error> {
         let Wanted { blob, kind } = wanted;
         let size = usize::try_from(blob.size).unwrap_or(usize::MAX);
         let whole = matches!(kind, Kind::Args | Kind::Replay { .. });
@@ -108,7 +110,7 @@ impl Run<'_> {
             return Ok(0);
         }
         let want = size.min(kind.limit());
-        let Some((text, complete)) = self.load(blob, want).await? else {
+        let Some((text, complete)) = self.load_blob(reads, blob, want).await? else {
             return Ok(0);
         };
         if text.is_empty() || (whole && !complete) {
@@ -127,17 +129,20 @@ impl Run<'_> {
     }
 
     /// Up to `want` bytes of `blob`, from the cache when it holds enough.
-    async fn load(&mut self, blob: &BlobRef, want: usize) -> Result<Option<(String, bool)>, Halt> {
-        if let Some(cached) = self.blob_cache.get(&blob.digest)
+    async fn load_blob(
+        &mut self,
+        reads: &dyn ContextReads,
+        blob: &BlobRef,
+        want: usize,
+    ) -> Result<Option<(String, bool)>, Error> {
+        if let Some(cached) = self.blobs.get(&blob.digest)
             && (cached.complete || cached.text.len() >= want)
         {
             let text = prefix(&cached.text, want);
             let complete = cached.complete && text.len() == cached.text.len();
             return Ok(Some((text.to_owned(), complete)));
         }
-        let read = self
-            .guard(self.ports.port.read_blob(blob.clone(), want))
-            .await?;
+        let read = reads.read_blob(blob.clone(), want).await?;
         let Some(bytes) = read else {
             return Ok(None);
         };
@@ -147,7 +152,7 @@ impl Run<'_> {
     }
 
     fn remember(&mut self, digest: BlobDigest, text: &str, complete: bool) {
-        self.blob_cache.insert(
+        self.blobs.insert(
             digest,
             Cached {
                 text: text.to_owned(),

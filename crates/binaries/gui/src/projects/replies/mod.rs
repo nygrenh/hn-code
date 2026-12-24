@@ -21,6 +21,7 @@ fn target_master(target: Target) -> MasterId {
         Target::Session(id) => id.master(),
         Target::Queue(id) => id.master(),
         Target::Approval(id) => id.master(),
+        Target::Plan(id) => id.master(),
         Target::Profile(id) => id.master(),
         Target::Project(id) => id.master(),
         Target::Device(id) => id.master(),
@@ -39,7 +40,7 @@ impl App {
         } = event
             && matches!(
                 action.kind,
-                MutationKind::SetPolicy | MutationKind::RespondApproval
+                MutationKind::SetPolicy | MutationKind::RespondApproval | MutationKind::RespondPlan
             )
         {
             self.refresh_permissions();

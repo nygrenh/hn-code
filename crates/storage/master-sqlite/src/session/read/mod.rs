@@ -24,8 +24,8 @@ macro_rules! select_sessions {
                 availability_reason, title, title_source, status, error_reason, mode,
                 default_profile_id, queued_count, pending_approval_id, attention_kind,
                 attention_turn_id, attention_at, attention_seq, attention_approval_id,
-                attention_detail, last_resolved_approval_id, last_resolved_outcome,
-                last_resolved_by, pending_approvals, last_activity_at, indexed_through_seq,
+                attention_plan_id, attention_detail, last_resolved_approval_id, last_resolved_outcome,
+                last_resolved_by, last_resolved_plan_id, pending_approvals, last_activity_at, indexed_through_seq,
                 summary_version, open_epoch, created_by_kind, created_by_device, created_at,
                 archived_at, archived_by_kind, archived_by_device, delete_requested_at,
                 deleted_by_kind, deleted_by_device, change_seq

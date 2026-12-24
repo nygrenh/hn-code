@@ -2,19 +2,19 @@
 //! per session; a resolution is a transition carrying `resolved`.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, ItemId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use crate::msg::subscribe::AttentionCursor;
 use crate::types::{
-    ApprovalState, Effects, FailureClass, MAX_NAME, MAX_PUSH_ENTRIES, OpenEnum, Page, UnixMillis,
-    WireActor,
+    ApprovalState, Effects, FailureClass, MAX_NAME, MAX_PUSH_ENTRIES, MAX_TITLE, OpenEnum, Page,
+    UnixMillis, WireActor,
 };
 use crate::validate::{BoundReason, bound, list, text};
 
 const MAX_ATTENTION_PREVIEW: usize = 512;
 
-/// Typed `AttentionEntryW.state` (`OpenEnum` tags 0-4).
+/// Typed `AttentionEntryW.state` (`OpenEnum` tags 0-5).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AttentionState {
     /// Nothing needs attention (tag 0).
@@ -49,6 +49,15 @@ pub enum AttentionState {
         /// Whether effects may have happened.
         effects: Effects,
     },
+    /// A plan waits for an answer (tag 5).
+    PlanReady {
+        /// The plan.
+        plan_id: PlanId,
+        /// The latest turn that ended while it waited.
+        turn_id: Option<TurnId>,
+        /// Its title, 1..200 bytes.
+        title: String,
+    },
 }
 
 impl AttentionState {
@@ -69,6 +78,11 @@ impl AttentionState {
             Self::TurnFinished { turn_id } => OpenEnum::pack(2, turn_id),
             Self::TurnFailed { turn_id, class } => OpenEnum::pack(3, &(turn_id, class)),
             Self::Interrupted { item_id, effects } => OpenEnum::pack(4, &(item_id, effects)),
+            Self::PlanReady {
+                plan_id,
+                turn_id,
+                title,
+            } => OpenEnum::pack(5, &(plan_id, turn_id, title)),
         }
     }
 
@@ -103,6 +117,14 @@ impl AttentionState {
                 let (item_id, effects) = open.unpack()?;
                 Self::Interrupted { item_id, effects }
             }
+            5 => {
+                let (plan_id, turn_id, title) = open.unpack()?;
+                Self::PlanReady {
+                    plan_id,
+                    turn_id,
+                    title,
+                }
+            }
             _ => return Ok(None),
         }))
     }
@@ -123,6 +145,7 @@ impl Validate for AttentionState {
                 text("state.tool", tool, 1, MAX_NAME)?;
                 text("state.args_preview", args_preview, 0, MAX_ATTENTION_PREVIEW)
             }
+            Self::PlanReady { title, .. } => text("state.title", title, 1, MAX_TITLE),
             Self::None
             | Self::TurnFinished { .. }
             | Self::TurnFailed { .. }

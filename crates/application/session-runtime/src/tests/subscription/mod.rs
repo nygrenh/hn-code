@@ -242,6 +242,7 @@ async fn a_delta_ahead_of_its_start_replays_one_page_per_step_up_to_the_head() {
         after_seq: 1,
         notices,
         status: handle.status(),
+        usage: tokio::sync::watch::channel(None).1,
         live: Some((Arc::clone(&live), snapshot, receiver)),
     });
     assert!(matches!(

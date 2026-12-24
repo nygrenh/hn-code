@@ -29,6 +29,7 @@ pub(crate) struct Alert {
 pub(crate) fn alert(notification: &Notification, shown: Q<SessionId>) -> Alert {
     let bell = match &notification.kind {
         NotifyKind::AwaitingApproval { .. }
+        | NotifyKind::PlanReady { .. }
         | NotifyKind::TurnFinished { .. }
         | NotifyKind::TurnFailed { .. } => true,
         NotifyKind::Interrupted { .. } => false,

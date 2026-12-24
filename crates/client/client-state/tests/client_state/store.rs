@@ -297,6 +297,21 @@ fn every_storable_change_round_trips_through_its_stored_form() {
             cwd: String::new(),
             timeout_s: 60,
         },
+        Mutation::RespondPlan {
+            session,
+            plan: id_base::PlanId::from_bytes([6; 16]),
+            expected_leaf: id_base::TurnId::from_bytes([7; 16]),
+            answer: hn_code_client_state::view::PlanAnswer::Accept {
+                start: hn_code_client_state::view::PlanStart::Fresh,
+                note: Some(String::from("skip step 3")),
+            },
+        },
+        Mutation::RespondPlan {
+            session,
+            plan: id_base::PlanId::from_bytes([6; 16]),
+            expected_leaf: id_base::TurnId::from_bytes([7; 16]),
+            answer: hn_code_client_state::view::PlanAnswer::Reject,
+        },
         Mutation::RenameDevice {
             master: master(),
             device: crate::common::paired_device().id,

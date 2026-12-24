@@ -13,13 +13,11 @@ use crate::{
     ResolvedModel,
     port::{ActorTurnPort, TurnPortParts},
     project_folder::{ChangeRecorder, LazyHandle, SessionBlobSink},
+    prompt::system_prompt,
     script_files::ScriptFileAccess,
 };
 
-use super::{
-    ChildReport, SessionActor, TurnChild,
-    prompt::{script_fragment, system_prompt},
-};
+use super::{ChildReport, SessionActor, TurnChild};
 
 impl SessionActor {
     /// Spawns the engine for a claimed turn; nothing is detached.
@@ -40,14 +38,9 @@ impl SessionActor {
             turn_id: running.turn_id(),
             mode: running.mode(),
             system: Some(system_prompt(
-                self.ports
-                    .project
-                    .folder
-                    .as_path()
-                    .to_string_lossy()
-                    .as_ref(),
-                model.choice.model.as_ref(),
-                &script_fragment(&self.ports.tools),
+                self.ports.project.folder.as_path(),
+                &model.choice.model,
+                &self.ports.tools,
             )),
             budget: model.budget,
             config: parts.turn,
@@ -139,11 +132,12 @@ impl SessionActor {
             item: running.item_id(),
             turn: running.turn_id(),
             owner,
+            model,
             report: Some(report_rx),
             started: Instant::now(),
             drain_deadline: None,
             stop: None,
         });
-        Ok(())
+        self.measure_usage()
     }
 }

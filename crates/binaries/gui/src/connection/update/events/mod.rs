@@ -167,6 +167,7 @@ impl App {
                 | MutationKind::UpdateProfile
                 | MutationKind::SetProfileSecret
                 | MutationKind::RespondApproval
+                | MutationKind::RespondPlan
                 | MutationKind::Execute
                 | MutationKind::CreateInvite
                 | MutationKind::RenameDevice
@@ -295,6 +296,7 @@ impl App {
                 | IntentReply::Scripts(..)
                 | IntentReply::ToolArgs(..)
                 | IntentReply::ApprovalResponded(..)
+                | IntentReply::PlanResponded(..)
                 | IntentReply::QueueItemEdited(..)
                 | IntentReply::SessionDeleted(..)
                 | IntentReply::Queue { .. }

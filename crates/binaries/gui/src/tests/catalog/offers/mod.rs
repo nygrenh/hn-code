@@ -205,6 +205,7 @@ fn the_composer_chip_shows_the_rules_the_session_really_has() {
         environment: None,
     };
     let detail = SessionDetailView {
+        context: None,
         row: app.model.row(session).unwrap().clone(),
         mode: Mode::Agent,
         default_profile: None,

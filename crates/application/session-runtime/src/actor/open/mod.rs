@@ -11,8 +11,9 @@ use session::{
 use tokio::sync::mpsc;
 
 use crate::{
-    ActorConfig, RuntimeEntity, SessionHandle, SessionPorts, ids, live::Live,
-    project_folder::FolderLock, publish::Publisher,
+    ActorConfig, ContextMeter, ContextMeterParts, RuntimeEntity, SessionHandle, SessionPorts,
+    WaitingPlan, context_usage::UsageFeed, ids, live::Live, project_folder::FolderLock,
+    publish::Publisher,
 };
 
 use super::{SessionActor, bounded_store, now};
@@ -103,6 +104,7 @@ impl SessionActor {
             parts.notifier_capacity,
             key.session_id,
             &summary,
+            session.waiting_plan().map(WaitingPlan::from),
             queue_head,
         );
         let handle = SessionHandle::new(
@@ -112,6 +114,16 @@ impl SessionActor {
             publisher.status(),
             publisher.index(),
         );
+        let token = parent.child();
+        let meter = ContextMeter::new(ContextMeterParts {
+            db: Arc::clone(&db),
+            models: Arc::clone(&ports.models),
+            blobs: Arc::clone(&ports.blobs),
+            tools: Arc::clone(&ports.tools),
+            folder: ports.project.folder.as_path().to_path_buf(),
+            deadline,
+        });
+        let usage = UsageFeed::new(meter, parts.usage_interval, &token);
         let folder = FolderLock::new(parts.resource_wait_max);
         let mut actor = Self {
             key,
@@ -126,7 +138,8 @@ impl SessionActor {
             work,
             child_tx,
             child_rx,
-            token: parent.child(),
+            token,
+            usage,
             folder,
             turn: None,
             job: None,

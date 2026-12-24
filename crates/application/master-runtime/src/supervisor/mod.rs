@@ -62,6 +62,7 @@ enum Command {
     Close(SessionId, CloseMode, Reply<()>),
     Forget(SessionId),
     Peek(SessionId, oneshot::Sender<Option<SessionHandle>>),
+    RefreshContexts,
 }
 
 /// Talks to the supervisor task. Cheap to clone.
@@ -104,6 +105,11 @@ impl Supervisor {
         let (reply, answer) = oneshot::channel();
         self.send(Command::Peek(session_id, reply))?;
         answer.await.map_err(|_gone| Error::shutting_down())
+    }
+
+    /// Has every running actor measure its context usage again.
+    pub(crate) fn refresh_contexts(&self) -> Result<(), Error> {
+        self.send(Command::RefreshContexts)
     }
 
     /// Returns how many actors are open or opening.

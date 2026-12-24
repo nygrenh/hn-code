@@ -1,6 +1,8 @@
 //! The session index row and the `summary_version`-guarded update rule.
 use crate::prelude::*;
 
+use id_base::PlanId;
+
 use crate::{
     AttentionChange, AttentionEntry, AttentionRecord, AttentionState, BootEpoch, CatalogChange,
     FeedChange, HeadSeq, QueuedCount, ResolvedApproval, SessionAvailability, SessionLifecycle,
@@ -49,6 +51,8 @@ pub struct SessionIndexParts {
     pub attention: Option<AttentionRecord>,
     /// Last approval resolution, when there was one.
     pub last_resolved: Option<ResolvedApproval>,
+    /// Last plan that stopped waiting for a decision, when there was one.
+    pub last_resolved_plan: Option<PlanId>,
     /// Boot epoch of an actor that has not closed cleanly.
     pub open_epoch: Option<BootEpoch>,
     /// Who created the session.
@@ -72,6 +76,7 @@ pub struct IndexUpdate {
     summary: SessionSummary,
     attention: AttentionChange,
     resolved: Option<ResolvedApproval>,
+    resolved_plan: Option<PlanId>,
 }
 
 /// Why an index update changed nothing.
@@ -128,8 +133,11 @@ impl SessionIndexEntry {
             if attention.seq > parts.change_seq {
                 return Err(corrupt("attention seq is newer than the row"));
             }
-            if attention.state == AttentionState::None && parts.last_resolved.is_none() {
-                return Err(corrupt("cleared attention has no resolved approval"));
+            if attention.state == AttentionState::None
+                && parts.last_resolved.is_none()
+                && parts.last_resolved_plan.is_none()
+            {
+                return Err(corrupt("cleared attention has no resolution"));
             }
         }
         Ok(Self { parts })
@@ -184,6 +192,9 @@ impl SessionIndexEntry {
         self.parts.change_seq = change_seq;
         if update.resolved.is_some() {
             self.parts.last_resolved = update.resolved;
+        }
+        if update.resolved_plan.is_some() {
+            self.parts.last_resolved_plan = update.resolved_plan;
         }
         if let AttentionChange::Set { state, at, detail } = update.attention {
             self.parts.attention = Some(AttentionRecord {
@@ -254,14 +265,16 @@ impl IndexUpdate {
         summary: SessionSummary,
         attention: AttentionChange,
         resolved: Option<ResolvedApproval>,
+        resolved_plan: Option<PlanId>,
     ) -> Result<Self, Error> {
         if let AttentionChange::Set { state, .. } = &attention {
             let consistent = match state {
                 AttentionState::AwaitingApproval { approval_id, .. } => {
                     summary.status.oldest_approval() == Some(*approval_id)
                 }
-                AttentionState::None => resolved.is_some(),
-                AttentionState::TurnFinished { .. }
+                AttentionState::None => resolved.is_some() || resolved_plan.is_some(),
+                AttentionState::PlanReady { .. }
+                | AttentionState::TurnFinished { .. }
                 | AttentionState::TurnFailed { .. }
                 | AttentionState::Interrupted { .. } => true,
             };
@@ -277,6 +290,7 @@ impl IndexUpdate {
             summary,
             attention,
             resolved,
+            resolved_plan,
         })
     }
 
@@ -302,6 +316,12 @@ impl IndexUpdate {
     #[must_use]
     pub const fn resolved(&self) -> Option<&ResolvedApproval> {
         self.resolved.as_ref()
+    }
+
+    /// Returns the plan that no longer waits for a decision.
+    #[must_use]
+    pub const fn resolved_plan(&self) -> Option<PlanId> {
+        self.resolved_plan
     }
 }
 

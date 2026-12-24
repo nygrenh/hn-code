@@ -1,26 +1,18 @@
 //! The round loop: steer boundary, context, provider call, tool round, repeat.
 use crate::prelude::*;
 
-use std::{collections::BTreeMap, fmt, future::Future, time::Duration};
+use std::{fmt, future::Future, time::Duration};
 
-use agent::{
-    ChatRequest, ModelCallRef, ModelProvider, ReasoningReplay, ToolComposition, ToolDescriptor,
-    ToolName, ToolPorts,
-};
+use agent::{ChatRequest, ModelCallRef, ModelProvider, ToolComposition, ToolName, ToolPorts};
 use runtime_base::CancellationToken;
-use session::{
-    ContextLimits, ContextView, ThinkingRead, TurnState,
-    re_exports::{
-        BlobDigest, BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, ReplyCut,
-        SessionId, TurnId,
-    },
+use session::re_exports::{
+    BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, ReplyCut, SessionId, TurnId,
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::{
-    ContextBudget, ContextInput, Outcome, ParentEnd, PartialBlock, RequestModel, TrimmedView,
-    TurnConfig, TurnFact, TurnFailure, TurnPort, TurnReport, assemble,
-    context::{latest_sample, no_current_turn},
+    ContextBudget, Outcome, PartialBlock, RequestSetup, TurnConfig, TurnFact, TurnFailure,
+    TurnPort, TurnReport, assemble, context::ContextLoader,
 };
 
 use halt::Halt;
@@ -30,7 +22,6 @@ pub(crate) use tools::{MAX_INTENT_BYTES, MAX_RESULT_BYTES};
 
 mod halt;
 mod round;
-mod texts;
 mod tools;
 
 /// What one turn runs with. A passive record the actor fills at claim.
@@ -160,10 +151,7 @@ struct Run<'a> {
     delivered: Vec<ItemId>,
     drain_timed_out: bool,
     offered: Vec<ToolName>,
-    /// How the parent of each turn ended, read once; `None` leaves it to the context view.
-    parents: BTreeMap<TurnId, Option<ParentEnd>>,
-    /// Blob user message texts read this turn.
-    blob_cache: BTreeMap<BlobDigest, texts::Cached>,
+    loader: ContextLoader,
 }
 
 impl<'a> Run<'a> {
@@ -184,8 +172,7 @@ impl<'a> Run<'a> {
             delivered: Vec::new(),
             drain_timed_out: false,
             offered: Vec::new(),
-            parents: BTreeMap::new(),
-            blob_cache: BTreeMap::new(),
+            loader: ContextLoader::default(),
         }
     }
 
@@ -215,40 +202,20 @@ impl<'a> Run<'a> {
     }
 
     async fn next_request(&mut self, round: u32) -> Result<ChatRequest, Halt> {
-        let caps = self.ports.provider.capabilities();
-        let limits = ContextLimits {
-            max_bytes: self.spec.budget.max_bytes(),
-            thinking: match caps.reasoning_replay {
-                ReasoningReplay::Required => ThinkingRead::Keep,
-                ReasoningReplay::NotRequired => ThinkingRead::Skip,
-            },
-        };
-        let read = self.guard(self.ports.port.read_context(limits)).await?;
-        let mut view = TrimmedView::from(read);
-        let (model, hold) = match view.view.turns.last() {
-            Some(turn) => (RequestModel::from(&turn.turn), turn.turn.exit.into()),
-            None => return Err(Halt::from_error(no_current_turn(), &self.cancel)),
-        };
-        let budget = latest_sample(&view.view, &model).map_or(self.spec.budget, |sample| {
-            self.spec.budget.with_sample(sample)
-        });
-        let blob_texts = self
-            .blob_texts(&mut view, budget.effective_bytes(), caps.replay_format)
-            .await?;
-        let parents = self.parent_ends(&view.view).await?;
-        let tools = self.offered_tools(caps);
-        self.offered = tools.iter().map(|tool| tool.name().clone()).collect();
-        let input = ContextInput {
-            view: &view,
-            system: self.spec.system.as_deref(),
-            tools: &tools,
-            caps,
-            budget,
-            blob_texts: &blob_texts,
-            parents: &parents,
-            model: &model,
-            hold,
-        };
+        let setup = RequestSetup::new(
+            self.spec.system.clone(),
+            self.ports.tools,
+            self.ports.provider.capabilities(),
+            self.spec.budget,
+        );
+        let tools = setup.tools.iter();
+        self.offered = tools.map(|tool| tool.name().clone()).collect();
+        // Taken out, because the guard borrows the run while the loader is filled.
+        let mut loader = std::mem::take(&mut self.loader);
+        let loaded = self.guard(loader.load(self.ports.port, &setup, None)).await;
+        self.loader = loader;
+        let loaded = loaded?;
+        let input = loaded.input(&setup);
         let call = ModelCallRef::new(self.spec.turn_id, round);
         let assembled =
             assemble(call, &input).map_err(|error| Halt::from_error(error, &self.cancel))?;
@@ -258,41 +225,8 @@ impl<'a> Run<'a> {
             context_turns: assembled.turns,
         };
         self.commit(fact).await?;
-        let room = budget.output_room(&assembled.request);
+        let room = loaded.budget.output_room(&assembled.request);
         Ok(assembled.request.with_output_room(room))
-    }
-
-    /// How the parents of the view's turns ended, where that can matter to a turn.
-    async fn parent_ends(
-        &mut self,
-        view: &ContextView,
-    ) -> Result<BTreeMap<TurnId, ParentEnd>, Halt> {
-        let mut ends = BTreeMap::new();
-        let mut before: Option<TurnState> = None;
-        let opened = view.turns.iter().filter(|turn| turn.covered_rounds == 0);
-        for turn in opened.map(|turn| &turn.turn) {
-            let completed = before.replace(turn.state) == Some(TurnState::Completed);
-            if completed || turn.parent_turn_id.is_none() {
-                continue;
-            }
-            let end = match self.parents.get(&turn.turn_id) {
-                Some(end) => end.clone(),
-                None => {
-                    let end = self.guard(self.ports.port.parent_end(turn.turn_id)).await?;
-                    self.parents.insert(turn.turn_id, end.clone());
-                    end
-                }
-            };
-            ends.extend(end.map(|end| (turn.turn_id, end)));
-        }
-        Ok(ends)
-    }
-
-    fn offered_tools(&self, caps: agent::ProviderCaps) -> Vec<ToolDescriptor> {
-        if !caps.tool_calls {
-            return Vec::new();
-        }
-        self.ports.tools.advertised().to_vec()
     }
 
     /// Races a port call against the token and the budget; the token wins ties.

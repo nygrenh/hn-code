@@ -176,6 +176,7 @@ async fn a_deleting_row_reads_as_removed_and_its_attention_is_hidden() {
             detail: None,
         },
         None,
+        None,
     )
     .expect("update");
     fixture
@@ -280,6 +281,7 @@ async fn updated_rows_coalesce_to_their_current_state() {
             session_id(5),
             summary(5, version, SessionStatus::Idle),
             AttentionChange::Keep,
+            None,
             None,
         )
         .expect("update");

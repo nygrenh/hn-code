@@ -167,6 +167,18 @@ open_code!(
     PlanStart { CONTINUE = 1 => "continue", FRESH = 2 => "fresh" }
 );
 open_code!(
+    /// What was decided about a plan.
+    PlanOutcome { ACCEPTED = 1 => "accepted", REJECTED = 2 => "rejected" }
+);
+open_code!(
+    /// What a token count rests on.
+    TokenBasisCode { REPORTED = 1 => "reported", ADJUSTED = 2 => "adjusted", ESTIMATED = 3 => "estimated" }
+);
+open_code!(
+    /// How close the context is to its summary trigger.
+    UsageLevelCode { PLENTY = 1 => "plenty", NEAR = 2 => "near", DUE = 3 => "due", FULL = 4 => "full" }
+);
+open_code!(
     /// State of one execution attempt.
     AttemptState { STARTED = 1 => "started", FINISHED = 2 => "finished" }
 );

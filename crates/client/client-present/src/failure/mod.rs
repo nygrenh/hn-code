@@ -3,8 +3,8 @@ use crate::prelude::*;
 
 use client_state::re_exports::MasterId;
 use client_state::view::{
-    IntentFailure, IntentStatus, NotFoundEntity, PreconditionView, RpcCode, RpcFailure,
-    RpcFailureDetail,
+    IntentFailure, IntentStatus, NotFoundEntity, PlanOutcome, PlanRefusal, PreconditionView,
+    RpcCode, RpcFailure, RpcFailureDetail,
 };
 
 use crate::{approval_state, item_state, plural, session_status};
@@ -65,6 +65,7 @@ pub fn failure(problem: &IntentFailure, master: Option<MasterId>) -> Wording {
         }
         IntentFailure::MasterUnavailable => Wording::label("This master is no longer available"),
         IntentFailure::ApprovalResolved { state, .. } => approval_state(*state),
+        IntentFailure::PlanRefused(refusal) => plan_refusal(*refusal),
     }
 }
 
@@ -148,6 +149,24 @@ fn missing(entity: NotFoundEntity) -> Wording {
     .with_next(NextStep::Refresh)
 }
 
+/// Why an answer to a plan was not taken.
+fn plan_refusal(refusal: PlanRefusal) -> Wording {
+    match refusal {
+        PlanRefusal::Decided { outcome, .. } => Wording::label(match outcome {
+            PlanOutcome::Accepted => "This plan was already accepted",
+            PlanOutcome::Rejected => "This plan was already rejected",
+            PlanOutcome::Unknown(_) => "This plan was already decided",
+        }),
+        PlanRefusal::Superseded => Wording::label("A newer version of this plan exists"),
+        PlanRefusal::LeafMoved => {
+            Wording::label("The conversation has changed since this plan was shown")
+                .with_next(NextStep::Refresh)
+        }
+        PlanRefusal::TurnRunning => Wording::label("Wait until the current response is done"),
+        PlanRefusal::LaneNotEmpty => Wording::label("Remove the queued message first"),
+    }
+}
+
 fn precondition(current: &PreconditionView) -> Wording {
     match current {
         PreconditionView::Revision(_) => {
@@ -171,6 +190,7 @@ fn precondition(current: &PreconditionView) -> Wording {
             Wording::label("The approval was already resolved")
                 .with_detail(approval_state(*state).headline)
         }
+        PreconditionView::PlanRefused(refusal) => plan_refusal(*refusal),
         PreconditionView::ItemState(state) => Wording::label("The queue item changed")
             .with_detail(item_state(*state).headline)
             .with_next(NextStep::Refresh),

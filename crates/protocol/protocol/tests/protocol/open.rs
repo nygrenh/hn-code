@@ -202,6 +202,14 @@ fn precondition_current_round_trips_every_tag() {
         PreconditionCurrent::ProjectArchived,
         PreconditionCurrent::CaptureRunning,
         PreconditionCurrent::Environment(EnvironmentProblemW::SOURCE_CHANGED),
+        PreconditionCurrent::PlanDecided {
+            outcome: PlanOutcome::ACCEPTED,
+            by: Some(actor()),
+        },
+        PreconditionCurrent::PlanSuperseded,
+        PreconditionCurrent::LeafMoved,
+        PreconditionCurrent::TurnRunning,
+        PreconditionCurrent::LaneNotEmpty,
     ];
     for (index, current) in all.into_iter().enumerate() {
         let open = current.to_open().expect("encode");
@@ -241,6 +249,11 @@ fn attention_state_round_trips_and_keeps_unknown_tags() {
         AttentionState::Interrupted {
             item_id: ItemId::from_bytes([3; 16]),
             effects: Effects::POSSIBLE,
+        },
+        AttentionState::PlanReady {
+            plan_id: PlanId::from_bytes([4; 16]),
+            turn_id: Some(TurnId::from_bytes([2; 16])),
+            title: "Add retry".to_owned(),
         },
     ];
     for (index, state) in all.into_iter().enumerate() {

@@ -1,18 +1,25 @@
 //! Durable per-session attention (S3-3 §2.3, §8.6; S4 R-08).
 use crate::prelude::*;
 
-use id_base::{ApprovalId, TurnId};
+use id_base::{ApprovalId, PlanId, TurnId};
 
 /// What needs a client's attention.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum AttentionState {
-    /// Nothing is left; the transition exists to announce a resolved approval.
+    /// Nothing is left; the transition exists to announce a resolved approval or plan.
     None,
     /// An approval is pending.
     AwaitingApproval {
         /// The pending approval.
         approval_id: ApprovalId,
         /// The turn asking, when the approval belongs to a turn.
+        turn_id: Option<TurnId>,
+    },
+    /// A plan waits for a decision.
+    PlanReady {
+        /// The plan.
+        plan_id: PlanId,
+        /// The latest turn that ended while it waited.
         turn_id: Option<TurnId>,
     },
     /// A turn completed.

@@ -1,5 +1,5 @@
 //! Identifier types that appear in protocol DTO fields.
 pub use id_base::{
-    ApprovalId, BlockId, DeviceId, EventId, IdempotencyKey, InviteId, ItemId, MasterId, PlanId,
-    ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId, UploadId,
+    ApprovalId, BlockId, ContextRootId, DeviceId, EventId, IdempotencyKey, InviteId, ItemId,
+    MasterId, PlanId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId, UploadId,
 };

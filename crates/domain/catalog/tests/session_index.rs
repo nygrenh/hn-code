@@ -64,6 +64,7 @@ fn parts(lifecycle: SessionLifecycle) -> SessionIndexParts {
         summary: summary(5, "current"),
         attention: None,
         last_resolved: None,
+        last_resolved_plan: None,
         open_epoch: None,
         created_by: Actor::Master,
         created_at: at(1),
@@ -80,6 +81,7 @@ fn update(summary_version: i64, title: &str) -> IndexUpdate {
         session(),
         summary(summary_version, title),
         AttentionChange::Keep,
+        None,
         None,
     )
     .expect("update")
@@ -177,6 +179,7 @@ fn update_for_another_session_is_refused() {
         summary(6, "x"),
         AttentionChange::Keep,
         None,
+        None,
     )
     .expect("update");
     let mut entry = entry(SessionLifecycle::Active);
@@ -199,7 +202,7 @@ fn attention_transition_records_the_assigned_seq() {
         at: at(7),
         detail: None,
     };
-    let update = IndexUpdate::new(session(), summary(6, "x"), change, None).expect("update");
+    let update = IndexUpdate::new(session(), summary(6, "x"), change, None, None).expect("update");
     entry.apply_update(update, seq(11)).expect("apply");
     let attention = entry.attention_entry().expect("attention");
     assert_eq!(attention.record.seq, seq(11));
@@ -222,8 +225,8 @@ fn approval_resolution_is_announced_on_the_transition_out_of_awaiting() {
         at: at(7),
         detail: None,
     };
-    let update =
-        IndexUpdate::new(session(), summary(6, "x"), change, Some(resolved())).expect("update");
+    let update = IndexUpdate::new(session(), summary(6, "x"), change, Some(resolved()), None)
+        .expect("update");
     entry.apply_update(update, seq(11)).expect("apply");
     let attention = entry.attention_entry().expect("resolution entry");
     assert_eq!(attention.record.state, AttentionState::None);
@@ -237,7 +240,8 @@ fn cleared_attention_without_a_resolution_is_refused() {
         at: at(7),
         detail: None,
     };
-    let error = IndexUpdate::new(session(), summary(6, "x"), change, None).expect_err("refused");
+    let error =
+        IndexUpdate::new(session(), summary(6, "x"), change, None, None).expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Invalid { field: "attention" });
 }
 
@@ -252,13 +256,14 @@ fn awaiting_attention_must_agree_with_the_status() {
         detail: None,
     };
     let idle = summary(6, "x");
-    IndexUpdate::new(session(), idle.clone(), change.clone(), None).expect_err("status is idle");
+    IndexUpdate::new(session(), idle.clone(), change.clone(), None, None)
+        .expect_err("status is idle");
 
     let awaiting = SessionSummary {
         status: SessionStatus::AwaitingApproval(approval(), std::num::NonZeroU32::MIN),
         ..idle
     };
-    IndexUpdate::new(session(), awaiting, change, None).expect("consistent");
+    IndexUpdate::new(session(), awaiting, change, None, None).expect("consistent");
 }
 
 #[test]

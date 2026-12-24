@@ -94,6 +94,7 @@ pub(crate) fn failure_title(kind: MutationKind) -> Option<&'static str> {
         MutationKind::SetQueueItemOptions => "Delivery options not updated",
         MutationKind::CancelQueueItem => "Item not cancelled",
         MutationKind::Retry => "Item not retried",
+        MutationKind::RespondPlan => "Answer not sent",
         MutationKind::Stop => "Work did not stop",
         MutationKind::RespondApproval
         | MutationKind::SendTurn

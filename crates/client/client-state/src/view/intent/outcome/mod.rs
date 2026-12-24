@@ -16,6 +16,7 @@ use super::super::codes::{
 use super::super::devices::{CreatedInvite, DeviceInfoView, InviteInfoView};
 use super::super::environment::{EnvironmentSourceView, ProjectEnvironmentView};
 use super::super::models::{LocalModelsView, ModelPageView, ProbedLocalModelsView};
+use super::super::plan::{PlanRefusal, PlanRespondedView};
 use super::super::session::Actor;
 use super::mutation::{MutationKind, SessionDefaults};
 use super::{IntentId, PageCursor};
@@ -87,6 +88,8 @@ pub enum IntentReply {
     ToolArgs(crate::view::ToolArgsView),
     /// This client's answer resolved the approval.
     ApprovalResponded(ApprovalRespondedView, Replayed),
+    /// This client's answer decided the plan.
+    PlanResponded(PlanRespondedView, Replayed),
     /// A queued item was edited.
     QueueItemEdited(Box<WorkItemView>, Replayed),
     /// A session was deleted.
@@ -145,6 +148,8 @@ pub enum PreconditionView {
         /// Who resolved it.
         by: Option<Actor>,
     },
+    /// The plan cannot be answered now, and why.
+    PlanRefused(PlanRefusal),
     /// The item's current state.
     ItemState(ItemState),
     /// Bytes of a staged upload the master has received.
@@ -283,6 +288,8 @@ pub enum IntentFailure {
         /// Who resolved it.
         by: Option<Actor>,
     },
+    /// The plan was decided or replaced, or the session moved on, first.
+    PlanRefused(PlanRefusal),
 }
 
 impl IntentFailure {
@@ -308,6 +315,7 @@ impl IntentFailure {
             Self::UploadFailed => "upload_failed",
             Self::MasterUnavailable => "master_unavailable",
             Self::ApprovalResolved { .. } => "approval_resolved",
+            Self::PlanRefused(_) => "plan_refused",
         }
     }
 }

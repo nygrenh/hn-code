@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{Replayed, TurnOverrides};
 
+pub(crate) use item::MAX_PLAN_NOTE;
 pub use item::{
     CarryOutPlanItem, EditAndResendItem, ExecuteItem, MAX_APPROVAL_TIMEOUT_S,
     MIN_APPROVAL_TIMEOUT_S, ProfileChoice, RegenerateItem, SetActiveBranchItem, SetPolicyItem,

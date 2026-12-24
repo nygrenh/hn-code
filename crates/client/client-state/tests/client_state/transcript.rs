@@ -382,6 +382,7 @@ fn status_and_progress_are_shown_as_received() {
             },
             head_seq: 12,
             oldest_approval: None,
+            waiting_plan: None,
             pending_approvals: 0,
         }),
     );
@@ -400,7 +401,6 @@ fn status_and_progress_are_shown_as_received() {
             turn_id: TURN,
             phase: TurnPhase::STREAMING,
             round: 2,
-            usage: None,
         }),
     );
     let view = harness.session_view();
@@ -667,7 +667,6 @@ fn work_status_keeps_the_phase_timestamp_until_the_phase_or_round_changes() {
                 turn_id: TURN,
                 phase,
                 round,
-                usage: None,
             }),
         );
         WorkStatus::of(&harness.session_view()).unwrap()

@@ -31,6 +31,7 @@ use crate::wire::errors::malformed_request;
 
 pub(crate) use environment::{activate_environment, capture_environment, configure_environment};
 pub(crate) use models::{MODEL_TOKEN_LEN, ModelsRequest, list_models};
+pub(crate) use plan::respond_plan;
 pub(crate) use profile::{
     add_profile, probe_local_models, provider_kind, provider_secret, update_profile,
 };
@@ -39,6 +40,7 @@ pub(crate) use work::{edit_and_resend, generate_title, regenerate, set_active_br
 
 mod environment;
 mod models;
+mod plan;
 mod profile;
 pub(crate) mod queue;
 mod script;

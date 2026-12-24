@@ -46,7 +46,7 @@ impl SessionState {
             tree.insert_message(*message);
         }
         for plan in &snapshot.plans {
-            tree.insert_plan(*plan);
+            tree.insert_plan(plan.clone());
         }
         for decision in &snapshot.plan_decisions {
             tree.insert_decision(*decision);

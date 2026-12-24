@@ -46,7 +46,7 @@ fn delete_finish(n: u8) -> DeleteSessionFinish {
 }
 
 fn index_update(n: u8, summary: SessionSummary) -> IndexUpdate {
-    IndexUpdate::new(session_id(n), summary, AttentionChange::Keep, None).expect("update")
+    IndexUpdate::new(session_id(n), summary, AttentionChange::Keep, None, None).expect("update")
 }
 
 fn not_found(entity: CatalogEntity) -> ErrorKind {

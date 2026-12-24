@@ -58,6 +58,7 @@ error_base::define_error!(
 
 pub use actor::SessionActor;
 pub use config::{ActorConfig, ActorConfigParts};
+pub use context_usage::{ContextMeter, ContextMeterParts, ContextUsageView};
 pub use error::{Inbox, RuntimeEntity};
 pub use handle::{
     ApprovalResponded, BlobsCollected, CollectBlobsRequest, EditRequest, Edited, EnqueueRequest,
@@ -72,7 +73,7 @@ pub use ports::{
     SessionSpools, SpoolKey, StoreBlobs,
 };
 pub use publish::{
-    ApprovalNotice, IndexUpdate, IndexWatch, StatusView, StatusWatch, TurnEndNotice,
+    ApprovalNotice, IndexUpdate, IndexWatch, StatusView, StatusWatch, TurnEndNotice, WaitingPlan,
 };
 pub use queue_feed::{
     MAX_INCLUDE_TERMINAL, QueueFeedItem, QueueSubscribeRequest, QueueSubscription,
@@ -85,6 +86,7 @@ pub use subscription::{
 
 mod actor;
 mod config;
+mod context_usage;
 mod error;
 mod handle;
 mod ids;
@@ -92,6 +94,7 @@ mod live;
 mod port;
 mod ports;
 mod project_folder;
+mod prompt;
 mod publish;
 mod queue_feed;
 mod script_files;

@@ -61,6 +61,7 @@ impl MasterRuntime {
         let profile_id = command.profile_id;
         let outcome = profiles::update_profile(&self.shared, command, by, key).await;
         self.models.invalidate(profile_id);
+        self.refresh_contexts();
         outcome
     }
 
@@ -82,6 +83,7 @@ impl MasterRuntime {
     ) -> Result<CommandOutcome<ModelProfile>, Error> {
         let outcome = profiles::set_profile_secret(&self.shared, profile_id, secret, by, key).await;
         self.models.invalidate(profile_id);
+        self.refresh_contexts();
         outcome
     }
 

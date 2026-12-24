@@ -76,7 +76,7 @@ pub(crate) async fn completed(events: &mut EventStream, intent: IntentId) -> Int
     }
 }
 
-async fn session_view(
+pub(crate) async fn session_view(
     handle: &mut ClientHandle,
     session: Q<id_base::SessionId>,
     wanted: impl Fn(&SessionView) -> bool,

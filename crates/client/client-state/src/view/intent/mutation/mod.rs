@@ -2,12 +2,13 @@
 use crate::prelude::*;
 
 use id_base::{
-    ApprovalId, DeviceId, InviteId, ItemId, MasterId, ProfileId, ProjectId, RuleId, SessionId,
-    TurnId,
+    ApprovalId, DeviceId, InviteId, ItemId, MasterId, PlanId, ProfileId, ProjectId, RuleId,
+    SessionId, TurnId,
 };
 
 use super::super::catalog::{OpenRouterView, ProfileParams, ProviderView};
 use super::super::codes::{ItemKind, Mode};
+use super::super::plan::PlanAnswer;
 #[cfg(doc)]
 use super::IntentFailure;
 
@@ -267,6 +268,18 @@ pub enum Mutation {
         /// A session allow-rule to add with the answer.
         remember: Option<AllowRule>,
     },
+    /// Answers a plan on the active branch. First writer wins: a late answer fails with
+    /// [`IntentFailure::PlanRefused`].
+    RespondPlan {
+        /// The session.
+        session: Q<SessionId>,
+        /// The plan.
+        plan: PlanId,
+        /// The active leaf the user decided on.
+        expected_leaf: TurnId,
+        /// Accept or reject.
+        answer: PlanAnswer,
+    },
     /// Runs a command in the project folder (workspace lane; not mode-gated).
     Execute {
         /// The session.
@@ -376,6 +389,8 @@ pub enum MutationKind {
     SetProfileSecret,
     /// [`Mutation::RespondApproval`].
     RespondApproval,
+    /// [`Mutation::RespondPlan`].
+    RespondPlan,
     /// [`Mutation::Execute`].
     Execute,
     /// [`Mutation::CreateInvite`].
@@ -429,6 +444,7 @@ impl Mutation {
             | Self::CancelQueueItem { session, .. }
             | Self::Stop { session, .. }
             | Self::RespondApproval { session, .. }
+            | Self::RespondPlan { session, .. }
             | Self::Execute { session, .. } => Scope::Session(*session),
         }
     }
@@ -469,6 +485,7 @@ impl Mutation {
             Self::UpdateProfile { .. } => MutationKind::UpdateProfile,
             Self::SetProfileSecret { .. } => MutationKind::SetProfileSecret,
             Self::RespondApproval { .. } => MutationKind::RespondApproval,
+            Self::RespondPlan { .. } => MutationKind::RespondPlan,
             Self::Execute { .. } => MutationKind::Execute,
             Self::CreateInvite { .. } => MutationKind::CreateInvite,
             Self::RevokeInvite { .. } => MutationKind::RevokeInvite,
@@ -507,6 +524,7 @@ impl Mutation {
             | Self::UpdateProfile { .. }
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
+            | Self::RespondPlan { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }
             | Self::RenameDevice { .. }
@@ -542,6 +560,7 @@ impl Mutation {
             | Self::UpdateProfile { .. }
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
+            | Self::RespondPlan { .. }
             | Self::Execute { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }
@@ -586,6 +605,7 @@ impl Mutation {
             | Self::UpdateProfile { .. }
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
+            | Self::RespondPlan { .. }
             | Self::Execute { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }
@@ -631,6 +651,7 @@ impl Mutation {
             | Self::UpdateProfile { .. }
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
+            | Self::RespondPlan { .. }
             | Self::Execute { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }
@@ -671,6 +692,7 @@ impl Mutation {
             | Self::UpdateProfile { .. }
             | Self::SetProfileSecret { .. }
             | Self::RespondApproval { .. }
+            | Self::RespondPlan { .. }
             | Self::Execute { .. }
             | Self::CreateInvite { .. }
             | Self::RevokeInvite { .. }

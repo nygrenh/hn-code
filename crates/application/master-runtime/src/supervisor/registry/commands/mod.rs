@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use id_base::SessionId;
+use observe_base::tracing::debug;
 use runtime_base::TaskOwner;
 use session::SessionStatus;
 use tokio::time::Instant;
@@ -42,6 +43,15 @@ impl Registry {
                     _ => None,
                 };
                 let _gone = reply.send(handle);
+            }
+            Command::RefreshContexts => {
+                for slot in self.slots.values() {
+                    if let Slot::Running { handle, .. } = slot
+                        && let Err(error) = handle.refresh_context_usage()
+                    {
+                        debug!(error = %error, "context usage not refreshed");
+                    }
+                }
             }
         }
     }

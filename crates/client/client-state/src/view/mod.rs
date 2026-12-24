@@ -26,10 +26,11 @@ pub use codes::{
     CatalogFreshness, DataCollection, DeviceKind, Effects, EnvironmentProblem, EnvironmentStatus,
     FailureClass, FallbackPolicy, FileChange, InterruptReason, ItemKind, ItemState, LaneKind,
     LocalModelListStatus, Modality, Mode, ModelParam, NotFoundEntity, OutputStream, PageReset,
-    ParameterPolicy, Permission, PolicyDecision, ProviderKind, Quantization,
-    ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement, ReasoningVisibility, Retention,
-    RpcCode, SessionStatus, SortBy, SortPartition, TitleSource, ToolEffect, ToolStatus, TurnOrigin,
-    TurnOutcome, TurnPhase, WindowSource, WorkspaceOutcome,
+    ParameterPolicy, Permission, PlanOutcome, PlanStart, PolicyDecision, ProviderKind,
+    Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
+    ReasoningVisibility, Retention, RpcCode, SessionStatus, SortBy, SortPartition, TitleSource,
+    TokenBasis, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, UsageLevel,
+    WindowSource, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket, VersionSkew,
@@ -62,6 +63,10 @@ pub use models::{
     ReasoningSupportView,
 };
 pub use money::{CostView, PriceView, format_usd};
+pub use plan::{
+    PlanAnswer, PlanDecision, PlanDecisionView, PlanRefusal, PlanRespondedView, PlanStanding,
+    PlanView, PlansView, WaitingPlanView,
+};
 pub use queue::{ProvisionalItem, QueueEntry, QueueItemRow, QueueLane, QueueView};
 pub use requests::{
     ActionOutcome, DraftFailure, FailedDraft, Fetch, IntentAction, MAX_PENDING, PendingState,
@@ -79,6 +84,7 @@ pub use tool::{
     json_str_start,
 };
 
+pub use usage::{ContextUsage, SummaryHold, UsageFreshness, UsageParts, UsageWindow};
 pub use work::{AttentionSummary, WorkStatus};
 
 pub use protocol::MAX_SCRIPT_PAGE_BYTES;
@@ -102,12 +108,14 @@ mod local_server;
 mod merged;
 mod models;
 mod money;
+mod plan;
 mod queue;
 mod requests;
 mod rule;
 mod script;
 mod session;
 mod tool;
+mod usage;
 mod work;
 
 /// A master-qualified id: ids are unique per master only (D7.1).

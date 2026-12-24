@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::{collections::BTreeMap, fmt, future::Future, sync::Arc, time::Duration};
 
-use event_records::{self as records, EventBody};
+use event_records::{self as records, EventBody, EventKind};
 use runtime_base::CancellationToken;
 use session::{
     CommitReceipt, Lease, PlannedCommit, Session, SessionCommit, SessionDb, SessionKey,
@@ -13,7 +13,8 @@ use tokio::{sync::mpsc, time::timeout};
 use work_queue::Actor;
 
 use crate::{
-    ActorConfig, ApprovalNotice, ResourcePermit, SessionPorts, TurnEndNotice,
+    ActorConfig, ApprovalNotice, ResourcePermit, SessionPorts, TurnEndNotice, WaitingPlan,
+    context_usage::UsageFeed,
     handle::{Control, Work},
     ids::OsIds,
     live::Live,
@@ -41,6 +42,7 @@ mod run;
 mod spill;
 mod spools;
 mod turn;
+mod usage;
 mod work;
 mod workspace;
 
@@ -64,6 +66,7 @@ pub struct SessionActor {
     session: Session,
     publisher: Publisher,
     live: Arc<Live>,
+    usage: UsageFeed,
     control: mpsc::Receiver<Control>,
     work: mpsc::Receiver<Work>,
     child_tx: mpsc::Sender<ChildMessage>,
@@ -146,7 +149,12 @@ impl SessionActor {
             self.wake_approval(resolved);
         }
         if let Some(summary) = self.session.summary() {
-            self.publisher.committed(summary, last, decoded.approvals);
+            let waiting = self.session.waiting_plan().map(WaitingPlan::from);
+            self.publisher
+                .committed(summary, waiting, last, decoded.approvals);
+        }
+        if decoded.context_moved {
+            self.measure_usage()?;
         }
         Ok(receipt)
     }
@@ -178,6 +186,8 @@ struct Decoded {
     ends: Vec<(session::re_exports::TurnId, session::TurnEnd)>,
     resolved: Vec<records::ApprovalResolved>,
     approvals: Vec<ApprovalNotice>,
+    /// The next request reads something else than before, or another model reads it.
+    context_moved: bool,
 }
 
 impl Decoded {
@@ -185,6 +195,17 @@ impl Decoded {
         let mut decoded = Self::default();
         for event in commit.events() {
             let record = event.record.record();
+            decoded.context_moved |= matches!(
+                record.kind(),
+                EventKind::MODEL_CALL_STARTED
+                    | EventKind::MODEL_CALL_COMPLETED
+                    | EventKind::STEER_DELIVERED
+                    | EventKind::TURN_FINISHED
+                    | EventKind::ACTIVE_BRANCH_SET
+                    | EventKind::POLICY_SET
+                    | EventKind::CONTEXT_ROOT_CREATED
+                    | EventKind::CONTEXT_ROOT_SELECTED
+            );
             match record.decode_body() {
                 Ok(EventBody::TurnFinished(body)) => {
                     if let Ok(finished) = session::TurnFinished::try_from(*body) {
@@ -207,6 +228,10 @@ impl Decoded {
                         by: actor_of(record.actor()),
                     });
                     decoded.resolved.push(*body);
+                }
+                // A script's result is in the next request, those of its calls are not.
+                Ok(EventBody::ToolCallCompleted(body)) => {
+                    decoded.context_moved |= body.child_digest.is_some();
                 }
                 _ => {}
             }

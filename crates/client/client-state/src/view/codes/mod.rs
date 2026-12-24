@@ -341,6 +341,22 @@ view_code!(
     }
 );
 view_code!(
+    /// How the work of an accepted plan starts. Nothing chooses for the user.
+    PlanStart { Continue = 1 => "continue", Fresh = 2 => "fresh" }
+);
+view_code!(
+    /// What was decided about a plan.
+    PlanOutcome { Accepted = 1 => "accepted", Rejected = 2 => "rejected" }
+);
+view_code!(
+    /// What a token count rests on.
+    TokenBasis { Reported = 1 => "reported", Adjusted = 2 => "adjusted", Estimated = 3 => "estimated" }
+);
+view_code!(
+    /// How close the context is to being summarised.
+    UsageLevel { Plenty = 1 => "plenty", Near = 2 => "near", Due = 3 => "due", Full = 4 => "full" }
+);
+view_code!(
     /// A process output stream.
     OutputStream { Stdout = 1 => "stdout", Stderr = 2 => "stderr" }
 );

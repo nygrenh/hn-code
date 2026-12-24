@@ -1,7 +1,7 @@
 //! Durable, state and control pushes (0x07xx, S3-2 §3.8): `corr = 0`, `sub != 0`.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, ItemId, ProjectId, SessionId};
+use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::event::WireEvent;
@@ -193,6 +193,8 @@ pub struct SessionStatusPush {
     pub pending_approvals: u32,
     /// The oldest pending approval.
     pub oldest_approval: Option<ApprovalId>,
+    /// The plan on the active branch that waits for an answer.
+    pub waiting_plan: Option<PlanId>,
     /// Flags.
     pub flags: SessionFlags,
     /// Head sequence.

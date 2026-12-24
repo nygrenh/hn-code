@@ -26,16 +26,20 @@ pub(crate) use environment::{environment_source, project_environment};
 pub(crate) use models::{model_info, model_page, model_page_token};
 pub(crate) use pairing::{device_info, invite_info};
 pub(crate) use payload::work_item_payload;
+pub(crate) use plan::{plan_refusal, plan_responded};
 pub(crate) use profile::{profile_info, profile_revision, provider_kind_info};
 pub(crate) use script::{children_page, open_script, scripts_page, tool_args};
+pub(crate) use usage::context_usage;
 
 mod detail;
 mod environment;
 mod models;
 mod pairing;
 mod payload;
+mod plan;
 mod profile;
 mod script;
+mod usage;
 
 /// Longest `WorkItemSummary.preview`.
 const MAX_ITEM_PREVIEW: usize = 512;
@@ -183,6 +187,7 @@ pub(crate) fn session_detail_base(entry: &SessionIndexEntry) -> SessionDetail {
             approval_timeout_s: None,
             as_of_seq: summary.indexed_through.to_u64(),
         },
+        context: None,
     }
 }
 

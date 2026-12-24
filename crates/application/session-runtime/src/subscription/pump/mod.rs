@@ -3,10 +3,11 @@ use crate::prelude::*;
 
 use event_records::EventBody;
 use session::re_exports::{BlockId, EncodedRecord, EventSeq};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast::error::RecvError, watch};
 
 use crate::{
-    DeltaTarget, EndReason, ResetReason, SpoolKey, Subscription, SubscriptionItem,
+    ContextUsageView, DeltaTarget, EndReason, ResetReason, SpoolKey, Subscription,
+    SubscriptionItem,
     actor::bounded_store,
     live::{LiveMsg, MAX_DELTA_BYTES},
     publish::Notice,
@@ -24,8 +25,8 @@ enum Replayed {
 impl Subscription {
     /// Returns the next item, or `None` after a terminal `Reset` or `Ended`.
     ///
-    /// Order: replay pages up to the registration head, `Live`, `Status`, a
-    /// `BlockSnapshot` per open block, then live events, status changes and deltas.
+    /// Order: replay pages up to the registration head, `Live`, `Status`, `Usage` when known,
+    /// a `BlockSnapshot` per open block, then live events, status and usage changes, deltas.
     /// A delta never precedes its block's `BlockStarted` on this subscription and never
     /// follows its end.
     ///
@@ -64,6 +65,10 @@ impl Subscription {
         });
         self.pending
             .push_back(SubscriptionItem::Status(self.status.current()));
+        let usage = self.usage.as_mut();
+        let usage = usage.and_then(|usage| usage.borrow_and_update().clone());
+        self.pending
+            .extend(usage.map(|usage| SubscriptionItem::Usage(Box::new(usage))));
         let snapshot = std::mem::take(&mut self.snapshot);
         for block in snapshot.blocks {
             self.open.insert(block.block_id, block.upto_delta_seq);
@@ -96,6 +101,15 @@ impl Subscription {
                 // A closed watch means the actor is gone; the notices say how.
                 if let Ok(status) = status {
                     self.pending.push_back(SubscriptionItem::Status(status));
+                }
+                Ok(())
+            }
+            usage = next_usage(self.usage.as_mut()) => {
+                match usage {
+                    Some(usage) => self
+                        .pending
+                        .extend(usage.map(|usage| SubscriptionItem::Usage(Box::new(usage)))),
+                    None => self.usage = None,
                 }
                 Ok(())
             }
@@ -299,6 +313,17 @@ impl Subscription {
             _ => {}
         }
     }
+}
+
+/// Resolves with the newest value, or with `None` once no more can come.
+async fn next_usage(
+    receiver: Option<&mut watch::Receiver<Option<ContextUsageView>>>,
+) -> Option<Option<ContextUsageView>> {
+    let Some(receiver) = receiver else {
+        return std::future::pending().await;
+    };
+    receiver.changed().await.ok()?;
+    Some(receiver.borrow_and_update().clone())
 }
 
 async fn recv_live(

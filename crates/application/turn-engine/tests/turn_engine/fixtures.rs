@@ -17,9 +17,9 @@ use agent::{
 };
 use hn_code_turn_engine::{
     ApprovalCancel, ApprovalVerdict, AssembledContext, BlobTexts, ContextBudget, ContextInput,
-    EnvironmentAnswer, Error, ErrorKind, ParentEnd, RequestModel, SummaryHold, TrimmedView,
-    TurnConfig, TurnConfigParts, TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec,
-    assemble, run_turn,
+    ContextReads, EnvironmentAnswer, Error, ErrorKind, ParentEnd, RequestModel, SummaryHold,
+    TrimmedView, TurnConfig, TurnConfigParts, TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport,
+    TurnSpec, assemble, run_turn,
 };
 use session::{
     BlockRecord, BlockState, BranchTurn, ContentPlacement, ContextLimits, ContextRead,
@@ -792,6 +792,49 @@ fn port_error() -> Error {
     Error::port("fake commit failed", std::io::Error::other("store down"))
 }
 
+impl ContextReads for FakePort {
+    fn read_context(&self, limits: ContextLimits) -> BoxFuture<'_, Result<ContextRead, Error>> {
+        Box::pin(async move {
+            let mut state = self.state.lock().expect("lock");
+            let root = state.root.as_ref().map(|root| root.id);
+            state.roots_read.push(root);
+            let mut turns = state.older.clone();
+            turns.extend(state.current.clone());
+            Ok(read_line(limits, state.root.clone(), &turns))
+        })
+    }
+
+    fn parent_end(
+        &self,
+        turn: TurnId,
+    ) -> BoxFuture<'_, Result<Option<hn_code_turn_engine::ParentEnd>, Error>> {
+        Box::pin(async move {
+            let mut state = self.state.lock().expect("lock");
+            state.parents_read.push(turn);
+            Ok(state.parent_ends.get(&turn).cloned())
+        })
+    }
+
+    fn read_blob(
+        &self,
+        blob: BlobRef,
+        max_bytes: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        Box::pin(async move {
+            let mut state = self.state.lock().expect("lock");
+            state.blob_reads.push(max_bytes);
+            if state.fail_blob {
+                return Err(port_error());
+            }
+            Ok(state
+                .blobs
+                .iter()
+                .find(|(digest, _)| *digest == blob.digest)
+                .map(|(_, bytes)| bytes[..bytes.len().min(max_bytes)].to_vec()))
+        })
+    }
+}
+
 impl TurnPort for FakePort {
     fn open_script(
         &self,
@@ -813,16 +856,6 @@ impl TurnPort for FakePort {
                 state.cancelled_approvals.insert(approval, reason);
             });
             Ok(())
-        })
-    }
-    fn parent_end(
-        &self,
-        turn: TurnId,
-    ) -> BoxFuture<'_, Result<Option<hn_code_turn_engine::ParentEnd>, Error>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().expect("lock");
-            state.parents_read.push(turn);
-            Ok(state.parent_ends.get(&turn).cloned())
         })
     }
     fn child_digest(
@@ -1013,17 +1046,6 @@ impl TurnPort for FakePort {
         })
     }
 
-    fn read_context(&self, limits: ContextLimits) -> BoxFuture<'_, Result<ContextRead, Error>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().expect("lock");
-            let root = state.root.as_ref().map(|root| root.id);
-            state.roots_read.push(root);
-            let mut turns = state.older.clone();
-            turns.extend(state.current.clone());
-            Ok(read_line(limits, state.root.clone(), &turns))
-        })
-    }
-
     fn read_policy(&self) -> BoxFuture<'_, Result<Policy, Error>> {
         Box::pin(async move { Ok(self.policy.lock().expect("lock").clone()) })
     }
@@ -1075,25 +1097,6 @@ impl TurnPort for FakePort {
             let spool = MemorySpool::default();
             state.spools.push((tool_call, spool.clone()));
             Ok(Box::new(spool) as Box<dyn OutputSpool>)
-        })
-    }
-
-    fn read_blob(
-        &self,
-        blob: BlobRef,
-        max_bytes: usize,
-    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().expect("lock");
-            state.blob_reads.push(max_bytes);
-            if state.fail_blob {
-                return Err(port_error());
-            }
-            Ok(state
-                .blobs
-                .iter()
-                .find(|(digest, _)| *digest == blob.digest)
-                .map(|(_, bytes)| bytes[..bytes.len().min(max_bytes)].to_vec()))
         })
     }
 }

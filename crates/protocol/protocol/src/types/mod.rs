@@ -14,10 +14,11 @@ pub use codes::{
     DataCollectionCode, DeviceKind, Effects, EndReason, EnvironmentProblemW, EnvironmentStatusW,
     FailureClass, FallbackPolicyCode, FileChangeW, GoodbyeReason, ItemKind, ItemState, LaneKind,
     LocalModelListStatus, ModalityCode, Mode, ModelParamCode, OutputStream, PageReset,
-    ParameterPolicyCode, Permission, PlanStart, PriceKind, ProviderKindCode, QuantizationCode,
-    ReasoningBudgetSupport, ReasoningLevel, ReasoningModeCode, ReasoningRequirement,
-    ReasoningVisibilityCode, RefreshCatalog, ResetReason, RetentionCode, SessionStatus, SortByCode,
-    SortPartitionCode, TitleSource, ToolEffect, TurnPhase, WindowSourceCode,
+    ParameterPolicyCode, Permission, PlanOutcome, PlanStart, PriceKind, ProviderKindCode,
+    QuantizationCode, ReasoningBudgetSupport, ReasoningLevel, ReasoningModeCode,
+    ReasoningRequirement, ReasoningVisibilityCode, RefreshCatalog, ResetReason, RetentionCode,
+    SessionStatus, SortByCode, SortPartitionCode, TitleSource, TokenBasisCode, ToolEffect,
+    TurnPhase, UsageLevelCode, WindowSourceCode,
 };
 pub use content::{
     AllowRuleSpecW, AllowRuleW, AttachmentRefW, BlobRefW, ItemStateW, MAX_ATTACHMENTS,

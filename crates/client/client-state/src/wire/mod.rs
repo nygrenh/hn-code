@@ -12,4 +12,6 @@ pub(crate) mod inbound;
 pub(crate) mod intent_in;
 pub(crate) mod intent_out;
 
+pub(crate) mod plan;
 pub(crate) mod script;
+pub(crate) mod usage;

@@ -11,7 +11,7 @@ use crate::bootstrap::{Hello, Reject, Welcome};
 use crate::kind::Direction;
 use crate::msg::{
     approval::*, blob::*, catalog::*, connection::*, delta::*, environment::*, error::*, models::*,
-    pairing::*, profile::*, push::*, queue::*, script::*, subscribe::*, work::*,
+    pairing::*, plan::*, profile::*, push::*, queue::*, script::*, subscribe::*, usage::*, work::*,
 };
 
 /// A DTO that is the body of exactly one kind.
@@ -162,6 +162,7 @@ body_enum!(
         ReadChildren,
         ReadScripts,
         ReadOpenScript,
+        RespondPlan,
         SubscribeSessionList,
         SubscribeSession,
         SubscribeQueue,
@@ -218,6 +219,7 @@ body_enum!(
         ChildrenPage,
         ScriptsPage,
         OpenScriptPage,
+        PlanResponded,
         Subscribed,
         Unsubscribed,
         SessionEvents,
@@ -229,6 +231,7 @@ body_enum!(
         AttentionSnapshotPage,
         AttentionChanges,
         SessionStatusPush,
+        ContextUsagePush,
         SubscriptionReset,
         SubscriptionEnded,
         BlockSnapshot,

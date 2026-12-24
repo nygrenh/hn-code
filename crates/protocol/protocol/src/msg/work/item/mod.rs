@@ -12,7 +12,7 @@ use crate::types::{
 use crate::validate::{BoundReason, bound, count, list, opt_text, range, text, text_list};
 
 const MAX_RULE_EDITS: usize = 16;
-const MAX_PLAN_NOTE: usize = 24_576;
+pub(crate) const MAX_PLAN_NOTE: usize = 24_576;
 const MAX_ARGV: usize = 64;
 const MAX_EXECUTE_TIMEOUT_S: u32 = 1_800;
 /// Shortest approval timeout in seconds.

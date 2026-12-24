@@ -96,16 +96,6 @@ impl Validate for ToolOutputDelta {
     }
 }
 
-/// Token usage so far.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UsageW {
-    /// Input tokens.
-    pub input: u64,
-    /// Output tokens.
-    pub output: u64,
-}
-
 /// Latest phase of a running turn (0x0805).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,8 +106,6 @@ pub struct TurnProgress {
     pub phase: TurnPhase,
     /// Tool round.
     pub round: u16,
-    /// Usage so far.
-    pub usage: Option<UsageW>,
 }
 
 /// What a `DeltaGap` refers to. Variant order is append-only.
@@ -139,7 +127,7 @@ pub struct DeltaGap {
     pub target: GapTarget,
 }
 
-no_bounds!(UsageW, TurnProgress, GapTarget, DeltaGap);
+no_bounds!(TurnProgress, GapTarget, DeltaGap);
 
 wire_body! {
     BlockSnapshot => BLOCK_SNAPSHOT,

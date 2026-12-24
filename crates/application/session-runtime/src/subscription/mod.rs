@@ -16,11 +16,11 @@ use session::{
     SessionDb,
     re_exports::{BlockId, BlockKind, EncodedRecord, EventHash, ToolCallId, TurnId},
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use turn_engine::TurnPhase;
 
 use crate::{
-    OutputChunk, StatusView, StatusWatch,
+    ContextUsageView, OutputChunk, StatusView, StatusWatch,
     live::{Live, LiveMsg, LiveSnapshot},
     publish::Notice,
 };
@@ -120,6 +120,9 @@ pub enum SubscriptionItem {
     },
     /// The status; sent after `Live` and on every change.
     Status(StatusView),
+    /// How full the model's window is; sent after `Status` when known, and on a change.
+    /// Values the subscriber was too slow for are skipped.
+    Usage(Box<ContextUsageView>),
     /// An open block's tail; deltas after `upto_delta_seq` follow.
     BlockSnapshot(BlockSnapshot),
     /// Text of an open block. A coalesced delta carries the seq of its last part.
@@ -180,6 +183,7 @@ impl fmt::Debug for SubscriptionItem {
                 .finish(),
             Self::Live { next } => formatter.debug_struct("Live").field("next", next).finish(),
             Self::Status(status) => formatter.debug_tuple("Status").field(status).finish(),
+            Self::Usage(usage) => formatter.debug_tuple("Usage").field(usage).finish(),
             Self::BlockSnapshot(snapshot) => fmt::Debug::fmt(snapshot, formatter),
             Self::BlockDelta {
                 block_id,
@@ -244,6 +248,7 @@ pub(crate) struct Attach {
     pub(crate) after_seq: u64,
     pub(crate) notices: broadcast::Receiver<Notice>,
     pub(crate) status: StatusWatch,
+    pub(crate) usage: watch::Receiver<Option<ContextUsageView>>,
     pub(crate) live: Option<(Arc<Live>, LiveSnapshot, broadcast::Receiver<LiveMsg>)>,
 }
 
@@ -263,6 +268,8 @@ pub struct Subscription {
     target: u64,
     notices: broadcast::Receiver<Notice>,
     status: StatusWatch,
+    /// `None` once the actor is gone.
+    usage: Option<watch::Receiver<Option<ContextUsageView>>>,
     live: Option<(Arc<Live>, broadcast::Receiver<LiveMsg>)>,
     snapshot: LiveSnapshot,
     open: BTreeMap<BlockId, u32>,
@@ -304,6 +311,7 @@ impl Subscription {
             target: attach.head_seq,
             notices: attach.notices,
             status: attach.status,
+            usage: Some(attach.usage),
             live,
             snapshot,
             open: BTreeMap::new(),

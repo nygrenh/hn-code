@@ -70,6 +70,7 @@ async fn execute_runs_in_the_workspace_lane_with_output_deltas() {
                 ServerBody::ToolOutputDelta(delta) => break delta,
                 ServerBody::SessionEvents(_)
                 | ServerBody::Live(_)
+                | ServerBody::ContextUsagePush(_)
                 | ServerBody::SessionStatusPush(_) => {}
                 other => panic!("unexpected frame: {other:?}"),
             }

@@ -36,4 +36,5 @@ mod subscription;
 mod title;
 mod tools;
 mod turn;
+mod usage;
 mod workspace;

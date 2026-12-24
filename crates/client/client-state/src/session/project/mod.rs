@@ -99,21 +99,28 @@ impl SessionModel {
             EventBody::WorkspaceActionFinished(body) => {
                 self.workspace_action_finished(record, *body, changes)?;
             }
+            EventBody::PlanProposed(body) => self.plan_proposed(record, *body, changes)?,
+            EventBody::PlanDecided(body) => self.plan_decided(record, &body, changes)?,
+            EventBody::ContextRootCreated(body) => {
+                self.turn_mut(body.at_turn_id, seq)?.context_root = Some(body.root_id);
+            }
+            EventBody::ContextRootSelected(body) => {
+                self.turn_mut(body.turn_id, seq)?.context_root = body.root_id;
+            }
             // Allow-rule, model-call start, stop and recovery records are audit only.
-            // Context roots change only what the model reads.
             _ => {}
         }
         Ok(())
     }
 
-    fn invalid(seq: u64) -> IntegrityFailure {
+    pub(super) fn invalid(seq: u64) -> IntegrityFailure {
         IntegrityFailure {
             seq,
             fault: IntegrityFault::InvalidProjection,
         }
     }
 
-    fn require_turn(&self, turn: TurnId, seq: u64) -> Result<usize, IntegrityFailure> {
+    pub(super) fn require_turn(&self, turn: TurnId, seq: u64) -> Result<usize, IntegrityFailure> {
         self.turn_index
             .get(&turn)
             .copied()
@@ -174,6 +181,8 @@ impl SessionModel {
             provider_kind: body.provider_kind.into_string(),
             model: body.model.into_string(),
             mode: Mode::from_code(body.mode.code()),
+            plan: body.plan_id,
+            context_root: body.context_root_id,
             submitted_by: actor_view(header.actor()),
             started_at: header.occurred_at(),
             state: TurnState::Running {
@@ -186,6 +195,9 @@ impl SessionModel {
             entries: Vec::new(),
             live_children: Default::default(),
         }));
+        if let Some(plan) = body.plan_id {
+            self.plan_carried(plan, body.turn_id, seq)?;
+        }
         changes.push(SessionChange::TurnStarted(body.turn_id));
         // A branch start names its leaf in a following `ActiveBranchSet`.
         if extends_leaf {

@@ -92,6 +92,8 @@ pub(super) fn turn(
         usage: UsageView::default(),
         rounds: Vec::new(),
         entries,
+        plan: None,
+        context_root: None,
         live_children: std::collections::BTreeMap::new(),
     })
 }
@@ -213,6 +215,8 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         active_path: path,
         turns: vec![Arc::new(first), Arc::new(second)],
         kept_records: vec![],
+        plans: Default::default(),
+        context: None,
         workspace_actions: vec![],
         server_pending_approvals: 0,
         oldest_approval: None,

@@ -92,7 +92,14 @@ pub(super) fn select(input: &ContextInput<'_>) -> Result<Selection, Error> {
             break;
         };
         if let Some(note) = plan {
-            notes::open_with(&note, &mut rendered.messages);
+            if rendered.opens {
+                notes::open_with(&note, &mut rendered.messages);
+            } else {
+                // The first message belongs to a step, and what was sent of it must not change.
+                rendered
+                    .messages
+                    .insert(0, ChatMessage::User { text: note });
+            }
         }
         if let Some(note) = ended {
             notes::open_with(&note, &mut rendered.messages);

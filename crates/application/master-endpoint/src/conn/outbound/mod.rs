@@ -41,6 +41,7 @@ pub(crate) struct SubKey {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StateKey {
     Status,
+    Usage,
     Progress(TurnId),
 }
 

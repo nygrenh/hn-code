@@ -15,7 +15,8 @@ pub use settings::{
     OpenRouterSettingsW, ProfileParamsW, ReasoningW,
 };
 
-use settings::{MAX_MODEL, kind_settings};
+pub(crate) use settings::MAX_MODEL;
+use settings::kind_settings;
 
 mod settings;
 

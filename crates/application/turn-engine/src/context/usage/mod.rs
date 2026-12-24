@@ -117,6 +117,26 @@ impl ContextUsage {
     pub const fn summary_due(&self) -> bool {
         self.used.tokens >= self.summary_at
     }
+
+    /// The used tokens in whole percent of the window, rounded down. `None` while its size is
+    /// unknown, because the number would be made up.
+    pub fn used_percent(&self) -> Option<u16> {
+        self.percent(self.used.tokens)
+    }
+
+    /// The summary trigger in whole percent of the window, as [`Self::used_percent`].
+    pub fn summary_percent(&self) -> Option<u16> {
+        self.percent(self.summary_at)
+    }
+
+    fn percent(&self, tokens: u64) -> Option<u16> {
+        match self.window {
+            ContextWindow::Known { tokens: size, .. } => {
+                Some(u16::try_from(ratio(tokens, 100, size)).unwrap_or(u16::MAX))
+            }
+            ContextWindow::Unknown { .. } => None,
+        }
+    }
 }
 
 /// Measures what `selection` sends.

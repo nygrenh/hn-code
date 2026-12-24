@@ -36,6 +36,15 @@ pub(crate) fn attention_entry(
             tool,
             args_preview,
         },
+        Some(protocol::AttentionState::PlanReady {
+            plan_id,
+            turn_id,
+            title,
+        }) => AttentionState::PlanReady {
+            plan: plan_id,
+            turn: turn_id,
+            title,
+        },
         Some(protocol::AttentionState::TurnFinished { turn_id }) => {
             AttentionState::TurnFinished { turn: turn_id }
         }

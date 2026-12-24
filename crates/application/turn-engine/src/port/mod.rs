@@ -63,6 +63,47 @@ pub enum ApprovalCancel {
     TurnHalt,
 }
 
+/// What a request is read from: one branch, down to its context root. Open and object-safe;
+/// each method bounds its own reads.
+pub trait ContextReads: Send + Sync {
+    /// Reads the context root of the branch and everything after it, in one read
+    /// transaction.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Port`] when the read failed.
+    fn read_context(&self, limits: ContextLimits) -> BoxFuture<'_, Result<ContextRead, Error>>;
+
+    /// Reads how the parent of `turn` ended, whatever a context read leaves out. `turn` is
+    /// on the current branch, and the answer depends only on stored rows of its parent.
+    ///
+    /// `Ok(None)` means there is no parent or this port cannot tell; the engine then
+    /// looks in the context view. The default returns that.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Port`] when the read failed; the turn fails as for any port error.
+    fn parent_end(&self, _turn: TurnId) -> BoxFuture<'_, Result<Option<crate::ParentEnd>, Error>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Reads at most `max_bytes` from the start of `blob`, so the context can carry a
+    /// long user message, a script or a round's replay state whole. `Ok(None)` means the
+    /// blob is not readable through this port; then a message's preview or a comment for the
+    /// script stands in, and replay state is left out. The default reads nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Port`] when the read failed; the turn fails as for any port error.
+    fn read_blob(
+        &self,
+        _blob: BlobRef,
+        _max_bytes: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
 /// What the engine needs from its session actor. Open and object-safe; the session
 /// runtime implements it and tests fake it.
 ///
@@ -83,7 +124,7 @@ pub enum ApprovalCancel {
 /// The engine drains in-flight child work until the shared stop drain deadline.
 /// Dropping an enqueued commit leaves its outcome with the actor. Turn completion
 /// resolves open calls using authoritative durable state.
-pub trait TurnPort: Send + Sync {
+pub trait TurnPort: ContextReads {
     /// Opens invocation-scoped resources. Actor owns their lifetime.
     /// A failed or cancelled open leaves cleanup with the actor.
     /// # Errors
@@ -160,14 +201,6 @@ pub trait TurnPort: Send + Sync {
     /// [`ErrorKind::Port`] when the read failed.
     fn pending_steer(&self) -> BoxFuture<'_, Result<Vec<ItemId>, Error>>;
 
-    /// Reads the context root of the current turn and everything after it, in one read
-    /// transaction.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Port`] when the read failed.
-    fn read_context(&self, limits: ContextLimits) -> BoxFuture<'_, Result<ContextRead, Error>>;
-
     /// Returns the session's current policy, read before each tool call is decided,
     /// so a rule remembered for one call applies to the next.
     ///
@@ -205,35 +238,6 @@ pub trait TurnPort: Send + Sync {
         &self,
         tool_call: ToolCallId,
     ) -> BoxFuture<'_, Result<Box<dyn OutputSpool>, Error>>;
-
-    /// Reads how the parent of `turn` ended, whatever a context read leaves out. `turn` is
-    /// on the current branch, and the answer depends only on stored rows of its parent.
-    ///
-    /// `Ok(None)` means there is no parent or this port cannot tell; the engine then
-    /// looks in the context view. The default returns that.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Port`] when the read failed; the turn fails as for any port error.
-    fn parent_end(&self, _turn: TurnId) -> BoxFuture<'_, Result<Option<crate::ParentEnd>, Error>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    /// Reads at most `max_bytes` from the start of `blob`, so the context can carry a
-    /// long user message, a script or a round's replay state whole. `Ok(None)` means the
-    /// blob is not readable through this port; then a message's preview or a comment for the
-    /// script stands in, and replay state is left out. The default reads nothing.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Port`] when the read failed; the turn fails as for any port error.
-    fn read_blob(
-        &self,
-        _blob: BlobRef,
-        _max_bytes: usize,
-    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
-        Box::pin(async { Ok(None) })
-    }
 }
 
 /// Scoped data, storage and output owned by a delegated invocation. Open and object-safe.

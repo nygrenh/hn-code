@@ -42,6 +42,8 @@ pub(super) enum Rendered {
 
 /// A turn's messages and the size of each of its steps.
 pub(super) struct RenderedTurn {
+    /// Whether the first message is what the user wrote to start the turn.
+    pub(super) opens: bool,
     pub(super) messages: Vec<ChatMessage>,
     pub(super) steps: Vec<StepBytes>,
 }
@@ -107,6 +109,7 @@ pub(super) fn render_turn(
         .chain(turn.rounds.iter().map(|record| record.round))
         .collect();
     let mut rendered = RenderedTurn {
+        opens: false,
         messages: Vec::new(),
         steps: Vec::new(),
     };
@@ -119,6 +122,7 @@ pub(super) fn render_turn(
             .map(|text| ChatMessage::User { text })
             .collect();
         let users = messages.len();
+        rendered.opens |= rendered.steps.is_empty() && users > 0;
         let exact = is_exact(turn, round) && has_args(turn, round, texts);
         messages.extend(render_reply(turn, round, caps, texts, exact)?);
         let step = step_bytes(

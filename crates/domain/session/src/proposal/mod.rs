@@ -66,16 +66,35 @@ fn bounded<const MAX: usize>(text: &str, field: &'static str) -> Result<BoundedT
 /// A stored plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlanRecord {
-    /// Which plan, and where it stands among the others.
-    pub head: PlanHead,
+    /// The plan.
+    pub plan_id: PlanId,
+    /// The turn that proposed it.
+    pub turn_id: TurnId,
+    /// The plan it is a new version of.
+    pub revises: Option<PlanId>,
     /// The script that proposed it.
     pub tool_call_id: ToolCallId,
     /// Its text.
     pub draft: PlanDraft,
+    /// The event.
+    pub proposed_seq: EventSeq,
+}
+
+impl PlanRecord {
+    /// Returns the plan without its text.
+    pub fn head(&self) -> PlanHead {
+        PlanHead {
+            plan_id: self.plan_id,
+            turn_id: self.turn_id,
+            revises: self.revises,
+            title: self.draft.title.clone(),
+            proposed_seq: self.proposed_seq,
+        }
+    }
 }
 
 /// A plan without its text.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlanHead {
     /// The plan.
     pub plan_id: PlanId,
@@ -83,6 +102,8 @@ pub struct PlanHead {
     pub turn_id: TurnId,
     /// The plan it is a new version of.
     pub revises: Option<PlanId>,
+    /// Its title.
+    pub title: BoundedText<MAX_PLAN_TITLE_BYTES>,
     /// The event.
     pub proposed_seq: EventSeq,
 }

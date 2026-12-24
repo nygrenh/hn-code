@@ -293,6 +293,10 @@ impl MasterState {
             ServerBody::SessionStatusPush(push) => {
                 changes.push(SessionChange::Status(model.apply_status_push(&push)));
             }
+            ServerBody::ContextUsagePush(push) => {
+                model.apply_usage(push.usage);
+                changes.push(SessionChange::ContextUsage);
+            }
             ServerBody::BlockSnapshot(snapshot) => match model.apply_snapshot(snapshot) {
                 Ok(change) => changes.extend(change),
                 Err(UnknownBlock(block)) => unknown_block = Some(block),

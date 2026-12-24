@@ -383,6 +383,17 @@ pub fn client_bodies() -> Vec<ClientBody> {
             idempotency_key: key(),
         }
         .into(),
+        RespondPlan {
+            session_id: sid(),
+            plan_id: PlanId::from_bytes(ID),
+            expected_leaf: TurnId::from_bytes(ID),
+            answer: PlanAnswerW::Accept {
+                start: PlanStart::new(u16::MAX),
+                note: Some(s(24_576)),
+            },
+            idempotency_key: key(),
+        }
+        .into(),
         ListApprovals {
             session_id: Some(sid()),
             state: ApprovalFilter::Recent,

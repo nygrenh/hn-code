@@ -19,8 +19,6 @@ use session_runtime::{
 };
 use tokio::sync::mpsc;
 
-use folder::RepositoryPath;
-
 use crate::{catalog_actor::CatalogHandle, data_dir::session_db, shared::Shared};
 
 use super::ActorContext;
@@ -148,13 +146,13 @@ async fn run(
         session_id,
         master_id: shared.master_id,
     };
-    let opened = SessionActor::open(
+    let opened = Box::pin(SessionActor::open(
         &session_db(&dir),
         key,
         ports,
         shared.config.parts().actor,
         token,
-    )
+    ))
     .await;
     let (actor, handle) = match opened {
         Ok(opened) => opened,
@@ -217,21 +215,8 @@ async fn project_workspace(
         entry.parts().lifecycle,
         catalog::SessionLifecycle::Archived(_)
     );
-    let project = shared
-        .call(
-            shared.store().get_project(project_id),
-            "project read failed",
-        )
-        .await?;
-    let folder = RepositoryPath::new(project.repo_path.as_str()).map_err(|source| {
-        master_runtime_err!(
-            Invalid { field: "project" },
-            "project folder is invalid",
-            source
-        )
-    })?;
     let workspace = ProjectWorkspace {
-        folder,
+        folder: shared.project_folder(project_id).await?,
         file_limits: shared.config.parts().file_limits,
         tracking_dir: session_dir.join("changes"),
         scratch_dir: session_dir.join("scratch"),

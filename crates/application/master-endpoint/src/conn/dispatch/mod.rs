@@ -27,6 +27,7 @@ mod defaults;
 mod devices;
 mod environment;
 mod lifecycle;
+mod plan;
 mod profiles;
 mod queue;
 mod script;
@@ -350,6 +351,7 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
         ClientBody::DeleteSession(body) => lifecycle::delete(conn, &body).await,
         ClientBody::SearchSessions(body) => lifecycle::search(conn, &body).await,
         ClientBody::RespondApproval(body) => work::respond_approval(conn, &body).await,
+        ClientBody::RespondPlan(body) => plan::respond(conn, &body).await,
         ClientBody::ListApprovals(body) => work::list_approvals(conn, &body).await,
         ClientBody::ReadToolArgs(body) => script::tool_args(conn, &body).await,
         ClientBody::ReadChildren(body) => script::children(conn, &body).await,

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT plan_id, turn_id, revises_plan_id, proposed_seq FROM plans ORDER BY proposed_seq",
+  "query": "SELECT plan_id, turn_id, revises_plan_id, title, proposed_seq\n         FROM plans ORDER BY proposed_seq",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,19 @@
         }
       },
       {
-        "name": "proposed_seq",
+        "name": "title",
         "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plans",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "proposed_seq",
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -51,7 +62,7 @@
     "parameters": {
       "Right": 0
     },
-    "nullable": [false, false, true, false]
+    "nullable": [false, false, true, false, false]
   },
-  "hash": "309f6b2f560ef8f9c054dae1ba81fd5ab1001fb496fa1bc45fdeb53666ea329b"
+  "hash": "e401e76b2aa95814c72df1513d0145be070f3544d80c11d9c88a3c0d835bc1ca"
 }

@@ -21,6 +21,7 @@ mod lifecycle;
 mod open_files;
 mod pairing;
 mod physical;
+mod plans;
 mod profiles;
 mod projects;
 mod queue;

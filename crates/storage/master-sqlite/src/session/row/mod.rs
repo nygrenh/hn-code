@@ -7,7 +7,7 @@ use catalog::{
     SessionIndexParts, SessionLifecycle, SessionStatus, SessionSummary, SessionTitle,
     SummaryVersion,
 };
-use id_base::{ApprovalId, ProfileId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, PlanId, ProfileId, ProjectId, SessionId, TurnId};
 
 use crate::{
     columns::{
@@ -28,6 +28,7 @@ pub(crate) struct SessionRow {
     pub(crate) attention_at: Option<i64>,
     pub(crate) attention_detail: Option<Vec<u8>>,
     pub(crate) attention_kind: String,
+    pub(crate) attention_plan_id: Option<Vec<u8>>,
     pub(crate) attention_seq: Option<i64>,
     pub(crate) attention_turn_id: Option<Vec<u8>>,
     pub(crate) availability: String,
@@ -46,6 +47,7 @@ pub(crate) struct SessionRow {
     pub(crate) last_resolved_approval_id: Option<Vec<u8>>,
     pub(crate) last_resolved_by: Option<Vec<u8>>,
     pub(crate) last_resolved_outcome: Option<String>,
+    pub(crate) last_resolved_plan_id: Option<Vec<u8>>,
     pub(crate) lifecycle: String,
     pub(crate) mode: String,
     pub(crate) open_epoch: Option<i64>,
@@ -97,6 +99,10 @@ impl TryFrom<SessionRow> for SessionIndexEntry {
             summary,
             attention,
             last_resolved,
+            last_resolved_plan: row
+                .last_resolved_plan_id
+                .map(|id| bytes_from(id, ENTITY, "last_resolved_plan_id").map(PlanId::from_bytes))
+                .transpose()?,
             open_epoch: row
                 .open_epoch
                 .map(|epoch| BootEpoch::try_from(epoch).stored(ENTITY, "open_epoch"))
@@ -124,6 +130,11 @@ fn attention(row: &SessionRow) -> StoreResult<Option<AttentionRecord>> {
         .clone()
         .map(|id| bytes_from(id, ENTITY, "attention_approval_id").map(ApprovalId::from_bytes))
         .transpose()?;
+    let plan = row
+        .attention_plan_id
+        .clone()
+        .map(|id| bytes_from(id, ENTITY, "attention_plan_id").map(PlanId::from_bytes))
+        .transpose()?;
     let Some(seq) = row.attention_seq else {
         return if row.attention_kind == "none" {
             Ok(None)
@@ -136,6 +147,10 @@ fn attention(row: &SessionRow) -> StoreResult<Option<AttentionRecord>> {
         "none" => AttentionState::None,
         "awaiting_approval" => AttentionState::AwaitingApproval {
             approval_id: approval.ok_or_else(|| corrupt(ENTITY, "attention_approval_id"))?,
+            turn_id: turn,
+        },
+        "plan_ready" => AttentionState::PlanReady {
+            plan_id: plan.ok_or_else(|| corrupt(ENTITY, "attention_plan_id"))?,
             turn_id: turn,
         },
         "turn_finished" => AttentionState::TurnFinished {

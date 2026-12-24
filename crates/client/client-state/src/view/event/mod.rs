@@ -3,7 +3,9 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
-use id_base::{ApprovalId, BlockId, DeviceId, ItemId, MasterId, SessionId, ToolCallId, TurnId};
+use id_base::{
+    ApprovalId, BlockId, DeviceId, ItemId, MasterId, PlanId, SessionId, ToolCallId, TurnId,
+};
 
 use super::IntentAction;
 
@@ -274,6 +276,17 @@ pub enum SessionChange {
         /// How.
         outcome: ApprovalOutcome,
     },
+    /// The model handed in a plan.
+    PlanProposed {
+        /// Its turn.
+        turn: TurnId,
+        /// The plan.
+        plan: PlanId,
+    },
+    /// A user accepted or rejected a plan.
+    PlanDecided(PlanId),
+    /// A new context usage value arrived.
+    ContextUsage,
     /// A workspace action started.
     WorkspaceActionStarted(ItemId),
     /// A workspace action finished.

@@ -8,7 +8,7 @@ use hn_code_client_state::view::{
     Actor, ApprovalState, AttentionChange, AttentionState, ClientEvent, Effects, FailureClass,
     Intent, Notification, NotifyKind, Q,
 };
-use id_base::{ItemId, SessionId, TurnId};
+use id_base::{ItemId, PlanId, SessionId, TurnId};
 use protocol::{
     ApprovalState as WireState, AttentionChanges, AttentionCursor, AttentionEntryW,
     AttentionSnapshotPage, AttentionState as WireAttention, ClientBody, Corr,
@@ -419,4 +419,38 @@ fn a_reconnect_during_an_episode_does_not_notify_again() {
     let (_, sub, _) = attention_subscribe(&effects).unwrap();
     let effects = harness.push(sub, snapshot(vec![entry(5, SESSION, &waiting(83, 2))], 5));
     assert!(notifications(&effects).is_empty());
+}
+
+fn plan_ready(turn: TurnId) -> WireAttention {
+    WireAttention::PlanReady {
+        plan_id: PlanId::from_bytes([63; 16]),
+        turn_id: Some(turn),
+        title: String::from("Add retry"),
+    }
+}
+
+#[test]
+fn a_waiting_plan_is_announced_at_once_and_again_after_a_later_turn() {
+    let (mut harness, sub) = following();
+    let first = harness.push(
+        sub,
+        snapshot(vec![entry(1, SESSION, &plan_ready(TURN_A))], 1),
+    );
+    assert!(matches!(
+        notifications(&first).as_slice(),
+        [Notification { kind: NotifyKind::PlanReady { title, .. }, .. }] if title == "Add retry"
+    ));
+    let same = harness.push(sub, changes(vec![entry(2, SESSION, &plan_ready(TURN_A))]));
+    assert!(notifications(&same).is_empty());
+    let later = plan_ready(TurnId::from_bytes([62; 16]));
+    let again = harness.push(sub, changes(vec![entry(3, SESSION, &later)]));
+    assert_eq!(notifications(&again).len(), 1);
+    let state = |harness: &Harness| {
+        let view = harness.state.attention(master()).unwrap();
+        hn_code_client_state::view::AttentionSummary::of(&view).plan_ready
+    };
+    assert_eq!(state(&harness), 1);
+    let gone = harness.push(sub, changes(vec![entry(4, SESSION, &WireAttention::None)]));
+    assert!(notifications(&gone).is_empty());
+    assert_eq!(state(&harness), 0);
 }

@@ -3,7 +3,7 @@ use hn_code_protocol::re_exports::*;
 use hn_code_protocol::*;
 
 use crate::samples::*;
-use crate::server_bodies::wire_error;
+use crate::server_bodies::{server_bodies, wire_error};
 
 use BoundReason::{Malformed, OutOfRange, TooLong, TooMany, TooShort};
 
@@ -651,6 +651,22 @@ fn queue_and_approval_kinds_reject_values_past_their_bounds() {
         "tool",
         TooLong,
     );
+    for (note, reason) in [(String::new(), TooShort), (s(24_577), TooLong)] {
+        rejects(
+            &RespondPlan {
+                session_id: sid(),
+                plan_id: PlanId::from_bytes(K),
+                expected_leaf: TurnId::from_bytes(K),
+                answer: PlanAnswerW::Accept {
+                    start: PlanStart::FRESH,
+                    note: Some(note),
+                },
+                idempotency_key: key(),
+            },
+            "note",
+            reason,
+        );
+    }
     for limit in [0, 65] {
         rejects(
             &ListApprovals {
@@ -908,4 +924,48 @@ fn a_proposed_diff_rejects_values_past_its_bounds() {
     rejects(&diff(vec![file(s(257))], 1), "diff.path", TooLong);
     rejects(&diff(vec![file(String::new())], 1), "diff.path", TooShort);
     rejects(&diff(vec![file(s(1)); 2], 1), "diff.files_total", Malformed);
+}
+
+#[test]
+fn context_usage_needs_a_window_size_and_a_model() {
+    let ServerBody::ContextUsagePush(ContextUsagePush { usage }) = server_bodies()
+        .into_iter()
+        .find(|body| body.kind() == Kind::CONTEXT_USAGE_PUSH)
+        .expect("a sample")
+    else {
+        panic!("another body");
+    };
+    let without_size = ContextUsageW {
+        window: UsageWindowW::Known {
+            tokens: 0,
+            source: WindowSourceCode::USER,
+            used_percent: 0,
+            summary_percent: 0,
+        },
+        ..usage.clone()
+    };
+    rejects(&without_size, "window.tokens", OutOfRange);
+    for (model, reason) in [(String::new(), TooShort), (s(129), TooLong)] {
+        let usage = ContextUsageW {
+            model,
+            ..usage.clone()
+        };
+        rejects(&ContextUsagePush { usage }, "model", reason);
+    }
+}
+
+#[test]
+fn a_ready_plan_needs_a_title() {
+    let entry = |title: String| AttentionEntryW {
+        state: AttentionState::PlanReady {
+            plan_id: PlanId::from_bytes(K),
+            turn_id: None,
+            title,
+        }
+        .to_open()
+        .expect("encode"),
+        ..attention()
+    };
+    rejects(&entry(String::new()), "state.title", TooShort);
+    rejects(&entry(s(201)), "state.title", TooLong);
 }

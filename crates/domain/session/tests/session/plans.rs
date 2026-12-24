@@ -177,7 +177,13 @@ impl Harness {
     }
 
     fn standing(&self, plan: PlanId) -> Option<PlanStanding> {
-        self.session.plan_standing(plan)
+        let standing = self.session.plan_standing(plan);
+        let waiting = self.session.waiting_plan().map(|head| head.plan_id);
+        assert_eq!(
+            waiting == Some(plan),
+            standing == Some(PlanStanding::Proposed)
+        );
+        standing
     }
 
     fn switch_to(&mut self, leaf: TurnId) {
@@ -243,7 +249,7 @@ fn a_plan_is_stored_with_the_success_of_its_script() {
     let commit = harness.commit(commit);
     assert_eq!(kinds(&commit), [K::PLAN_PROPOSED, K::TOOL_CALL_COMPLETED]);
     let row = harness.rows.plans.values().next().unwrap();
-    assert_eq!((row.head.turn_id, row.head.revises), (turn, None));
+    assert_eq!((row.turn_id, row.revises), (turn, None));
     assert_eq!(
         (row.draft.title(), row.draft.body()),
         ("Add retry", "the plan")
@@ -390,10 +396,10 @@ fn a_plan_stands_where_the_active_branch_puts_it() {
 
     let (second, two) = harness.plan_turn();
     assert_eq!(harness.standing(one), Some(Superseded { by: two }));
-    assert_eq!(harness.rows.plans[&two].head.revises, None, "one was done");
+    assert_eq!(harness.rows.plans[&two].revises, None, "one was done");
     let (_, three) = harness.plan_turn();
     assert_eq!(harness.standing(two), Some(Superseded { by: three }));
-    assert_eq!(harness.rows.plans[&three].head.revises, Some(two));
+    assert_eq!(harness.rows.plans[&three].revises, Some(two));
 
     harness.switch_to(second);
     assert_eq!(harness.standing(two), Some(Proposed));
@@ -411,7 +417,7 @@ fn two_branches_may_revise_the_same_plan() {
     harness.switch_to(first);
     let (_, right) = harness.plan_turn();
     for plan in [left, right] {
-        assert_eq!(harness.rows.plans[&plan].head.revises, Some(one));
+        assert_eq!(harness.rows.plans[&plan].revises, Some(one));
     }
     assert_eq!(harness.standing(right), Some(PlanStanding::Proposed));
     assert_eq!(harness.standing(left), None);

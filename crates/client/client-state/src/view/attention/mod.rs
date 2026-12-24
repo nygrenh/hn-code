@@ -1,7 +1,7 @@
 //! The per-master attention feed and the notifications derived from it.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, ItemId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, TurnId};
 use time_base::Timestamp;
 
 use super::codes::{ApprovalState, Effects, FailureClass};
@@ -21,6 +21,15 @@ pub enum AttentionState {
         tool: String,
         /// Argument preview.
         args_preview: String,
+    },
+    /// A plan waits for an answer.
+    PlanReady {
+        /// The plan.
+        plan: PlanId,
+        /// The last turn that ended while it waited.
+        turn: Option<TurnId>,
+        /// Its title.
+        title: String,
     },
     /// A turn finished.
     TurnFinished {
@@ -103,6 +112,13 @@ pub enum NotifyKind {
         count: u32,
         /// Tool name.
         tool: String,
+    },
+    /// A plan waits for an answer.
+    PlanReady {
+        /// The plan.
+        plan: PlanId,
+        /// Its title.
+        title: String,
     },
     /// A turn finished.
     TurnFinished {

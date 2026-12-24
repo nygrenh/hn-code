@@ -12,7 +12,7 @@ use time_base::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
-    attention::{self, Seen},
+    attention::{self, Notices, Seen},
     convert,
     shared::Shared,
 };
@@ -141,16 +141,15 @@ impl CatalogActor {
         };
         let at = Timestamp::now()
             .map_err(|source| master_runtime_err!(Internal, "clock unavailable", source))?;
-        let transition = attention::transition(
-            seen,
-            summary.status,
-            update.last_turn.as_ref(),
-            update.last_approval.as_ref(),
-            update.oldest_pending.as_ref(),
-            at,
-        )?;
-        let update = IndexUpdate::new(session_id, summary, transition.change, transition.resolved)
-            .map_err(|source| Error::catalog(source, "invalid index update"))?;
+        let transition = attention::transition(seen, summary.status, Notices::from(&update), at)?;
+        let update = IndexUpdate::new(
+            session_id,
+            summary,
+            transition.change,
+            transition.resolved,
+            transition.resolved_plan,
+        )
+        .map_err(|source| Error::catalog(source, "invalid index update"))?;
         let shared = Arc::clone(&self.shared);
         let outcome = shared
             .call(

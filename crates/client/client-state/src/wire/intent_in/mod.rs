@@ -6,8 +6,9 @@ use id_base::{IdempotencyKey, MasterId};
 use protocol::{AllowRuleSpecW, ClientBody, Decision, MessageContent, MoveTo, ProfileChoice};
 
 use crate::view::{
-    AllowRule, ApprovalDecision, ApprovalTimeoutChange, Delivery, Mode, Mutation, ProfileChange,
-    QueueMove, RuleMatcher, SessionPolicyChoice, StopRequest, ToolEffect, TurnOverrides,
+    AllowRule, ApprovalDecision, ApprovalTimeoutChange, Delivery, Mode, Mutation, PlanAnswer,
+    PlanStart, ProfileChange, QueueMove, RuleMatcher, SessionPolicyChoice, StopRequest, ToolEffect,
+    TurnOverrides,
 };
 
 fn mode(mode: protocol::Mode) -> Mode {
@@ -134,6 +135,21 @@ pub(crate) fn stored_mutation(
                 remember: match body.remember {
                     Some(remember) => Some(rule(remember)?),
                     None => None,
+                },
+            },
+            body.idempotency_key,
+        ),
+        ClientBody::RespondPlan(body) => (
+            Mutation::RespondPlan {
+                session: session(body.session_id),
+                plan: body.plan_id,
+                expected_leaf: body.expected_leaf,
+                answer: match body.answer {
+                    protocol::PlanAnswerW::Accept { start, note } => PlanAnswer::Accept {
+                        start: PlanStart::from_code(start.get()),
+                        note,
+                    },
+                    protocol::PlanAnswerW::Reject => PlanAnswer::Reject,
                 },
             },
             body.idempotency_key,

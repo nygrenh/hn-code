@@ -75,7 +75,7 @@ impl TurnTree {
         }
     }
 
-    fn newest_plan(&self, leaf: TurnId) -> Option<&PlanHead> {
+    pub(crate) fn newest_plan(&self, leaf: TurnId) -> Option<&PlanHead> {
         if self.plans.heads.is_empty() {
             return None;
         }

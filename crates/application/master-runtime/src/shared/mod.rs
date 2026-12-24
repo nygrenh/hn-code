@@ -4,7 +4,8 @@ use crate::prelude::*;
 use std::{fmt, future::Future, time::Duration};
 
 use catalog::{BootEpoch, MasterStore};
-use id_base::MasterId;
+use folder::RepositoryPath;
+use id_base::{MasterId, ProjectId};
 
 use crate::{
     DataDir, MasterPorts, RuntimeConfig, error::catalog_call, feeds::Feeds, pairing::InviteCodes,
@@ -50,6 +51,23 @@ impl Shared {
         message: &'static str,
     ) -> Result<T, Error> {
         catalog_call(self.deadline(), call, message).await
+    }
+
+    /// Reads where a project's folder is.
+    pub(crate) async fn project_folder(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<RepositoryPath, Error> {
+        let project = self
+            .call(self.store().get_project(project_id), "project read failed")
+            .await?;
+        RepositoryPath::new(project.repo_path.as_str()).map_err(|source| {
+            master_runtime_err!(
+                Invalid { field: "project" },
+                "project folder is invalid",
+                source
+            )
+        })
     }
 
     /// Runs blocking work on the pool.

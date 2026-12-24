@@ -27,7 +27,7 @@ pub(crate) fn tool_round(id: &str) -> Vec<Step> {
     script_round(id, &["make test"])
 }
 
-/// A round whose script runs every command concurrently.
+/// A round whose script runs every command concurrently; `plan:` and a title proposes a plan.
 pub(crate) fn script_round(id: &str, commands: &[&str]) -> Vec<Step> {
     let call_id = ProviderCallId::try_new(id).unwrap();
     vec![

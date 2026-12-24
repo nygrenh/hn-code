@@ -5,13 +5,16 @@
 )]
 use crate::prelude::*;
 
+use std::path::Path;
+
 use agent::ToolComposition;
 use observe_base::tracing::warn;
+use session::re_exports::BoundedText;
 use turn_engine::script_prompt;
 
 /// What the script tool teaches about its tools. A set it cannot render is logged and
 /// leaves the turn without the text.
-pub(super) fn script_fragment(tools: &ToolComposition) -> String {
+fn script_fragment(tools: &ToolComposition) -> String {
     script_prompt(tools).unwrap_or_else(|error| {
         warn!(error = %error, "script prompt text unavailable");
         String::new()
@@ -20,7 +23,14 @@ pub(super) fn script_fragment(tools: &ToolComposition) -> String {
 
 /// The system prompt of every regular turn, the same in every mode: the conversation
 /// tells the model its mode. The title job keeps its own prompt.
-pub(super) fn system_prompt(folder: &str, model: &str, script: &str) -> String {
+pub(crate) fn system_prompt(
+    folder: &Path,
+    model: &BoundedText<128>,
+    tools: &ToolComposition,
+) -> String {
+    let folder = folder.to_string_lossy();
+    let model = model.as_str();
+    let script = script_fragment(tools);
     let separator = if script.is_empty() { "" } else { "\n" };
     format!(
         "You are {model}, a coding agent.\n\

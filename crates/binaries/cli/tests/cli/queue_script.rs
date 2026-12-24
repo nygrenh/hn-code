@@ -117,6 +117,7 @@ pub(crate) fn respond(shared: &Shared, corr: Corr, body: &ClientBody) -> Option<
             })
         }
         ClientBody::GetSession(_) => ServerBody::SessionDetail(SessionDetail {
+            context: None,
             session: session(),
             head_hash: None,
             active_leaf: None,

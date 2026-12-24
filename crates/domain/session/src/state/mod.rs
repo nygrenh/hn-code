@@ -264,7 +264,7 @@ impl SessionState {
                 }
             }
             ProjectionChange::PlanInserted(plan) => {
-                self.tree.insert_plan(plan.head);
+                self.tree.insert_plan(plan.head());
                 self.follow_ups
                     .push_back(FollowUp::PlanScript(plan.tool_call_id));
             }

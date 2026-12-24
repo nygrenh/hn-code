@@ -55,6 +55,7 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
                 Some(detail),
             )
         }
+        AttentionState::PlanReady { title, .. } => ("Plan ready", Some(title.clone())),
         AttentionState::TurnFailed { turn, class } => (
             "Work failed",
             Some(turn_detail(
@@ -122,6 +123,7 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
             )
         }
         AttentionState::None
+        | AttentionState::PlanReady { .. }
         | AttentionState::TurnFailed { .. }
         | AttentionState::Interrupted { .. }
         | AttentionState::TurnFinished { .. }
@@ -182,6 +184,7 @@ pub(crate) fn status_color(l: Ctx, state: &AttentionState) -> iced::Color {
     match state {
         AttentionState::TurnFailed { .. } => p.red,
         AttentionState::AwaitingApproval { .. }
+        | AttentionState::PlanReady { .. }
         | AttentionState::Interrupted { .. }
         | AttentionState::Unknown(_) => p.amber,
         AttentionState::TurnFinished { .. } | AttentionState::None => p.faint,
@@ -243,6 +246,7 @@ const fn needs_you(state: &AttentionState) -> bool {
     matches!(
         state,
         AttentionState::AwaitingApproval { .. }
+            | AttentionState::PlanReady { .. }
             | AttentionState::TurnFailed { .. }
             | AttentionState::Interrupted { .. }
             | AttentionState::Unknown(_)

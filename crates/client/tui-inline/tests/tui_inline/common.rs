@@ -136,6 +136,8 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
         usage: UsageView::default(),
         rounds: Vec::new(),
         entries,
+        plan: None,
+        context_root: None,
         live_children: std::collections::BTreeMap::new(),
     }
 }
@@ -170,6 +172,8 @@ pub fn view(session: u8, mut turns: Vec<TurnView>) -> SessionView {
         active_path,
         turns: turns.into_iter().map(Arc::new).collect(),
         kept_records: Vec::new(),
+        plans: Default::default(),
+        context: None,
         workspace_actions: Vec::new(),
     };
     view.index_approvals();

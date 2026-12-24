@@ -10,6 +10,8 @@ pub use budget::{
     ASSUMED_BYTES_PER_TOKEN, ContextBudget, ContextWindow, DEFAULT_CONTEXT_BYTES, UsageSample,
     WindowSource,
 };
+pub(crate) use load::ContextLoader;
+pub use load::{MeasuredContext, RequestSetup, measure_next};
 pub use parent::{CutOff, ParentEnd};
 pub(crate) use render::{MAX_USER_TEXT_BYTES, carries_args, has_args, is_exact};
 pub use texts::BlobTexts;
@@ -21,6 +23,7 @@ pub use usage::{
 };
 
 mod budget;
+mod load;
 mod notes;
 mod parent;
 mod render;

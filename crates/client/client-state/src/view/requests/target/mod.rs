@@ -1,7 +1,9 @@
 //! Action targets qualified by their owning master.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, DeviceId, InviteId, ItemId, MasterId, ProfileId, ProjectId, SessionId};
+use id_base::{
+    ApprovalId, DeviceId, InviteId, ItemId, MasterId, PlanId, ProfileId, ProjectId, SessionId,
+};
 
 use crate::view::{Mutation, StopRequest};
 
@@ -14,6 +16,8 @@ pub enum Target {
     Queue(Q<ItemId>),
     /// An approval.
     Approval(Q<ApprovalId>),
+    /// A plan.
+    Plan(Q<PlanId>),
     /// An existing model profile.
     Profile(Q<ProfileId>),
     /// A project or its session collection.
@@ -62,6 +66,9 @@ impl Target {
             Mutation::RespondApproval {
                 session, approval, ..
             } => Self::Approval(Q::new(session.master(), *approval)),
+            Mutation::RespondPlan { session, plan, .. } => {
+                Self::Plan(Q::new(session.master(), *plan))
+            }
             Mutation::RenameSession { session, .. }
             | Mutation::ArchiveSession { session }
             | Mutation::UnarchiveSession { session }

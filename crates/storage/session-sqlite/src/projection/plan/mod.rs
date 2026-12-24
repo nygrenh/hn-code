@@ -6,7 +6,7 @@ use session::{PlanDecision, PlanDecisionRecord, PlanHead, PlanRecord, PlanText};
 
 use crate::{
     columns::{
-        ActorColumns, actor_from, blob, bytes_from, optional_blob, optional_bytes_from,
+        ActorColumns, actor_from, blob, bounded, bytes_from, optional_blob, optional_bytes_from,
         optional_text_from, seq, seq_from,
     },
     error::corrupt,
@@ -18,6 +18,7 @@ struct HeadRow {
     plan_id: Vec<u8>,
     turn_id: Vec<u8>,
     revises_plan_id: Option<Vec<u8>>,
+    title: String,
     proposed_seq: i64,
 }
 
@@ -33,6 +34,7 @@ impl TryFrom<HeadRow> for PlanHead {
                 ENTITY,
                 "revises_plan_id",
             )?,
+            title: bounded(row.title, ENTITY, "title")?,
             proposed_seq: seq_from(row.proposed_seq, ENTITY, "proposed_seq")?,
         })
     }
@@ -76,13 +78,13 @@ impl TryFrom<DecisionRow> for PlanDecisionRecord {
 }
 
 pub(super) async fn insert(conn: &mut SqliteConnection, plan: &PlanRecord) -> StoreResult<()> {
-    let id = blob(&plan.head.plan_id);
-    let turn = blob(&plan.head.turn_id);
+    let id = blob(&plan.plan_id);
+    let turn = blob(&plan.turn_id);
     let call = blob(&plan.tool_call_id);
-    let revises = optional_blob(plan.head.revises.as_ref());
+    let revises = optional_blob(plan.revises.as_ref());
     let title = plan.draft.title();
     let body = plan.draft.body();
-    let proposed = seq(plan.head.proposed_seq)?;
+    let proposed = seq(plan.proposed_seq)?;
     sqlx::query!(
         "INSERT INTO plans
            (plan_id, turn_id, tool_call_id, revises_plan_id, title, body, proposed_seq)
@@ -139,7 +141,8 @@ pub(super) async fn insert_decision(
 pub(crate) async fn read_plan_heads(conn: &mut SqliteConnection) -> StoreResult<Vec<PlanHead>> {
     let rows = sqlx::query_as!(
         HeadRow,
-        "SELECT plan_id, turn_id, revises_plan_id, proposed_seq FROM plans ORDER BY proposed_seq"
+        "SELECT plan_id, turn_id, revises_plan_id, title, proposed_seq
+         FROM plans ORDER BY proposed_seq"
     )
     .fetch_all(&mut *conn)
     .await

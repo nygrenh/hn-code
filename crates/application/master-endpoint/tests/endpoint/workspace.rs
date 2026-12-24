@@ -171,6 +171,11 @@ impl agent::DelegatedTool for TestScript {
         Box::pin(async move {
             let mut tickets = Vec::new();
             for (index, command) in context.source().as_str().lines().enumerate() {
+                if let Some(title) = command.strip_prefix("plan:") {
+                    let proposals = context.proposals().expect("a planning turn");
+                    proposals.propose(title, "1. Do it.")?;
+                    continue;
+                }
                 let command = expanded(command);
                 let request = agent::SubCallRequest::new(
                     ToolName::try_new("run_command")?,

@@ -48,6 +48,11 @@ impl SessionActor {
                 let result = self.approval_row(approval).await;
                 respond(reply, result)
             }
+            Control::ContextUsage(reply) => {
+                let result = self.usage_target();
+                respond(reply, result.map(|target| (self.usage.meter(), target)))
+            }
+            Control::MeasureUsage => self.measure_usage(),
             Control::OpenScript(reply) => respond(reply, Ok(self.open_script())),
             Control::Edit(request, reply) => {
                 let result = self.edit(*request).await;
@@ -263,6 +268,8 @@ impl SessionActor {
                 Some((Arc::clone(&self.live), snapshot, receiver))
             }
         };
+        let usage = self.usage.watch();
+        self.measure_usage()?;
         let parts = self.config.parts();
         Ok(Subscription::new(Attach {
             db: Arc::clone(&self.db),
@@ -273,6 +280,7 @@ impl SessionActor {
             after_seq: cursor.after_seq,
             notices: self.publisher.notices(),
             status: self.publisher.status(),
+            usage,
             live,
         }))
     }

@@ -26,13 +26,14 @@ use session::{
 };
 use tokio::{sync::mpsc, sync::oneshot, time::timeout};
 use turn_engine::{
-    ApprovalCancel, ApprovalVerdict, EnvironmentAnswer, ParentEnd, TurnDelta, TurnFact, TurnPhase,
-    TurnPort,
+    ApprovalCancel, ApprovalVerdict, ContextReads, EnvironmentAnswer, ParentEnd, TurnDelta,
+    TurnFact, TurnPhase, TurnPort,
 };
 use work_queue::ResourceRequest;
 
 use crate::{
     MasterResources, ResourcePermit, SessionBlobs, SessionSpool, SessionSpools, SpoolKey,
+    context_usage::BranchReader,
     live::Live,
     project_folder::{ChangeRecorder, FolderGuard, FolderLock, LockMode},
     script_files::ScriptFileAccess,
@@ -44,7 +45,6 @@ use tool::ToolSlot;
 pub(crate) use tool::lock_mode;
 
 mod operation;
-mod parent;
 mod script;
 mod spool;
 mod tool;
@@ -113,6 +113,8 @@ pub(crate) struct ActorTurnPort {
     pub(crate) cancel: CancellationToken,
     pub(crate) store_deadline: Duration,
     pub(crate) resource_wait: Duration,
+    /// Reads the turn's own branch.
+    branch: BranchReader,
     /// `model(profile)`, held from `RoundStarted` to its `RoundCompleted`.
     model_permit: Mutex<Option<ResourcePermit>>,
     /// The current round, for the wait phases this port reports.
@@ -144,7 +146,14 @@ pub(crate) struct TurnPortParts {
 
 impl ActorTurnPort {
     pub(crate) fn new(parts: TurnPortParts, cancel: CancellationToken) -> Self {
+        let branch = BranchReader {
+            db: Arc::clone(&parts.db),
+            blobs: Arc::clone(&parts.blobs),
+            leaf: Some(parts.turn),
+            deadline: parts.store_deadline,
+        };
         Self {
+            branch,
             requests: parts.requests,
             db: parts.db,
             live: parts.live,
@@ -229,6 +238,30 @@ impl fmt::Debug for ActorTurnPort {
             .field("turn", &self.turn)
             .field("item", &self.item)
             .finish_non_exhaustive()
+    }
+}
+
+impl ContextReads for ActorTurnPort {
+    fn read_context(
+        &self,
+        limits: ContextLimits,
+    ) -> BoxFuture<'_, Result<ContextRead, turn_engine::Error>> {
+        self.branch.read_context(limits)
+    }
+
+    fn parent_end(
+        &self,
+        turn: TurnId,
+    ) -> BoxFuture<'_, Result<Option<ParentEnd>, turn_engine::Error>> {
+        self.branch.parent_end(turn)
+    }
+
+    fn read_blob(
+        &self,
+        blob: BlobRef,
+        max_bytes: usize,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, turn_engine::Error>> {
+        self.branch.read_blob(blob, max_bytes)
     }
 }
 
@@ -352,18 +385,6 @@ impl TurnPort for ActorTurnPort {
         Box::pin(self.ask(ChildRequest::PendingSteer))
     }
 
-    fn read_context(
-        &self,
-        limits: ContextLimits,
-    ) -> BoxFuture<'_, Result<ContextRead, turn_engine::Error>> {
-        Box::pin(async move {
-            timeout(self.store_deadline, self.db.read_context(self.turn, limits))
-                .await
-                .map_err(|_elapsed| port_error("context read timed out"))?
-                .map_err(|source| turn_engine::Error::port("context read failed", source))
-        })
-    }
-
     fn read_policy(&self) -> BoxFuture<'_, Result<Policy, turn_engine::Error>> {
         Box::pin(self.ask(ChildRequest::ReadPolicy))
     }
@@ -389,36 +410,8 @@ impl TurnPort for ActorTurnPort {
             Ok(Box::new(SpoolHandle(spool)) as Box<dyn OutputSpool>)
         })
     }
-
-    fn parent_end(
-        &self,
-        turn: TurnId,
-    ) -> BoxFuture<'_, Result<Option<ParentEnd>, turn_engine::Error>> {
-        Box::pin(async move {
-            timeout(self.store_deadline, parent::end(&*self.db, turn))
-                .await
-                .map_err(|_elapsed| port_error("parent turn read timed out"))?
-                .map_err(|source| turn_engine::Error::port("parent turn read failed", source))
-        })
-    }
-
-    fn read_blob(
-        &self,
-        blob: BlobRef,
-        max_bytes: usize,
-    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, turn_engine::Error>> {
-        Box::pin(async move {
-            timeout(
-                self.store_deadline,
-                self.blobs.read_prefix(&blob, max_bytes),
-            )
-            .await
-            .map_err(|_elapsed| port_error("blob read timed out"))?
-            .map_err(|source| turn_engine::Error::port("blob read failed", source))
-        })
-    }
 }
 
-fn port_error(message: &'static str) -> turn_engine::Error {
+pub(crate) fn port_error(message: &'static str) -> turn_engine::Error {
     turn_engine::Error::port(message, crate::Error::unavailable())
 }

@@ -16,6 +16,9 @@ pub fn notification(notification: &Notification) -> Wording {
             };
             Wording::label("Waiting for approval").with_detail(detail)
         }
+        NotifyKind::PlanReady { title, .. } => {
+            Wording::label("Plan ready").with_detail(title.clone())
+        }
         NotifyKind::TurnFinished { .. } => Wording::label("Finished"),
         NotifyKind::TurnFailed { class, .. } => failure_class(*class, None),
         NotifyKind::Interrupted {

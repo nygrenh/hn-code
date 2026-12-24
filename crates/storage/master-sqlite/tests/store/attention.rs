@@ -29,6 +29,7 @@ fn awaiting(version: i64) -> IndexUpdate {
             detail: Some(AttentionDetail::try_from(vec![1, 2, 3]).expect("detail")),
         },
         None,
+        None,
     )
     .expect("update")
 }
@@ -59,6 +60,7 @@ fn resolved_to_none(version: i64, by: Actor) -> IndexUpdate {
             outcome: ApprovalOutcome::Approved,
             by,
         }),
+        None,
     )
     .expect("update")
 }
@@ -190,6 +192,7 @@ async fn terminal_states_replace_attention_and_keep_the_last_resolution() {
                 detail: None,
             },
             None,
+            None,
         )
         .expect("update");
         fixture
@@ -221,6 +224,7 @@ async fn keep_leaves_attention_and_its_seq_alone() {
             SessionStatus::AwaitingApproval(approval(), std::num::NonZeroU32::MIN),
         ),
         AttentionChange::Keep,
+        None,
         None,
     )
     .expect("update");
@@ -259,6 +263,7 @@ async fn list_attention_pages_by_seq() {
                 at: at(1),
                 detail: None,
             },
+            None,
             None,
         )
         .expect("update");

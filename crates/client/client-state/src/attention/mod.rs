@@ -7,7 +7,7 @@ use crate::prelude::*;
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
-use id_base::{ApprovalId, ItemId, MasterId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, MasterId, PlanId, SessionId, TurnId};
 use protocol::{AttentionChanges, AttentionSnapshotPage, Page};
 
 use crate::view::{AttentionEntry, AttentionState, AttentionView, Notification, NotifyKind};
@@ -22,6 +22,8 @@ const MAX_NOTIFIED: usize = 4_096;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum NotifyKey {
     Approval(ApprovalId),
+    /// A later turn that leaves the plan waiting is news again.
+    Plan(PlanId, Option<TurnId>),
     TurnFinished(TurnId),
     TurnFailed(TurnId),
     Interrupted(ItemId),
@@ -40,6 +42,13 @@ fn notification(entry: &AttentionEntry) -> Option<(NotifyKey, NotifyKind)> {
                 approval: *approval,
                 count: *count,
                 tool: tool.clone(),
+            },
+        ),
+        AttentionState::PlanReady { plan, turn, title } => (
+            NotifyKey::Plan(*plan, *turn),
+            NotifyKind::PlanReady {
+                plan: *plan,
+                title: title.clone(),
             },
         ),
         AttentionState::TurnFinished { turn } => (
@@ -150,8 +159,8 @@ impl AttentionProjection {
     }
 
     /// Buffers one page and swaps the feed in at the last page. The first
-    /// snapshot of a run announces only pending approvals; older outcomes are
-    /// state, not news. Later snapshots announce whatever was not notified.
+    /// snapshot of a run announces only what waits for an answer; older outcomes
+    /// are state, not news. Later snapshots announce whatever was not notified.
     pub(crate) fn apply_snapshot(
         &mut self,
         master: MasterId,
@@ -176,7 +185,11 @@ impl AttentionProjection {
         let mut notifications = Vec::new();
         let mut next = BTreeMap::new();
         for entry in buffer {
-            let news = !first || matches!(entry.state, AttentionState::AwaitingApproval { .. });
+            let news = !first
+                || matches!(
+                    entry.state,
+                    AttentionState::AwaitingApproval { .. } | AttentionState::PlanReady { .. }
+                );
             if news {
                 self.notify(&entry, &mut notifications);
             } else if let Some((key, _)) = notification(&entry) {

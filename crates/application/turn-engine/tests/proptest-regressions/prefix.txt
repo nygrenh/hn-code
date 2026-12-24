@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b9afb50cacc3f6566401842697ced947ccc20cc258f13af6e6ffea49f8f85d42 # shrinks to plans = [Plan { mode: Agent, rounds: [], end: Answer, steered: No, blob: None, reasons: false, root: No, split: false }, Plan { mode: Agent, rounds: [], end: Answer, steered: No, blob: None, reasons: false, root: Plan { fresh: false }, split: false }, Plan { mode: Agent, rounds: [], end: StopTool, steered: No, blob: None, reasons: false, root: No, split: false }, Plan { mode: Agent, rounds: [], end: Answer, steered: No, blob: None, reasons: false, root: No, split: false }], caps = ProviderCaps { tool_calls: true, thinking: true, reasoning_replay: Required, replay_format: Some(OpenRouterReasoningDetailsV1) }
+cc 07467dc1cbfc0d893bbcd1dc3cc5c6473c0ad4e4cfc8ae5b7aed490959fb1e6f # shrinks to plans = [Plan { mode: Agent, rounds: [], end: Answer, steered: No, blob: None, reasons: false, root: No, split: false }, Plan { mode: Agent, rounds: [], end: Answer, steered: No, blob: None, reasons: false, root: Plan { fresh: false }, split: false }, Plan { mode: Agent, rounds: [], end: StopTool, steered: Early, blob: None, reasons: false, root: No, split: false }], caps = ProviderCaps { tool_calls: true, thinking: true, reasoning_replay: NotRequired, replay_format: None }

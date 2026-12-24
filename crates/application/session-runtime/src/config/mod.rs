@@ -42,6 +42,8 @@ pub struct ActorConfigParts {
     pub blob_gc_lookups_on_open: usize,
     /// The whole collection at open; on expiry the rest stays unchecked and kept.
     pub blob_gc_open_deadline: Duration,
+    /// The least time between two context usage values of one session.
+    pub usage_interval: Duration,
     /// What scripts may read, list and keep in scratch.
     pub script_files: ScriptFileLimits,
 }
@@ -64,6 +66,7 @@ impl Default for ActorConfigParts {
             blob_gc_grace: Duration::from_secs(3600),
             blob_gc_lookups_on_open: 4096,
             blob_gc_open_deadline: Duration::from_secs(2),
+            usage_interval: Duration::from_millis(250),
             script_files: ScriptFileLimits::default(),
         }
     }
@@ -90,6 +93,7 @@ impl ActorConfig {
             ("title_deadline", parts.title_deadline),
             ("blob_gc_grace", parts.blob_gc_grace),
             ("blob_gc_open_deadline", parts.blob_gc_open_deadline),
+            ("usage_interval", parts.usage_interval),
             ("script_files", parts.script_files.deadline),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {

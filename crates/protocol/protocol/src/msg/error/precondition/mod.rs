@@ -1,10 +1,10 @@
-//! Typed `precondition_failed.current` (`OpenEnum` tags 1-17).
+//! Typed `precondition_failed.current` (`OpenEnum` tags 1-22).
 use crate::prelude::*;
 
 use id_base::ProjectId;
 
 use crate::types::{
-    ApprovalState, EnvironmentProblemW, ItemStateW, OpenEnum, SessionStatus, WireActor,
+    ApprovalState, EnvironmentProblemW, ItemStateW, OpenEnum, PlanOutcome, SessionStatus, WireActor,
 };
 
 /// What the server state was when a precondition failed.
@@ -49,6 +49,21 @@ pub enum PreconditionCurrent {
     CaptureRunning,
     /// The environment cannot be used (tag 17).
     Environment(EnvironmentProblemW),
+    /// The plan was already decided (tag 18).
+    PlanDecided {
+        /// What was decided.
+        outcome: PlanOutcome,
+        /// Who decided, when that is still known.
+        by: Option<WireActor>,
+    },
+    /// A newer plan replaced this one (tag 19).
+    PlanSuperseded,
+    /// The active leaf is another one (tag 20).
+    LeafMoved,
+    /// A turn is running (tag 21).
+    TurnRunning,
+    /// Other work waits in the turn lane (tag 22).
+    LaneNotEmpty,
 }
 
 impl Validate for PreconditionCurrent {
@@ -70,7 +85,12 @@ impl Validate for PreconditionCurrent {
             | Self::Incomplete
             | Self::ProjectArchived
             | Self::CaptureRunning
-            | Self::Environment(_) => Ok(()),
+            | Self::Environment(_)
+            | Self::PlanDecided { .. }
+            | Self::PlanSuperseded
+            | Self::LeafMoved
+            | Self::TurnRunning
+            | Self::LaneNotEmpty => Ok(()),
         }
     }
 }
@@ -100,6 +120,11 @@ impl PreconditionCurrent {
             Self::ProjectArchived => OpenEnum::pack(15, &()),
             Self::CaptureRunning => OpenEnum::pack(16, &()),
             Self::Environment(problem) => OpenEnum::pack(17, problem),
+            Self::PlanDecided { outcome, by } => OpenEnum::pack(18, &(outcome, by)),
+            Self::PlanSuperseded => OpenEnum::pack(19, &()),
+            Self::LeafMoved => OpenEnum::pack(20, &()),
+            Self::TurnRunning => OpenEnum::pack(21, &()),
+            Self::LaneNotEmpty => OpenEnum::pack(22, &()),
         }
     }
 
@@ -130,6 +155,14 @@ impl PreconditionCurrent {
             15 => unit(open, Self::ProjectArchived)?,
             16 => unit(open, Self::CaptureRunning)?,
             17 => Self::Environment(open.unpack()?),
+            18 => {
+                let (outcome, by) = open.unpack()?;
+                Self::PlanDecided { outcome, by }
+            }
+            19 => unit(open, Self::PlanSuperseded)?,
+            20 => unit(open, Self::LeafMoved)?,
+            21 => unit(open, Self::TurnRunning)?,
+            22 => unit(open, Self::LaneNotEmpty)?,
             _ => return Ok(None),
         }))
     }

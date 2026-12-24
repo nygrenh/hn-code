@@ -12,7 +12,7 @@ use work_queue::Actor;
 use crate::{
     AllowRule, AllowRuleRecord, ApprovalRecord, AutoHold, BlockRecord, BlockState,
     ContextRootRecord, ContextStart, MessageOrigin, MessageRecord, ModelCallRecord,
-    PlanDecisionRecord, PlanHead, PlanRecord, ProjectionChange as Change, SessionEvent as Event,
+    PlanDecisionRecord, PlanRecord, ProjectionChange as Change, SessionEvent as Event,
     SessionState, ToolCallRecord, ToolCallState, TurnLineage, TurnOrigin, TurnRecord, TurnState,
     WorkspaceActionRecord,
 };
@@ -367,14 +367,12 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
         Event::PlanProposed(event) => {
             let event = *event;
             vec![Change::PlanInserted(Box::new(PlanRecord {
-                head: PlanHead {
-                    plan_id: event.plan_id,
-                    turn_id: event.turn_id,
-                    revises: event.revises,
-                    proposed_seq: seq,
-                },
+                plan_id: event.plan_id,
+                turn_id: event.turn_id,
+                revises: event.revises,
                 tool_call_id: event.tool_call_id,
                 draft: event.draft,
+                proposed_seq: seq,
             }))]
         }
         Event::PlanDecided(event) => vec![Change::PlanDecisionInserted(PlanDecisionRecord {

@@ -31,9 +31,11 @@ pub use queue::SessionQueueFeed;
 
 mod api;
 mod approvals;
+mod context;
 mod devices;
 mod environments;
 mod lifecycle;
+mod plans;
 mod profiles;
 mod queue;
 mod sessions;

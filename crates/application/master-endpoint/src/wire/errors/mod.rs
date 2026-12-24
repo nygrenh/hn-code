@@ -21,7 +21,9 @@ use session::{SessionEntity, SessionLimit, ValidationRule};
 use session_runtime::{ErrorKind as SessionKind, RuntimeEntity};
 use work_queue::{ErrorKind as QueueKind, QueueLimitKind};
 
-use crate::wire::outbound::{approval_state, item_state_kind, live_status, queue_actor};
+use crate::wire::outbound::{
+    approval_state, item_state_kind, live_status, plan_refusal, queue_actor,
+};
 
 /// Retry hint for `busy` answers.
 const BUSY_RETRY_MS: u32 = 1_000;
@@ -345,9 +347,11 @@ fn session_runtime(
             },
             "store operation timed out",
         ),
-        // No request answers a plan yet, so none can be refused.
-        SessionKind::PlanRefused { .. }
-        | SessionKind::Port
+        SessionKind::PlanRefused { reason } => (
+            precondition(&plan_refusal(*reason)),
+            "plan cannot be answered now",
+        ),
+        SessionKind::Port
         | SessionKind::Workspace
         | SessionKind::Blob
         | SessionKind::Entropy
@@ -584,6 +588,7 @@ fn session_entity(entity: SessionEntity) -> NotFoundEntity {
         SessionEntity::Session => NotFoundEntity::SESSION,
         SessionEntity::Turn | SessionEntity::Message | SessionEntity::Block => NotFoundEntity::TURN,
         SessionEntity::Approval => NotFoundEntity::APPROVAL,
+        SessionEntity::Plan => NotFoundEntity::PLAN,
         SessionEntity::WorkItem | SessionEntity::Attempt | SessionEntity::Workspace => {
             NotFoundEntity::ITEM
         }

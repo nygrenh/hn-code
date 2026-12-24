@@ -72,8 +72,8 @@ pub(crate) fn route(event: &Event, viewer: &Viewer, _model: &Model) -> Delivery 
                 NotifyKind::AwaitingApproval { .. } => {
                     away(card(Urgency::Sticky, Severity::Warning))
                 }
-                // A finished turn is state: the sidebar and Activity show it.
-                NotifyKind::TurnFinished { .. } => away(Delivery {
+                // A finished turn is state: the sidebar and Activity show it. So is the plan of one.
+                NotifyKind::PlanReady { .. } | NotifyKind::TurnFinished { .. } => away(Delivery {
                     surface: Surface::Ambient,
                     desktop: Desktop::Never,
                     tone: Severity::Info,

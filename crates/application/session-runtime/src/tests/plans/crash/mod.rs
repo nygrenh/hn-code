@@ -1,7 +1,7 @@
 //! A crash at every commit around a plan leaves all of a step or nothing.
 use crate::prelude::*;
 
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 
 use session::{PlanStanding, Session, SessionEvent, re_exports::ItemId};
 use tokio::time::timeout;
@@ -68,9 +68,7 @@ async fn crash_at(nth: usize, fault: Fault, model: bool, start: PlanStart) -> bo
     let (handle, _exit) = harness.start().await;
     let (leaf, plan) = super::plan_turn(&harness, &handle).await;
     harness.crash().await;
-    Arc::get_mut(&mut harness.models)
-        .expect("no actor")
-        .no_profile = !model;
+    harness.models.no_profile.store(!model, Ordering::SeqCst);
     let (handle, _exit) = harness.start().await;
 
     let rule = Rule::new(Target::Nth(nth), fault);
@@ -89,9 +87,7 @@ async fn crash_at(nth: usize, fault: Fault, model: bool, start: PlanStart) -> bo
     let never = Rule::new(Target::Nth(usize::MAX), Fault::HangBefore);
     harness.store.arm(never);
 
-    Arc::get_mut(&mut harness.models)
-        .expect("no actor")
-        .no_profile = false;
+    harness.models.no_profile.store(false, Ordering::SeqCst);
     let (handle, _exit) = harness.start().await;
     // The client repeats its request: the answer is the stored one, or a first one.
     let answered = timeout(WAIT, handle.respond_plan(answer))

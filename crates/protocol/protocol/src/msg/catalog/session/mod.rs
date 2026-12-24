@@ -5,6 +5,7 @@ use id_base::{IdempotencyKey, ProfileId, ProjectId, SessionId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::SessionSummary;
+use crate::msg::usage::ContextUsageW;
 use crate::types::{
     AllowRuleW, Archived, MAX_TITLE, Mode, PageToken, Permission, Replayed, WireEventHash,
 };
@@ -197,12 +198,15 @@ pub struct SessionDetail {
     pub active_leaf: Option<TurnId>,
     /// Policy.
     pub policy: SessionPolicyW,
+    /// How full the model's context is; `None` when it cannot be measured now.
+    pub context: Option<ContextUsageW>,
 }
 
 impl Validate for SessionDetail {
     fn validate(&self) -> Result<(), Error> {
         self.session.validate()?;
-        self.policy.validate()
+        self.policy.validate()?;
+        self.context.validate()
     }
 }
 

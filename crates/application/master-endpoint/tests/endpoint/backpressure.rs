@@ -22,13 +22,13 @@ use crate::{
 };
 
 /// Subscribes `sub` to `session` and reads through its replay to `Live`.
-async fn live(client: &mut Client, sub: SubId, session: SessionId, deltas: DeltaMode) {
+pub(crate) async fn live(client: &mut Client, sub: SubId, session: SessionId, deltas: DeltaMode) {
     subscribed(client, sub, subscribe(session, None, deltas)).await;
     while !matches!(client.push(sub).await, ServerBody::Live(_)) {}
 }
 
 /// Holds every write with the writer parked on a Pong, so later frames queue behind it.
-async fn hold_writes(master: &Master, client: &mut Client) -> Corr {
+pub(crate) async fn hold_writes(master: &Master, client: &mut Client) -> Corr {
     master.gate.close();
     let corr = client
         .send(ClientBody::Ping(Ping { nonce: 1 }), SubId(0))

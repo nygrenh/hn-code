@@ -10,16 +10,17 @@ use protocol::{
     AddProfile, AllowRuleSpecW, ArchiveProject, ArchiveSession, Archived, BlobRefW, ClientBody,
     CreateInvite, CreateSession, Decision, DeleteSession, GetMasterInfo, GetSession, GetWorkItem,
     ListApprovals, ListDevices, ListInvites, ListProfiles, ListProjects, ListQueue, ListSessions,
-    MAX_INLINE_TEXT, MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken, ReadBlob, RegisterProject,
-    RenameDevice, RenameSession, RespondApproval, RevokeDevice, RevokeInvite, SearchSessions,
-    SessionPolicySpec, UnarchiveProject, UnarchiveSession, UpdateProfile, UpdateProject, WireBytes,
-    WireDigest,
+    MAX_INLINE_TEXT, MAX_PREVIEW, MAX_UPLOAD, MessageContent, PageToken, PlanAnswerW, ReadBlob,
+    RegisterProject, RenameDevice, RenameSession, RespondApproval, RespondPlan, RevokeDevice,
+    RevokeInvite, SearchSessions, SessionPolicySpec, UnarchiveProject, UnarchiveSession,
+    UpdateProfile, UpdateProject, WireBytes, WireDigest,
 };
 
 use crate::outbox::MESSAGE_MEDIA_TYPE;
 use crate::view::{
     AllowRule, ApprovalDecision, ApprovalFilter, Delivery, IncludeArchived, IntentFailure, Mode,
-    Mutation, ReadRequest, RuleMatcher, SessionDefaults, SessionPolicyChoice, TurnOverrides,
+    Mutation, PlanAnswer, ReadRequest, RuleMatcher, SessionDefaults, SessionPolicyChoice,
+    TurnOverrides,
 };
 
 mod provider;
@@ -140,6 +141,24 @@ pub(crate) fn mutation_body(
                 .as_ref()
                 .map(|rule| wire_rule(rule, "remember"))
                 .transpose()?,
+            idempotency_key: key,
+        }),
+        Mutation::RespondPlan {
+            session,
+            plan,
+            expected_leaf,
+            answer,
+        } => ClientBody::RespondPlan(RespondPlan {
+            session_id: *session.id(),
+            plan_id: *plan,
+            expected_leaf: *expected_leaf,
+            answer: match answer {
+                PlanAnswer::Accept { start, note } => PlanAnswerW::Accept {
+                    start: protocol::PlanStart::new(start.code()),
+                    note: note.clone(),
+                },
+                PlanAnswer::Reject => PlanAnswerW::Reject,
+            },
             idempotency_key: key,
         }),
         Mutation::RegisterProject {

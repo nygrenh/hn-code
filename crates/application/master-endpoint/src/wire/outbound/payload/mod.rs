@@ -12,11 +12,11 @@ use protocol::{
 };
 use work_queue::{
     AllowMatcher, AllowRuleSpec, BackgroundPayload, ControlPayload, Delivery, ItemPayload,
-    MessageContent, PlanStart, PolicyRuleChange, ProfileChoice, TimeoutChoice, TurnMessage,
-    TurnPayload, WorkItem,
+    MessageContent, PolicyRuleChange, ProfileChoice, TimeoutChoice, TurnMessage, TurnPayload,
+    WorkItem,
 };
 
-use super::{environment::environment_id, mode, tool_effect};
+use super::{environment::environment_id, mode, plan::plan_start, tool_effect};
 
 /// The typed payload of `item`; `None` for a value the wire cannot carry.
 ///
@@ -91,10 +91,7 @@ pub(crate) fn work_item_payload(item: &WorkItem) -> Option<WorkItemPayload> {
             WorkItemPayload::CarryOutPlan(CarryOutPlanItem {
                 plan_id: work.plan,
                 leaf_turn_id: work.leaf,
-                start: match work.start {
-                    PlanStart::Continue => protocol::PlanStart::CONTINUE,
-                    PlanStart::Fresh => protocol::PlanStart::FRESH,
-                },
+                start: plan_start(work.start),
                 note: work.note.as_ref().map(|note| note.as_str().to_owned()),
             })
         }

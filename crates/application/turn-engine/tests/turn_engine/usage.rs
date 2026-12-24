@@ -1,13 +1,20 @@
 //! How full the window is, and when a summary is due.
 
+use std::{sync::Arc, time::Duration};
+
 use hn_code_turn_engine::{
-    ASSUMED_BYTES_PER_TOKEN, ContextBudget, ContextUsage, ContextWindow, SummaryHold, TokenBasis,
-    UsageLevel, WindowSource, measure,
+    ASSUMED_BYTES_PER_TOKEN, ContextBudget, ContextUsage, ContextWindow, ErrorKind, RequestModel,
+    RequestSetup, SummaryHold, TokenBasis, TurnConfig, UsageLevel, WindowSource, measure,
+    measure_next,
 };
 use proptest::prelude::*;
+use runtime_base::CancellationToken;
 use session::{
     AutoHold, BranchTurn, ContextStart, RootText, RootView, RoundRecord, RoundUsage,
-    re_exports::{BoundedText, ContextRootId, FinishReason, ProfileId, Usage},
+    re_exports::{
+        BlobDigest, BlobRef, BoundedText, Content, ContextRootId, FinishReason, MediaType, Mode,
+        ProfileId, Usage,
+    },
 };
 
 use crate::fixtures::*;
@@ -266,6 +273,82 @@ fn a_reply_that_goes_back_in_another_form_is_estimated() {
     assert_eq!(used.basis, TokenBasis::Adjusted);
     let bytes = assembly.view.view.turns[0].rounds[0].measured.context_bytes;
     assert_eq!(used.tokens, 1_000 + 10 * 1_000 / bytes);
+}
+
+#[test]
+fn percentages_need_a_known_window() {
+    let usage = worked(32_768, 4_096, 2);
+    assert_eq!(
+        usage.used_percent(),
+        Some(18),
+        "5900 of 32768, rounded down"
+    );
+    assert_eq!(usage.summary_percent(), Some(76));
+    let mut assembly = Assembly::of(vec![rounds(100, 1, 1_000)]);
+    assembly.budget = ContextBudget::new(30_000);
+    let unknown = usage_of(&assembly);
+    assert_eq!(
+        (unknown.used_percent(), unknown.summary_percent()),
+        (None, None)
+    );
+    assembly.budget = windowed(100, 100);
+    assert_eq!(
+        usage_of(&assembly).used_percent(),
+        Some(1_100),
+        "not capped"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_measurement_reads_what_the_next_request_sends() {
+    let tools = || -> Vec<Arc<dyn agent::Tool>> {
+        let deadline = Duration::from_secs(5);
+        let reply = Behavior::Reply("hi");
+        vec![Arc::new(FakeTool::new(
+            "read_file",
+            read_effects(),
+            deadline,
+            reply,
+        ))]
+    };
+    let provider = FakeProvider::new(vec![text_round("done")]);
+    let port = FakePort::new("");
+    let long = "m".repeat(40_000);
+    port.edit(|state| {
+        let digest = BlobDigest::of(long.as_bytes());
+        let blob = BlobRef {
+            digest,
+            size: long.len() as u64,
+            media_type: MediaType::new("text/plain").expect("media type"),
+        };
+        let current = state.current.as_mut().expect("a turn");
+        current.messages[0].content = Content::Blob {
+            blob,
+            preview: BoundedText::new("m").expect("preview"),
+        };
+        state.blobs = vec![(digest, long.clone().into_bytes())];
+    });
+    let spec = spec(Mode::Agent, TurnConfig::default());
+    let setup = RequestSetup::new(
+        spec.system.clone(),
+        &composition(tools()),
+        provider.caps,
+        spec.budget,
+    );
+    let model = RequestModel::from(&turn_record(TURN));
+    let before = measure_next(&port, &setup, &model).await.expect("measures");
+    assert_eq!(before.root, None);
+
+    run(&provider, tools(), &port, spec, CancellationToken::new()).await;
+    let sent = provider.requests()[0].input_bytes() as u64;
+    assert_eq!(
+        before.usage.used.tokens,
+        sent.div_ceil(ASSUMED_BYTES_PER_TOKEN)
+    );
+
+    port.edit(|state| state.fail_blob = true);
+    let failed = measure_next(&port, &setup, &model).await;
+    assert_eq!(failed.map_err(|error| error.kind()), Err(ErrorKind::Port));
 }
 
 proptest! {

@@ -4,8 +4,10 @@ use crate::prelude::*;
 use std::collections::BTreeMap;
 
 use session::{
-    SessionStatus, SessionSummary, TurnEnd,
-    re_exports::{ApprovalId, ApprovalOutcome, EventSeq, ItemId, SessionId, ToolCallId, TurnId},
+    PlanHead, SessionStatus, SessionSummary, TurnEnd,
+    re_exports::{
+        ApprovalId, ApprovalOutcome, EventSeq, ItemId, PlanId, SessionId, ToolCallId, TurnId,
+    },
 };
 use tokio::sync::{broadcast, watch};
 use work_queue::Actor;
@@ -34,6 +36,8 @@ pub struct StatusView {
     pub pending_approval_count: u32,
     /// Oldest unresolved approval in request order.
     pub pending_approval: Option<ApprovalId>,
+    /// The plan on the active branch that waits for an answer.
+    pub waiting_plan: Option<PlanId>,
 }
 
 /// The last turn that ended, for the attention feed.
@@ -74,6 +78,24 @@ pub enum ApprovalNotice {
     },
 }
 
+/// The plan of the active branch that waits for a decision.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WaitingPlan {
+    /// The plan.
+    pub plan_id: PlanId,
+    /// Its title.
+    pub title: String,
+}
+
+impl From<&PlanHead> for WaitingPlan {
+    fn from(head: &PlanHead) -> Self {
+        Self {
+            plan_id: head.plan_id,
+            title: head.title.as_str().to_owned(),
+        }
+    }
+}
+
 /// A summary refresh for the catalog, sent after each commit that bumped
 /// `summary_version`. Only the newest is kept: updates coalesce.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,6 +110,8 @@ pub struct IndexUpdate {
     pub last_approval: Option<ApprovalNotice>,
     /// Oldest unresolved approval in request order, always a Requested notice.
     pub oldest_pending: Option<ApprovalNotice>,
+    /// The plan that waits, also while a turn or a queued message still keeps it closed.
+    pub waiting_plan: Option<WaitingPlan>,
 }
 
 /// Watches the status. Cheap to clone.
@@ -164,6 +188,7 @@ impl Publisher {
         capacity: usize,
         session_id: SessionId,
         summary: &SessionSummary,
+        waiting_plan: Option<WaitingPlan>,
         queue_head: u64,
     ) -> Self {
         let (notices, _) = broadcast::channel(capacity);
@@ -171,13 +196,14 @@ impl Publisher {
             change_seq: queue_head,
             closed: false,
         });
-        let (status, _) = watch::channel(status_of(summary));
+        let (status, _) = watch::channel(status_of(summary, waiting_plan.as_ref()));
         let (index, _) = watch::channel(IndexUpdate {
             session_id,
             summary: summary.clone(),
             last_turn: None,
             last_approval: None,
             oldest_pending: None,
+            waiting_plan,
         });
         Self {
             notices,
@@ -219,6 +245,7 @@ impl Publisher {
     pub(crate) fn committed(
         &mut self,
         summary: &SessionSummary,
+        waiting_plan: Option<WaitingPlan>,
         turn: Option<TurnEndNotice>,
         approvals: Vec<ApprovalNotice>,
     ) {
@@ -263,7 +290,7 @@ impl Publisher {
             .pending_approval
             .and_then(|id| self.pending.get(&id).cloned());
         self.status.send_if_modified(|current| {
-            let next = status_of(summary);
+            let next = status_of(summary, waiting_plan.as_ref());
             let changed = *current != next;
             *current = next;
             changed
@@ -277,6 +304,7 @@ impl Publisher {
                 current.last_turn = last_turn;
                 current.last_approval = last_approval;
                 current.oldest_pending = oldest_pending;
+                current.waiting_plan = waiting_plan;
             }
             newer || approval_changed
         });
@@ -288,12 +316,13 @@ impl Publisher {
     }
 }
 
-fn status_of(summary: &SessionSummary) -> StatusView {
+fn status_of(summary: &SessionSummary, waiting: Option<&WaitingPlan>) -> StatusView {
     StatusView {
         status: summary.status,
         head_seq: summary.head.seq(),
         summary_version: summary.summary_version,
         pending_approval_count: summary.pending_approval_count,
         pending_approval: summary.pending_approval,
+        waiting_plan: waiting.map(|plan| plan.plan_id),
     }
 }

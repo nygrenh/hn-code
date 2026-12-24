@@ -121,7 +121,7 @@ impl Rows {
                 self.roots.insert(record.root.head.id, (**record).clone());
             }
             Change::PlanInserted(plan) => {
-                self.plans.insert(plan.head.plan_id, (**plan).clone());
+                self.plans.insert(plan.plan_id, (**plan).clone());
             }
             Change::PlanDecisionInserted(record) => self.decisions.push(*record),
             Change::TurnEnded(ended) => {
@@ -305,7 +305,7 @@ impl Rows {
                     seq: row.seq,
                 })
                 .collect(),
-            plans: self.plans.values().map(|row| row.head).collect(),
+            plans: self.plans.values().map(PlanRecord::head).collect(),
             plan_decisions: self
                 .plans
                 .keys()

@@ -2,13 +2,15 @@
 //! from actor index updates, their persisted detail, and the decoded feed entries.
 use crate::prelude::*;
 
+use std::num::NonZeroU32;
+
 use catalog::{
     AttentionChange, AttentionDetail, AttentionEntry, AttentionState, ChangeSeq, ResolvedApproval,
     SessionIndexEntry, SessionStatus,
 };
-use id_base::{ApprovalId, ItemId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, TurnId};
 use session::TurnEnd;
-use session_runtime::{ApprovalNotice, TurnEndNotice};
+use session_runtime::{ApprovalNotice, TurnEndNotice, WaitingPlan};
 use time_base::Timestamp;
 use work_queue::{Effects, FailureClass};
 
@@ -24,7 +26,7 @@ const MAX_PREVIEW: usize = 512;
 /// What a session needs attention for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AttentionKind {
-    /// Nothing; the transition announces a resolved approval.
+    /// Nothing; the transition announces a resolved approval or plan.
     None,
     /// An approval waits for an answer.
     AwaitingApproval {
@@ -36,6 +38,15 @@ pub enum AttentionKind {
         tool: String,
         /// The arguments, at most 512 bytes.
         args_preview: String,
+    },
+    /// A plan waits for a decision, which can be given now or after the running work.
+    PlanReady {
+        /// The plan.
+        plan_id: PlanId,
+        /// The latest turn that ended while it waited.
+        turn_id: Option<TurnId>,
+        /// The plan's title.
+        title: String,
     },
     /// A turn completed.
     TurnFinished {
@@ -91,6 +102,14 @@ impl AttentionItem {
                     args_preview,
                 }
             }
+            AttentionState::PlanReady { plan_id, turn_id } => {
+                let [title] = detail.texts()?;
+                AttentionKind::PlanReady {
+                    plan_id,
+                    turn_id,
+                    title,
+                }
+            }
             AttentionState::TurnFinished { turn_id } => AttentionKind::TurnFinished { turn_id },
             AttentionState::TurnFailed { turn_id } => {
                 let [class] = detail.texts()?;
@@ -128,6 +147,8 @@ pub(crate) struct Seen {
     status: SessionStatus,
     last_turn: Option<TurnId>,
     last_resolved: Option<ApprovalId>,
+    /// The plan the row shows as ready.
+    plan: Option<PlanId>,
 }
 
 impl Seen {
@@ -138,6 +159,7 @@ impl Seen {
             status,
             last_turn: None,
             last_resolved: None,
+            plan: None,
         }
     }
 
@@ -145,46 +167,72 @@ impl Seen {
     pub(crate) fn of(entry: &SessionIndexEntry) -> Self {
         let parts = entry.parts();
         let state = parts.attention.as_ref().map(|record| record.state);
-        let last_turn = state.and_then(|state| match state {
-            AttentionState::TurnFinished { turn_id } | AttentionState::TurnFailed { turn_id } => {
-                Some(turn_id)
-            }
-            AttentionState::Interrupted { turn_id } => turn_id,
-            AttentionState::None | AttentionState::AwaitingApproval { .. } => None,
-        });
+        let last_turn =
+            state.and_then(|state| match state {
+                AttentionState::TurnFinished { turn_id }
+                | AttentionState::TurnFailed { turn_id } => Some(turn_id),
+                AttentionState::PlanReady { turn_id, .. }
+                | AttentionState::Interrupted { turn_id } => turn_id,
+                AttentionState::None | AttentionState::AwaitingApproval { .. } => None,
+            });
         let last_resolved = parts.last_resolved.map(|resolved| resolved.approval_id);
         Self {
             status: parts.summary.status,
             last_turn,
             last_resolved,
+            plan: match state {
+                Some(AttentionState::PlanReady { plan_id, .. }) => Some(plan_id),
+                _ => None,
+            },
         }
     }
 }
 
-/// One update's effect on a row: the attention change, the resolution and what is seen next.
+/// One update's effect on a row: the attention change, the resolutions and what is seen next.
 #[derive(Debug)]
 pub(crate) struct Transition {
     pub(crate) change: AttentionChange,
     pub(crate) resolved: Option<ResolvedApproval>,
+    /// The plan that no longer waits.
+    pub(crate) resolved_plan: Option<PlanId>,
     pub(crate) seen: Seen,
+}
+
+/// What one index update says about a session, besides its summary.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Notices<'a> {
+    pub(crate) last_turn: Option<&'a TurnEndNotice>,
+    pub(crate) last_approval: Option<&'a ApprovalNotice>,
+    pub(crate) oldest_pending: Option<&'a ApprovalNotice>,
+    pub(crate) waiting_plan: Option<&'a WaitingPlan>,
+}
+
+impl<'a> From<&'a session_runtime::IndexUpdate> for Notices<'a> {
+    fn from(update: &'a session_runtime::IndexUpdate) -> Self {
+        Self {
+            last_turn: update.last_turn.as_ref(),
+            last_approval: update.last_approval.as_ref(),
+            oldest_pending: update.oldest_pending.as_ref(),
+            waiting_plan: update.waiting_plan.as_ref(),
+        }
+    }
 }
 
 /// Derives the attention transition of one index update.
 ///
-/// A new approval request, a new resolution, or a turn end not seen before is a
-/// transition; a resolution moves `awaiting_approval → x` carrying `resolved`. Stops are
-/// the user's own doing and draw no attention unless they resolve an approval.
+/// A new approval request, a new resolution, a plan that starts or stops waiting, or a turn
+/// end not seen before is a transition. A pending approval comes first, then a ready plan,
+/// then the turn end. Stops are the user's own doing and draw no attention by themselves.
 pub(crate) fn transition(
     seen: Seen,
     status: SessionStatus,
-    last_turn: Option<&TurnEndNotice>,
-    last_approval: Option<&ApprovalNotice>,
-    oldest_pending: Option<&ApprovalNotice>,
+    notices: Notices<'_>,
     at: Timestamp,
 ) -> Result<Transition, Error> {
+    let last_turn = notices.last_turn;
     let turn = last_turn.filter(|notice| seen.last_turn != Some(notice.turn_id));
     let turn_state = turn.and_then(turn_end_state);
-    let resolved = match last_approval {
+    let resolved = match notices.last_approval {
         Some(ApprovalNotice::Resolved {
             approval_id,
             outcome,
@@ -196,77 +244,103 @@ pub(crate) fn transition(
         }),
         _ => None,
     };
-    let next = Seen {
-        status,
-        last_turn: last_turn.map(|notice| notice.turn_id).or(seen.last_turn),
-        last_resolved: resolved
-            .map(|resolution| resolution.approval_id)
-            .or(seen.last_resolved),
-    };
-    let (state, detail) = if let SessionStatus::AwaitingApproval(oldest, count) = status {
-        if seen.status != status || resolved.is_some() {
-            let Some(ApprovalNotice::Requested {
-                approval_id,
-                turn_id,
-                tool_name,
-                args_preview,
-                ..
-            }) = oldest_pending
-            else {
-                return Err(master_runtime_err!(
-                    Internal,
-                    "pending approval detail is missing"
-                ));
-            };
-            if *approval_id != oldest {
-                return Err(master_runtime_err!(
-                    Internal,
-                    "pending approval identity mismatch"
-                ));
-            }
-            let state = AttentionState::AwaitingApproval {
-                approval_id: oldest,
-                turn_id: Some(*turn_id),
-            };
-            let detail = Detail::texts_of(
-                resolved.is_some(),
-                &[
-                    truncate(tool_name, MAX_TOOL),
-                    truncate(args_preview, MAX_PREVIEW),
-                    count.get().to_string(),
-                ],
-            );
-            (Some(state), Some(detail))
-        } else {
-            (None, None)
-        }
-    } else if let Some((state, detail)) = turn_state {
-        (
-            Some(state),
-            Some(if resolved.is_some() {
-                detail.resolving()
+    let last_turn = last_turn.map(|notice| notice.turn_id).or(seen.last_turn);
+    // Work keeps a new plan closed, so it is ready once the session rests, and then stays so.
+    let ready = notices.waiting_plan.filter(|plan| {
+        let rests = matches!(status, SessionStatus::Idle | SessionStatus::Error(_));
+        seen.plan == Some(plan.plan_id) || rests
+    });
+    let set: Option<(AttentionState, Detail)> =
+        if let SessionStatus::AwaitingApproval(oldest, count) = status {
+            if seen.status != status || resolved.is_some() {
+                Some(awaiting(oldest, count, notices.oldest_pending)?)
             } else {
-                detail
-            }),
-        )
-    } else if resolved.is_some() {
-        (Some(AttentionState::None), Some(Detail::empty(true)))
-    } else {
-        (None, None)
+                None
+            }
+        } else if let Some(plan) = ready {
+            let new = seen.plan != Some(plan.plan_id) || turn_state.is_some();
+            (new || resolved.is_some()).then(|| {
+                let state = AttentionState::PlanReady {
+                    plan_id: plan.plan_id,
+                    turn_id: last_turn,
+                };
+                (state, Detail::texts_of(std::slice::from_ref(&plan.title)))
+            })
+        } else if turn_state.is_some() {
+            turn_state
+        } else if resolved.is_some() || seen.plan.is_some() {
+            Some((AttentionState::None, Detail::default()))
+        } else {
+            None
+        };
+    let plan = match (&set, seen.plan) {
+        (Some((AttentionState::PlanReady { plan_id, .. }, _)), _) => Some(*plan_id),
+        (Some(_), _) => None,
+        (None, plan) => plan,
     };
-    let change = match state {
-        Some(state) => AttentionChange::Set {
-            state,
-            at,
-            detail: detail.map(Detail::encode).transpose()?,
-        },
+    let change = match set {
+        Some((state, mut detail)) => {
+            detail.resolves = resolved.is_some();
+            AttentionChange::Set {
+                state,
+                at,
+                detail: Some(detail.encode()?),
+            }
+        }
         None => AttentionChange::Keep,
     };
     Ok(Transition {
         change,
         resolved,
-        seen: next,
+        resolved_plan: seen
+            .plan
+            .filter(|_| ready.is_none_or(|ready| Some(ready.plan_id) != seen.plan)),
+        seen: Seen {
+            status,
+            last_turn,
+            last_resolved: resolved
+                .map(|resolution| resolution.approval_id)
+                .or(seen.last_resolved),
+            plan,
+        },
     })
+}
+
+/// The state of a session whose oldest approval is `oldest`.
+fn awaiting(
+    oldest: ApprovalId,
+    count: NonZeroU32,
+    pending: Option<&ApprovalNotice>,
+) -> Result<(AttentionState, Detail), Error> {
+    let Some(ApprovalNotice::Requested {
+        approval_id,
+        turn_id,
+        tool_name,
+        args_preview,
+        ..
+    }) = pending
+    else {
+        return Err(master_runtime_err!(
+            Internal,
+            "pending approval detail is missing"
+        ));
+    };
+    if *approval_id != oldest {
+        return Err(master_runtime_err!(
+            Internal,
+            "pending approval identity mismatch"
+        ));
+    }
+    let state = AttentionState::AwaitingApproval {
+        approval_id: oldest,
+        turn_id: Some(*turn_id),
+    };
+    let detail = Detail::texts_of(&[
+        truncate(tool_name, MAX_TOOL),
+        truncate(args_preview, MAX_PREVIEW),
+        count.get().to_string(),
+    ]);
+    Ok((state, detail))
 }
 
 fn turn_end_state(notice: &TurnEndNotice) -> Option<(AttentionState, Detail)> {
@@ -275,13 +349,13 @@ fn turn_end_state(notice: &TurnEndNotice) -> Option<(AttentionState, Detail)> {
             AttentionState::TurnFinished {
                 turn_id: notice.turn_id,
             },
-            Detail::empty(false),
+            Detail::default(),
         ),
         end @ (TurnEnd::Failed { .. } | TurnEnd::CutOff { .. }) => (
             AttentionState::TurnFailed {
                 turn_id: notice.turn_id,
             },
-            Detail::texts_of(false, &[end.item_failure()?.as_str().to_owned()]),
+            Detail::texts_of(&[end.item_failure()?.as_str().to_owned()]),
         ),
         TurnEnd::Interrupted { effects, .. } => (
             AttentionState::Interrupted {
@@ -323,30 +397,18 @@ fn truncate(text: &str, max: usize) -> String {
 }
 
 /// The runtime-owned attention detail: a version, flags, then length-prefixed fields.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct Detail {
     resolves: bool,
     fields: Vec<Vec<u8>>,
 }
 
 impl Detail {
-    const fn empty(resolves: bool) -> Self {
+    fn texts_of(texts: &[String]) -> Self {
         Self {
-            resolves,
-            fields: Vec::new(),
-        }
-    }
-
-    fn texts_of(resolves: bool, texts: &[String]) -> Self {
-        Self {
-            resolves,
+            resolves: false,
             fields: texts.iter().map(|text| text.as_bytes().to_vec()).collect(),
         }
-    }
-
-    const fn resolving(mut self) -> Self {
-        self.resolves = true;
-        self
     }
 
     fn encode(self) -> Result<AttentionDetail, Error> {
@@ -363,7 +425,7 @@ impl Detail {
     /// Reads a stored detail; an absent one is empty.
     fn decode(detail: Option<&AttentionDetail>) -> Option<Self> {
         let Some(detail) = detail else {
-            return Some(Self::empty(false));
+            return Some(Self::default());
         };
         let (header, mut rest) = detail.as_bytes().split_at_checked(2)?;
         let [version, flags] = header else {

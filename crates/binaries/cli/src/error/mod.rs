@@ -76,6 +76,7 @@ impl Error {
             | IntentFailure::ConnectionLost
             | IntentFailure::MasterUnavailable => cli_err!(Unreachable, message),
             IntentFailure::Timeout | IntentFailure::Abandoned => cli_err!(Timeout, message),
+            IntentFailure::PlanRefused(_) => cli_err!(Conflict, message),
             IntentFailure::Conflict(failure) => {
                 let hint = match failure.detail {
                     RpcFailureDetail::Precondition(PreconditionView::Revision(current)) => {
@@ -101,6 +102,7 @@ impl Error {
                         | PreconditionView::NameTaken
                         | PreconditionView::InUse(_)
                         | PreconditionView::ApprovalResolved { .. }
+                        | PreconditionView::PlanRefused(_)
                         | PreconditionView::ItemState(_)
                         | PreconditionView::UploadOffset(_)
                         | PreconditionView::UploadIncomplete
@@ -184,6 +186,7 @@ fn revision_hint(current: u32, change: Option<MutationKind>) -> String {
             | MutationKind::UpdateProfile
             | MutationKind::SetProfileSecret
             | MutationKind::RespondApproval
+            | MutationKind::RespondPlan
             | MutationKind::Execute
             | MutationKind::CreateInvite
             | MutationKind::RevokeInvite

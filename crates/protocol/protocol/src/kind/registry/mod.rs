@@ -153,6 +153,8 @@ kinds! {
     SCRIPTS_PAGE = 0x050A, "ScriptsPage", ServerToClient, RESP, None, Encoded;
     READ_OPEN_SCRIPT = 0x050B, "ReadOpenScript", ClientToServer, REQ, Some(Kind::OPEN_SCRIPT_PAGE), Bounded;
     OPEN_SCRIPT_PAGE = 0x050C, "OpenScriptPage", ServerToClient, RESP, None, Encoded;
+    RESPOND_PLAN = 0x050D, "RespondPlan", ClientToServer, REQ, Some(Kind::PLAN_RESPONDED), Bounded;
+    PLAN_RESPONDED = 0x050E, "PlanResponded", ServerToClient, RESP, None, Bounded;
 
     SUBSCRIBE_SESSION_LIST = 0x0601, "SubscribeSessionList", ClientToServer, REQ, Some(Kind::SUBSCRIBED), Bounded;
     SUBSCRIBE_SESSION = 0x0602, "SubscribeSession", ClientToServer, REQ, Some(Kind::SUBSCRIBED), Bounded;
@@ -171,6 +173,7 @@ kinds! {
     ATTENTION_SNAPSHOT_PAGE = 0x0707, "AttentionSnapshotPage", ServerToClient, DURABLE, None, Encoded;
     ATTENTION_CHANGES = 0x0708, "AttentionChanges", ServerToClient, DURABLE, None, Encoded;
     SESSION_STATUS_PUSH = 0x0709, "SessionStatusPush", ServerToClient, STATE, None, Bounded;
+    CONTEXT_USAGE_PUSH = 0x070A, "ContextUsagePush", ServerToClient, STATE, None, Bounded;
     SUBSCRIPTION_RESET = 0x070E, "SubscriptionReset", ServerToClient, CONTROL, None, Bounded;
     SUBSCRIPTION_ENDED = 0x070F, "SubscriptionEnded", ServerToClient, CONTROL, None, Bounded;
 

@@ -6,9 +6,9 @@ use id_base::{ItemId, ProjectId};
 use master_runtime::{ErrorKind as Runtime, RuntimeCapacities};
 use protocol::{
     BusyScope, ErrorCode, ErrorDetail, Kind, NotFoundEntity, PreconditionCurrent,
-    SubscriptionErrorReason, UnauthorizedReason, UnavailableWhat,
+    SubscriptionErrorReason, UnauthorizedReason, UnavailableWhat, WireActor,
 };
-use session_runtime::{ErrorKind as Session, Inbox, RuntimeEntity};
+use session_runtime::{ErrorKind as Session, Inbox, PlanOutcome, PlanRefusal, RuntimeEntity};
 use work_queue::{ItemRevision, QueueLimitKind, StateKind};
 
 fn map(kind: Runtime, request: Kind) -> (ErrorCode, Option<ErrorDetail>) {
@@ -225,6 +225,42 @@ fn details_distinguish_not_found_conflict_and_precondition() {
             what: UnavailableWhat::SHUTTING_DOWN
         })
     );
+}
+
+#[test]
+fn every_plan_refusal_names_the_state_the_client_has_to_show() {
+    let device = id_base::DeviceId::from_bytes([7; 32]);
+    let by = |outcome| PlanRefusal::Decided {
+        outcome,
+        by: Some(work_queue::Actor::Device(device)),
+    };
+    let wire_by = Some(WireActor::Device(device));
+    let cases = [
+        (
+            by(PlanOutcome::Accepted),
+            PreconditionCurrent::PlanDecided {
+                outcome: protocol::PlanOutcome::ACCEPTED,
+                by: wire_by,
+            },
+        ),
+        (
+            by(PlanOutcome::Rejected),
+            PreconditionCurrent::PlanDecided {
+                outcome: protocol::PlanOutcome::REJECTED,
+                by: wire_by,
+            },
+        ),
+        (PlanRefusal::Superseded, PreconditionCurrent::PlanSuperseded),
+        (PlanRefusal::LeafMoved, PreconditionCurrent::LeafMoved),
+        (PlanRefusal::TurnRunning, PreconditionCurrent::TurnRunning),
+        (PlanRefusal::LaneNotEmpty, PreconditionCurrent::LaneNotEmpty),
+    ];
+    for (reason, current) in cases {
+        let (code, detail) = map(session(Session::PlanRefused { reason }), Kind::RESPOND_PLAN);
+        assert_eq!(code, ErrorCode::PRECONDITION_FAILED);
+        let current = current.to_open().unwrap();
+        assert_eq!(detail, Some(ErrorDetail::PreconditionFailed { current }));
+    }
 }
 
 #[test]

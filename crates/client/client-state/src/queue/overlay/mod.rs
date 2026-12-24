@@ -73,6 +73,7 @@ fn new_item_lane(mutation: &Mutation) -> Option<LaneKey> {
         | Mutation::UpdateProfile { .. }
         | Mutation::SetProfileSecret { .. }
         | Mutation::RespondApproval { .. }
+        | Mutation::RespondPlan { .. }
         | Mutation::CreateInvite { .. }
         | Mutation::RevokeInvite { .. }
         | Mutation::RenameDevice { .. }
@@ -110,6 +111,7 @@ fn provisional_preview(mutation: &Mutation) -> String {
         | Mutation::UpdateProfile { .. }
         | Mutation::SetProfileSecret { .. }
         | Mutation::RespondApproval { .. }
+        | Mutation::RespondPlan { .. }
         | Mutation::CreateInvite { .. }
         | Mutation::RevokeInvite { .. }
         | Mutation::RenameDevice { .. }
@@ -241,6 +243,7 @@ fn apply_edit(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry) -> b
         | Mutation::UpdateProfile { .. }
         | Mutation::SetProfileSecret { .. }
         | Mutation::RespondApproval { .. }
+        | Mutation::RespondPlan { .. }
         | Mutation::Execute { .. }
         | Mutation::CreateInvite { .. }
         | Mutation::RevokeInvite { .. }
@@ -304,6 +307,7 @@ fn add_provisional(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry)
         | Mutation::UpdateProfile { .. }
         | Mutation::SetProfileSecret { .. }
         | Mutation::RespondApproval { .. }
+        | Mutation::RespondPlan { .. }
         | Mutation::Execute { .. }
         | Mutation::CreateInvite { .. }
         | Mutation::RevokeInvite { .. }

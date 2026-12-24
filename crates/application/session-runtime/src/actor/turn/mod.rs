@@ -24,7 +24,6 @@ pub(super) use resolve::message_digests;
 
 mod child;
 mod complete;
-mod prompt;
 mod resolve;
 
 /// What an admission task got.
@@ -50,6 +49,7 @@ pub(super) struct TurnChild {
     pub(super) item: ItemId,
     pub(super) turn: TurnId,
     pub(super) owner: TaskOwner,
+    pub(super) model: ResolvedModel,
     report: Option<oneshot::Receiver<ChildReport>>,
     started: Instant,
     pub(super) drain_deadline: Option<Instant>,

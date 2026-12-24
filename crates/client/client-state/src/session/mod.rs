@@ -12,9 +12,9 @@ use protocol::{
 };
 
 use crate::view::{
-    BlockState, BlockView, IntegrityFailure, KeptRecordView, Mode, OpenBlock, ProjectionState,
-    SessionChange, SessionStatus, SessionView, StreamState, SyncState, TitleSource,
-    TranscriptEntry, TurnPhase, TurnState,
+    BlockState, BlockView, IntegrityFailure, KeptRecordView, Mode, OpenBlock, PlansView,
+    ProjectionState, SessionChange, SessionStatus, SessionView, StreamState, SyncState,
+    TitleSource, TranscriptEntry, TurnPhase, TurnState, WaitingPlanView,
 };
 use crate::wire::events::{fault_of, verified_record};
 
@@ -24,6 +24,7 @@ pub(crate) use output::UnknownCall;
 mod ahead;
 mod args;
 mod output;
+mod plans;
 mod project;
 
 /// Most record bytes kept unprojected in memory; a cache holds them all (P6).
@@ -84,6 +85,8 @@ impl SessionModel {
                 turns: Vec::new(),
                 kept_records: Vec::new(),
                 workspace_actions: Vec::new(),
+                plans: PlansView::default(),
+                context: None,
             },
             verifier: Verifier::new(session, UnknownKinds::Keep),
             gate: ProjectionGate::new(),
@@ -169,6 +172,10 @@ impl SessionModel {
         self.note_status(status, push.head_seq);
         self.view.server_pending_approvals = push.pending_approvals;
         self.view.oldest_approval = push.oldest_approval;
+        self.view.plans.waiting = push.waiting_plan.map(|plan| WaitingPlanView {
+            plan,
+            as_of_seq: push.head_seq,
+        });
         if push.pending_approvals == 0 {
             self.nothing_waits(push.head_seq);
         } else {
@@ -362,10 +369,6 @@ impl SessionModel {
         }
         *current = Some(phase);
         *round = progress.round;
-        if let Some(usage) = progress.usage {
-            turn.usage.input = usage.input;
-            turn.usage.output = usage.output;
-        }
         Some(SessionChange::TurnProgress {
             turn: progress.turn_id,
             phase,

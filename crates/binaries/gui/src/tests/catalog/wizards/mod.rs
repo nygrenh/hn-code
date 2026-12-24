@@ -96,6 +96,7 @@ fn detail_with(
     rules: Vec<SessionRuleView>,
 ) -> IntentReply {
     IntentReply::SessionDetail(Box::new(SessionDetailView {
+        context: None,
         row: app.model.row(session).unwrap().clone(),
         mode: Mode::Ask,
         default_profile: None,

@@ -18,6 +18,7 @@ struct AttentionColumns {
     at: Option<i64>,
     detail: Option<Vec<u8>>,
     kind: &'static str,
+    plan: Option<Vec<u8>>,
     seq: Option<i64>,
     turn: Option<Vec<u8>>,
 }
@@ -70,13 +71,14 @@ impl From<Option<&AttentionRecord>> for AttentionColumns {
                 at: None,
                 detail: None,
                 kind: "none",
+                plan: None,
                 seq: None,
                 turn: None,
             };
         };
         let bytes = |turn: Option<TurnId>| turn.map(|turn| turn.as_bytes().to_vec());
-        let (kind, turn, approval) = match record.state {
-            AttentionState::None => ("none", None, None),
+        let (kind, turn, approval, plan) = match record.state {
+            AttentionState::None => ("none", None, None, None),
             AttentionState::AwaitingApproval {
                 approval_id,
                 turn_id,
@@ -84,12 +86,21 @@ impl From<Option<&AttentionRecord>> for AttentionColumns {
                 "awaiting_approval",
                 bytes(turn_id),
                 Some(approval_id.as_bytes().to_vec()),
+                None,
+            ),
+            AttentionState::PlanReady { plan_id, turn_id } => (
+                "plan_ready",
+                bytes(turn_id),
+                None,
+                Some(plan_id.as_bytes().to_vec()),
             ),
             AttentionState::TurnFinished { turn_id } => {
-                ("turn_finished", bytes(Some(turn_id)), None)
+                ("turn_finished", bytes(Some(turn_id)), None, None)
             }
-            AttentionState::TurnFailed { turn_id } => ("turn_failed", bytes(Some(turn_id)), None),
-            AttentionState::Interrupted { turn_id } => ("interrupted", bytes(turn_id), None),
+            AttentionState::TurnFailed { turn_id } => {
+                ("turn_failed", bytes(Some(turn_id)), None, None)
+            }
+            AttentionState::Interrupted { turn_id } => ("interrupted", bytes(turn_id), None, None),
         };
         Self {
             approval,
@@ -99,6 +110,7 @@ impl From<Option<&AttentionRecord>> for AttentionColumns {
                 .as_ref()
                 .map(|detail| detail.as_bytes().to_vec()),
             kind,
+            plan,
             seq: Some(record.seq.get()),
             turn,
         }
@@ -270,6 +282,9 @@ pub(super) async fn store_index_update(
     let summary = SummaryColumns::from(&parts.summary);
     let attention = AttentionColumns::from(parts.attention.as_ref());
     let resolved = ResolvedColumns::from(parts.last_resolved);
+    let resolved_plan = parts
+        .last_resolved_plan
+        .map(|plan| plan.as_bytes().to_vec());
     let seq = parts.change_seq.get();
     let session_id_arg = parts.session_id.as_bytes().as_slice();
     let updated = sqlx::query!(
@@ -279,7 +294,8 @@ pub(super) async fn store_index_update(
             indexed_through_seq = ?13, summary_version = ?14, attention_kind = ?15,
             attention_turn_id = ?16, attention_at = ?17, attention_seq = ?18,
             attention_approval_id = ?19, attention_detail = ?20, last_resolved_approval_id = ?21,
-            last_resolved_outcome = ?22, last_resolved_by = ?23, change_seq = ?24
+            last_resolved_outcome = ?22, last_resolved_by = ?23, change_seq = ?24,
+            attention_plan_id = ?25, last_resolved_plan_id = ?26
          WHERE session_id = ?1 AND summary_version < ?14",
         session_id_arg,
         summary.title,
@@ -305,6 +321,8 @@ pub(super) async fn store_index_update(
         resolved.outcome,
         resolved.by,
         seq,
+        attention.plan,
+        resolved_plan,
     )
     .execute(conn)
     .await
