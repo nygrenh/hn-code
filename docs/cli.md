@@ -592,7 +592,7 @@ In the queue panel, `↑`/`k` and `↓`/`j` select an item, `K`/`J` move it up o
 
 The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|default` and `/model <profile name or id>|default`; `/mode` and `/model` apply to the next turn only. `/plan` is short for `/mode plan`. `/context` prints how much of the model's space is used and by what; the status line shows it as `space 41%`.
 
-`/files` lists the session's scratch folder, and `/files <path>` lists a folder in it or prints a file. A long folder or file is printed in parts: the last line says how much was shown, and `/more` prints the next part. They print into the scrollback, so the terminal's own scrolling and search work on them. When a plan names a file as `$HN_CODE_SCRATCH/<path>`, the line below the plan gives the command that opens it.
+`/files` lists the session's scratch folder, and `/files <path>` lists a folder in it or prints a file. A long folder or file is printed in parts: the last line says how much was shown, and `/more` prints the next part. They print into the scrollback, so the terminal's own scrolling and search work on them. When a plan names a file as `$HN_CODE_SCRATCH/<path>` or by its absolute path, the line below the plan gives the command that opens it.
 
 While an approval waits, a prompt takes the composer's place:
 

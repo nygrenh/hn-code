@@ -87,6 +87,7 @@ impl SessionModel {
                 workspace_actions: Vec::new(),
                 plans: PlansView::default(),
                 context: None,
+                scratch_root: None,
             },
             verifier: Verifier::new(session, UnknownKinds::Keep),
             gate: ProjectionGate::new(),
@@ -104,6 +105,13 @@ impl SessionModel {
             kept_bytes: 0,
             ahead: ahead::Ahead::default(),
         }
+    }
+
+    /// Notes where the scratch folder is; whether that is news.
+    pub(crate) fn set_scratch_root(&mut self, root: Option<&Arc<str>>) -> bool {
+        let news = self.view.scratch_root.as_ref() != root;
+        self.view.scratch_root = root.cloned();
+        news
     }
 
     pub(crate) const fn view(&self) -> &SessionView {

@@ -134,6 +134,7 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
         kept_records: Vec::new(),
         plans: Default::default(),
         context: None,
+        scratch_root: None,
         workspace_actions: Vec::new(),
     }
 }

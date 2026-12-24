@@ -72,14 +72,97 @@ fn entries_say_what_they_are_and_why_they_stay_closed() {
     assert!(closed.iter().all(|entry| scratch_closed(entry).is_some()));
 }
 
+const ROOT: &str = "/home/me/my data/sessions/7/scratch";
+
 #[test]
-fn only_paths_below_the_scratch_variable_count() {
-    let text = "Read `$HN_CODE_SCRATCH/notes/a b.md`, then ${HN_CODE_SCRATCH}/data.csv. \
+fn only_paths_below_the_scratch_variable_count_while_the_folder_is_unknown() {
+    let text = "Read $HN_CODE_SCRATCH/notes/a b.md, then ${HN_CODE_SCRATCH}/data.csv. \
         Again $HN_CODE_SCRATCH/data.csv, never $HN_CODE_SCRATCH/../x, $HN_CODE_SCRATCH/, \
         /tmp/scratch/x.md, SCRATCH/x.md or $HN_CODE_SCRATCH_2/y.";
-    assert_eq!(scratch_paths(text), ["notes/a", "data.csv"]);
+    assert_eq!(scratch_paths(text, None), ["notes/a", "data.csv"]);
+    assert!(scratch_paths(&format!("{ROOT}/a.md"), None).is_empty());
+    for nowhere in ["", "/"] {
+        assert!(scratch_paths("/etc/passwd", Some(nowhere)).is_empty());
+    }
     let many: String = (0..20).map(|n| format!("$HN_CODE_SCRATCH/{n} ")).collect();
-    assert_eq!(scratch_paths(&many).len(), 5);
+    assert_eq!(scratch_paths(&many, None).len(), 5);
+}
+
+#[test]
+fn the_folder_s_own_path_counts_only_as_a_whole() {
+    let found = |text: &str| scratch_paths(&text.replace("ROOT", ROOT), Some(ROOT));
+    for (text, path) in [
+        ("ROOT/notes/plan.md", "notes/plan.md"),
+        ("See ROOT/notes/plan.md.", "notes/plan.md"),
+        ("[plan](ROOT/plan.md), and more", "plan.md"),
+        ("**ROOT/plan.md**", "plan.md"),
+        ("--out=ROOT/plan.md", "plan.md"),
+        ("ROOT/dir/", "dir"),
+    ] {
+        assert_eq!(found(text), [path], "{text}");
+    }
+    for text in [
+        "ROOT",
+        "ROOT/",
+        "ROOT-old/plan.md",
+        "ROOTS/plan.md",
+        "/backupROOT/plan.md",
+        "/backup/ROOT/plan.md",
+        "~ROOT/plan.md",
+        "host:ROOT/plan.md",
+        "${BACKUP}ROOT/plan.md",
+        "ROOT/../../8/scratch/plan.md",
+        "ROOT\\plan.md",
+    ] {
+        assert!(found(text).is_empty(), "{text}");
+    }
+    let closed = format!("{ROOT}/");
+    assert_eq!(
+        scratch_paths(&format!("{ROOT}/a.md"), Some(&closed)),
+        ["a.md"]
+    );
+}
+
+#[test]
+fn one_file_in_several_forms_counts_once_and_in_order() {
+    let text =
+        format!("`{ROOT}/b.md`, $HN_CODE_SCRATCH/a.md, ${{HN_CODE_SCRATCH}}/b.md and {ROOT}/a.md");
+    assert_eq!(scratch_paths(&text, Some(ROOT)), ["b.md", "a.md"]);
+}
+
+#[test]
+fn only_a_path_that_fills_its_backticks_may_hold_spaces() {
+    let found = |text: &str| scratch_paths(&text.replace("ROOT", ROOT), Some(ROOT));
+    for (text, path) in [
+        ("`ROOT/my notes/a b.md` and c", "my notes/a b.md"),
+        ("`$HN_CODE_SCRATCH/a b.md`", "a b.md"),
+        ("`` ROOT/a `b.md ``", "a `b.md"),
+        ("ROOT/a b.md", "a"),
+        ("`cat ROOT/a b.md`", "a"),
+        // The first backtick closes, or nothing does.
+        ("`x`ROOT/a b` c", "a"),
+        ("`ROOT/a b.md", "a"),
+        ("`ROOT/a b.md\nnext`", "a"),
+        ("```\nROOT/a b.md\n```", "a"),
+    ] {
+        assert_eq!(found(text), [path], "{text}");
+    }
+}
+
+#[test]
+fn a_windows_folder_is_found_with_both_separators() {
+    let root = r"C:\Users\me\scratch";
+    let text = r"C:\Users\me\scratch\notes\a.md, C:/Users/me/scratch/b.md, `C:\Users\me/scratch\c d.md`,
+        $HN_CODE_SCRATCH\notes\a.md, C:\Users\me\scratch-old\x.md and D:\C:\Users\me\scratch\y.md";
+    assert_eq!(
+        scratch_paths(text, Some(root)),
+        ["notes/a.md", "b.md", "c d.md"]
+    );
+    let share = r"\\server\data\scratch";
+    assert_eq!(
+        scratch_paths(r"\\server\data\scratch\a.md", Some(share)),
+        ["a.md"]
+    );
 }
 
 #[test]

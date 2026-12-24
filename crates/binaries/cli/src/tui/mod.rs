@@ -13,7 +13,7 @@ use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ApprovalId, SessionId, Timestamp};
 use client_state::view::{
     ClientEvent, DeltaPreference, FollowMode, Intent, IntentFailure, IntentId, IntentReply,
-    IntentStatus, Notification, Q, SessionChange, TurnOverrides,
+    IntentStatus, Notification, Q, ReadRequest, SessionChange, TurnOverrides,
 };
 use crossterm::event::{Event, EventStream};
 use futures_util::StreamExt;
@@ -93,7 +93,7 @@ async fn profile_names(
     client: &mut Client,
     master: MasterId,
 ) -> HashMap<client_state::re_exports::ProfileId, String> {
-    let read = Intent::Read(client_state::view::ReadRequest::ListProfiles(master));
+    let read = Intent::Read(ReadRequest::ListProfiles(master));
     match client.request(read).await {
         Ok(IntentReply::Profiles { profiles, .. }) => profiles
             .into_iter()
@@ -157,6 +157,10 @@ async fn interactive(
     };
     client.handle().intent(queue).map_err(Error::runtime)?;
     let names = profile_names(client, master).await;
+    // Printed plans stay as they are, so ask for the scratch folder first;
+    // without an answer only paths that use the variable are offered.
+    let detail = Intent::Read(ReadRequest::GetSession(session));
+    drop(client.request(detail).await);
     let clock = status::Clock::sample().await;
     hook::install(hook::restore_terminal);
     let guard = enter()?;
@@ -434,13 +438,29 @@ impl Ui<'_> {
             change: SessionChange::CaughtUp,
         } = event
             && *session == self.session
-            && self.args.as_ref().is_some_and(args::ArgsRead::failed)
         {
-            self.args = None;
+            if self.args.as_ref().is_some_and(args::ArgsRead::failed) {
+                self.args = None;
+            }
+            self.learn_scratch_root()?;
         }
         if let Err(error) = session_failure(self.session, event) {
             self.send(RenderMsg::Notice(error.message().to_owned()))
                 .await?;
+        }
+        Ok(())
+    }
+
+    /// Asks where the scratch folder is if that is unknown, so later plans can offer its files.
+    fn learn_scratch_root(&self) -> Result<(), Error> {
+        let handle = self.client.handle();
+        let snapshot = handle.snapshot();
+        let known = snapshot
+            .session(self.session)
+            .is_some_and(|view| view.scratch_root.is_some());
+        if !known {
+            let read = Intent::Read(ReadRequest::GetSession(self.session));
+            handle.intent(read).map_err(Error::runtime)?;
         }
         Ok(())
     }

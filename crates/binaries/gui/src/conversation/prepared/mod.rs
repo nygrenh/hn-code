@@ -4,6 +4,7 @@ use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use client_present::scratch_paths;
 use client_state::re_exports::{BlockId, MessageId, ToolCallId, TurnId};
 use client_state::view::{
     BlockKind, BlockState, ContentView, SessionView, ToolCallState, ToolResultView, ToolStatus,
@@ -130,6 +131,9 @@ impl PreparedTurn {
 pub(crate) struct PreparedSession {
     turns: HashMap<TurnId, Arc<PreparedTurn>>,
     plans: HashMap<PlanId, Arc<PreparedPlan>>,
+    /// The scratch files that each plan names, given `scratch_root`.
+    plan_files: HashMap<PlanId, Arc<[String]>>,
+    scratch_root: Option<Arc<str>>,
 }
 
 impl PreparedSession {
@@ -157,7 +161,24 @@ impl PreparedSession {
                 (plan.id, prepared)
             })
             .collect();
-        Self { turns, plans }
+        // Files are found again when the folder's path becomes known; the text is not parsed again.
+        let same_root = previous.filter(|previous| previous.scratch_root == view.scratch_root);
+        let plan_files = view
+            .plans
+            .all
+            .iter()
+            .map(|plan| {
+                let kept = same_root.and_then(|previous| previous.plan_files.get(&plan.id));
+                let find = || scratch_paths(&plan.body, view.scratch_root.as_deref()).into();
+                (plan.id, kept.map_or_else(find, Arc::clone))
+            })
+            .collect();
+        Self {
+            turns,
+            plans,
+            plan_files,
+            scratch_root: view.scratch_root.clone(),
+        }
     }
 
     /// Non-ASCII characters of the turns and plans not shared with `previous`.
@@ -179,6 +200,11 @@ impl PreparedSession {
 
     pub(crate) fn plan(&self, plan: PlanId) -> Option<&PreparedPlan> {
         self.plans.get(&plan).map(Arc::as_ref)
+    }
+
+    /// The scratch files that `plan` names.
+    pub(crate) fn plan_files(&self, plan: PlanId) -> &[String] {
+        self.plan_files.get(&plan).map_or(&[], Arc::as_ref)
     }
 
     /// The preparation of exactly `turn`; `None` if it changed or was never prepared.

@@ -1,7 +1,7 @@
 //! Read-only views of a session's scratch folder for clients.
 use crate::prelude::*;
 
-use std::{io, sync::Arc, time::Instant};
+use std::{io, path::PathBuf, sync::Arc, time::Instant};
 
 use folder::{
     ErrorKind as FolderError, FileRead, OperationControl, ReadWindow, ScratchFolder,
@@ -88,6 +88,16 @@ impl Drop for CancelOnDrop {
 }
 
 impl MasterRuntime {
+    /// Absolute path of the session's scratch folder; `None` when it is not UTF-8. Reads
+    /// nothing and creates nothing, so neither the session nor the folder need exist.
+    pub fn scratch_root(&self, session_id: SessionId) -> Option<String> {
+        self.scratch_path(session_id).to_str().map(str::to_owned)
+    }
+
+    fn scratch_path(&self, session_id: SessionId) -> PathBuf {
+        scratch_dir(&self.shared.dir.session_dir(session_id))
+    }
+
     /// Lists at most `limit` entries of one scratch folder, in the byte order of their names,
     /// after the name whose encoded bytes are `after`. An empty `path` is the scratch folder
     /// itself; a session without one lists as empty, and none is created.
@@ -188,7 +198,7 @@ impl MasterRuntime {
         .map_err(|_closed| Error::shutting_down())?;
         let token = CancellationToken::new();
         let _cancel = CancelOnDrop(token.clone());
-        let folder = ScratchFolder::new(scratch_dir(&self.shared.dir.session_dir(session_id)));
+        let folder = ScratchFolder::new(self.scratch_path(session_id));
         let read = self
             .shared
             .ports

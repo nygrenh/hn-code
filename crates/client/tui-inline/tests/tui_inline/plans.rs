@@ -124,15 +124,18 @@ fn the_plan_is_printed_once_and_its_question_stays_above_the_composer() {
 fn a_plan_that_names_a_scratch_file_says_how_to_open_it() {
     let vt = Vt::new(24, 100);
     let mut terminal = terminal(&vt);
-    let view = proposed("See `$HN_CODE_SCRATCH/notes.md` and /tmp/other.md.");
+    let mut view =
+        proposed("See `$HN_CODE_SCRATCH/notes.md`, /data/scratch/a.md and /tmp/other.md.");
+    view.scratch_root = Some("/data/scratch".into());
     ask(&mut terminal, &view);
     let printed = vt.all();
     let offers: Vec<_> = printed
         .iter()
         .filter(|row| row.contains("/files"))
         .collect();
-    assert_eq!(offers.len(), 1, "{printed:#?}");
+    assert_eq!(offers.len(), 2, "{printed:#?}");
     assert!(offers[0].starts_with("/files notes.md opens this file."));
+    assert!(offers[1].starts_with("/files a.md opens this file."));
 }
 
 #[test]

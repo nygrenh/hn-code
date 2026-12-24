@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use client_present::ScratchShown;
 use client_state::view::{
-    IntentFailure, IntentReply, IntentStatus, ReadRequest, RpcFailureDetail, ScratchKind,
-    ScratchProblem,
+    Intent, IntentFailure, IntentReply, IntentStatus, ReadRequest, RpcFailureDetail, ScratchKind,
+    ScratchProblem, SyncState,
 };
 
 use super::{Recorder, connected};
@@ -241,4 +241,43 @@ fn the_files_of_an_archived_session_open_without_its_transcript() {
     msg(&mut app, FilesMsg::Refresh);
     sample().serve(&mut app, &sent);
     assert_eq!(names(&app).len(), 2);
+}
+
+#[test]
+fn only_the_file_opened_from_a_plan_is_set_beside_it() {
+    let (mut app, sent) = opened(Place::Plan("notes.md".into()));
+    sample().serve(&mut app, &sent);
+    assert!(page(&app).from_plan);
+    msg(&mut app, FilesMsg::Refresh);
+    sample().serve(&mut app, &sent);
+    assert!(page(&app).from_plan, "still the same file");
+    msg(&mut app, FilesMsg::Up);
+    sample().serve(&mut app, &sent);
+    msg(&mut app, FilesMsg::Go("notes.md".into(), ScratchKind::File));
+    assert!(!page(&app).from_plan);
+}
+
+#[test]
+fn a_session_that_comes_live_without_its_folder_asks_for_it_once() {
+    let (mut app, sent) = connected();
+    let session = app.active.unwrap();
+    let mut show = |sync, root: Option<&str>| {
+        let mut model = (*app.model).clone();
+        let view = Arc::make_mut(model.transcripts.get_mut(&session).unwrap());
+        view.sync = sync;
+        view.scratch_root = root.map(Into::into);
+        drop(app.update(Message::Snapshot(Arc::new(model))));
+        let sent = sent.take_all_ids();
+        let read = Intent::Read(ReadRequest::GetSession(session));
+        sent.iter().filter(|(_, intent)| *intent == read).count()
+    };
+    assert_eq!(show(SyncState::Cached, None), 0);
+    assert_eq!(show(SyncState::Live, None), 1);
+    assert_eq!(
+        show(SyncState::Live, None),
+        0,
+        "it may have no name to tell"
+    );
+    assert_eq!(show(SyncState::CatchingUp, Some("/s")), 0);
+    assert_eq!(show(SyncState::Live, Some("/s")), 0);
 }

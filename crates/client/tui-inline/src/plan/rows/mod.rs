@@ -22,7 +22,7 @@ pub(crate) fn plan_rows(view: &SessionView, plan: &PlanView, width: WrapWidth) -
     rows.extend(wrap_rows(&plan.body, width, RowStyle::Plain));
     // Plain output has no such command.
     if width != WrapWidth::Unbounded {
-        for path in scratch_paths(&plan.body) {
+        for path in scratch_paths(&plan.body, view.scratch_root.as_deref()) {
             let open = format!("/files {path} opens this file. {}", scratch_beside_plan());
             rows.extend(wrap_rows(&open, width, RowStyle::Dim));
         }

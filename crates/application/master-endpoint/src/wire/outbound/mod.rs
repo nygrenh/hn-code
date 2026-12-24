@@ -190,6 +190,7 @@ pub(crate) fn session_detail_base(entry: &SessionIndexEntry) -> SessionDetail {
             as_of_seq: summary.indexed_through.to_u64(),
         },
         context: None,
+        scratch_root: None,
     }
 }
 

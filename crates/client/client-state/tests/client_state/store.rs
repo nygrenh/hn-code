@@ -6,12 +6,13 @@ use event_records::EventHash;
 use hn_code_client_state::re_exports::Timestamp;
 use hn_code_client_state::view::{
     ClientEvent, Delivery, Intent, IntentFailure, IntentStatus, MasterPhase, MasterSpec, Mutation,
-    OutboxPersistence, OutboxState, QueueEntry, SyncState, TurnOverrides, ViewSource,
+    OutboxPersistence, OutboxState, QueueEntry, ReadRequest, SessionChange, SyncState,
+    TurnOverrides, ViewSource,
 };
 use hn_code_client_state::{
     CacheMode, CacheWrite, CachedCursor, CachedMaster, CachedRecord, CatalogKey, CatalogRow,
     ClaimedIntent, ClientConfig, CursorScope, Effect, Input, MasterState, OutboxDurability,
-    StoreWrite, StoredIntent,
+    StoreWrite, StoredIntent, TransportEvent,
 };
 use id_base::{IdempotencyKey, SessionId};
 use protocol::{
@@ -791,4 +792,59 @@ fn restored_send_keeps_its_text_when_its_master_is_unavailable() {
         draft.failure,
         DraftFailure::Failed(IntentFailure::MasterUnavailable)
     );
+}
+
+/// Asks where the scratch folder of the open session is; the master says `root`.
+fn learn_root(harness: &mut Harness, root: Option<&str>) -> Vec<Effect> {
+    let read = Intent::Read(ReadRequest::GetSession(qsession()));
+    let (_, effects) = harness.intent(read);
+    let (corr, _) = request(&effects, |body| matches!(body, ClientBody::GetSession(_)));
+    harness.reply(
+        corr,
+        ServerBody::SessionDetail(protocol::SessionDetail {
+            session: summary(SESSION, "a", 5),
+            head_hash: None,
+            active_leaf: None,
+            policy: protocol::SessionPolicyW {
+                mode: protocol::Mode::new(0),
+                default_profile: None,
+                allow_rules: Vec::new(),
+                approval_timeout_s: None,
+                as_of_seq: 3,
+            },
+            context: None,
+            scratch_root: root.map(str::to_owned),
+        }),
+    )
+}
+
+#[test]
+fn a_cached_session_learns_its_scratch_folder_late_and_keeps_it_while_offline() {
+    let records = chain_events().iter().map(cached_record).collect();
+    let mut harness = harness(durable());
+    load(
+        &mut harness,
+        cached(Vec::new(), 1, vec![(SESSION, records)]),
+    );
+    harness.intent(Intent::OpenSession {
+        session: qsession(),
+        deltas: hn_code_client_state::view::DeltaPreference::On,
+        follow: hn_code_client_state::view::FollowMode::Live,
+    });
+    let root = |harness: &Harness| harness.session_view().scratch_root;
+    harness.intent(Intent::Read(ReadRequest::GetSession(qsession())));
+    assert_eq!(root(&harness), None, "not connected");
+
+    harness.connect_ready();
+    let news = |effects: &[Effect]| {
+        events(effects).iter().any(|event| {
+            matches!(event, ClientEvent::Session { session, change: SessionChange::Metadata }
+                if *session == qsession())
+        })
+    };
+    assert!(news(&learn_root(&mut harness, Some("/data/scratch"))));
+    assert_eq!(root(&harness).as_deref(), Some("/data/scratch"));
+    assert!(!news(&learn_root(&mut harness, Some("/data/scratch"))));
+    harness.transport(TransportEvent::Closed);
+    assert_eq!(root(&harness).as_deref(), Some("/data/scratch"));
 }

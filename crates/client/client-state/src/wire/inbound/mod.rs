@@ -227,6 +227,7 @@ fn session_detail(master: MasterId, detail: SessionDetail) -> Result<SessionDeta
         active_leaf: detail.active_leaf,
         approval_timeout,
         context: detail.context.map(super::usage::context_usage),
+        scratch_root: detail.scratch_root.map(Into::into),
         allow_rules: detail.policy.allow_rules.iter().map(session_rule).collect(),
     })
 }

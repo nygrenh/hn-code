@@ -139,8 +139,9 @@ pub(super) fn files<'a>(cx: PlanCx<'a>, plan: &PlanView) -> Element<'a, Message>
             .icon(icon)
             .view(l)
     };
-    let prepared = cx.prepared.and_then(|session| session.plan(plan.id));
-    let named = prepared.map_or(&[][..], |prepared| &prepared.files);
+    let named = cx
+        .prepared
+        .map_or(&[][..], |session| session.plan_files(plan.id));
     let buttons = named
         .iter()
         .map(|path| {

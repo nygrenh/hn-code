@@ -119,7 +119,7 @@ pub enum ProtocolViolation {
 pub enum SessionChange {
     /// The local projection was dropped and is being rebuilt: redraw from scratch.
     ProjectionReset,
-    /// Title or policy changed.
+    /// Title, policy or the known place of the scratch folder changed.
     Metadata,
     /// Status as received.
     Status(SessionStatus),

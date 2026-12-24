@@ -10,8 +10,8 @@ use crate::correlation::{Pending, Purpose};
 use crate::master::{Ctx, MasterState};
 use crate::subscriptions::{SubLookup, Target};
 use crate::view::{
-    ClientEvent, IntentFailure, IntentStatus, PreconditionView, ProtocolViolation, RpcCode,
-    RpcFailureDetail, SessionChange, SessionStatus,
+    ClientEvent, IntentFailure, IntentReply, IntentStatus, PreconditionView, ProtocolViolation,
+    RpcCode, RpcFailureDetail, SessionChange, SessionStatus,
 };
 use crate::wire::inbound::{project_view, reply, rpc_failure, session_row};
 
@@ -125,6 +125,7 @@ impl MasterState {
             }
             (Purpose::Read(intent), body) => {
                 let status = self.reply_status(body);
+                self.note_detail(ctx, &status);
                 ctx.intent(intent, status);
             }
             (Purpose::Direct(intent), body) => {
@@ -142,6 +143,19 @@ impl MasterState {
                 body,
             ) => self.on_ahead_reply(ctx, session, generation, read, body),
             (Purpose::Pair | Purpose::Subscribe(_), _) => self.fail_connection(ctx, None),
+        }
+    }
+
+    /// An open session learns from its detail where its scratch folder is.
+    fn note_detail(&mut self, ctx: &mut Ctx<'_>, status: &IntentStatus) {
+        if let IntentStatus::Completed(IntentReply::SessionDetail(detail)) = status
+            && let Some(model) = self.sessions.get_mut(detail.row.id.id())
+            && model.set_scratch_root(detail.scratch_root.as_ref())
+        {
+            ctx.emit(ClientEvent::Session {
+                session: detail.row.id,
+                change: SessionChange::Metadata,
+            });
         }
     }
 

@@ -217,6 +217,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         kept_records: vec![],
         plans: Default::default(),
         context: None,
+        scratch_root: None,
         workspace_actions: vec![],
         server_pending_approvals: 0,
         oldest_approval: None,

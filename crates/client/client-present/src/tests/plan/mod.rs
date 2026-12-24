@@ -109,6 +109,7 @@ pub(super) fn view(turns: Vec<TurnView>, plans: Vec<PlanView>) -> SessionView {
             all: plans.into_iter().map(Arc::new).collect(),
             waiting: None,
         },
+        scratch_root: None,
         context: None,
         workspace_actions: Vec::new(),
     }

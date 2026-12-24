@@ -1,5 +1,6 @@
 //! Scratch files over the protocol, and a plan drafted there, with a real client.
 use std::{
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -131,6 +132,16 @@ impl Client {
         }
     }
 
+    /// Where the master says the scratch folder is.
+    async fn root(&mut self) -> String {
+        match self.ask(ReadRequest::GetSession(self.session)).await {
+            Ok(IntentReply::SessionDetail(detail)) => {
+                detail.scratch_root.as_deref().expect("known").to_owned()
+            }
+            other => panic!("no detail: {other:?}"),
+        }
+    }
+
     /// The titles and texts of the session's plans, once there are any.
     async fn plans(&mut self) -> Vec<(String, String)> {
         let open = Intent::OpenSession {
@@ -158,6 +169,33 @@ impl Client {
                 .unwrap();
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scripts_and_commands_use_the_folder_that_clients_are_told() {
+    let world = World::new(Defaults::Allow).await;
+    let session = world.session("agent").await;
+    let mut client = Client::pair(&world, &session).await;
+    let root = client.root().await;
+    assert!(!Path::new(&root).exists(), "asking makes no folder");
+    let told = world
+        .script(
+            &session,
+            r##"
+(SCRATCH / "plan.md").write_text("x")
+shell = (await tools.run_command(command='printf %s "$HN_CODE_SCRATCH"'))["output"].strip()
+print(f"{SCRATCH}/plan.md and {shell}/plan.md")
+"##,
+        )
+        .await;
+    let named = format!("{root}/plan.md and {root}/plan.md");
+    assert!(told.contains(&named), "{named} in {told}");
+    assert!(Path::new(&root).join("plan.md").exists());
+    client
+        .runtime
+        .shutdown(Instant::now() + BOUND)
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

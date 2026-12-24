@@ -147,6 +147,8 @@ pub struct SessionDetailView {
     pub allow_rules: Vec<SessionRuleView>,
     /// How full the model's context is; `None` when the master could not measure it.
     pub context: Option<super::ContextUsage>,
+    /// Absolute path of the scratch folder on the master, when it can be told.
+    pub scratch_root: Option<std::sync::Arc<str>>,
 }
 
 /// What a session may do without asking, from its live rules.

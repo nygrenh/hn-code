@@ -4,10 +4,10 @@ use std::{collections::BTreeSet, ffi::OsString, os::unix::ffi::OsStringExt, path
 
 use id_base::SessionId;
 use protocol::{
-    ArchiveSession, ClientBody, DeleteSession, End, ErrorCode, ErrorDetail, InvalidRequestReason,
-    ListScratch, MAX_BLOB_CHUNK_JSON, MAX_BLOB_CHUNK_POSTCARD, MAX_SCRATCH_ENTRIES, NotFoundEntity,
-    PreconditionCurrent, ReadScratch, ScratchChunk, ScratchKind, ScratchNameW, ScratchPage,
-    ServerBody, WireBytes, WireCodec, WireDigest,
+    ArchiveSession, ClientBody, DeleteSession, End, ErrorCode, ErrorDetail, GetSession,
+    InvalidRequestReason, ListScratch, MAX_BLOB_CHUNK_JSON, MAX_BLOB_CHUNK_POSTCARD,
+    MAX_SCRATCH_ENTRIES, NotFoundEntity, PreconditionCurrent, ReadScratch, ScratchChunk,
+    ScratchKind, ScratchNameW, ScratchPage, ServerBody, WireBytes, WireCodec, WireDigest,
 };
 
 use crate::{
@@ -258,6 +258,28 @@ async fn scratch_is_read_while_a_turn_hangs_and_after_archiving_but_not_after_de
                     entity: NotFoundEntity::SESSION
                 }
             );
+        }
+        master.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_detail_names_the_folder_without_making_it() {
+    bounded(async {
+        let master = Master::start().await;
+        for codec in [WireCodec::Json, WireCodec::Postcard] {
+            let mut client = Client::paired(&master, codec).await;
+            let session = session(&master, &mut client).await;
+            let get = ClientBody::GetSession(GetSession {
+                session_id: session,
+            });
+            let ServerBody::SessionDetail(detail) = client.request(get).await else {
+                panic!("a detail");
+            };
+            let root = PathBuf::from(detail.scratch_root.expect("a UTF-8 path"));
+            assert!(root.is_absolute() && !root.exists());
+            assert_eq!(root, scratch(&master, session));
         }
         master.stop().await;
     })

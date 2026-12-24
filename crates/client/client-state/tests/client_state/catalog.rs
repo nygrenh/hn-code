@@ -300,6 +300,7 @@ fn session_detail_reply_keeps_policy_rule_ids_and_unknown_matchers() {
         corr,
         ServerBody::SessionDetail(SessionDetail {
             context: None,
+            scratch_root: None,
             session: summary(SESSION, "a", 5),
             head_hash: None,
             active_leaf: None,
@@ -354,6 +355,7 @@ fn session_detail_validates_and_converts_approval_timeout() {
             corr,
             ServerBody::SessionDetail(SessionDetail {
                 context: None,
+                scratch_root: None,
                 session: summary(SESSION, "a", 5),
                 head_hash: None,
                 active_leaf: None,

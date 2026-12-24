@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use super::SessionSummary;
 use crate::msg::usage::ContextUsageW;
 use crate::types::{
-    AllowRuleW, Archived, MAX_TITLE, Mode, PageToken, Permission, Replayed, WireEventHash,
+    AllowRuleW, Archived, MAX_PATH, MAX_TITLE, Mode, PageToken, Permission, Replayed, WireEventHash,
 };
-use crate::validate::{list, range, text};
+use crate::validate::{list, opt_text, range, text};
 
 const MAX_SESSION_PAGE: u16 = 200;
 const MAX_SEARCH_LIMIT: u16 = 100;
@@ -200,13 +200,17 @@ pub struct SessionDetail {
     pub policy: SessionPolicyW,
     /// How full the model's context is; `None` when it cannot be measured now.
     pub context: Option<ContextUsageW>,
+    /// Absolute path of the session's scratch folder, which may not exist yet; `None` when
+    /// it cannot be sent as text.
+    pub scratch_root: Option<String>,
 }
 
 impl Validate for SessionDetail {
     fn validate(&self) -> Result<(), Error> {
         self.session.validate()?;
         self.policy.validate()?;
-        self.context.validate()
+        self.context.validate()?;
+        opt_text("scratch_root", self.scratch_root.as_deref(), 1, MAX_PATH)
     }
 }
 

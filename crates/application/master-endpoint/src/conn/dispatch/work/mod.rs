@@ -148,6 +148,8 @@ pub(super) async fn session_detail(
         .await
         .map_err(failed(conn, Kind::GET_SESSION))?;
     Ok(ServerBody::SessionDetail(outbound::session_detail(
-        &entry, &readout,
+        &entry,
+        &readout,
+        runtime.scratch_root(session_id),
     )))
 }

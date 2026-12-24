@@ -138,3 +138,24 @@ fn a_reused_preparation_always_parses_like_a_fresh_one() {
         assert_matches(&view, &prepared);
     }
 }
+
+#[test]
+fn a_plan_offers_its_files_once_the_folder_is_known_and_is_not_parsed_again() {
+    let mut view = crate::demo::plan::planned(
+        session().session,
+        crate::demo::plan::Stage::Waiting,
+        client_state::view::Actor::Master,
+        "See /data/scratch/plan.md.",
+    )
+    .expect("a plan");
+    let plan = view.plans.all[0].id;
+    let unknown = PreparedSession::new(&view, None);
+    assert!(unknown.plan_files(plan).is_empty());
+    view.scratch_root = Some("/data/scratch".into());
+    let known = PreparedSession::new(&view, Some(&unknown));
+    assert_eq!(known.plan_files(plan), ["plan.md"]);
+    assert!(std::ptr::eq(
+        unknown.plan(plan).expect("prepared"),
+        known.plan(plan).expect("prepared")
+    ));
+}

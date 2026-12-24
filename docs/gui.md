@@ -213,7 +213,7 @@ Both ways to start switch the session to **Do the work**. No answer is preselect
 
 `Ctrl J` moves to the note of a waiting plan; Tab goes on to the answers. A plan that was put aside can still be accepted: open its row in the transcript. If the plan cannot be started now, for example because a message is queued, the card says why and what to do. The first answer from any client wins, and the others show it with the name of the device.
 
-A plan can name scratch files as `$HN_CODE_SCRATCH/<path>`. The card and the plan's row then have a button for each, and always one for all [scratch files](#scratch-files). These are the current files: they may have changed since the plan was written, while the plan's text never changes.
+A plan can name scratch files as `$HN_CODE_SCRATCH/<path>` or by their absolute path. A path with spaces has to be in backticks. The card and the plan's row then have a button for each, and always one for all [scratch files](#scratch-files). These are the current files: they may have changed since the plan was written, while the plan's text never changes.
 
 Work on a plan begins with a line such as **Started fresh from the accepted plan**, which opens the plan. Your note, if you added one, follows as a message.
 

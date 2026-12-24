@@ -1044,3 +1044,22 @@ fn a_ready_plan_needs_a_title() {
     rejects(&entry(String::new()), "state.title", TooShort);
     rejects(&entry(s(201)), "state.title", TooLong);
 }
+
+#[test]
+fn a_session_detail_bounds_the_path_of_its_scratch_folder() {
+    let whole = server_bodies()
+        .into_iter()
+        .find_map(|body| match body {
+            ServerBody::SessionDetail(detail) => Some(detail),
+            _ => None,
+        })
+        .expect("a detail");
+    whole.validate().expect("the longest path");
+    for (path, reason) in [(String::new(), TooShort), (s(MAX_PATH + 1), TooLong)] {
+        let detail = SessionDetail {
+            scratch_root: Some(path),
+            ..whole.clone()
+        };
+        rejects(&detail, "scratch_root", reason);
+    }
+}

@@ -188,6 +188,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
             active_leaf: Some(TurnId::from_bytes(ID)),
             policy: policy(),
             context: Some(context_usage()),
+            scratch_root: Some(s(MAX_PATH)),
         }
         .into(),
         SessionPolicyInfo { policy: policy() }.into(),

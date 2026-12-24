@@ -97,6 +97,7 @@ fn detail_with(
 ) -> IntentReply {
     IntentReply::SessionDetail(Box::new(SessionDetailView {
         context: None,
+        scratch_root: None,
         row: app.model.row(session).unwrap().clone(),
         mode: Mode::Ask,
         default_profile: None,

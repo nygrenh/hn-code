@@ -63,6 +63,7 @@ impl App {
     fn files_go(&mut self, path: String, kind: ScratchKind) -> Task<Message> {
         if let Some(page) = self.layers.files_mut() {
             page.open = ScratchOpen::new(page.open.session(), path, kind, 1, FIRST);
+            page.from_plan = false;
             page.reading = None;
             page.failure = None;
             page.text = None;

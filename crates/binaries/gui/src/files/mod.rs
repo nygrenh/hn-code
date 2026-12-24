@@ -63,7 +63,7 @@ pub(crate) struct FilesPage {
     pub(crate) viewed: Viewed,
     /// Counts opened paths, so that each starts at its top.
     pub(crate) opened: u32,
-    /// Whether a plan named the file.
+    /// Whether a plan's button opened the shown file.
     pub(crate) from_plan: bool,
     /// Changes when a script ends.
     ended: Option<(TurnId, usize)>,

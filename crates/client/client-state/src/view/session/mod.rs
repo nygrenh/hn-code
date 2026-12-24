@@ -448,6 +448,9 @@ pub struct SessionView {
     pub plans: PlansView,
     /// The last measured context usage; [`Self::context_usage`] says whether it still holds.
     pub context: Option<Box<ContextUsage>>,
+    /// Absolute path of the scratch folder on the master; `None` until
+    /// [`ReadRequest::GetSession`](super::ReadRequest::GetSession) told it.
+    pub scratch_root: Option<Arc<str>>,
 }
 
 impl SessionView {

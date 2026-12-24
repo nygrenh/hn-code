@@ -10,8 +10,8 @@ use id_base::SessionId;
 use master_runtime::{AttentionItem, AttentionKind, SessionReadout};
 use protocol::{
     AllowRuleSpecW, AllowRuleW, ApprovalState, ApprovalSummaryW, AttentionEntryW, BlobRefW,
-    DiffFileW, DiffSummaryW, FileChangeW, OpenEnum, ResolvedApprovalW, RuleMatcher, ToolEffect,
-    WireDigest, WireEventHash,
+    DiffFileW, DiffSummaryW, FileChangeW, MAX_PATH, OpenEnum, ResolvedApprovalW, RuleMatcher,
+    ToolEffect, WireDigest, WireEventHash,
 };
 use session::{AllowRule, ApprovalRecord, ApprovalResolution};
 use work_queue::{AllowMatcher, Effect};
@@ -21,10 +21,11 @@ use super::{
     session_detail_base, truncate,
 };
 
-/// `GetSession`: the index row plus the session database's head and policy.
+/// `GetSession`: the index row, the session database's head and policy, and the scratch folder.
 pub(crate) fn session_detail(
     entry: &SessionIndexEntry,
     readout: &SessionReadout,
+    scratch_root: Option<String>,
 ) -> protocol::SessionDetail {
     let mut detail = session_detail_base(entry);
     detail.head_hash = Some(WireEventHash::from_bytes(readout.head.hash().into_bytes()));
@@ -38,6 +39,7 @@ pub(crate) fn session_detail(
         .approval_timeout
         .map(|timeout| u32::try_from(timeout.as_millis() / 1_000).unwrap_or(u32::MAX));
     detail.context = readout.context.as_ref().map(context_usage);
+    detail.scratch_root = scratch_root.filter(|root| root.len() <= MAX_PATH);
     detail
 }
 

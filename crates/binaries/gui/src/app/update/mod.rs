@@ -277,6 +277,7 @@ impl App {
                 let previous = std::sync::Arc::clone(&self.model);
                 self.live_update(Message::Snapshot(model));
                 self.refresh_masters();
+                self.scratch_root_sync(&previous);
                 self.connection_snapshot();
                 self.catalog_snapshot(&previous);
                 self.environment_snapshot();

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use client_state::re_exports::SessionId;
 use client_state::view::{
-    ClientEvent, Delivery, DeltaPreference, FollowMode, Intent, IntentId, IntentReply, Mutation, Q,
-    ReadRequest, StopRequest,
+    ClientEvent, Delivery, DeltaPreference, Fetch, FollowMode, Intent, IntentId, IntentReply,
+    Mutation, Q, ReadRequest, StopRequest, SyncState,
 };
 use iced::Task;
 use iced::widget::text_editor;
@@ -175,6 +175,22 @@ impl App {
             && let Err(error) = sink.submit(Intent::Read(ReadRequest::GetSession(id)))
         {
             tracing::warn!(%error, "session rules not read");
+        }
+    }
+
+    /// Asks where the scratch folder is when the active session comes live without it, as
+    /// after a lost connection or a transcript read anew.
+    pub(crate) fn scratch_root_sync(&mut self, previous: &crate::model::Model) {
+        let Some(id) = self.active else { return };
+        let live = |model: &crate::model::Model| {
+            let view = model.transcript(id)?;
+            (view.sync == SyncState::Live).then(|| view.scratch_root.is_some())
+        };
+        if live(&self.model) == Some(false)
+            && live(previous).is_none()
+            && self.model.remote(&ReadRequest::GetSession(id)).fetch != Fetch::InFlight
+        {
+            self.refresh_permissions();
         }
     }
 
