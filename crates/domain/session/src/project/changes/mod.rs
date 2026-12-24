@@ -289,6 +289,7 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                         resolution: None,
                         requested_at: at,
                         timeout_at: event.timeout_at,
+                        proposed_diff: event.proposed_diff,
                         requested_seq: seq,
                         resolved_seq: None,
                         resolved_at: None,

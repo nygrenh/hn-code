@@ -749,6 +749,7 @@ fn approvals_bind_each_child_independently() {
         environment: None,
         remember_scopes: event_records::BoundedVec::default(),
         timeout_at: None,
+        proposed_diff: None,
     };
     let read = harness.request_tool(turn, round, 1, read_effects(), ToolDecision::AutoAllowed);
     assert_eq!(

@@ -170,6 +170,15 @@ open_code!(
     ApprovalOutcome { APPROVED = 1 => "approved", DENIED = 2 => "denied" }
 );
 open_code!(
+    /// A file's change in a diff.
+    FileChangeW {
+        ADDED = 1 => "added",
+        MODIFIED = 2 => "modified",
+        DELETED = 3 => "deleted",
+        RENAMED = 4 => "renamed",
+    }
+);
+open_code!(
     /// State of an approval in a listing.
     ApprovalState {
         PENDING = 1 => "pending",

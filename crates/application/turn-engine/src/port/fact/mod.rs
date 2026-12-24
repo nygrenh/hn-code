@@ -7,7 +7,9 @@ use crate::prelude::*;
 
 use std::{fmt, time::Duration};
 
-use agent::{ReplayState, ServedModel, ServedProvider, ToolArgs, ToolName, ToolOutcome};
+use agent::{
+    ReplayState, ServedModel, ServedProvider, StructuredDiff, ToolArgs, ToolName, ToolOutcome,
+};
 use session::{
     ToolDecision,
     re_exports::{
@@ -90,6 +92,9 @@ pub enum TurnFact {
         effects: EffectSet,
         /// The provider's exact argument text.
         args: ToolArgs,
+        /// What the call would change, when its tool can tell. The actor stores a large
+        /// one as absent.
+        diff: Option<StructuredDiff>,
         /// Explicit allowed remember scopes.
         remember_scopes: BoundedVec<ApprovalScope, 3>,
     },

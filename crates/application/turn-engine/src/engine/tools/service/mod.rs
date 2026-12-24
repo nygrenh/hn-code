@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    CallableSet, DelegatedTool, FORM_HEAD, FORM_LINE, KEPT_PREFIX, ScriptContext, ScriptOptions,
-    ScriptPorts, ScriptSource, ToolOutcome, re_exports::BoxFuture,
+    CallableSet, DelegatedTool, FORM_HEAD, FORM_LINE, KEPT_PREFIX, ReadLedger, ScriptContext,
+    ScriptOptions, ScriptPorts, ScriptSource, ToolOutcome, ToolPorts, re_exports::BoxFuture,
 };
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use session::re_exports::{FailureClass, ToolCallId};
@@ -35,6 +35,17 @@ pub(super) struct ChildService<'a, 'p> {
     pub(super) parent: ToolCallId,
     pub(super) round: u32,
     pub(super) source: &'a ScriptSource,
+    pub(super) ledger: Option<&'a dyn ReadLedger>,
+}
+
+impl ChildService<'_, '_> {
+    /// The turn's ports, with this script's read ledger.
+    pub(super) fn tool_ports(&self) -> ToolPorts<'_> {
+        ToolPorts {
+            ledger: self.ledger,
+            ..self.run.ports.tool_ports.clone()
+        }
+    }
 }
 
 /// What a finished script leaves for the parent's completion.
@@ -83,6 +94,7 @@ pub(super) async fn run(
             parent,
             round,
             source: &script.0,
+            ledger: resources.ledger(),
         };
         let mut children: FuturesUnordered<BoxFuture<'_, Result<(), Error>>> =
             FuturesUnordered::new();
@@ -102,6 +114,7 @@ pub(super) async fn run(
                 reads: resources,
                 store: resources,
                 output: &printed,
+                files: resources.files(),
             },
             intake.token.clone(),
         );

@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, Effect, OutputKind, PolicySubject, Tool, ToolArgs, ToolContext, ToolDescriptor,
-    ToolOutcome, ToolPorts,
+    BodyKind, Effect, OutputKind, PolicySubject, Prepared, Tool, ToolArgs, ToolContext,
+    ToolDescriptor, ToolOutcome, ToolPorts,
 };
 use base::BoxFuture;
 use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -203,8 +203,11 @@ impl Tool for ReadFileTool {
         &'a self,
         ports: ToolPorts<'a>,
         args: ToolArgs,
-    ) -> BoxFuture<'a, Result<ToolArgs, agent::Error>> {
-        Box::pin(async move { relative_path(ports, args).await.map_err(refused) })
+    ) -> BoxFuture<'a, Result<Prepared, agent::Error>> {
+        Box::pin(async move {
+            let args = relative_path(ports, args).await.map_err(refused)?;
+            Ok(Prepared::from(args))
+        })
     }
 
     fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {

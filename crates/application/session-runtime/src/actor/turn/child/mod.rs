@@ -95,6 +95,8 @@ impl SessionActor {
                         executor: &*executor,
                         blobs: &sink,
                         operations: &port,
+                        ledger: None,
+                        scratch: None,
                     },
                     port: &port,
                 };

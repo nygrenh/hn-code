@@ -387,6 +387,7 @@ fn context_with<'a>(
             reads: engine,
             store: engine,
             output: engine,
+            files: None,
         },
         cancellation,
     )

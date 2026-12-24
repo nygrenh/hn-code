@@ -4,7 +4,9 @@ use crate::prelude::*;
 use std::time::Duration;
 
 use agent::re_exports::CommandEnvironment;
-use agent::{Dispatch, RUN_SCRIPT_NAME, SubCallTicket, Tool, ToolArgs, ToolName};
+use agent::{
+    Dispatch, Prepared, RUN_SCRIPT_NAME, StructuredDiff, SubCallTicket, Tool, ToolArgs, ToolName,
+};
 use session::{
     ToolDecision,
     re_exports::{BoundedText, BoundedVec, EffectSet, ToolCallId, ToolOrigin, ToolSubject},
@@ -26,6 +28,8 @@ const MAX_LISTED_NAMES: usize = 16;
 pub(super) struct Child<'a> {
     pub(super) id: ToolCallId,
     pub(super) args: ToolArgs,
+    /// What an approval shows; `None` when nobody is asked.
+    pub(super) diff: Option<StructuredDiff>,
     pub(super) name: ToolName,
     pub(super) route: Route<'a>,
     pub(super) effects: EffectSet,
@@ -109,25 +113,26 @@ pub(super) async fn admit<'a>(
         return reject(reply, closed());
     }
     let name = request.name().clone();
-    let mut args = request.args().clone();
+    let mut prepared = Prepared::from(request.args().clone());
     let (tool, refusal) = resolve(service, name.as_str());
     if let (Some(tool), None) = (tool, &refusal)
-        && let Err(problem) = schema::check(tool.descriptor(), args.as_str())
+        && let Err(problem) = schema::check(tool.descriptor(), prepared.args.as_str())
     {
         return reject(reply, invalid(problem));
     }
     if let (Some(tool), None) = (tool, &refusal) {
-        let ports = service.run.ports.tool_ports.clone();
-        let prepared = tokio::select! {
+        let ports = service.tool_ports();
+        let answer = tokio::select! {
             biased;
             () = service.intake.token.cancelled() => return reject(reply, closed()),
-            prepared = tool.prepare(ports, args) => prepared,
+            answer = tool.prepare(ports, prepared.args) => answer,
         };
-        args = match prepared {
-            Ok(args) => args,
+        prepared = match answer {
+            Ok(prepared) => prepared,
             Err(error) => return reject(reply, invalid(format!("{name}: {}", error.message()))),
         };
     }
+    let Prepared { args, diff } = prepared;
     let environment = match tool {
         Some(tool) if refusal.is_none() && runs_processes(tool) => {
             let answer = tokio::select! {
@@ -229,6 +234,7 @@ pub(super) async fn admit<'a>(
     Ok(Some(Child {
         id,
         args,
+        diff: diff.filter(|_| decision == ToolDecision::NeedsApproval),
         name,
         route,
         effects,

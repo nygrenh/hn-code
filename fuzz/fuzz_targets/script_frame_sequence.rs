@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use agent_script::fuzzing::{CallKind, Intent, Intents};
 use arbitrary::Arbitrary;
 use frame_protocol::{
-    BUILD_ID, CallResult, CallSite, Conversation, Endpoint, Envelope, Message, PROTOCOL_VERSION,
-    Phase, ScriptId, Sequence, SourceRange, TransferKind, Value,
+    BUILD_ID, CallResult, CallSite, Conversation, Endpoint, Envelope, FilePath, FileRequest,
+    FileValue, Links, Message, PROTOCOL_VERSION, Phase, ScriptId, Sequence, SourceRange, TransferKind, Value,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -34,6 +34,15 @@ enum Step {
     },
     Answer {
         call_ids: Vec<u8>,
+    },
+    File {
+        request_id: u8,
+        start: u8,
+        end: u8,
+    },
+    /// Answers a file request, honestly or with this id.
+    FileAnswer {
+        other_id: Option<u8>,
     },
     Resume,
     Terminal,
@@ -98,6 +107,7 @@ impl Link {
             source_bytes: SOURCE_BYTES,
             catalog_bytes: 1,
             max_output_bytes: 1,
+            files: None,
         };
         assert!(link.send(Master, run));
         link.body(0, TransferKind::Source, SOURCE_BYTES);
@@ -123,6 +133,7 @@ fuzz_target!(|steps: Vec<Step>| {
     let mut announced = BTreeMap::<u64, (CallKind, CallSite, SourceRange)>::new();
     let mut pending = Vec::<u64>::new();
     let mut blocked = None;
+    let (mut file, mut last_file) = (None::<u64>, None::<u64>);
     for step in steps {
         let accepted = match step {
             Step::Call { call_id, kind, site, start, end, large } => {
@@ -146,7 +157,7 @@ fuzz_target!(|steps: Vec<Step>| {
                 };
                 let accepted = link.send(Endpoint::Helper, message);
                 if accepted {
-                    assert!(blocked.is_none(), "a suspended helper made a call");
+                    assert!(blocked.is_none() && file.is_none(), "a suspended helper made a call");
                     assert!(announced.insert(call_id, (kind, site, at)).is_none());
                     pending.push(call_id);
                     let intent = Intent {
@@ -184,14 +195,38 @@ fuzz_target!(|steps: Vec<Step>| {
                     .collect::<Vec<_>>();
                 let accepted = link.send(Endpoint::Master, Message::Results { items });
                 if accepted {
-                    assert!(blocked.is_some());
+                    assert!(blocked.is_some() && file.is_none());
                     pending.retain(|id| !call_ids.iter().any(|answered| u64::from(*answered) == *id));
+                }
+                accepted
+            }
+            Step::File { request_id, start, end } => {
+                let request_id = u64::from(request_id);
+                let path = FilePath::try_new("a").expect("path");
+                let request = FileRequest::Stat { path, links: Links::Follow };
+                let message = Message::File { request_id, range: range(start, end), request };
+                let accepted = link.send(Endpoint::Helper, message);
+                if accepted {
+                    assert!(blocked.is_none() && file.is_none(), "a suspended helper asked");
+                    assert!(last_file.is_none_or(|last| request_id > last), "a used id");
+                    (file, last_file) = (Some(request_id), Some(request_id));
+                }
+                accepted
+            }
+            Step::FileAnswer { other_id } => {
+                let request_id = other_id.map(u64::from).or(file).unwrap_or_default();
+                let result = Ok(FileValue::Done);
+                let accepted =
+                    link.send(Endpoint::Master, Message::FileResult { request_id, result });
+                if accepted {
+                    assert_eq!(file.take(), Some(request_id), "an answer to another request");
                 }
                 accepted
             }
             Step::Resume => {
                 let accepted = link.send(Endpoint::Master, Message::Resume);
                 if accepted {
+                    assert!(file.is_none(), "resumed without the file's answer");
                     blocked = None;
                 }
                 accepted

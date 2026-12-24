@@ -499,6 +499,7 @@ impl Harness {
             }])
             .unwrap(),
             timeout_at: None,
+            proposed_diff: None,
         });
         approval_id
     }

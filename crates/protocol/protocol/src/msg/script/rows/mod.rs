@@ -161,6 +161,18 @@ pub struct NotableChildW {
     pub partial_effects: Effects,
 }
 
+/// What a script did with files itself, outside of its children.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileCountsW {
+    pub files_read: u64,
+    pub bytes_read: u64,
+    pub listings: u64,
+    /// Changes of the scratch folder.
+    pub scratch_writes: u64,
+    pub scratch_bytes: u64,
+}
+
 /// Summary derived from the durable children of a script.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,6 +191,7 @@ pub struct ChildDigestW {
     pub notable_omitted: u32,
     pub nonzero_exit: u32,
     pub unreleased_first_names: Vec<String>,
+    pub files: FileCountsW,
 }
 
 impl Validate for ChildDigestW {

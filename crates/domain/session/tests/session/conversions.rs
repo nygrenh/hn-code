@@ -387,6 +387,7 @@ fn every_event() -> Vec<SessionEvent> {
             environment: None,
             remember_scopes: event_records::BoundedVec::default(),
             timeout_at: Some(timestamp),
+            proposed_diff: None,
         }
         .into(),
         resolved(

@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::collections::BTreeSet;
 
-use event_records::{ApprovalOutcome, EffectSet, EventSeq};
+use event_records::{ApprovalOutcome, DiffSummary, EffectSet, EventSeq};
 use id_base::ApprovalId;
 use session::{
     ApprovalListFilter, ApprovalRecord, ApprovalResolution, ApprovalResolved, ConflictCurrent,
@@ -46,6 +46,28 @@ struct ApprovalRow {
     remember_rule_id: Option<Vec<u8>>,
     blob_size: Option<i64>,
     blob_media_type: Option<String>,
+    diff_blob: Option<Vec<u8>>,
+    diff_summary: Option<Vec<u8>>,
+    diff_size: Option<i64>,
+}
+
+/// Reads the proposed diff; its blob column must name the blob of the stored summary.
+fn proposed_diff_from(
+    digest: Option<&[u8]>,
+    size: Option<i64>,
+    summary: Option<&[u8]>,
+) -> StoreResult<Option<DiffSummary>> {
+    let (digest, size, summary) = match (digest, size, summary) {
+        (None, None, None) => return Ok(None),
+        (Some(digest), Some(size), Some(summary)) => (digest, size, summary),
+        _ => return Err(corrupt(ENTITY, "diff_blob")),
+    };
+    let diff: DiffSummary = serde_base::decode_strict(summary).stored(ENTITY, "diff_summary")?;
+    let digest = bytes_from(digest, ENTITY, "diff_blob")?;
+    if (diff.blob.digest, diff.blob.size) != (digest, int_from(size, ENTITY, "diff_blob")?) {
+        return Err(corrupt(ENTITY, "diff_blob"));
+    }
+    Ok(Some(diff))
 }
 
 fn state_text(resolution: Option<ApprovalResolution>) -> &'static str {
@@ -99,6 +121,11 @@ impl TryFrom<ApprovalRow> for ApprovalRecord {
             resolution: resolution_from(&row.state, row.remember_rule_id.as_deref())?,
             requested_at: time_from(row.requested_at, ENTITY, "requested_at")?,
             timeout_at: optional_time_from(row.timeout_at, ENTITY, "timeout_at")?,
+            proposed_diff: proposed_diff_from(
+                row.diff_blob.as_deref(),
+                row.diff_size,
+                row.diff_summary.as_deref(),
+            )?,
             requested_seq: seq_from(row.requested_seq, ENTITY, "requested_seq")?,
             resolved_seq: optional_seq_from(row.resolved_seq, ENTITY, "resolved_seq")?,
             resolved_at: optional_time_from(row.resolved_at, ENTITY, "resolved_at")?,
@@ -154,12 +181,19 @@ pub(super) async fn insert(
     let environment = optional_blob(approval.environment.as_ref());
     let remember_scopes =
         serde_base::encode(&approval.remember_scopes).stored(ENTITY, "remember_scopes")?;
+    let diff = approval.proposed_diff.as_ref();
+    let diff_blob = diff.map(|diff| blob(&diff.blob.digest));
+    let diff_summary = diff
+        .map(serde_base::encode)
+        .transpose()
+        .stored(ENTITY, "diff_summary")?;
     sqlx::query!(
         "INSERT INTO approvals
            (approval_id, item_id, turn_id, tool_call_id, tool_name, effects, args_preview, args_blob,
             state, requested_at, timeout_at, requested_seq, resolved_seq, resolved_at,
-            resolved_by_kind, resolved_by_device, args_digest, args_size, environment, remember_scopes, args_media_type)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+            resolved_by_kind, resolved_by_device, args_digest, args_size, environment, remember_scopes, args_media_type,
+            diff_blob, diff_summary)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
         id,
         item,
         turn,
@@ -181,6 +215,8 @@ pub(super) async fn insert(
         environment,
         remember_scopes,
         args_media,
+        diff_blob,
+        diff_summary,
     )
     .execute(&mut *conn)
     .await
@@ -253,8 +289,10 @@ pub(crate) async fn select_approval(
                   p.args_digest, p.args_size, p.environment, p.remember_scopes, p.args_preview, p.args_blob, p.state, p.requested_at, p.timeout_at,
                   p.requested_seq, p.resolved_seq, p.resolved_at, p.resolved_by_kind,
                   p.resolved_by_device, p.deny_reason, p.remember_rule_id,
-                  b.size AS "blob_size?", p.args_media_type AS "blob_media_type?"
+                  b.size AS "blob_size?", p.args_media_type AS "blob_media_type?",
+                  p.diff_blob, p.diff_summary, d.size AS "diff_size?"
            FROM approvals p LEFT JOIN blobs b ON b.digest = p.args_blob
+             LEFT JOIN blobs d ON d.digest = p.diff_blob
            WHERE p.approval_id = ?1"#,
         id,
     )

@@ -2,7 +2,8 @@
 //! whose calls re-enter the engine as governed children.
 //!
 //! [`DelegatedTool`] is separate from [`crate::Tool`]. A script reaches the
-//! world only through [`SubCalls`]; the context has no workspace, executor,
+//! world only through [`SubCalls`], and files through [`crate::ScriptFiles`],
+//! which cannot change the project. The context has no workspace, executor,
 //! blocking pool, blob sink, session event writer or approval capability.
 use crate::prelude::*;
 

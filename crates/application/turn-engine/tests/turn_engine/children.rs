@@ -546,6 +546,14 @@ async fn prepared_arguments_are_recorded_and_refused_ones_ask_and_run_nothing() 
         })
         .collect();
     assert_eq!(recorded, ["{}", "{}"], "the call and its approval");
+    let diffs: Vec<_> = facts
+        .iter()
+        .filter_map(|fact| match fact {
+            TurnFact::ApprovalRequested { diff, .. } => Some(diff.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(diffs, [Some(new_file())], "the approval carries the diff");
     assert_eq!(runner.invocations(), 1);
     let text = last_tool_result(&provider);
     let refusal = "refused InvalidRequest: run_command: no such folder";

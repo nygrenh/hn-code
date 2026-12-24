@@ -375,6 +375,7 @@ async fn a_captured_environment_survives_requested_started_completed_and_the_rem
             }])
             .unwrap(),
             timeout_at: None,
+            proposed_diff: None,
         })
         .await;
     fixture.assert_reloads().await;
@@ -440,4 +441,55 @@ async fn the_schema_refuses_an_environment_on_a_rule_that_runs_no_process() {
     .await
     .unwrap_err();
     assert!(error.to_string().contains("CHECK"), "{error}");
+}
+
+/// The largest diff summary the event can carry.
+fn largest_diff() -> event_records::DiffSummary {
+    let file = event_records::DiffFile {
+        path: event_records::BoundedText::new("p".repeat(256)).unwrap(),
+        change: event_records::FileChange::Modified,
+        insertions: u32::MAX,
+        deletions: u32::MAX,
+    };
+    event_records::DiffSummary {
+        blob: event_records::BlobRef {
+            digest: integrity_base::BlobDigest::of(b"diff"),
+            size: 4,
+            media_type: event_records::MediaType::new("text/x-diff").unwrap(),
+        },
+        files: event_records::BoundedVec::new(vec![file; 32]).unwrap(),
+        files_total: u32::MAX,
+        insertions: u32::MAX,
+        deletions: u32::MAX,
+    }
+}
+
+#[tokio::test]
+async fn a_proposed_diff_is_read_back_whole_and_a_changed_one_is_corrupt() {
+    let mut fixture = Fixture::new().await;
+    let (_, turn) = fixture.start_turn().await;
+    let round = fixture.open_round(turn).await;
+    let diff = largest_diff();
+    let approval = fixture
+        .pending_approval_with(turn, round, 1, |event| {
+            event.proposed_diff = Some(diff.clone());
+        })
+        .await;
+    fixture.assert_reloads().await;
+    let stored = fixture.db.approval(approval).await.unwrap().unwrap();
+    assert_eq!(stored.proposed_diff, Some(diff.clone()));
+
+    let mut other = diff;
+    other.blob.size += 1;
+    let summary = serde_base::encode(&other).unwrap();
+    let raw = fixture.raw().await;
+    sqlx::query!("UPDATE approvals SET diff_summary = ?1", summary)
+        .execute(raw.pool())
+        .await
+        .expect("change");
+    let error = fixture.db.approval(approval).await.unwrap_err();
+    assert!(
+        matches!(error.kind(), ErrorKind::Corrupt { .. }),
+        "{error:?}"
+    );
 }

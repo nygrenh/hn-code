@@ -1,6 +1,6 @@
 use crate::prelude::*;
 
-use crate::{OperationControl, RepositoryPath, WorkspacePath};
+use crate::{OperationControl, RepositoryPath, ScratchPath, WorkspacePath};
 use runtime_base::CancellationToken;
 use std::{
     path::{Path, PathBuf},
@@ -36,6 +36,22 @@ fn workspace_path_rejects_escapes_and_git_metadata() {
     assert!(WorkspacePath::new(".").expect("root").is_root());
     let deep = PathBuf::from_iter(std::iter::repeat_n("d", 257));
     WorkspacePath::new(deep).expect_err("too deep");
+}
+
+#[test]
+fn scratch_paths_stay_in_their_folder_and_may_hold_git_repositories() {
+    for bad in ["/etc/passwd", "..", "a/../b", "a\0b"] {
+        ScratchPath::new(bad).expect_err(bad);
+    }
+    let path = ScratchPath::new("./clone/.git/config").expect("a repository in scratch");
+    assert_eq!(path.as_path(), Path::new("clone/.git/config"));
+    assert_eq!(path.to_string(), "clone/.git/config");
+    assert!(ScratchPath::new(".").expect("root").is_root());
+    let escape = ScratchPath::new("../x").expect_err("escape");
+    assert_eq!(
+        escape.to_string(),
+        "scratch folder path leaves the scratch folder"
+    );
 }
 
 #[test]

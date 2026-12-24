@@ -10,7 +10,8 @@ use id_base::SessionId;
 use master_runtime::{AttentionItem, AttentionKind, SessionReadout};
 use protocol::{
     AllowRuleSpecW, AllowRuleW, ApprovalState, ApprovalSummaryW, AttentionEntryW, BlobRefW,
-    OpenEnum, ResolvedApprovalW, RuleMatcher, ToolEffect, WireDigest, WireEventHash,
+    DiffFileW, DiffSummaryW, FileChangeW, OpenEnum, ResolvedApprovalW, RuleMatcher, ToolEffect,
+    WireDigest, WireEventHash,
 };
 use session::{AllowRule, ApprovalRecord, ApprovalResolution};
 use work_queue::{AllowMatcher, Effect};
@@ -114,6 +115,26 @@ pub(crate) fn approval_summary(session_id: SessionId, record: &ApprovalRecord) -
             Some(ApprovalResolution::Interrupted) => ApprovalState::INTERRUPTED,
         },
         by: record.resolved_by.map(queue_actor),
+        proposed_diff: record.proposed_diff.as_ref().map(diff_summary),
+    }
+}
+
+fn diff_summary(diff: &event_records::DiffSummary) -> DiffSummaryW {
+    DiffSummaryW {
+        blob: blob_ref(&diff.blob),
+        files: diff
+            .files
+            .iter()
+            .map(|file| DiffFileW {
+                path: file.path.as_str().to_owned(),
+                change: FileChangeW::new(file.change.code()),
+                insertions: file.insertions,
+                deletions: file.deletions,
+            })
+            .collect(),
+        files_total: diff.files_total,
+        insertions: diff.insertions,
+        deletions: diff.deletions,
     }
 }
 

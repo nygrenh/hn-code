@@ -25,6 +25,11 @@ pub use dto::{
     PROTOCOL_VERSION, RaisedKind, SafeError, ScriptId, Sequence, SourceRange, StateOperation,
     TerminalStatus, TransferKind,
 };
+pub use file::{
+    FileAccess, FileData, FileFailure, FileFailureKind, FileForm, FileKind, FilePath, FileRequest,
+    FileStat, FileTree, FileValue, FilesStart, Links, MAX_FILE_FAILURE_BYTES, MAX_FILE_PATH_BYTES,
+    MAX_TREE_ENTRIES, OpenMode, TreeEntry, TreeFolder,
+};
 pub use transfer::TransferReceiver;
 pub use value::{MAX_VALUE_TOKENS, Value};
 
@@ -32,6 +37,7 @@ mod catalog;
 mod codec;
 mod conversation;
 mod dto;
+mod file;
 mod prelude;
 #[cfg(test)]
 mod tests;

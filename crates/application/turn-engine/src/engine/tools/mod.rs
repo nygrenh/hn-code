@@ -5,8 +5,8 @@ use agent::{CallableSet, Dispatch, Presence, ToolComposition, ToolOutcome};
 use session::{
     Policy, ToolDecision,
     re_exports::{
-        AttemptId, BoundedText, EffectSet, Effects, Mode, RoundAdmission, RoundCutoff, ToolCallId,
-        ToolDeadline, ToolOrigin, ToolStatus, ToolSubject,
+        AttemptId, BoundedText, EffectSet, Effects, FileCounts, Mode, RoundAdmission, RoundCutoff,
+        ToolCallId, ToolDeadline, ToolOrigin, ToolStatus, ToolSubject,
     },
 };
 use tokio::time::{Instant, timeout_at};
@@ -212,6 +212,10 @@ impl Run<'_> {
             }
             digest.undelivered = digest.total.saturating_sub(delivered);
             digest.unconsumed_reads = unconsumed_reads;
+            digest.files = resources
+                .files()
+                .map(|files| file_counts(files.counts()))
+                .unwrap_or_default();
             if let Some(report) = report {
                 if report.undelivered() > digest.total || report.unconsumed_reads() > digest.total {
                     return Err(turn_engine_err!(
@@ -376,5 +380,15 @@ fn refused(id: ToolCallId, status: ToolStatus, text: &str) -> TurnFact {
         child_digest: None,
         capture: None,
         store_manifest: None,
+    }
+}
+
+const fn file_counts(counts: agent::FileCounts) -> FileCounts {
+    FileCounts {
+        files_read: counts.files_read,
+        bytes_read: counts.bytes_read,
+        listings: counts.listings,
+        scratch_writes: counts.scratch_writes,
+        scratch_bytes: counts.scratch_bytes,
     }
 }

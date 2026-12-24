@@ -1,5 +1,4 @@
 //! Everything one script invocation may use.
-#![expect(unused_imports, reason = "the mandatory prelude import is unused here")]
 use crate::prelude::*;
 
 use id_base::{SessionId, ToolCallId};
@@ -20,10 +19,13 @@ pub struct ScriptPorts<'a> {
     pub store: &'a dyn ScriptStore,
     /// Bounded printed output.
     pub output: &'a dyn ScriptOutput,
+    /// The script's files; `None` when scripts have no file access.
+    pub files: Option<&'a dyn ScriptFiles>,
 }
 
 /// Everything one delegated invocation may use. Built by the engine per call.
 ///
+/// Project files are read through [`ScriptFiles`], which cannot change them.
 /// Holds no workspace, executor, blocking pool, blob sink, session event
 /// writer or approval capability.
 #[derive(Clone)]
@@ -104,6 +106,11 @@ impl<'a> ScriptContext<'a> {
         self.ports.output
     }
 
+    /// Returns the script's files; `None` when scripts have no file access.
+    pub const fn files(&self) -> Option<&'a dyn ScriptFiles> {
+        self.ports.files
+    }
+
     /// Returns the token that fires on Stop, abort or budget end.
     pub const fn cancellation(&self) -> &CancellationToken {
         &self.cancellation
@@ -119,6 +126,7 @@ impl fmt::Debug for ScriptContext<'_> {
             .field("source", &self.source)
             .field("options", &self.options)
             .field("callables", &self.callables.descriptors().len())
+            .field("files", &self.ports.files.map(ScriptFiles::folders))
             .field("cancellation", &self.cancellation)
             .finish_non_exhaustive()
     }

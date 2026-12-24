@@ -125,6 +125,8 @@ impl Fixture {
             executor: &self.executor,
             blobs: &self.blobs,
             operations: &self.operations,
+            ledger: None,
+            scratch: None,
         }
     }
 
@@ -134,7 +136,9 @@ impl Fixture {
         let ports = self.ports(Arc::new(self.local()), &self.pool);
         let args = ToolArgs::try_new(args).expect("args");
         let prepared = tool.prepare(ports, args).await;
-        prepared.map_err(|error| error.message().to_owned())
+        let prepared = prepared.map_err(|error| error.message().to_owned())?;
+        assert_eq!(prepared.diff, None);
+        Ok(prepared.args)
     }
 
     /// The result of a call as a script sees it, without its text and call id.

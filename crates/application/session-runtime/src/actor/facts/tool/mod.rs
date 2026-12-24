@@ -21,6 +21,9 @@ use super::super::{SessionActor, millis};
 /// Diff files listed inline; the blob holds all of them.
 const MAX_DIFF_FILES: usize = 32;
 
+/// Largest unified text of a diff that an approval carries.
+const MAX_PROPOSED_DIFF_BYTES: usize = 1024 * 1024;
+
 impl SessionActor {
     /// Inline arguments, or a blob plus preview; also returns the blob for the approval.
     pub(super) async fn place_args(
@@ -54,6 +57,7 @@ impl SessionActor {
             tool_name,
             effects,
             args,
+            diff,
             remember_scopes,
         } = fact
         else {
@@ -84,6 +88,10 @@ impl SessionActor {
             }
             ArgsContent::Inline(_) => None,
         };
+        let proposed_diff = match diff {
+            Some(diff) => propose_diff(&*self.ports.blobs, &diff).await?,
+            None => None,
+        };
         let timeout = self
             .session
             .state()
@@ -111,6 +119,7 @@ impl SessionActor {
             environment: row.environment,
             remember_scopes,
             timeout_at,
+            proposed_diff,
         };
         Ok((event, timeout.map(|timeout| Instant::now() + timeout)))
     }
@@ -140,7 +149,9 @@ impl SessionActor {
     ) -> Result<ToolCallCompleted, Error> {
         let output = outcome.output().map(blob_from_agent).transpose()?;
         let diff = match outcome.diff() {
-            Some((diff, summary)) => Some(write_diff(&*self.ports.blobs, diff, summary).await?),
+            Some((diff, summary)) => {
+                Some(write_diff(&*self.ports.blobs, unified(diff), summary).await?)
+            }
             None => None,
         };
         Ok(ToolCallCompleted {
@@ -280,15 +291,28 @@ fn blob_from_agent(blob: &agent::BlobRef) -> Result<BlobRef, Error> {
     })
 }
 
-/// Writes the full diff as unified text and returns its inline summary.
-async fn write_diff(
+/// Stores the diff an approval shows; `None` when it is too long to read there.
+async fn propose_diff(
     blobs: &dyn SessionBlobs,
     diff: &StructuredDiff,
+) -> Result<Option<DiffSummary>, Error> {
+    let text = unified(diff);
+    if text.len() > MAX_PROPOSED_DIFF_BYTES {
+        return Ok(None);
+    }
+    let summary = agent::DiffSummary::of(diff);
+    write_diff(blobs, text, &summary).await.map(Some)
+}
+
+/// Writes the unified text of a diff and returns its inline summary.
+async fn write_diff(
+    blobs: &dyn SessionBlobs,
+    text: String,
     summary: &agent::DiffSummary,
 ) -> Result<DiffSummary, Error> {
     let media_type = MediaType::new(TEXT_MEDIA_TYPE)
         .map_err(|source| session_runtime_err!(Internal, "invalid media type", source))?;
-    let blob = blobs.put(media_type, unified(diff).into_bytes()).await?;
+    let blob = blobs.put(media_type, text.into_bytes()).await?;
     let files = summary
         .files
         .iter()

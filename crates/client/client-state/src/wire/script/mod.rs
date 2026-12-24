@@ -93,6 +93,13 @@ fn digest(value: wire::ChildDigestW) -> Result<records::ChildDigest, Error> {
         notable_omitted: value.notable_omitted,
         nonzero_exit: value.nonzero_exit,
         unreleased_first_names: texts(value.unreleased_first_names)?,
+        files: records::FileCounts {
+            files_read: value.files.files_read,
+            bytes_read: value.files.bytes_read,
+            listings: value.files.listings,
+            scratch_writes: value.files.scratch_writes,
+            scratch_bytes: value.files.scratch_bytes,
+        },
     })
 }
 

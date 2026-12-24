@@ -6,10 +6,14 @@ use std::{fmt, path::Path};
 pub use limits::{IgnoredFiles, WalkLimits};
 pub use local::LocalWorkspaceHandle;
 pub use path::WorkspacePath;
+pub use scratch::ScratchPath;
+pub use stamp::FileStamp;
 
 mod limits;
 mod local;
 mod path;
+mod scratch;
+mod stamp;
 mod walk;
 
 /// File access confined to one folder. Open and object-safe.

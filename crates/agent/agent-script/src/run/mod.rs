@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
 use agent::{OutputWrite, ScriptContext, SubCallTicket, re_exports::BoxFuture};
-use frame_protocol::{Message, TerminalStatus};
+use frame_protocol::{FileFailure, FileFailureKind, Message, TerminalStatus};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -45,6 +45,10 @@ const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 const RESULT_HEADER: &str = "Result:\n";
 /// A helper that broke the protocol; its claims are not repeated.
 const BROKEN: &str = "the script engine sent an invalid request and was stopped";
+
+/// Answers every file request; no helper sends one while scripts have no file access.
+const NO_FILES: &str =
+    "Python file access is not available; use tools.read_file, tools.write or tools.edit";
 
 /// Bounds of one script run.
 #[derive(Clone, Copy, Debug)]
@@ -272,6 +276,14 @@ where
                 .await;
                 self.reply(Message::StateResult { request_id, result })
                     .await
+            }
+            Message::File { request_id, .. } => {
+                self.clock.pause();
+                let result = Err(FileFailure {
+                    kind: FileFailureKind::Permission,
+                    text: NO_FILES.to_owned(),
+                });
+                self.reply(Message::FileResult { request_id, result }).await
             }
             Message::Print { bytes, final_value } => self.print(&bytes, final_value),
             Message::Terminal { status, diagnostic } => {

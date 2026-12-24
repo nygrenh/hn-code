@@ -265,6 +265,7 @@ async fn run_command(command: Command, context: &ToolContext<'_>) -> ToolOutcome
 pub(crate) struct FakeTool {
     descriptor: ToolDescriptor,
     act: Act,
+    proposes: Option<agent::StructuredDiff>,
     pub(crate) invoked: AtomicUsize,
 }
 
@@ -291,14 +292,30 @@ impl FakeTool {
         Self {
             descriptor,
             act,
+            proposes: None,
             invoked: AtomicUsize::new(0),
         }
+    }
+
+    /// Gives every approval of this tool `diff`.
+    pub(crate) fn proposing(mut self, diff: agent::StructuredDiff) -> Self {
+        self.proposes = Some(diff);
+        self
     }
 }
 
 impl Tool for FakeTool {
     fn descriptor(&self) -> &ToolDescriptor {
         &self.descriptor
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        _ports: agent::ToolPorts<'a>,
+        args: ToolArgs,
+    ) -> BoxFuture<'a, Result<agent::Prepared, agent::Error>> {
+        let diff = self.proposes.clone();
+        Box::pin(std::future::ready(Ok(agent::Prepared { args, diff })))
     }
 
     fn invoke<'a>(

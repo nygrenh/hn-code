@@ -171,6 +171,8 @@ pub struct ApprovalView {
     pub args_preview: String,
     /// Full arguments when they did not fit inline.
     pub args: Option<BlobRefView>,
+    /// What the call would change, when that is known and not too large.
+    pub proposed_diff: Option<DiffSummaryView>,
     /// When the session's approval timeout fires.
     pub timeout_at: Option<Timestamp>,
     pub args_digest: event_records::re_exports::BlobDigest,

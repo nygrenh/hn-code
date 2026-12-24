@@ -8,7 +8,7 @@ pub use pages::{
 };
 pub use rows::{
     CaptureLossW, CaptureStateW, CaptureW, ChildDigestW, ChildGroupCountsW, ChildGroupW,
-    NotableChildW, ScriptCallW, ToolOriginW, ToolStatusW, ToolSubjectW,
+    FileCountsW, NotableChildW, ScriptCallW, ToolOriginW, ToolStatusW, ToolSubjectW,
 };
 
 pub use tool_args::{ReadToolArgs, ToolArgs, ToolArgsOf};

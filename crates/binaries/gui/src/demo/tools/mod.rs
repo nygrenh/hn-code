@@ -65,6 +65,7 @@ pub(super) fn pending(call: &mut ToolCallView, approval: ApprovalId, offers: Vec
         effects: call.effects.clone(),
         args_preview,
         args: None,
+        proposed_diff: None,
         timeout_at: None,
         args_digest: call.args_digest,
         args_size: call.args_size,

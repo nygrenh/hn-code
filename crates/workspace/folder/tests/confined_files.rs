@@ -7,8 +7,8 @@
 )]
 
 use hn_code_folder::{
-    EntryKind, ErrorKind, FileLimits, IgnoredFiles, LocalWorkspaceHandle, ReadWindow, WalkLimits,
-    WorkspaceHandle, WorkspacePath,
+    EntryKind, ErrorKind, FileLimits, FileStamp, IgnoredFiles, LocalWorkspaceHandle, ReadWindow,
+    WalkLimits, WorkspaceHandle, WorkspacePath,
 };
 use std::{
     fs,
@@ -438,4 +438,39 @@ fn check_directory_accepts_only_existing_directories() {
     let kind = |name| escape_kind(handle.check_directory(&path(name)));
     assert_eq!(kind("missing"), ErrorKind::NotFound);
     assert_eq!(kind("file"), ErrorKind::InvalidRequest { field: "path" });
+}
+
+#[test]
+fn a_file_stamp_changes_with_the_file() {
+    let fixture = Fixture::new();
+    let dir = fixture.root();
+    let path = dir.join("a.txt");
+    let stamp = || FileStamp::from(&fs::metadata(&path).expect("metadata"));
+    fs::write(&path, "one").expect("write");
+    let first = stamp();
+    assert_eq!(first, stamp());
+    assert_eq!(first.size(), 3);
+    fs::write(&path, "three").expect("write");
+    assert_ne!(first, stamp());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replaced_file_with_the_same_size_and_time_has_another_stamp() {
+    let fixture = Fixture::new();
+    let dir = fixture.root();
+    let (old, new) = (dir.join("old"), dir.join("new"));
+    fs::write(&old, "one").expect("write");
+    fs::write(&new, "two").expect("write");
+    let before = fs::metadata(&old).expect("metadata");
+    let file = fs::File::options().write(true).open(&new).expect("open");
+    file.set_modified(before.modified().expect("time"))
+        .expect("set time");
+    fs::rename(&new, &old).expect("replace");
+    let after = fs::metadata(&old).expect("metadata");
+    assert_eq!(
+        before.modified().expect("time"),
+        after.modified().expect("time")
+    );
+    assert_ne!(FileStamp::from(&before), FileStamp::from(&after));
 }

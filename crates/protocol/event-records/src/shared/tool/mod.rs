@@ -141,6 +141,17 @@ impl Check for NotableChild {
     }
 }
 
+/// What a script did with files itself, outside of its children.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct FileCounts {
+    pub files_read: u64,
+    pub bytes_read: u64,
+    pub listings: u64,
+    /// Changes of the scratch folder.
+    pub scratch_writes: u64,
+    pub scratch_bytes: u64,
+}
+
 /// Counts of children admitted by a delegated call.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ChildDigest {
@@ -168,6 +179,7 @@ pub struct ChildDigest {
     pub notable_omitted: u32,
     pub nonzero_exit: u32,
     pub unreleased_first_names: BoundedVec<BoundedText<64>, 4>,
+    pub files: FileCounts,
 }
 
 impl ChildDigest {
@@ -212,6 +224,7 @@ impl Default for ChildDigest {
             notable_omitted: 0,
             nonzero_exit: 0,
             unreleased_first_names: BoundedVec::empty(),
+            files: FileCounts::default(),
         }
     }
 }

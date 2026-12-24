@@ -33,8 +33,16 @@ pub struct Conversation {
     helper_transfer: Option<Transfer>,
     pending: BTreeSet<u64>,
     last_call: Option<u64>,
-    state_request: Option<u64>,
-    last_state: Option<u64>,
+    /// What the suspended helper waits for, unless it waits for calls.
+    request: Option<Request>,
+    last_request: Option<u64>,
+}
+
+/// A request with its id. A helper has one at a time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Request {
+    State(u64),
+    File(u64),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,8 +87,8 @@ impl Conversation {
             helper_transfer: None,
             pending: BTreeSet::new(),
             last_call: None,
-            state_request: None,
-            last_state: None,
+            request: None,
+            last_request: None,
         }
     }
 
@@ -209,7 +217,7 @@ impl Conversation {
                 }
                 self.suspend();
             }
-            (Stage::Waiting, Master, Results { items }) if self.state_request.is_none() => {
+            (Stage::Waiting, Master, Results { items }) if self.request.is_none() => {
                 if items
                     .iter()
                     .any(|item| !self.pending.contains(&item.call_id))
@@ -222,17 +230,28 @@ impl Conversation {
                 self.stage = Stage::Resume;
             }
             (Stage::Running, Helper, State { request_id, .. }) => {
-                if self.last_state.is_some_and(|last| *request_id <= last) {
-                    return Err(frame_err!(Protocol, "duplicate or unordered state request"));
-                }
-                self.last_state = Some(*request_id);
-                self.state_request = Some(*request_id);
-                self.suspend();
+                self.ask(*request_id, Request::State(*request_id))?;
+            }
+            (
+                Stage::Running,
+                Helper,
+                File {
+                    request_id, range, ..
+                },
+            ) => {
+                range.validate(self.source_len)?;
+                self.ask(*request_id, Request::File(*request_id))?;
             }
             (Stage::Waiting, Master, StateResult { request_id, .. })
-                if self.state_request == Some(*request_id) =>
+                if self.request == Some(Request::State(*request_id)) =>
             {
-                self.state_request = None;
+                self.request = None;
+                self.stage = Stage::Resume;
+            }
+            (Stage::Waiting, Master, FileResult { request_id, .. })
+                if self.request == Some(Request::File(*request_id)) =>
+            {
+                self.request = None;
                 self.stage = Stage::Resume;
             }
             (Stage::Running, Helper, Terminal { .. })
@@ -328,7 +347,7 @@ impl Conversation {
 
     fn transfer(&mut self, sender: Endpoint, message: &Message) -> Result<(), Error> {
         use Endpoint::{Helper, Master};
-        use TransferKind::{Args, Catalog, Output, Result, Source, State};
+        use TransferKind::{Args, Catalog, File, Output, Result, Source, State};
         match message {
             Message::TransferStart {
                 transfer_id,
@@ -343,8 +362,8 @@ impl Conversation {
                     (Stage::Startup, Master, Catalog) => {
                         !matches!(self.input_received, [_, true]) && total == self.catalog_len
                     }
-                    (Stage::Running, Helper, Args | Output | State | Result)
-                    | (Stage::Waiting, Master, Result | State) => total <= MAX_TEXT_BYTES,
+                    (Stage::Running, Helper, Args | Output | State | File | Result)
+                    | (Stage::Waiting, Master, Result | State | File) => total <= MAX_TEXT_BYTES,
                     _ => false,
                 };
                 let slot = self.transfer_slot(sender);
@@ -411,6 +430,16 @@ impl Conversation {
             }
             _ => return Err(frame_err!(Protocol, "expected transfer frame")),
         }
+        Ok(())
+    }
+
+    fn ask(&mut self, id: u64, request: Request) -> Result<(), Error> {
+        if self.last_request.is_some_and(|last| id <= last) {
+            return Err(frame_err!(Protocol, "duplicate or unordered request"));
+        }
+        self.last_request = Some(id);
+        self.request = Some(request);
+        self.suspend();
         Ok(())
     }
 

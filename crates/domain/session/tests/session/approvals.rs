@@ -397,6 +397,7 @@ mod environments {
             }])
             .unwrap(),
             timeout_at: None,
+            proposed_diff: None,
         };
         for other in [None, B] {
             assert_eq!(

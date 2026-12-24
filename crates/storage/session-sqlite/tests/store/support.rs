@@ -582,12 +582,23 @@ impl Fixture {
 
     /// Requests a call that needs approval and opens the approval.
     pub async fn pending_approval(&mut self, turn: TurnId, round: u32, id: u8) -> ApprovalId {
+        self.pending_approval_with(turn, round, id, |_| {}).await
+    }
+
+    /// Like [`Self::pending_approval`], with a change to the recorded request.
+    pub async fn pending_approval_with(
+        &mut self,
+        turn: TurnId,
+        round: u32,
+        id: u8,
+        change: impl FnOnce(&mut ApprovalRequested),
+    ) -> ApprovalId {
         let effects = write_effects();
         let call = self
             .request_tool(turn, round, id, effects, ToolDecision::NeedsApproval)
             .await;
         let approval_id = ApprovalId::from_bytes([id; 16]);
-        self.event(ApprovalRequested {
+        let mut event = ApprovalRequested {
             approval_id,
             turn_id: turn,
             tool_call_id: call,
@@ -605,8 +616,10 @@ impl Fixture {
             }])
             .unwrap(),
             timeout_at: None,
-        })
-        .await;
+            proposed_diff: None,
+        };
+        change(&mut event);
+        self.event(event).await;
         approval_id
     }
 

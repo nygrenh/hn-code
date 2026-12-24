@@ -3,7 +3,7 @@ use crate::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
-pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-5");
+pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-6");
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 32 * 1024;
 pub const MAX_TEXT_BYTES: usize = 32 * 1024 * 1024;
@@ -79,6 +79,8 @@ pub enum Message {
         source_bytes: u32,
         catalog_bytes: u32,
         max_output_bytes: u32,
+        /// `None` when the master serves no files.
+        files: Option<FilesStart>,
     },
     TransferStart {
         transfer_id: u64,
@@ -124,6 +126,7 @@ pub enum Message {
         items: Vec<CallResult>,
     },
     State {
+        /// Increases over state and file requests together.
         request_id: u64,
         operation: StateOperation,
         key: String,
@@ -132,6 +135,17 @@ pub enum Message {
     StateResult {
         request_id: u64,
         result: Result<Value, SafeError>,
+    },
+    File {
+        /// Increases over state and file requests together.
+        request_id: u64,
+        /// The Python call that needs the file.
+        range: SourceRange,
+        request: FileRequest,
+    },
+    FileResult {
+        request_id: u64,
+        result: Result<FileValue, FileFailure>,
     },
     Print {
         bytes: Vec<u8>,
@@ -170,6 +184,7 @@ pub enum TransferKind {
     Args,
     Result,
     State,
+    File,
     Output,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

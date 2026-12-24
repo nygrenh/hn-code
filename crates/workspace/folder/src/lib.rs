@@ -28,8 +28,8 @@ error_base::define_error!(
 
 pub use control::OperationControl;
 pub use files::{
-    EntryInfo, EntryKind, FileLimits, FileRead, IgnoredFiles, Listing, LocalWorkspaceHandle,
-    ReadWindow, WalkLimits, WorkspaceHandle, WorkspacePath,
+    EntryInfo, EntryKind, FileLimits, FileRead, FileStamp, IgnoredFiles, Listing,
+    LocalWorkspaceHandle, ReadWindow, ScratchPath, WalkLimits, WorkspaceHandle, WorkspacePath,
 };
 pub use location::RepositoryPath;
 pub use port::{ChangeKind, ChangeTracker, ChangedFile, Changes, Snapshot, TrackRequest};

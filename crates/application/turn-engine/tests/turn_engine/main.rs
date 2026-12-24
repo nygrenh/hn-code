@@ -20,6 +20,7 @@ mod notes;
 mod prefix;
 mod replay;
 mod rounds;
+mod script_files;
 mod steer;
 mod stop;
 mod stubs;

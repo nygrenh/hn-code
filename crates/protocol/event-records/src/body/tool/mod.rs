@@ -86,6 +86,8 @@ event_body!(
         remember_scopes: BoundedVec<ApprovalScope, 3>,
         #[serde(with = "crate::serde_with::option_timestamp")]
         timeout_at: Option<Timestamp>,
+        /// What the call would change, when that is known and not too large.
+        proposed_diff: Option<DiffSummary>,
     }
 );
 

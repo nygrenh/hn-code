@@ -123,6 +123,8 @@ Tools declare effects: `read_workspace`, `write_workspace`, `run_process`, `netw
 
 Before policy decides, `Tool::prepare` rewrites a call's arguments to one form: an absolute path inside the project becomes relative, and a `cwd` that names the project folder is dropped. Policy, the log, approvals and the tool all see that form. A call it refuses is not recorded and asks nobody.
 
+`Tool::prepare` may also return the change a call would make. An approval stores it as `proposed_diff`: a bounded `DiffSummary` in the event and the row, and the whole diff as a blob. A diff that is too large to store is left out. No tool proposes one yet.
+
 **Session defaults** are stored once on the master (`SessionDefaults` in `hn-code-catalog`, read and replaced with `GetSessionDefaults` and `SetSessionDefaults`): the mode, the default model profile, and whether editing and running commands ask or are allowed. `CreateSession` fills a mode or profile it omits from the defaults, and the master writes the allow-rules the defaults grant into the session's genesis commit, so the session starts complete in one operation. A session never changes when the defaults do. A new master starts with `agent` mode and both permissions allowed.
 
 ### What a model request holds
@@ -157,6 +159,8 @@ Master and helper compare a build identity before a script runs. When the helper
 Each session's physical work is counted in `PhysicalOperations`, which outlives the actor; `OperationIndex` finds it for the script tool. A helper's operation ends, and its slot is freed, only when the process is reaped and its process tree is empty. If its invocation is dropped, `TreeReaper` finishes that job. Until then the session starts no new work and cannot be deleted. A helper ends by itself when its master disappears. A process that leaves its process group, and commands still running when the master is killed, are outside this guarantee.
 
 The sandbox is the language's: a script has no files, network, processes or environment of its own. Commands it runs through `run_command` are ordinary commands and are not sandboxed.
+
+The frame protocol and the ports are ready for file access, but it is switched off: the master starts every helper without folders and answers a `File` request with a permission error. A helper has one state or file request open at a time; a wrong id or stage closes the conversation. The `ScriptFiles` port of `agent` decides what a script may touch: it can read the project and the scratch folder, and its change type names scratch paths only. `ReadLedger` holds the `FileVersion` of files the session read. `ChildDigest` counts a script's file requests, since they are not child calls.
 
 ### Project environments
 

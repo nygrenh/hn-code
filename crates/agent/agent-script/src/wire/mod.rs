@@ -18,6 +18,8 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
 
 // Every source the engine accepts must fit its transfer to the helper.
 const _: () = assert!(frame::MAX_SOURCE_BYTES == agent::MAX_SCRIPT_SOURCE_BYTES);
+// Every listing the file port gives must fit its answer.
+const _: () = assert!(frame::MAX_TREE_ENTRIES == agent::MAX_TREE_ENTRIES);
 
 /// Speaks to one helper over a pair of pipes.
 #[derive(Debug)]
@@ -71,6 +73,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Wire<R, W> {
             source_bytes: length(source.as_bytes())?,
             catalog_bytes: length(&catalog)?,
             max_output_bytes,
+            // Scripts have no file access yet.
+            files: None,
         })
         .await?;
         self.send_body(TransferKind::Source, source.as_bytes())
@@ -103,6 +107,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Wire<R, W> {
                 let kind = match envelope.message {
                     Message::Results { .. } => TransferKind::Result,
                     Message::StateResult { .. } => TransferKind::State,
+                    Message::FileResult { .. } => TransferKind::File,
                     _ => return Err(protocol(error)),
                 };
                 let transfer = async {

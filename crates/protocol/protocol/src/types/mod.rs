@@ -12,7 +12,7 @@ pub use choice::{
 pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockKind, CapturePhaseW, CatalogStale,
     DataCollectionCode, DeviceKind, Effects, EndReason, EnvironmentProblemW, EnvironmentStatusW,
-    FailureClass, FallbackPolicyCode, GoodbyeReason, ItemKind, ItemState, LaneKind,
+    FailureClass, FallbackPolicyCode, FileChangeW, GoodbyeReason, ItemKind, ItemState, LaneKind,
     LocalModelListStatus, ModalityCode, Mode, ModelParamCode, OutputStream, PageReset,
     ParameterPolicyCode, Permission, PriceKind, ProviderKindCode, QuantizationCode,
     ReasoningBudgetSupport, ReasoningLevel, ReasoningModeCode, ReasoningRequirement,

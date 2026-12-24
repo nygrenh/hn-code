@@ -255,6 +255,7 @@ impl SessionActor {
                     if let Some(delivered) = child_digest {
                         digest.undelivered = delivered.undelivered;
                         digest.unconsumed_reads = delivered.unconsumed_reads;
+                        digest.files = delivered.files;
                         digest.unreleased_effects = delivered.unreleased_effects;
                         digest.unreleased_first_names = delivered.unreleased_first_names;
                     }

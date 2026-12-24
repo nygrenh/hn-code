@@ -237,6 +237,8 @@ async fn registry_dispatches_a_tool_through_its_context_ports() {
         executor: &fakes,
         blobs: &fakes,
         operations: &ledger,
+        ledger: None,
+        scratch: None,
     };
     let context = ToolContext::new(
         SessionId::random().unwrap(),

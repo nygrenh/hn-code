@@ -24,6 +24,7 @@ fn request_approval(harness: &mut Harness, turn: TurnId, id: u8) {
         environment: None,
         remember_scopes: BoundedVec::empty(),
         timeout_at: None,
+        proposed_diff: None,
     });
 }
 
@@ -464,6 +465,7 @@ fn completed_tool_and_approval_ids_cannot_be_reused_in_next_turn() {
         environment: None,
         remember_scopes: BoundedVec::empty(),
         timeout_at: None,
+        proposed_diff: None,
     };
     let err = harness
         .build(|builder, ids| {

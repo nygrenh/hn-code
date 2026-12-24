@@ -366,6 +366,8 @@ pub struct FakeTool {
     pub invoked: Mutex<Vec<usize>>,
     /// The deadline each invocation's context carried, measured at invocation.
     pub deadlines: Mutex<Vec<Duration>>,
+    /// Whether each prepare and invocation had a read ledger.
+    pub ledgers: Mutex<Vec<bool>>,
     port: Option<Arc<FakePort>>,
     subject: Option<PolicySubject>,
 }
@@ -397,6 +399,7 @@ impl FakeTool {
             behavior,
             invoked: Mutex::new(Vec::new()),
             deadlines: Mutex::new(Vec::new()),
+            ledgers: Mutex::new(Vec::new()),
             port: None,
             subject: None,
         }
@@ -446,6 +449,8 @@ impl Tool for FakeTool {
     ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
         let seen = self.port.as_ref().map_or(0, |port| port.facts().len());
         self.invoked.lock().expect("lock").push(seen);
+        let ledger = context.ledger().is_some();
+        self.ledgers.lock().expect("lock").push(ledger);
         let remaining = context
             .deadline()
             .saturating_duration_since(std::time::Instant::now());
@@ -492,21 +497,26 @@ impl Tool for FakeTool {
         })
     }
 
-    /// Rewrites `{"spelled":…}` arguments and refuses `{"refused":…}` ones.
+    /// Rewrites `{"spelled":…}` arguments with a diff and refuses `{"refused":…}` ones.
     fn prepare<'a>(
         &'a self,
-        _ports: agent::ToolPorts<'a>,
+        ports: agent::ToolPorts<'a>,
         args: ToolArgs,
-    ) -> BoxFuture<'a, Result<ToolArgs, agent::Error>> {
+    ) -> BoxFuture<'a, Result<agent::Prepared, agent::Error>> {
+        let ledger = ports.ledger.is_some();
+        self.ledgers.lock().expect("lock").push(ledger);
         Box::pin(async move {
             if args.as_str().contains("refused") {
                 let kind = agent::ErrorKind::InvalidRequest;
                 return Err(agent::Error::new(kind, "no such folder"));
             }
             if args.as_str().contains("spelled") {
-                return ToolArgs::try_new("{}");
+                return Ok(agent::Prepared {
+                    args: ToolArgs::try_new("{}")?,
+                    diff: Some(new_file()),
+                });
             }
-            Ok(args)
+            Ok(agent::Prepared::from(args))
         })
     }
 
@@ -550,6 +560,8 @@ pub struct PortState {
     pub requests_in_flight: (usize, usize),
     /// What `parent_end` answers for a turn; the engine reads the view for others.
     pub parent_ends: HashMap<TurnId, hn_code_turn_engine::ParentEnd>,
+    /// Whether scripts have files and a ledger.
+    pub script_files: bool,
     /// The turns `parent_end` was asked about.
     pub parents_read: Vec<TurnId>,
     /// How long `ApprovalRequested` takes to commit.
@@ -759,7 +771,9 @@ impl TurnPort for FakePort {
         _: ToolCallId,
     ) -> BoxFuture<'_, Result<Box<dyn hn_code_turn_engine::ScriptResources>, Error>> {
         Box::pin(async {
-            Ok(Box::new(FakeResources) as Box<dyn hn_code_turn_engine::ScriptResources>)
+            let files = self.state.lock().expect("lock").script_files;
+            let resources = FakeResources(files.then(Default::default));
+            Ok(Box::new(resources) as Box<dyn hn_code_turn_engine::ScriptResources>)
         })
     }
     fn cancel_approval(
@@ -1158,7 +1172,7 @@ pub fn started_deadlines(port: &FakePort) -> Vec<Duration> {
         .collect()
 }
 
-struct FakeResources;
+struct FakeResources(Option<crate::script_files::FakeFiles>);
 impl agent::BranchReads for FakeResources {
     fn read_range(
         &self,
@@ -1204,6 +1218,14 @@ impl agent::ScriptOutput for FakeResources {
     }
 }
 impl hn_code_turn_engine::ScriptResources for FakeResources {
+    fn files(&self) -> Option<&dyn agent::ScriptFiles> {
+        self.0
+            .as_ref()
+            .map(|files| files as &dyn agent::ScriptFiles)
+    }
+    fn ledger(&self) -> Option<&dyn agent::ReadLedger> {
+        self.0.as_ref().map(|files| files as &dyn agent::ReadLedger)
+    }
     fn seal(&self, _: bool) -> BoxFuture<'_, Result<hn_code_turn_engine::ScriptSeal, Error>> {
         Box::pin(async {
             Ok(hn_code_turn_engine::ScriptSeal {
@@ -1212,6 +1234,26 @@ impl hn_code_turn_engine::ScriptResources for FakeResources {
                 manifest: None,
             })
         })
+    }
+}
+/// A diff that adds one line to a new file.
+pub fn new_file() -> agent::StructuredDiff {
+    agent::StructuredDiff {
+        files: vec![agent::FileDiff {
+            path: "new.txt".to_owned(),
+            old_path: None,
+            change: agent::FileChange::Added,
+            hunks: vec![agent::Hunk {
+                old_start: 0,
+                old_len: 0,
+                new_start: 1,
+                new_len: 1,
+                lines: vec![agent::Line {
+                    op: agent::LineOp::Insert,
+                    text: "hello".to_owned(),
+                }],
+            }],
+        }],
     }
 }
 struct FakeScript(ToolDescriptor);
@@ -1276,6 +1318,9 @@ async fn log_script(
     context.output().print("printed\n");
     let mut tickets = futures_util::stream::FuturesUnordered::new();
     let mut log = Vec::new();
+    if let Some(files) = context.files() {
+        log.push(format!("files in {}", files.folders().project));
+    }
     for (index, (name, args)) in calls.into_iter().enumerate() {
         let request = agent::SubCallRequest::new(
             ToolName::try_new(name)?,

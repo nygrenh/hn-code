@@ -331,6 +331,7 @@ impl SessionModel {
             effects: ToolEffect::from_bits(body.effects.bits()),
             args_preview: body.args_preview.into_string(),
             args: body.args.map(blob_view),
+            proposed_diff: body.proposed_diff.map(diff_view),
             timeout_at: body.timeout_at,
             args_digest: body.args_digest,
             args_size: body.args_size,

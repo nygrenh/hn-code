@@ -17,13 +17,13 @@ use crate::{
     AllowRule, ApprovalOutcome, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef,
     AutoHold, BlobRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause,
     CaptureLoss, CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile,
-    DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FinishReason, GitRev,
-    InterruptReason, ItemState, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode,
-    ModelCallStatus, NotableChild, OutputLimit, PolicyDecision, RecoveryReason, ReplayBody,
-    ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields, ResultScalar, ResultValue,
-    RoundAdmission, RoundCutoff, StopResult, StopScope, StopTarget, TitleSource, ToolCapture,
-    ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage,
-    WorkspaceOutcome,
+    DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FileCounts, FinishReason,
+    GitRev, InterruptReason, ItemState, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, Matcher,
+    MediaType, Mode, ModelCallStatus, NotableChild, OutputLimit, PolicyDecision, RecoveryReason,
+    ReplayBody, ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields, ResultScalar,
+    ResultValue, RoundAdmission, RoundCutoff, StopResult, StopScope, StopTarget, TitleSource,
+    ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin,
+    TurnOutcome, Usage, WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -92,7 +92,8 @@ max_value!(
     RoundAdmission => RoundAdmission { admitted: u32::MAX, cutoff: Some(RoundCutoff::Budget) },
     ReplyCut => ReplyCut::OutputLimit { output_tokens: u64::MAX, reasoning_tokens: u64::MAX, limit: OutputLimit::ContextWindow { tokens: u64::MAX } },
     ToolOrigin => ToolOrigin::Model { provider_call_id: MaxInstance::max_instance(), ordinal: u32::MAX },
-    ChildDigest => ChildDigest { total: u32::MAX, started: u32::MAX, error: u32::MAX, peak_open: u32::MAX, undelivered: u32::MAX, unconsumed_reads: u32::MAX, unreleased_effects: u32::MAX, world_changing_started: true, partial_effects: Effects::Possible, groups: [ChildGroupCounts { admitted: u32::MAX, started: u32::MAX, statuses: [0,u32::MAX,0,0,0,0,0,0,0,0,0], nonzero_exit:u32::MAX }, ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default()], nonzero_exit: u32::MAX, notable: BoundedVec::new((0..4).map(|ordinal| NotableChild { id: MaxInstance::max_instance(), ordinal, group: ChildGroup::ReadFile, status: ToolStatus::Error, exit_code: Some(i32::MIN), partial_effects: Effects::Possible }).collect()).expect("bounded notable"), notable_omitted: u32::MAX-4, unreleased_first_names: MaxInstance::max_instance(), ..ChildDigest::default() },
+    ChildDigest => ChildDigest { total: u32::MAX, started: u32::MAX, error: u32::MAX, peak_open: u32::MAX, undelivered: u32::MAX, unconsumed_reads: u32::MAX, unreleased_effects: u32::MAX, world_changing_started: true, partial_effects: Effects::Possible, groups: [ChildGroupCounts { admitted: u32::MAX, started: u32::MAX, statuses: [0,u32::MAX,0,0,0,0,0,0,0,0,0], nonzero_exit:u32::MAX }, ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default(), ChildGroupCounts::default()], nonzero_exit: u32::MAX, notable: BoundedVec::new((0..4).map(|ordinal| NotableChild { id: MaxInstance::max_instance(), ordinal, group: ChildGroup::ReadFile, status: ToolStatus::Error, exit_code: Some(i32::MIN), partial_effects: Effects::Possible }).collect()).expect("bounded notable"), notable_omitted: u32::MAX-4, unreleased_first_names: MaxInstance::max_instance(), files: MaxInstance::max_instance(), ..ChildDigest::default() },
+    FileCounts => FileCounts { files_read: u64::MAX, bytes_read: u64::MAX, listings: u64::MAX, scratch_writes: u64::MAX, scratch_bytes: u64::MAX },
     Content => Content::Inline(MaxInstance::max_instance()),
     ArgsContent => ArgsContent::Inline(MaxInstance::max_instance()),
     ReplayContent => ReplayContent {
@@ -199,11 +200,37 @@ where
 }
 
 #[test]
-fn child_digest_bound_fits_one_kibibyte() {
+fn child_digest_fits_its_stored_bound() {
     let digest = ChildDigest::max_instance();
     let size = serde_base::encode(&digest).unwrap().len();
-    assert!(size <= 1024);
-    // Every count may use at most five bytes, every bounded notable and name is counted.
+    // The largest digest leaves counts at zero that may use five bytes each.
     let all_counts_bound = size + 6 * 13 * 4;
-    assert!(all_counts_bound <= 1024);
+    assert!(all_counts_bound <= 1536, "{all_counts_bound} bytes");
+}
+
+#[test]
+fn the_largest_diff_summary_fits_its_stored_bound() {
+    let size = serde_base::encode(&DiffSummary::max_instance())
+        .unwrap()
+        .len();
+    assert!(size <= 16_384, "{size} bytes");
+}
+
+#[test]
+fn the_largest_approval_with_the_largest_diff_fits_one_event() {
+    let approval = crate::ApprovalRequested::max_instance();
+    assert_eq!(approval.args_preview.len(), 2048);
+    let diff = approval.proposed_diff.as_ref().expect("a proposed diff");
+    assert_eq!(diff.files.len(), 32);
+    let record = crate::EventRecord::new(
+        crate::ChainLink::genesis(id_base::SessionId::from_bytes([7; 16])),
+        crate::RecordMeta {
+            event_id: id_base::EventId::from_bytes([9; 16]),
+            occurred_at: time_base::Timestamp::UNIX_EPOCH,
+            actor: crate::Actor::Master,
+        },
+        &crate::EventBody::from(approval),
+    )
+    .unwrap();
+    crate::EncodedRecord::encode(record).unwrap();
 }

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO approvals\n           (approval_id, item_id, turn_id, tool_call_id, tool_name, effects, args_preview, args_blob,\n            state, requested_at, timeout_at, requested_seq, resolved_seq, resolved_at,\n            resolved_by_kind, resolved_by_device, args_digest, args_size, environment, remember_scopes, args_media_type,\n            diff_blob, diff_summary)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 23
+    },
+    "nullable": []
+  },
+  "hash": "6a994fc30cdf878f837722434e77cec110e81e18be23f334d53eeae31efcadf2"
+}

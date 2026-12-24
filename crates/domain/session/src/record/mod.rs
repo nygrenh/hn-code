@@ -322,6 +322,8 @@ pub struct ApprovalRecord {
     pub requested_at: Timestamp,
     /// When a timeout ends it.
     pub timeout_at: Option<Timestamp>,
+    /// What the call would change, when that is known and not too large.
+    pub proposed_diff: Option<DiffSummary>,
     /// The `ApprovalRequested` event.
     pub requested_seq: EventSeq,
     /// The `ApprovalResolved` event.

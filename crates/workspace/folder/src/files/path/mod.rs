@@ -12,6 +12,64 @@ const MAX_COMPONENTS: usize = 256;
 /// Git metadata; tools never read or write it.
 pub(crate) const GIT_DIR: &str = ".git";
 
+/// The folder a path is relative to. Only a workspace keeps its `.git` out of reach.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Folder {
+    Workspace,
+    Scratch,
+}
+
+impl fmt::Display for Folder {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Workspace => "workspace",
+            Self::Scratch => "scratch folder",
+        })
+    }
+}
+
+/// Drops `.` components and refuses every path that could lead out of its root lexically.
+pub(super) fn normalize(path: &Path, folder: Folder) -> Result<PathBuf, Error> {
+    if path.as_os_str().len() > MAX_PATH_BYTES || path.as_os_str().as_encoded_bytes().contains(&0) {
+        return Err(folder_err!(
+            InvalidRequest { field: "path" },
+            format!("{folder} path is invalid")
+        ));
+    }
+    let mut normalized = PathBuf::new();
+    let mut count = 0_usize;
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(name)
+                if folder == Folder::Workspace && name == OsStr::new(GIT_DIR) =>
+            {
+                return Err(folder_err!(
+                    PathEscape,
+                    format!("{folder} path names git metadata")
+                ));
+            }
+            Component::Normal(name) => {
+                count += 1;
+                normalized.push(name);
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(folder_err!(
+                    PathEscape,
+                    format!("{folder} path leaves the {folder}")
+                ));
+            }
+        }
+    }
+    if count > MAX_COMPONENTS {
+        return Err(folder_err!(
+            InvalidRequest { field: "path" },
+            format!("{folder} path is too deep")
+        ));
+    }
+    Ok(normalized)
+}
+
 /// A normalized path relative to a workspace root.
 ///
 /// `.` components are dropped. Absolute paths, `..`, NUL bytes and any `.git`
@@ -32,42 +90,7 @@ impl WorkspacePath {
     ///
     /// No side effects.
     pub fn new(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref();
-        if path.as_os_str().len() > MAX_PATH_BYTES
-            || path.as_os_str().as_encoded_bytes().contains(&0)
-        {
-            return Err(folder_err!(
-                InvalidRequest { field: "path" },
-                "workspace path is invalid"
-            ));
-        }
-        let mut normalized = PathBuf::new();
-        let mut count = 0_usize;
-        for component in path.components() {
-            match component {
-                Component::CurDir => {}
-                Component::Normal(name) if name != OsStr::new(GIT_DIR) => {
-                    count += 1;
-                    normalized.push(name);
-                }
-                Component::Normal(_) => {
-                    return Err(folder_err!(PathEscape, "workspace path names git metadata"));
-                }
-                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                    return Err(folder_err!(
-                        PathEscape,
-                        "workspace path leaves the workspace"
-                    ));
-                }
-            }
-        }
-        if count > MAX_COMPONENTS {
-            return Err(folder_err!(
-                InvalidRequest { field: "path" },
-                "workspace path is too deep"
-            ));
-        }
-        Ok(Self(normalized))
+        normalize(path.as_ref(), Folder::Workspace).map(Self)
     }
 
     /// Returns the root path (empty).

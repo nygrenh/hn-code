@@ -425,6 +425,7 @@ fn pending(shared: &Shared, session_id: SessionId) -> ApprovalSummaryW {
         requested_at_ms: UnixMillis(4_000),
         state: ApprovalState::PENDING,
         by: None,
+        proposed_diff: None,
     }
 }
 

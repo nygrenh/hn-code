@@ -10,6 +10,9 @@ use crate::types::{
 };
 use crate::validate::{BoundReason, bound, count, list, range, text};
 
+mod diff;
+pub use diff::{DiffFileW, DiffSummaryW};
+
 const MAX_DENY_REASON: usize = 1_024;
 const MAX_APPROVALS: u16 = 64;
 const MAX_EFFECTS: usize = 8;
@@ -130,6 +133,8 @@ pub struct ApprovalSummaryW {
     pub state: ApprovalState,
     /// Resolver.
     pub by: Option<WireActor>,
+    /// What the call would change, when that is known and not too large.
+    pub proposed_diff: Option<DiffSummaryW>,
 }
 
 impl Validate for ApprovalSummaryW {
@@ -141,6 +146,7 @@ impl Validate for ApprovalSummaryW {
         count("effects", self.effects.len(), 0, MAX_EFFECTS)?;
         text("args_preview", &self.args_preview, 0, MAX_PREVIEW)?;
         self.args.validate()?;
+        self.proposed_diff.validate()?;
         list("remember_scopes", &self.remember_scopes, 0, 3)
     }
 }

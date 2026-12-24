@@ -83,6 +83,8 @@ impl Ports {
             executor: &self.executor,
             blobs: &self.blobs,
             operations: &self.operations,
+            ledger: None,
+            scratch: None,
         }
     }
 }

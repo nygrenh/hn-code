@@ -26,8 +26,8 @@ pub use result::{
     ResultFields, ResultRecords, ResultScalar, ResultValue, ToolResult,
 };
 pub use tool::{
-    ChildDigest, ChildGroup, ChildGroupCounts, NotableChild, RoundAdmission, RoundCutoff,
-    ToolOrigin,
+    ChildDigest, ChildGroup, ChildGroupCounts, FileCounts, NotableChild, RoundAdmission,
+    RoundCutoff, ToolOrigin,
 };
 
 /// Largest blob a [`BlobRef`] may reference, in bytes.

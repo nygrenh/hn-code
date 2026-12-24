@@ -7,7 +7,7 @@ use folder::WorkspaceHandle;
 use id_base::{SessionId, ToolCallId};
 use integrity_base::BlobDigest;
 use runtime_base::{BlockingPool, CancellationToken};
-use std::{fmt, sync::Arc, time::Instant};
+use std::{fmt, path::Path, sync::Arc, time::Instant};
 
 const MAX_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 const MIN_MEDIA_TYPE_BYTES: usize = 3;
@@ -125,6 +125,10 @@ pub struct ToolPorts<'a> {
     pub blobs: &'a dyn BlobSink,
     /// Owns physical work until it ends, even when a call's future is dropped.
     pub operations: &'a dyn OperationSupervisor,
+    /// What the calling script has read; `None` when the model calls the tool itself.
+    pub ledger: Option<&'a dyn ReadLedger>,
+    /// The session's scratch folder; `None` when the session has none.
+    pub scratch: Option<&'a Path>,
 }
 
 impl fmt::Debug for ToolPorts<'_> {
@@ -132,6 +136,8 @@ impl fmt::Debug for ToolPorts<'_> {
         formatter
             .debug_struct("ToolPorts")
             .field("root", &self.workspace.root())
+            .field("ledger", &self.ledger.is_some())
+            .field("scratch", &self.scratch)
             .finish_non_exhaustive()
     }
 }
@@ -230,6 +236,16 @@ impl<'a> ToolContext<'a> {
     /// Returns this call's live output sink.
     pub const fn progress(&self) -> &'a dyn OutputProgress {
         self.progress
+    }
+
+    /// Returns what the calling script has read; `None` when the model made this call.
+    pub const fn ledger(&self) -> Option<&'a dyn ReadLedger> {
+        self.ports.ledger
+    }
+
+    /// Returns the session's scratch folder, when it has one.
+    pub const fn scratch(&self) -> Option<&'a Path> {
+        self.ports.scratch
     }
 
     /// Returns the operation supervisor.

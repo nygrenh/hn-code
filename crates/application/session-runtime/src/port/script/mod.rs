@@ -181,6 +181,14 @@ impl ScriptOutput for Resources {
 }
 
 impl ScriptResources for Resources {
+    fn files(&self) -> Option<&dyn agent::ScriptFiles> {
+        None
+    }
+
+    fn ledger(&self) -> Option<&dyn agent::ReadLedger> {
+        None
+    }
+
     fn seal(&self, success: bool) -> BoxFuture<'_, Result<ScriptSeal, turn_engine::Error>> {
         Box::pin(async move {
             let (size, total, manifest) = {

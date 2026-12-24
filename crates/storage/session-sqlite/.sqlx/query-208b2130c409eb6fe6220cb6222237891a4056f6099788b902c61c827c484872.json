@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT p.approval_id, p.item_id, p.turn_id, p.tool_call_id, p.tool_name, p.effects,\n                  p.args_digest, p.args_size, p.environment, p.remember_scopes, p.args_preview, p.args_blob, p.state, p.requested_at, p.timeout_at,\n                  p.requested_seq, p.resolved_seq, p.resolved_at, p.resolved_by_kind,\n                  p.resolved_by_device, p.deny_reason, p.remember_rule_id,\n                  b.size AS \"blob_size?\", p.args_media_type AS \"blob_media_type?\"\n           FROM approvals p LEFT JOIN blobs b ON b.digest = p.args_blob\n           WHERE p.approval_id = ?1",
+  "query": "SELECT p.approval_id, p.item_id, p.turn_id, p.tool_call_id, p.tool_name, p.effects,\n                  p.args_digest, p.args_size, p.environment, p.remember_scopes, p.args_preview, p.args_blob, p.state, p.requested_at, p.timeout_at,\n                  p.requested_seq, p.resolved_seq, p.resolved_at, p.resolved_by_kind,\n                  p.resolved_by_device, p.deny_reason, p.remember_rule_id,\n                  b.size AS \"blob_size?\", p.args_media_type AS \"blob_media_type?\",\n                  p.diff_blob, p.diff_summary, d.size AS \"diff_size?\"\n           FROM approvals p LEFT JOIN blobs b ON b.digest = p.args_blob\n             LEFT JOIN blobs d ON d.digest = p.diff_blob\n           WHERE p.approval_id = ?1",
   "describe": {
     "columns": [
       {
@@ -266,6 +266,39 @@
             "name": "args_media_type"
           }
         }
+      },
+      {
+        "name": "diff_blob",
+        "ordinal": 24,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "diff_blob"
+          }
+        }
+      },
+      {
+        "name": "diff_summary",
+        "ordinal": 25,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "approvals",
+            "name": "diff_summary"
+          }
+        }
+      },
+      {
+        "name": "diff_size?",
+        "ordinal": 26,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
       }
     ],
     "parameters": {
@@ -295,8 +328,11 @@
       true,
       true,
       true,
+      true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "b7441e7bf35adc42eb6171642ae5cd46085f40a79443b7098306589fcee865ff"
+  "hash": "208b2130c409eb6fe6220cb6222237891a4056f6099788b902c61c827c484872"
 }

@@ -258,6 +258,21 @@ pub fn server_bodies() -> Vec<ServerBody> {
                 requested_at_ms: ms(),
                 state: ApprovalState::new(u16::MAX),
                 by: Some(actor()),
+                proposed_diff: Some(DiffSummaryW {
+                    blob: blob_ref(),
+                    files: vec![
+                        DiffFileW {
+                            path: s(256),
+                            change: FileChangeW::new(u16::MAX),
+                            insertions: u32::MAX,
+                            deletions: u32::MAX,
+                        };
+                        32
+                    ],
+                    files_total: u32::MAX,
+                    insertions: u32::MAX,
+                    deletions: u32::MAX,
+                }),
             }],
             next: Some(u64::MAX),
         }
@@ -549,6 +564,13 @@ fn script_row(origin: ToolOriginW) -> ScriptCallW {
             notable_omitted: u32::MAX - 4,
             nonzero_exit: u32::MAX,
             unreleased_first_names: vec![s(MAX_NAME); 4],
+            files: FileCountsW {
+                files_read: u64::MAX,
+                bytes_read: u64::MAX,
+                listings: u64::MAX,
+                scratch_writes: u64::MAX,
+                scratch_bytes: u64::MAX,
+            },
         }),
         requested_seq: u64::MAX - 1,
     }

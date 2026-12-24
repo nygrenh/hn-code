@@ -72,10 +72,12 @@ table_row!(ToolRow,
 table_row!(ApprovalRow,
     "INSERT INTO approvals (approval_id, item_id, turn_id, tool_call_id, tool_name, effects, args_preview, state,
        requested_at, timeout_at, requested_seq, resolved_seq, resolved_at, resolved_by_kind, resolved_by_device,
-       deny_reason, args_digest, args_size, remember_scopes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, zeroblob(32), 2, x'5b5d')",
+       deny_reason, diff_blob, diff_summary, args_digest, args_size, remember_scopes)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, zeroblob(32), 2, x'5b5d')",
     { id: Vec<u8>, item: Vec<u8>, turn: Vec<u8>, call: Vec<u8>, tool: String, effects: i64, preview: String,
       state: String, requested_at: i64, timeout_at: Option<i64>, requested: i64, resolved: Option<i64>,
-      resolved_at: Option<i64>, kind: Option<String>, device: Option<Vec<u8>>, reason: Option<String> });
+      resolved_at: Option<i64>, kind: Option<String>, device: Option<Vec<u8>>, reason: Option<String>,
+      diff: Option<Vec<u8>>, diff_summary: Option<Vec<u8>> });
 
 table_row!(ActionRow,
     "INSERT INTO workspace_actions (item_id, attempt_id, outcome, failure_class, interrupted_effects,
@@ -128,6 +130,8 @@ fn approval_row(byte: u8) -> ApprovalRow {
         kind: None,
         device: None,
         reason: None,
+        diff: None,
+        diff_summary: None,
     }
 }
 
@@ -473,6 +477,10 @@ async fn approvals_checks_refuse_bad_rows() {
         "bad actor" => |row| { row.state = "denied".to_owned(); row.resolved = Some(2); row.resolved_at = Some(1); row.kind = Some("robot".to_owned()); },
         "device id without device" => |row| row.device = Some(vec![1; 32]),
         "reason too long" => |row| row.reason = Some("x".repeat(513)),
+        "diff blob without a summary" => |row| row.diff = Some(vec![3; 32]),
+        "diff summary without a blob" => |row| row.diff_summary = Some(vec![0]),
+        "diff digest length" => |row| { row.diff = Some(vec![3; 31]); row.diff_summary = Some(vec![0]); },
+        "diff summary too long" => |row| { row.diff = Some(vec![3; 32]); row.diff_summary = Some(vec![0; 16_385]); },
     ]);
 }
 

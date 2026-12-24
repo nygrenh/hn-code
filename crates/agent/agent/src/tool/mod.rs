@@ -130,6 +130,22 @@ impl fmt::Debug for ToolArgs {
     }
 }
 
+/// A call as [`Tool::prepare`] leaves it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Prepared {
+    /// The one form of the arguments that is used from here on.
+    pub args: ToolArgs,
+    /// What the call would change, for whoever is asked to approve it. `None` when that is
+    /// not known before it runs.
+    pub diff: Option<StructuredDiff>,
+}
+
+impl From<ToolArgs> for Prepared {
+    fn from(args: ToolArgs) -> Self {
+        Self { args, diff: None }
+    }
+}
+
 /// An executable capability. Open and object-safe: MCP adapters implement it too.
 pub trait Tool: Send + Sync {
     /// Returns what the tool is and which effects it has.
@@ -164,7 +180,7 @@ pub trait Tool: Send + Sync {
     /// [`Self::invoke`] see, so that spellings of the same call are not told apart.
     ///
     /// It runs before policy decides and may only read the workspace. The default
-    /// changes nothing.
+    /// changes nothing and proposes no diff.
     ///
     /// # Errors
     ///
@@ -178,9 +194,9 @@ pub trait Tool: Send + Sync {
         &'a self,
         ports: ToolPorts<'a>,
         args: ToolArgs,
-    ) -> BoxFuture<'a, Result<ToolArgs, Error>> {
+    ) -> BoxFuture<'a, Result<Prepared, Error>> {
         let _unused = ports;
-        Box::pin(std::future::ready(Ok(args)))
+        Box::pin(std::future::ready(Ok(Prepared::from(args))))
     }
 
     /// Derives what allow-rules match from `args`. Pure; never fails.

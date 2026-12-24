@@ -237,6 +237,14 @@ pub trait TurnPort: Send + Sync {
 
 /// Scoped data, storage and output owned by a delegated invocation. Open and object-safe.
 pub trait ScriptResources: agent::BranchReads + agent::ScriptStore + agent::ScriptOutput {
+    /// Returns the script's files; `None` when scripts have no file access. Every call
+    /// returns the same port.
+    fn files(&self) -> Option<&dyn agent::ScriptFiles>;
+
+    /// Returns what the script has read, for its `write` and `edit` calls. Every call
+    /// returns the same ledger.
+    fn ledger(&self) -> Option<&dyn agent::ReadLedger>;
+
     /// Seals capture and stages the manifest for a successful parent.
     /// The actor owns staged data through terminal acceptance, even if a waiter drops.
     /// # Errors

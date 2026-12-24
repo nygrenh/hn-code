@@ -14,6 +14,7 @@
 //! connection failed or closed early), `Unavailable` (server-side failure),
 //! `InvalidResponse`, `Cancelled` (the caller's token fired; not a failure),
 //! `Workspace`, `Process` and `Blobs` (tool ports), `Internal`.
+//! A script's file request fails with a [`FileError`] instead, which the script may catch.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -57,6 +58,11 @@ pub use detail::{MAX_PROVIDER_DETAIL_BYTES, ProviderDetail};
 pub use diff::{
     DiffFileSummary, DiffSummary, FileChange, FileDiff, Hunk, Line, LineOp, StructuredDiff,
 };
+pub use files::{
+    FileAccess, FileCounts, FileData, FileError, FileErrorKind, FileForm, FileKind, FilePlace,
+    FileReply, FileRequest, FileStat, FileTree, FileVersion, Links, MAX_TREE_ENTRIES, ReadLedger,
+    ScanRequest, ScratchChange, ScriptFiles, ScriptFolders, TreeEntry, TreeFolder,
+};
 pub use local_model::{LocalModel, MAX_LOCAL_MODELS};
 pub use model::{
     BlockIndex, BlockKind, FinishReason, ModelEvent, ModelProvider, ProviderCaps, ReasoningReplay,
@@ -75,10 +81,10 @@ pub use tool::{
     MAX_RESULT_STRUCTURE_BYTES, MAX_SIGNATURE_FIELDS, MAX_TOOL_ARGS_BYTES,
     MAX_TOOL_ERROR_MESSAGE_BYTES, MAX_TOOL_PREVIEW_BYTES, MAX_TOOL_SUMMARY_BYTES, OperationEnd,
     OperationGuard, OperationKind, OperationLedger, OperationRecord, OperationRequest,
-    OperationSupervisor, OutputHandle, OutputKind, PolicySubject, Presence, RUN_SCRIPT_NAME,
-    RawOutput, RecordDecl, Records, ResultBody, ScriptResult, StaticToolRegistry, Tool, ToolArgs,
-    ToolClass, ToolContext, ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome, ToolPorts,
-    ToolRegistry, ToolSignature, ToolStatus, Truncation,
+    OperationSupervisor, OutputHandle, OutputKind, PolicySubject, Prepared, Presence,
+    RUN_SCRIPT_NAME, RawOutput, RecordDecl, Records, ResultBody, ScriptResult, StaticToolRegistry,
+    Tool, ToolArgs, ToolClass, ToolContext, ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome,
+    ToolPorts, ToolRegistry, ToolSignature, ToolStatus, Truncation,
 };
 
 // Declared first so its macros are in scope for the modules below.
@@ -89,6 +95,7 @@ mod catalog;
 mod delegated;
 mod detail;
 mod diff;
+mod files;
 mod local_model;
 mod model;
 mod replay;

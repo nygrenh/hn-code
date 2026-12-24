@@ -15,6 +15,7 @@ use super::codes::{
 use super::environment::EnvironmentSummaryView;
 use super::intent::{Delivery, RuleMatcher, TurnOverrides};
 use super::session::{Actor, BlobRefView};
+use super::tool::DiffSummaryView;
 
 pub use profile::{
     ContextWindow, ModelTarget, OpenRouterView, ProfileParams, ProfileView, ProviderView,
@@ -351,6 +352,8 @@ pub struct ApprovalSummaryView {
     pub state: ApprovalState,
     /// Who resolved it.
     pub by: Option<Actor>,
+    /// What the call would change, when that is known and not too large.
+    pub proposed_diff: Option<DiffSummaryView>,
 }
 
 /// One chunk of a blob. The caller verifies the digest over the whole blob.

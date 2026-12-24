@@ -11,6 +11,7 @@ fuzz_target!(|data: &[u8]| {
     for kind in [
         TransferKind::Args,
         TransferKind::State,
+        TransferKind::File,
         TransferKind::Result,
     ] {
         if let Ok(message) = protocol::decode_message(kind, data, protocol::MAX_TEXT_BYTES) {

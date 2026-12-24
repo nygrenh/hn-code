@@ -188,6 +188,7 @@ pub fn approval(n: u8) -> ApprovalView {
         effects: vec![ToolEffect::RunProcess],
         args_preview: r#"{"argv": ["cargo", "test"]}"#.to_owned(),
         args: None,
+        proposed_diff: None,
         timeout_at: None,
         args_digest: BlobDigest::from_bytes([5; 32]),
         args_size: 27,

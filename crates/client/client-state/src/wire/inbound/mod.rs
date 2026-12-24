@@ -4,8 +4,8 @@ use crate::prelude::*;
 use event_records::re_exports::BlobDigest;
 use id_base::MasterId;
 use protocol::{
-    AllowRuleW, ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, DeviceInfo, End,
-    ErrorDetail, InviteCreated, InviteInfoW, IsSelf, MAX_APPROVAL_TIMEOUT_S,
+    AllowRuleW, ApprovalSummaryW, Archived, Availability, BlobChunk, BlobRefW, DeviceInfo,
+    DiffSummaryW, End, ErrorDetail, InviteCreated, InviteInfoW, IsSelf, MAX_APPROVAL_TIMEOUT_S,
     MIN_APPROVAL_TIMEOUT_S, MasterInfo, PreconditionCurrent, ProjectInfo, ServerBody,
     SessionDetail, SessionSummary, StopAccepted, WireActor, WireError, WorkItemDetail,
     WorkItemPayload, WorkItemSummary,
@@ -15,12 +15,13 @@ use crate::error::timestamp;
 use crate::view::{
     Actor, ApprovalOutcome, ApprovalRespondedView, ApprovalState, ApprovalSummaryView,
     AttemptState, AttemptView, BlobChunkView, BlobRefView, ContentView, CreatedInvite, Delivery,
-    DeviceInfoView, DeviceKind, Effects, FailureClass, IntentReply, InviteInfoView, InviteLink,
-    ItemKind, ItemState, LaneKind, MasterInfoView, Mode, NotFoundEntity, PageCursor, PairingSecret,
-    Permission, PreconditionView, ProjectView, ProviderKind, Replayed, RpcCode, RpcFailure,
-    RpcFailureDetail, RuleMatcher, SessionDefaults, SessionDetailView, SessionRow, SessionRuleView,
-    SessionStatus, StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView,
-    TurnOverrides, WorkItemDetailView, WorkItemView,
+    DeviceInfoView, DeviceKind, DiffFileView, DiffSummaryView, Effects, FailureClass, FileChange,
+    IntentReply, InviteInfoView, InviteLink, ItemKind, ItemState, LaneKind, MasterInfoView, Mode,
+    NotFoundEntity, PageCursor, PairingSecret, Permission, PreconditionView, ProjectView,
+    ProviderKind, Replayed, RpcCode, RpcFailure, RpcFailureDetail, RuleMatcher, SessionDefaults,
+    SessionDetailView, SessionRow, SessionRuleView, SessionStatus, StopAcceptedView,
+    StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides, WorkItemDetailView,
+    WorkItemView,
 };
 use provider::{local_models, model_page, profile_view};
 
@@ -482,7 +483,27 @@ fn approval_summary(
         requested_at: timestamp("approval.requested_at_ms", approval.requested_at_ms)?,
         state: ApprovalState::from_code(approval.state.get()),
         by: approval.by.map(actor),
+        proposed_diff: approval.proposed_diff.map(diff_summary),
     })
+}
+
+fn diff_summary(diff: DiffSummaryW) -> DiffSummaryView {
+    DiffSummaryView {
+        blob: blob_ref(diff.blob),
+        files: diff
+            .files
+            .into_iter()
+            .map(|file| DiffFileView {
+                path: file.path,
+                change: FileChange::from_code(file.change.get()),
+                insertions: file.insertions,
+                deletions: file.deletions,
+            })
+            .collect(),
+        files_total: diff.files_total,
+        insertions: diff.insertions,
+        deletions: diff.deletions,
+    }
 }
 
 pub(crate) fn blob_ref(blob: BlobRefW) -> BlobRefView {

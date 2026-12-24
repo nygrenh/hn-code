@@ -215,6 +215,7 @@ async fn approve(service: &ChildService<'_, '_>, child: &Child<'_>) -> Result<Op
         tool_name: child.name.clone(),
         effects: child.effects,
         args: child.args.clone(),
+        diff: child.diff.clone(),
         remember_scopes: child.scopes.clone(),
     })
     .await?;
@@ -281,7 +282,7 @@ async fn invoke(
     let context = ToolContext::new(
         service.run.spec.session_id,
         child.id,
-        service.run.ports.tool_ports.clone(),
+        service.tool_ports(),
         spool,
         &progress,
         token.clone(),

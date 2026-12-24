@@ -2,6 +2,8 @@ use crate::prelude::*;
 
 use std::time::{Duration, Instant};
 
+mod file;
+
 fn frame(sequence: u64, phase: Phase, message: Message) -> Envelope {
     Envelope {
         script_id: ScriptId([7; 16]),
@@ -232,6 +234,7 @@ fn launched() -> Conversation {
                 source_bytes: 3,
                 catalog_bytes: 1,
                 max_output_bytes: MAX_PRINT_BYTES,
+                files: None,
             },
         ),
         (

@@ -2,6 +2,8 @@ use crate::prelude::*;
 
 use std::io::{self, Read, Write};
 
+use crate::file;
+
 /// Encodes one bounded, validated frame.
 ///
 /// # Errors
@@ -142,6 +144,7 @@ fn validate_message(message: &Message) -> Result<(), Error> {
             source_bytes,
             catalog_bytes,
             max_output_bytes,
+            ..
         } if *source_bytes as usize > MAX_SOURCE_BYTES
             || *catalog_bytes as usize > MAX_TEXT_BYTES
             || *max_output_bytes == 0
@@ -149,6 +152,11 @@ fn validate_message(message: &Message) -> Result<(), Error> {
         {
             Err(frame_err!(TooLarge, "oversized run input"))
         }
+        Message::Run {
+            files: Some(files), ..
+        } => file::validate_start(files),
+        Message::File { request, .. } => file::validate_request(request),
+        Message::FileResult { result, .. } => file::validate_result(result),
         _ => Ok(()),
     }
 }
@@ -190,6 +198,10 @@ pub(crate) fn validate_kind(kind: TransferKind, message: &Message) -> Result<(),
             | (
                 TransferKind::State,
                 Message::State { .. } | Message::StateResult { .. }
+            )
+            | (
+                TransferKind::File,
+                Message::File { .. } | Message::FileResult { .. }
             )
             | (TransferKind::Output, Message::Print { .. })
     ) {
@@ -233,7 +245,16 @@ where
     D: serde::Deserializer<'de>,
     T: serde::Deserialize<'de>,
 {
-    struct Visitor<T>(std::marker::PhantomData<T>);
+    limited_vec(deserializer, usize::MAX)
+}
+
+/// Reads a sequence of at most `limit` items that also fits the memory budget.
+pub(crate) fn limited_vec<'de, D, T>(deserializer: D, limit: usize) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    struct Visitor<T>(usize, std::marker::PhantomData<T>);
 
     impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for Visitor<T> {
         type Value = Vec<T>;
@@ -246,7 +267,7 @@ where
             self,
             mut sequence: A,
         ) -> Result<Vec<T>, A::Error> {
-            let capacity_limit = MAX_TEXT_BYTES / std::mem::size_of::<T>().max(1);
+            let capacity_limit = self.0.min(MAX_TEXT_BYTES / std::mem::size_of::<T>().max(1));
             if sequence
                 .size_hint()
                 .is_some_and(|size| size > capacity_limit)
@@ -264,5 +285,5 @@ where
         }
     }
 
-    deserializer.deserialize_seq(Visitor(std::marker::PhantomData))
+    deserializer.deserialize_seq(Visitor(limit, std::marker::PhantomData))
 }

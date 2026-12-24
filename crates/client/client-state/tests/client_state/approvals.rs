@@ -7,9 +7,9 @@ use event_records::{
 use hn_code_client_state::TransportEvent;
 use hn_code_client_state::view::{
     Actor, AllowRule, ApprovalCardState, ApprovalDecision, ApprovalFilter, ApprovalOutcome,
-    ApprovalState, ClientEvent, Intent, IntentFailure, IntentReply, IntentStatus, Mutation,
-    ProjectionState, ReadRequest, Replayed, RuleMatcher, SessionChange, ToolCallState, ToolEffect,
-    ToolStatus,
+    ApprovalState, ClientEvent, FileChange, Intent, IntentFailure, IntentReply, IntentStatus,
+    Mutation, ProjectionState, ReadRequest, Replayed, RuleMatcher, SessionChange, ToolCallState,
+    ToolEffect, ToolStatus,
 };
 use protocol::{
     ApprovalFilter as WireFilter, ApprovalList, ApprovalResponded, ApprovalState as WireState,
@@ -34,6 +34,20 @@ fn pending() -> (Harness, protocol::SubId, crate::common::Chain) {
     ];
     feed(&mut harness, sub, events);
     (harness, sub, chain)
+}
+
+#[test]
+fn a_pending_card_carries_the_proposed_diff() {
+    let (harness, _, _) = pending();
+    let view = harness.session_view();
+    let (_, call) = view.tool_call(CALL).unwrap();
+    let diff = call.approval.as_ref().unwrap().proposed_diff.as_ref();
+    let diff = diff.expect("proposed diff");
+    assert_eq!(
+        (diff.files_total, diff.insertions, diff.deletions),
+        (1, 2, 1)
+    );
+    assert_eq!(diff.files[0].path, "src/lib.rs");
 }
 
 fn card_state(harness: &Harness) -> ApprovalCardState {
@@ -392,6 +406,22 @@ fn list_approvals_reads_typed_summaries() {
                 requested_at_ms: UnixMillis(5),
                 state: WireState::TIMED_OUT,
                 by: Some(WireActor::Master),
+                proposed_diff: Some(protocol::DiffSummaryW {
+                    blob: protocol::BlobRefW {
+                        digest: protocol::WireDigest::from_bytes([8; 32]),
+                        size: 20,
+                        media_type: String::from("text/x-diff"),
+                    },
+                    files: vec![protocol::DiffFileW {
+                        path: String::from("src/a.rs"),
+                        change: protocol::FileChangeW::ADDED,
+                        insertions: 3,
+                        deletions: 0,
+                    }],
+                    files_total: 1,
+                    insertions: 3,
+                    deletions: 0,
+                }),
             }],
             next: Some(39),
         }),
@@ -407,6 +437,14 @@ fn list_approvals_reads_typed_summaries() {
     assert_eq!(approvals[0].state, ApprovalState::TimedOut);
     assert_eq!(approvals[0].effects, [ToolEffect::RunProcess]);
     assert_eq!(approvals[0].by, Some(Actor::Master));
+    let diff = approvals[0].proposed_diff.as_ref().expect("proposed diff");
+    assert_eq!(
+        (diff.files_total, diff.insertions, diff.deletions),
+        (1, 3, 0)
+    );
+    assert_eq!((diff.blob.size, diff.files.len()), (20, 1));
+    assert_eq!(diff.files[0].path, "src/a.rs");
+    assert_eq!(diff.files[0].change, FileChange::Added);
 }
 
 #[test]

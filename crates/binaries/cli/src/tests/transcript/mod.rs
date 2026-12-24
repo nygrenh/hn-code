@@ -186,6 +186,7 @@ pub(crate) fn tool_call(completed: bool) -> ToolCallView {
             effects: vec![ToolEffect::RunProcess],
             args_preview: String::from(ARGS),
             args: None,
+            proposed_diff: None,
             timeout_at: None,
             args_digest: BlobDigest::from_bytes([5; 32]),
             args_size: 25,

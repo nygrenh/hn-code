@@ -41,6 +41,7 @@ fn input(source: &str, responses: Vec<(Phase, Message)>) -> Vec<u8> {
             source_bytes: source.len() as u32,
             catalog_bytes: catalog.len() as u32,
             max_output_bytes: frame::MAX_PRINT_BYTES,
+            files: None,
         },
         Message::TransferStart {
             transfer_id: 0,

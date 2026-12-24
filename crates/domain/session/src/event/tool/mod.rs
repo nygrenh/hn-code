@@ -220,6 +220,8 @@ mirror_event!(
         remember_scopes: BoundedVec<ApprovalScope, 3>,
         /// When the optional per-session timeout ends the wait.
         timeout_at: Option<Timestamp>,
+        /// What the call would change, when that is known and not too large.
+        proposed_diff: Option<DiffSummary>,
     }
 );
 debug_fields!(ApprovalRequested: approval_id, turn_id, tool_call_id, tool_name, effects, timeout_at);

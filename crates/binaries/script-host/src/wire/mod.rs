@@ -51,6 +51,7 @@ impl<R: Read, W: Write> Wire<R, W> {
             source_bytes,
             catalog_bytes,
             max_output_bytes,
+            files: _,
         } = self.receive()?
         else {
             return Err(host_err!(Protocol, "missing run input"));
@@ -85,6 +86,7 @@ impl<R: Read, W: Write> Wire<R, W> {
                 let kind = match envelope.message {
                     Message::Call { .. } | Message::Blocked { .. } => TransferKind::Args,
                     Message::State { .. } => TransferKind::State,
+                    Message::File { .. } => TransferKind::File,
                     _ => return Err(protocol(error)),
                 };
                 self.send_transferred(kind, envelope.message)

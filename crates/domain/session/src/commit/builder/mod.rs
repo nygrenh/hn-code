@@ -392,7 +392,10 @@ fn event_blobs(event: &SessionEvent) -> Vec<&BlobRef> {
             }
             push_diff(event.diff.as_ref(), &mut blobs);
         }
-        SessionEvent::ApprovalRequested(event) => blobs.extend(event.args.iter()),
+        SessionEvent::ApprovalRequested(event) => {
+            blobs.extend(event.args.iter());
+            push_diff(event.proposed_diff.as_ref(), &mut blobs);
+        }
         SessionEvent::ModelCallCompleted(event) => {
             if let Some(ReplayContent {
                 body: ReplayBody::Blob(blob),

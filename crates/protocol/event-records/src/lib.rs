@@ -89,9 +89,9 @@ pub use seq::EventSeq;
 pub use shared::{
     AllowRule, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef, BlobRef, CaptureLoss,
     CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile, DiffSummary,
-    GitRev, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, MAX_RESULT_BYTES, MediaType, NotableChild,
-    OutputLimit, REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE, ReplayBody, ReplayContent, ReplyCut,
-    ResultContent, ResultField, ResultFields, ResultRecords, ResultScalar, ResultValue,
+    FileCounts, GitRev, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, MAX_RESULT_BYTES, MediaType,
+    NotableChild, OutputLimit, REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE, ReplayBody, ReplayContent,
+    ReplyCut, ResultContent, ResultField, ResultFields, ResultRecords, ResultScalar, ResultValue,
     RoundAdmission, RoundCutoff, StopTarget, ToolCapture, ToolDeadline, ToolOrigin, ToolResult,
     ToolSubject, Usage,
 };

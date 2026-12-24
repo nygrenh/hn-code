@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use agent::{
     BlobRef, BodyKind, Effect, EffectSet, Entry, MAX_TOOL_PREVIEW_BYTES, OperationEnd,
-    OperationKind, OutputKind, PolicySubject, RawOutput, Tool, ToolArgs, ToolContext,
+    OperationKind, OutputKind, PolicySubject, Prepared, RawOutput, Tool, ToolArgs, ToolContext,
     ToolDescriptor, ToolOutcome, ToolPorts, ToolStatus,
 };
 use base::BoxFuture;
@@ -295,8 +295,11 @@ impl Tool for RunCommandTool {
         &'a self,
         ports: ToolPorts<'a>,
         args: ToolArgs,
-    ) -> BoxFuture<'a, Result<ToolArgs, agent::Error>> {
-        Box::pin(async move { prepared(ports, args).await.map_err(refused) })
+    ) -> BoxFuture<'a, Result<Prepared, agent::Error>> {
+        Box::pin(async move {
+            let args = prepared(ports, args).await.map_err(refused)?;
+            Ok(Prepared::from(args))
+        })
     }
 
     /// `./x` in a subfolder is another file than at the root, so no argv rule may match it.

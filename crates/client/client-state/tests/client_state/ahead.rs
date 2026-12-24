@@ -194,6 +194,7 @@ fn waiting(approval: ApprovalId, call: ToolCallId, requested_seq: u64) -> Approv
         requested_at_ms: UnixMillis(1),
         state: ApprovalState::PENDING,
         by: None,
+        proposed_diff: None,
     }
 }
 

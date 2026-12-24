@@ -885,3 +885,27 @@ fn an_open_script_page_names_one_running_script_and_its_open_children() {
     rejects(&read(0), "byte_limit", OutOfRange);
     rejects(&read(MAX_SCRIPT_PAGE_BYTES + 1), "byte_limit", OutOfRange);
 }
+
+#[test]
+fn a_proposed_diff_rejects_values_past_its_bounds() {
+    let file = |path: String| DiffFileW {
+        path,
+        change: FileChangeW::MODIFIED,
+        insertions: 1,
+        deletions: 1,
+    };
+    let diff = |files: Vec<DiffFileW>, files_total| DiffSummaryW {
+        blob: blob_ref(),
+        files,
+        files_total,
+        insertions: 1,
+        deletions: 1,
+    };
+    diff(vec![file(s(256)); 32], 40)
+        .validate()
+        .expect("at its bounds");
+    rejects(&diff(vec![file(s(1)); 33], 40), "diff.files", TooMany);
+    rejects(&diff(vec![file(s(257))], 1), "diff.path", TooLong);
+    rejects(&diff(vec![file(String::new())], 1), "diff.path", TooShort);
+    rejects(&diff(vec![file(s(1)); 2], 1), "diff.files_total", Malformed);
+}

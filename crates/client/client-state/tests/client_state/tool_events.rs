@@ -31,6 +31,23 @@ pub(crate) fn blob(byte: u8) -> BlobRef {
     }
 }
 
+/// One modified file.
+fn diff() -> DiffSummary {
+    DiffSummary {
+        blob: blob(6),
+        files: BoundedVec::new(vec![DiffFile {
+            path: "src/lib.rs".try_into().unwrap(),
+            change: FileChange::Modified,
+            insertions: 2,
+            deletions: 1,
+        }])
+        .unwrap(),
+        files_total: 1,
+        insertions: 2,
+        deletions: 1,
+    }
+}
+
 /// `run_command` writing and running; effect bits for write and run.
 pub(crate) fn requested(call: ToolCallId, decision: PolicyDecision) -> EventBody {
     ToolCallRequested {
@@ -83,19 +100,7 @@ pub(crate) fn completed(call: ToolCallId, status: ToolStatus) -> EventBody {
         output: Some(blob(5)),
         output_preview: "running 2 tests".try_into().unwrap(),
         output_truncated: true,
-        diff: Some(DiffSummary {
-            blob: blob(6),
-            files: BoundedVec::new(vec![DiffFile {
-                path: "src/lib.rs".try_into().unwrap(),
-                change: FileChange::Modified,
-                insertions: 2,
-                deletions: 1,
-            }])
-            .unwrap(),
-            files_total: 1,
-            insertions: 2,
-            deletions: 1,
-        }),
+        diff: Some(diff()),
         duration_ms: Some(12),
         ext: ExtList::empty(),
         environment: None,
@@ -136,6 +141,7 @@ pub(crate) fn approval_requested(approval: ApprovalId, call: ToolCallId) -> Even
         effects: EffectSet::from_bits(0b100),
         args_preview: "cargo test".try_into().unwrap(),
         args: None,
+        proposed_diff: Some(diff()),
         timeout_at: None,
         args_digest: BlobDigest::of(br#"{"command":"cargo test"}"#),
         args_size: br#"{"command":"cargo test"}"#.len() as u64,

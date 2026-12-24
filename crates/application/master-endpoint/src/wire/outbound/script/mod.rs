@@ -9,9 +9,9 @@ use event_records::{self as records, ArgsContent, ToolOrigin, ToolSubject};
 use master_runtime::ArgsRead;
 use protocol::{
     CaptureLossW, CaptureStateW, CaptureW, ChildCursorW, ChildDigestW, ChildGroupCountsW,
-    ChildGroupW, ChildrenPage, Effects, NotableChildW, OpenScriptPage, OpenScriptW, ScriptCallW,
-    ScriptCursorW, ScriptsPage, ToolArgs, ToolArgsOf, ToolOriginW, ToolStatusW, ToolSubjectW,
-    WireBytes, WireDigest, WireEventHash,
+    ChildGroupW, ChildrenPage, Effects, FileCountsW, NotableChildW, OpenScriptPage, OpenScriptW,
+    ScriptCallW, ScriptCursorW, ScriptsPage, ToolArgs, ToolArgsOf, ToolOriginW, ToolStatusW,
+    ToolSubjectW, WireBytes, WireDigest, WireEventHash,
 };
 use session::{ChildPage, OpenChildren, ScriptPage, ToolCallRecord};
 
@@ -217,6 +217,13 @@ fn digest(digest: &records::ChildDigest) -> ChildDigestW {
             .iter()
             .map(|name| name.as_str().to_owned())
             .collect(),
+        files: FileCountsW {
+            files_read: digest.files.files_read,
+            bytes_read: digest.files.bytes_read,
+            listings: digest.files.listings,
+            scratch_writes: digest.files.scratch_writes,
+            scratch_bytes: digest.files.scratch_bytes,
+        },
     }
 }
 
