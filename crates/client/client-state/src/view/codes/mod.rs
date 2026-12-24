@@ -179,6 +179,7 @@ view_code!(
         GenerateTitle = 10 => "generate_title",
         Stop = 11 => "stop",
         SetTitle = 12 => "set_title",
+        CarryOutPlan = 13 => "carry_out_plan",
     }
 );
 view_code!(
@@ -257,6 +258,7 @@ view_code!(
         Subscription = 11 => "subscription",
         ToolCall = 12 => "tool_call",
         Environment = 13 => "environment",
+        Plan = 14 => "plan",
     }
 );
 view_code!(

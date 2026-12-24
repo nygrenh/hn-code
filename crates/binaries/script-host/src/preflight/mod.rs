@@ -11,7 +11,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use crate::sites::Names;
 
 /// Functions that answer at once, so their value is never awaited.
-const DIRECT: [&str; 8] = [
+const DIRECT: [&str; 9] = [
     "store",
     "load",
     "delete",
@@ -19,11 +19,12 @@ const DIRECT: [&str; 8] = [
     "read_output",
     "recall",
     "recent_calls",
+    "propose_plan",
     "shape",
 ];
 
 /// Names a script cannot rebind. `shape` is left out: it is a common variable name.
-const RESERVED: [&str; 9] = [
+const RESERVED: [&str; 10] = [
     "tools",
     "print",
     "store",
@@ -33,6 +34,7 @@ const RESERVED: [&str; 9] = [
     "read_output",
     "recall",
     "recent_calls",
+    "propose_plan",
 ];
 
 /// Returns findings, one per line; empty when there are none. The first `located` say where.

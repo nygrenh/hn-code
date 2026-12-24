@@ -248,6 +248,7 @@ fn context<'a>(
             reads: &NoReads,
             store,
             output: printed,
+            proposals: None,
             files: None,
         },
         CancellationToken::new(),

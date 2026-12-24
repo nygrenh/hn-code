@@ -107,6 +107,7 @@ pub fn opened(body: &str) -> String {
 pub fn user_turn(turn_id: TurnId, body: &str) -> BranchTurn {
     BranchTurn {
         covered_rounds: 0,
+        plan: None,
         turn: turn_record(turn_id),
         messages: vec![message(turn_id, MessageOrigin::User, 0, body)],
         blocks: Vec::new(),
@@ -554,6 +555,7 @@ pub struct PortState {
     pub current: Option<BranchTurn>,
     pub steer: Vec<Steer>,
     pub steer_after_native_start: Option<Steer>,
+    pub steer_after_script_start: Option<Steer>,
     pub boundaries: Vec<u32>,
     pub approval: Option<(Duration, ApprovalVerdict)>,
     /// Verdicts by tool name; they win over `approval`.
@@ -994,18 +996,19 @@ impl TurnPort for FakePort {
     fn pending_steer(&self) -> BoxFuture<'_, Result<Vec<ItemId>, Error>> {
         Box::pin(async move {
             let mut state = self.state.lock().expect("lock");
-            if state.facts.iter().any(|fact| {
-                matches!(
-                    fact,
-                    TurnFact::ToolCallStarted {
-                        deadline_class: event_records::ToolDeadline::Native,
-                        ..
-                    }
-                )
-            }) && let Some(steer) = state.steer_after_native_start.take()
-            {
-                state.steer.push(steer);
-            }
+            let started = |class: event_records::ToolDeadline| {
+                state.facts.iter().any(|fact| {
+                    matches!(fact, TurnFact::ToolCallStarted { deadline_class, .. }
+                        if *deadline_class == class)
+                })
+            };
+            let native = started(event_records::ToolDeadline::Native);
+            let script = started(event_records::ToolDeadline::TurnBudget);
+            let arrived = [
+                state.steer_after_native_start.take_if(|_| native),
+                state.steer_after_script_start.take_if(|_| script),
+            ];
+            state.steer.extend(arrived.into_iter().flatten());
             Ok(state.steer.iter().map(|s| s.item).collect())
         })
     }
@@ -1409,6 +1412,10 @@ impl agent::DelegatedTool for FakeScript {
                 let calls = vec![("read".to_owned(), "{}".to_owned()); count];
                 return log_script(&context, calls).await;
             }
+            if let Some(source) = source.strip_prefix("propose:") {
+                let plans = serde_json::from_str(source).expect("propose source");
+                return propose_script(&context, plans).await;
+            }
             let (source, abandon) = source
                 .strip_prefix("abandon:")
                 .map_or((source, false), |body| (body, true));
@@ -1437,6 +1444,31 @@ impl agent::DelegatedTool for FakeScript {
             Ok(ToolOutcome::new(AgentToolStatus::Ok, output))
         })
     }
+}
+/// Proposes every plan and reports the refusals. A plan named `fail` fails the script, one
+/// named `wait` waits for the end of the turn.
+async fn propose_script(
+    context: &agent::ScriptContext<'_>,
+    plans: Vec<(String, String)>,
+) -> Result<ToolOutcome, agent::Error> {
+    let Some(proposals) = context.proposals() else {
+        return Ok(ToolOutcome::new(AgentToolStatus::Ok, "no plans here"));
+    };
+    let mut log = Vec::new();
+    for (title, plan) in plans {
+        if title == "fail" {
+            let message = "it failed".to_owned();
+            return Ok(ToolOutcome::new(AgentToolStatus::Error { message }, ""));
+        }
+        if title == "wait" {
+            context.cancellation().cancelled().await;
+        }
+        log.push(match proposals.propose(&title, &plan) {
+            Ok(()) => "proposed".to_owned(),
+            Err(error) => error.message().to_owned(),
+        });
+    }
+    Ok(ToolOutcome::new(AgentToolStatus::Ok, log.join("\n")))
 }
 /// Submits every call, then reports refusals and results in the order they arrive.
 async fn log_script(

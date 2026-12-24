@@ -25,6 +25,7 @@ mod log;
 mod migration_snapshot;
 mod model_calls;
 mod open;
+mod plans;
 mod props;
 mod queue;
 mod rebuild;

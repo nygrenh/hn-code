@@ -239,6 +239,19 @@ pub trait ScriptStore: Send + Sync {
     fn stage(&self, op: StoreOp) -> Result<(), Error>;
 }
 
+/// Takes the plan a script proposes for the user to decide on. Open and object-safe.
+///
+/// A script only has it in a mode where the user expects a plan.
+pub trait ScriptProposals: Send + Sync {
+    /// Buffers a plan; the user sees it once the script succeeded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::InvalidRequest`] when the title or the text is blank or too long,
+    /// or when this script proposed a plan already. The buffer is unchanged on error.
+    fn propose(&self, title: &str, plan: &str) -> Result<(), Error>;
+}
+
 /// Whether printed text was kept.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum OutputWrite {
@@ -258,5 +271,6 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync + ?Sized>() {}
     assert_send_sync::<dyn BranchReads>();
     assert_send_sync::<dyn ScriptStore>();
+    assert_send_sync::<dyn ScriptProposals>();
     assert_send_sync::<dyn ScriptOutput>();
 };

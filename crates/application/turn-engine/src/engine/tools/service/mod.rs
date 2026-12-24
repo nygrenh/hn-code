@@ -3,10 +3,14 @@ use crate::prelude::*;
 
 use agent::{
     CallableSet, DelegatedTool, FORM_HEAD, FORM_LINE, KEPT_PREFIX, ReadLedger, ScriptContext,
-    ScriptOptions, ScriptPorts, ScriptSource, ToolOutcome, ToolPorts, re_exports::BoxFuture,
+    ScriptOptions, ScriptPorts, ScriptProposals, ScriptSource, ToolOutcome, ToolPorts,
+    re_exports::BoxFuture,
 };
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
-use session::re_exports::{FailureClass, ToolCallId};
+use session::{
+    PlanDraft,
+    re_exports::{FailureClass, Mode, ToolCallId},
+};
 use tokio::time::{Instant, sleep_until};
 
 use super::{
@@ -16,6 +20,7 @@ use super::{
     intake::{AbortReason, Intake, Latch, invalid},
     native,
     preview::PreviewOutput,
+    proposal::StagedPlan,
 };
 use crate::ScriptResources;
 
@@ -56,6 +61,8 @@ pub(super) struct ScriptEnd {
     pub(super) halt: Option<Halt>,
     pub(super) delivered: u32,
     pub(super) unconsumed_reads: u32,
+    /// The plan it proposed, which counts only if the parent succeeds.
+    pub(super) plan: Option<PlanDraft>,
 }
 
 /// Runs one started parent until the adapter returned and every child closed.
@@ -80,6 +87,7 @@ pub(super) async fn run(
     );
     let clock = Clock::new(run.budget_deadline);
     let printed = PreviewOutput::new(resources, parent);
+    let staged = StagedPlan::default();
     let grace = parts.stop_drain_deadline;
     let mut halt = None;
     // The adapter's return, and the latch it saw.
@@ -114,6 +122,7 @@ pub(super) async fn run(
                 reads: resources,
                 store: resources,
                 output: &printed,
+                proposals: (run.spec.mode == Mode::Plan).then_some(&staged as &dyn ScriptProposals),
                 files: resources.files(),
             },
             intake.token.clone(),
@@ -234,6 +243,7 @@ pub(super) async fn run(
         halt,
         delivered: intake.delivered(),
         unconsumed_reads: intake.unconsumed_reads(),
+        plan: staged.into_draft(),
     })
 }
 

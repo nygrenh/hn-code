@@ -2,10 +2,9 @@
 use crate::prelude::*;
 
 use session::{
-    ActorKey, CommandKindText, IDEMPOTENCY_RETENTION, IdempotencyOutcome, IdempotencyRecord,
-    IdempotencyRef,
+    ActorKey, IDEMPOTENCY_RETENTION, IdempotencyOutcome, IdempotencyRecord, IdempotencyRef,
 };
-use work_queue::{CommandDigest, CommandKind};
+use work_queue::CommandDigest;
 
 use crate::{
     SqliteSessionDb,
@@ -37,21 +36,12 @@ impl TryFrom<IdempotencyRow> for IdempotencyRecord {
             .command_digest
             .try_into()
             .map_err(|_length| corrupt(ENTITY, "command_digest"))?;
-        let command_kind = if row.command_kind == CommandKindText::RespondApproval.as_str() {
-            CommandKindText::RespondApproval
-        } else {
-            CommandKindText::Queue(text_from::<CommandKind>(
-                &row.command_kind,
-                ENTITY,
-                "command_kind",
-            )?)
-        };
         Ok(Self {
             reference: IdempotencyRef {
                 actor_key: ActorKey::from_bytes(actor_key),
                 key: bytes_from(&row.idempotency_key, ENTITY, "idempotency_key")?,
             },
-            command_kind,
+            command_kind: text_from(&row.command_kind, ENTITY, "command_kind")?,
             digest: CommandDigest::from_bytes(digest),
             item_id: optional_bytes_from(row.item_id.as_deref(), ENTITY, "item_id")?,
             outcome: IdempotencyOutcome::new(row.result).stored(ENTITY, "result")?,

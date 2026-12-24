@@ -12,9 +12,9 @@ use std::{
 use agent::{
     BranchReads, ByteRange, CallQuery, CallRow, CallState, CallableSet, CancelReason,
     DelegatedTool, KeptResult, OperationLedger, OperationSupervisor, OutputCapture, OutputHandle,
-    OutputWrite, RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptResult,
-    ScriptSource, ScriptStore, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
-    SubCallStatus, SubCallTicket, SubCalls, ToolOutcome,
+    OutputWrite, RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts,
+    ScriptProposals, ScriptResult, ScriptSource, ScriptStore, StoreKey, StoreOp, StoreValue,
+    SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket, SubCalls, ToolOutcome,
     re_exports::{BoxFuture, CancellationToken, SessionId, ToolCallId},
 };
 use agent_script::{ScriptTool, ScriptToolConfig, SessionOperations};
@@ -67,6 +67,10 @@ pub struct Engine {
     pub calls: Mutex<Vec<(CallRow, KeptResult)>>,
     /// What reads say is held; complete when unset.
     pub capture: Mutex<Option<OutputCapture>>,
+    /// Whether scripts may propose a plan.
+    pub plan_mode: bool,
+    /// Proposed plans, as title and text.
+    pub plans: Mutex<Vec<(String, String)>>,
 }
 
 impl Engine {
@@ -85,6 +89,8 @@ impl Engine {
             read_delay: Mutex::default(),
             calls: Mutex::default(),
             capture: Mutex::default(),
+            plan_mode: false,
+            plans: Mutex::default(),
         }
     }
 
@@ -266,6 +272,14 @@ impl ScriptStore for Engine {
     }
 }
 
+impl ScriptProposals for Engine {
+    fn propose(&self, title: &str, plan: &str) -> Result<(), agent::Error> {
+        let mut plans = self.plans.lock().unwrap();
+        plans.push((title.to_owned(), plan.to_owned()));
+        Ok(())
+    }
+}
+
 impl ScriptOutput for Engine {
     fn print(&self, text: &str) -> OutputWrite {
         self.output.lock().unwrap().push_str(text);
@@ -387,6 +401,7 @@ fn context_with<'a>(
             reads: engine,
             store: engine,
             output: engine,
+            proposals: if engine.plan_mode { Some(engine) } else { None },
             files: None,
         },
         cancellation,

@@ -11,7 +11,8 @@ use crate::{
     SqliteSessionDb,
     error::{corrupt, not_found},
     projection::{
-        read_blocks, read_messages, read_model_calls, read_root_view, read_tool_calls, select_turn,
+        read_blocks, read_messages, read_model_calls, read_plan_text, read_root_view,
+        read_tool_calls, select_turn,
     },
 };
 
@@ -55,9 +56,14 @@ impl SqliteSessionDb {
 
 async fn branch_turn(conn: &mut SqliteConnection, turn: TurnRecord) -> StoreResult<BranchTurn> {
     let id = turn.turn_id;
+    let plan = match turn.plan_id {
+        None => None,
+        Some(plan) => Some(read_plan_text(conn, plan).await?),
+    };
     Ok(BranchTurn {
         turn,
         covered_rounds: 0,
+        plan,
         messages: read_messages(conn, id).await?,
         blocks: read_blocks(conn, id).await?,
         tool_calls: read_tool_calls(conn, id).await?,

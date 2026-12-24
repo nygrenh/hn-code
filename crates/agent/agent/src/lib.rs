@@ -50,9 +50,9 @@ pub use delegated::{
     CaptureState, CorrelationKey, DelegatedTool, Dispatch, FORM_HEAD, FORM_LINE, KEPT_PREFIX,
     KeptCall, KeptResult, MAX_RANGE_BYTES, MAX_SCRIPT_OUTPUT_BYTES, MAX_SCRIPT_SOURCE_BYTES,
     MAX_SCRIPT_TIMEOUT, MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES, OutputCapture, OutputWrite,
-    RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptReport, ScriptSource,
-    ScriptStore, SourceSpan, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
-    SubCallStatus, SubCallTicket, SubCalls, ToolComposition,
+    RangeRead, ScriptContext, ScriptOptions, ScriptOutput, ScriptPorts, ScriptProposals,
+    ScriptReport, ScriptSource, ScriptStore, SourceSpan, StoreKey, StoreOp, StoreValue,
+    SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket, SubCalls, ToolComposition,
 };
 pub use detail::{MAX_PROVIDER_DETAIL_BYTES, ProviderDetail};
 pub use diff::{

@@ -623,8 +623,12 @@ pub(crate) async fn wait_calls(provider: &FakeProvider, calls: usize) {
 }
 
 pub(crate) async fn enqueue(handle: &SessionHandle, body: &str) -> ItemId {
+    enqueue_command(handle, turn_command(body)).await
+}
+
+pub(crate) async fn enqueue_command(handle: &SessionHandle, command: EnqueueCommand) -> ItemId {
     let request = EnqueueRequest {
-        command: turn_command(body),
+        command,
         by: device(),
         key: idempotency_key(),
         uploads: Vec::new(),

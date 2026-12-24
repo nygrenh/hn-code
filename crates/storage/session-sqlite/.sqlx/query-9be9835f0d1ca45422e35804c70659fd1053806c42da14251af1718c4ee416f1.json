@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO plan_decisions\n           (decided_seq, plan_id, leaf_turn_id, decision, start, start_item_id,\n            decided_by_kind, decided_by_device)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "9be9835f0d1ca45422e35804c70659fd1053806c42da14251af1718c4ee416f1"
+}

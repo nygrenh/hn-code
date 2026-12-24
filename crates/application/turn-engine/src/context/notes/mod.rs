@@ -1,4 +1,4 @@
-//! The notes a turn opens with: its mode, and how the turn before it ended.
+//! The notes a turn opens with: its mode, how the turn before it ended, and its plan.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -6,7 +6,9 @@
 use crate::prelude::*;
 
 use agent::ChatMessage;
-use session::re_exports::Mode;
+use session::{PlanText, re_exports::Mode};
+
+use super::root::plan_text;
 
 /// Between a note and the text after it.
 const SEPARATOR: &str = "\n\n";
@@ -20,19 +22,34 @@ pub(super) const fn mode_note(mode: Mode) -> &'static str {
         }
         Mode::Plan => {
             "[Note from the system: the mode is now \"Plan first\". Investigate with read-only \
-             tools. Changes to files and commands are refused. When you know enough, answer with \
-             one concrete plan, then stop and wait for the user. Do not start the work, and do \
-             not ask for permission to start.\n\
+             tools. Changes to files and commands are refused. When you know enough, call \
+             propose_plan(title, plan) once, alone in its script, then end your answer with one or \
+             two sentences. The plan may be at most 24576 bytes. Do not repeat the plan in the \
+             answer, and do not ask for permission to start; the user decides in the app.\n\
              A good plan lets someone else do the work without asking you: the goal, the changes \
              and where they go, the order, how to check the result, and what you assumed. Facts \
              you can look up are not questions. If a choice is really the user's, ask it instead \
              of proposing a plan.\n\
-             If the user wants changes, answer with a complete new plan.]"
+             If the user wants changes, propose a complete new plan.]"
         }
         Mode::Ask => {
             "[Note from the system: the mode is now \"Answer questions\". Read and answer. \
              Changes to files and commands are refused.]"
         }
+    }
+}
+
+/// What a turn that carries out a plan is told. The plan is left out when it is in the root.
+pub(super) fn plan_note(plan: Option<&PlanText>) -> String {
+    let place = if plan.is_some() { "below" } else { "above" };
+    let note = format!(
+        "[Note from the system: the user accepted the plan {place}. Carry it out. The project may \
+         have changed since the plan was made, so check before you edit. If the plan turns out to \
+         be wrong, say so and stop before doing something different.]"
+    );
+    match plan {
+        Some(plan) => format!("{note}{SEPARATOR}{}", plan_text(plan)),
+        None => note,
     }
 }
 

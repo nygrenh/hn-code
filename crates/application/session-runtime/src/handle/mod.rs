@@ -14,10 +14,12 @@ use crate::{Inbox, IndexWatch, StatusWatch, SubscribeRequest, Subscription};
 
 pub use approval::{ApprovalResponded, RespondApprovalRequest};
 pub use blobs::{BlobsCollected, CollectBlobsRequest};
+pub use proposal::{PlanOutcome, PlanRefusal, PlanResponded, RespondPlanRequest};
 pub use queue::{EditRequest, Edited, RetryRequest};
 
 mod approval;
 mod blobs;
+mod proposal;
 mod queue;
 
 /// Enqueue a work item (work inbox).
@@ -105,6 +107,7 @@ pub(crate) enum Control {
     SetTitle(SetTitleRequest, Reply<TitleAccepted>),
     Subscribe(SubscribeRequest, Reply<Subscription>),
     RespondApproval(Box<RespondApprovalRequest>, Reply<ApprovalResponded>),
+    RespondPlan(Box<RespondPlanRequest>, Reply<PlanResponded>),
     ReadApproval(
         session::re_exports::ApprovalId,
         Reply<Option<session::ApprovalRecord>>,

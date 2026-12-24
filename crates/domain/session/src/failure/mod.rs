@@ -4,6 +4,8 @@ use crate::prelude::*;
 use event_records::ApprovalOutcome;
 use work_queue::ItemRevision;
 
+use crate::PlanConflict;
+
 text_enum!(
     /// What an error is about.
     SessionEntity, "entity" {
@@ -17,6 +19,8 @@ text_enum!(
         Turn = "turn",
         /// `context_roots`.
         ContextRoot = "context_root",
+        /// `plans` and `plan_decisions`.
+        Plan = "plan",
         /// `messages`.
         Message = "message",
         /// `blocks`.
@@ -63,6 +67,8 @@ pub enum ConflictCurrent {
     Approval(ApprovalOutcome),
     /// The item's current revision.
     ItemRevision(ItemRevision),
+    /// Why a plan cannot be answered.
+    Plan(PlanConflict),
 }
 
 text_enum!(
@@ -92,9 +98,25 @@ text_enum!(
         SupersedesDifferentParent = "supersedes_different_parent",
         /// `TurnStarted` names another context start than its place in the tree gives.
         ContextStartMismatch = "context_start_mismatch",
-        /// `TurnStarted` names another plan than the turn it replaces, a plan of its
-        /// own, or a summary carries a plan no covered turn carried out.
+        /// `TurnStarted` names another plan than the turn it replaces, a summary carries
+        /// a plan no covered turn carried out, or a plan names the wrong older version.
         PlanMismatch = "plan_mismatch",
+        /// A turn carries out a plan that was not accepted at its parent.
+        PlanNotAccepted = "plan_not_accepted",
+        /// A plan is proposed outside "Plan first".
+        PlanOutsidePlanMode = "plan_outside_plan_mode",
+        /// A plan id was used before.
+        DuplicatePlan = "duplicate_plan",
+        /// A plan without the success of the script that proposed it.
+        PlanWithoutScript = "plan_without_script",
+        /// The decision names no plan.
+        UnknownPlan = "unknown_plan",
+        /// The plan is off the branch, superseded, carried out, or already rejected.
+        PlanNotOpen = "plan_not_open",
+        /// An accepted plan without the queued item that carries it out.
+        PlanWithoutStart = "plan_without_start",
+        /// A message without text or attachments in a turn that carries out no plan.
+        EmptyUserMessage = "empty_user_message",
         /// A turn starts fresh from a plan without that plan's root in its transaction.
         MissingPlanRoot = "missing_plan_root",
         /// A plan root outside the start of a turn that names it.

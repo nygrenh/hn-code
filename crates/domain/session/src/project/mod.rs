@@ -9,10 +9,10 @@ use work_queue::{Actor, ApprovalTimeout, Effects, FailureClass, Mode, Title};
 
 use crate::{
     AllowRuleRecord, ApprovalRecord, ApprovalResolved, BlockRecord, BlockState, ContextRootRecord,
-    ContextStart, MessageRecord, ModelCallCompleted, ModelCallRecord, SessionCreated, SessionKey,
-    SessionState, TitleSource, ToolCallCompleted, ToolCallRecord, TurnEnd, TurnFinished,
-    TurnRecord, TurnState, WorkspaceActionFinished, WorkspaceActionRecord,
-    convert::actor_from_record, failure::violated, state::turn_end_state,
+    ContextStart, MessageRecord, ModelCallCompleted, ModelCallRecord, PlanDecisionRecord,
+    PlanRecord, SessionCreated, SessionKey, SessionState, TitleSource, ToolCallCompleted,
+    ToolCallRecord, TurnEnd, TurnFinished, TurnRecord, TurnState, WorkspaceActionFinished,
+    WorkspaceActionRecord, convert::actor_from_record, failure::violated, state::turn_end_state,
 };
 
 mod changes;
@@ -79,6 +79,10 @@ pub enum ProjectionChange {
     },
     /// Inserts `context_roots` and `context_root_messages`.
     ContextRootInserted(Box<ContextRootRecord>),
+    /// Inserts `plans`.
+    PlanInserted(Box<PlanRecord>),
+    /// Inserts `plan_decisions`.
+    PlanDecisionInserted(PlanDecisionRecord),
     /// Finishes `turns`.
     TurnEnded(Box<TurnEnded>),
     /// Inserts `messages` and `message_attachments`.

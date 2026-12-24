@@ -10,16 +10,17 @@ use event_records::{
 use hn_code_session::{
     ActiveBranchSet, AllowRule, AllowRuleAdded, Anchor, ApprovalRequested, ApprovalResolution,
     ApprovalResolved, BlockAborted, BlockCompleted, BlockStarted, ContextRoot, ContextRootCreated,
-    ContextRootSelected, ErrorKind, KeptMessage, ModelCallCompleted, ModelCallStarted, PolicySet,
-    Recovered, RootHead, RootPlace, RootSeed, SessionCreated, SessionEvent, SteerDelivered,
-    StopApplied, StopRequested, SummaryMethod, SummaryRun, TitleSet, TitleSource,
-    ToolCallCompleted, ToolCallRequested, ToolCallStarted, ToolDecision, TurnEnd, TurnFinished,
-    TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished,
-    WorkspaceActionStarted,
+    ContextRootSelected, ErrorKind, KeptMessage, ModelCallCompleted, ModelCallStarted, PlanDecided,
+    PlanDecision, PlanDraft, PlanProposed, PolicySet, Recovered, RootHead, RootPlace, RootSeed,
+    SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested, SummaryMethod,
+    SummaryRun, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
+    ToolDecision, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd,
+    WorkspaceActionFinished, WorkspaceActionStarted,
     re_exports::{
         AllowMatcher, AllowRuleTool, ApprovalId, ApprovalTimeout, AttemptId, BlobDigest, BlockId,
         ContextRootId, Effect, Effects, EventId, FailureClass, InterruptReason, ItemId, MessageId,
-        Mode, PlanId, RuleId, RulePattern, SummaryId, Timestamp, Title, ToolCallId, TurnId,
+        Mode, PlanId, PlanStart, RuleId, RulePattern, SummaryId, Timestamp, Title, ToolCallId,
+        TurnId,
     },
 };
 
@@ -49,6 +50,57 @@ fn blob_content() -> Content {
     Content::Blob {
         blob: blob(),
         preview: text("x"),
+    }
+}
+
+fn plan_proposed() -> PlanProposed {
+    PlanProposed {
+        plan_id: PlanId::from_bytes([1; 16]),
+        turn_id: turn(1),
+        tool_call_id: ToolCallId::from_bytes([1; 16]),
+        revises: Some(PlanId::from_bytes([2; 16])),
+        draft: PlanDraft::new("title", "body").unwrap(),
+    }
+}
+
+fn plan_decided(decision: PlanDecision) -> PlanDecided {
+    PlanDecided {
+        plan_id: PlanId::from_bytes([1; 16]),
+        leaf_turn_id: turn(1),
+        decision,
+    }
+}
+
+#[test]
+fn a_plan_without_text_or_with_half_a_decision_is_refused() {
+    let mut body = records::PlanProposed::try_from(plan_proposed()).unwrap();
+    body.title = text(" ");
+    let error = PlanProposed::try_from(body).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidEvent { field: "plan" });
+    let accepted = plan_decided(PlanDecision::Accepted {
+        start: PlanStart::Fresh,
+        item: item(2),
+    });
+    let accepted = records::PlanDecided::try_from(accepted).unwrap();
+    let rejected = records::PlanDecided {
+        decision: records::PlanDecision::Rejected,
+        ..accepted.clone()
+    };
+    let no_item = records::PlanDecided {
+        start_item_id: None,
+        ..accepted.clone()
+    };
+    let no_start = records::PlanDecided {
+        start: None,
+        ..accepted.clone()
+    };
+    let unknown = records::PlanDecided {
+        decision: records::PlanDecision::Unknown(9),
+        ..accepted
+    };
+    for body in [rejected, no_item, no_start, unknown] {
+        let error = PlanDecided::try_from(body).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidEvent { field: "decision" });
     }
 }
 
@@ -492,6 +544,18 @@ fn every_event() -> Vec<SessionEvent> {
             item_id: item(1),
         }
         .into(),
+        plan_proposed().into(),
+        plan_decided(PlanDecision::Rejected).into(),
+        plan_decided(PlanDecision::Accepted {
+            start: PlanStart::Continue,
+            item: item(2),
+        })
+        .into(),
+        plan_decided(PlanDecision::Accepted {
+            start: PlanStart::Fresh,
+            item: item(2),
+        })
+        .into(),
         Recovered {
             reason: RecoveryReason::Crash,
             prior_fence: 3,
@@ -505,7 +569,7 @@ fn every_event() -> Vec<SessionEvent> {
 fn every_kind_round_trips_through_canonical_bytes() {
     let events = every_event();
     let kinds: std::collections::BTreeSet<_> = events.iter().map(|event| event.kind()).collect();
-    assert_eq!(kinds.len(), 27, "every registered kind is covered");
+    assert_eq!(kinds.len(), 29, "every registered kind is covered");
     for event in events {
         let body = EventBody::try_from(event.clone()).unwrap();
         let meta = RecordMeta {

@@ -21,6 +21,7 @@ mod feed;
 mod fixtures;
 mod live;
 mod locks;
+mod plans;
 mod queue;
 mod recovery;
 mod replay;

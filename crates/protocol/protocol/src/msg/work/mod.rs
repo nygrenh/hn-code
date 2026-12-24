@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::types::{Replayed, TurnOverrides};
 
 pub use item::{
-    EditAndResendItem, ExecuteItem, MAX_APPROVAL_TIMEOUT_S, MIN_APPROVAL_TIMEOUT_S, ProfileChoice,
-    RegenerateItem, SetActiveBranchItem, SetPolicyItem, SetTitleItem, StopItem, StopScope,
-    TimeoutChoice, TurnItem,
+    CarryOutPlanItem, EditAndResendItem, ExecuteItem, MAX_APPROVAL_TIMEOUT_S,
+    MIN_APPROVAL_TIMEOUT_S, ProfileChoice, RegenerateItem, SetActiveBranchItem, SetPolicyItem,
+    SetTitleItem, StopItem, StopScope, TimeoutChoice, TurnItem,
 };
 pub use summary::{LaneW, WorkItemPayload, WorkItemSummary};
 

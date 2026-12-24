@@ -86,8 +86,10 @@ enum Rooted {
         keeps: bool,
         carries: bool,
     },
-    /// The next turn starts fresh from a plan.
-    Fresh,
+    /// The next turn carries out a plan, from a root of its own or not.
+    Plan {
+        fresh: bool,
+    },
 }
 
 fn plan() -> impl Strategy<Value = Plan> {
@@ -147,7 +149,7 @@ fn rooted() -> impl Strategy<Value = Rooted> {
         2 => (0_usize..6, any::<bool>(), any::<bool>()).prop_map(|(back, keeps, carries)| {
             Rooted::Summary { back, keeps, carries }
         }),
-        1 => Just(Rooted::Fresh),
+        2 => any::<bool>().prop_map(|fresh| Rooted::Plan { fresh }),
     ]
 }
 
@@ -270,6 +272,10 @@ struct Session {
     /// The root in effect.
     root: Option<RootView>,
     made: u8,
+    /// The plan the next turn carries out.
+    start: Option<PlanText>,
+    /// The latest plan a turn carried out.
+    carried: Option<PlanText>,
 }
 
 impl Session {
@@ -277,7 +283,18 @@ impl Session {
         let turn_id = TurnId::from_bytes([number as u8 + 1; 16]);
         let parent = self.turns.last();
         let mut turn = user_turn(turn_id, &format!("message {number}"));
-        turn.turn.mode = plan.mode;
+        let start = self.start.take();
+        // Accepting a plan switches to "Do the work".
+        let mode = start.as_ref().map_or(plan.mode, |_| Mode::Agent);
+        turn.turn.mode = mode;
+        if let Some(start) = start {
+            turn.turn.plan_id = Some(start.plan_id);
+            turn.plan = Some(start.clone());
+            self.carried = Some(start);
+            if number.is_multiple_of(2) {
+                turn.messages[0].content = text("");
+            }
+        }
         turn.turn.parent_turn_id = parent.map(|parent| parent.turn.turn_id);
         if let Some(long) = plan.blob {
             let size = if long { 1024 * 1024 + 9 } else { 30_000 };
@@ -303,7 +320,7 @@ impl Session {
             };
             self.summary(anchor, plan.reasons, false)
         });
-        let port = FakePort::with_mode("", plan.mode);
+        let port = FakePort::with_mode("", mode);
         port.edit(|state| {
             state.current = Some(turn);
             state.older.clone_from(&self.turns);
@@ -331,7 +348,7 @@ impl Session {
         }
         let mut provider = FakeProvider::new(scripts);
         provider.caps = caps;
-        let mut spec = spec(plan.mode, TurnConfig::default());
+        let mut spec = spec(mode, TurnConfig::default());
         spec.turn_id = turn_id;
         // Nothing may be trimmed.
         spec.budget = ContextBudget::new(agent::MAX_CHAT_REQUEST_BYTES as u64);
@@ -378,14 +395,18 @@ impl Session {
                 let anchor = places[places.len() - 1 - back.min(places.len() - 1)];
                 self.root = Some(self.summary(anchor, keeps, carries));
             }
-            Rooted::Fresh => {
+            Rooted::Plan { fresh } => {
                 let id = self.root_id();
-                self.root = Some(RootView {
-                    id,
-                    anchor: Anchor::Turn(turn_id),
-                    text: RootText::Plan(plan_text()),
-                    kept: Vec::new(),
-                });
+                let plan = plan_text(self.made);
+                if fresh {
+                    self.root = Some(RootView {
+                        id,
+                        anchor: Anchor::Turn(turn_id),
+                        text: RootText::Plan(plan.clone()),
+                        kept: Vec::new(),
+                    });
+                }
+                self.start = Some(plan);
             }
         }
     }
@@ -408,7 +429,7 @@ impl Session {
         ContextRootId::from_bytes([self.made; 16])
     }
 
-    /// A summary up to `anchor` that may keep the first message, cut, and carry a plan.
+    /// A summary up to `anchor` that may keep the first message, cut, and carry the plan.
     fn summary(&mut self, anchor: Anchor, keeps: bool, carries: bool) -> RootView {
         let first = self.turns.first().and_then(|turn| turn.messages.first());
         let kept = first.filter(|_| keeps).map(|message| KeptText {
@@ -420,16 +441,16 @@ impl Session {
             anchor,
             text: RootText::Summary {
                 text: text("what happened"),
-                carried_plan: carries.then(plan_text),
+                carried_plan: self.carried.clone().filter(|_| carries),
             },
             kept: kept.into_iter().collect(),
         }
     }
 }
 
-fn plan_text() -> PlanText {
+fn plan_text(number: u8) -> PlanText {
     PlanText {
-        plan_id: PlanId::from_bytes([1; 16]),
+        plan_id: PlanId::from_bytes([number; 16]),
         title: "Tidy up".to_owned(),
         body: "Do it.".to_owned(),
     }
@@ -480,7 +501,7 @@ proptest! {
                 let id = roots[1].expect("no root is undone").to_string();
                 let summary = format!("<summary {id}>");
                 let opens = matches!(&after[0], ChatMessage::User { text }
-                    if text.contains(&summary) || text.contains("accepted the plan below"));
+                    if text.contains(&summary) || text.starts_with("[The plan the user accepted]"));
                 prop_assert!(opens, "the new root opens the request");
                 continue;
             }

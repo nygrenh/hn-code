@@ -40,6 +40,10 @@ impl SessionActor {
                 let result = self.respond_approval(*request).await;
                 respond(reply, result)
             }
+            Control::RespondPlan(request, reply) => {
+                let result = self.respond_plan(*request).await;
+                respond(reply, result)
+            }
             Control::ReadApproval(approval, reply) => {
                 let result = self.approval_row(approval).await;
                 respond(reply, result)

@@ -33,6 +33,8 @@ pub enum RuntimeEntity {
     Blob,
     /// An approval.
     Approval,
+    /// A plan.
+    Plan,
 }
 
 impl Error {

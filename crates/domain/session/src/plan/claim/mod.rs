@@ -1,18 +1,21 @@
 //! Claiming a turn: parent resolution and the claim transaction (S3-1 §2.6).
 use crate::prelude::*;
 
-use event_records::{BoundedText, BranchCause};
+use std::num::NonZeroU32;
+
+use event_records::{BoundedText, BoundedVec, BranchCause};
 use id_base::{ItemId, PlanId, ProfileId, TurnId};
 use time_base::Timestamp;
 use work_queue::{
-    Actor, Attribution, FailureClass, FinishOutcome, ItemPayload, TurnMessage, TurnPayload,
-    WorkItem,
+    Actor, Attribution, CarryOutPlan, FailureClass, FinishOutcome, ItemPayload, PlanNote,
+    PlanStart, TurnMessage, TurnPayload, WorkItem,
 };
 
 use crate::{
-    ActiveBranchSet, ContextStart, IdSource, PlannedCommit, ResolvedMessage, Session,
-    SteerDelivered, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage,
-    convert::queue_error,
+    ActiveBranchSet, Anchor, ContextRoot, ContextRootCreated, ContextStart, IdSource, PlanConflict,
+    PlannedCommit, ResolvedMessage, RootHead, RootPlace, RootSeed, Session, SteerDelivered,
+    TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, convert::queue_error,
+    tree::PlanTurn,
 };
 
 /// Where a claimed turn goes in the tree.
@@ -37,6 +40,8 @@ pub enum MessageSource<'a> {
     Payload(&'a TurnMessage),
     /// The stored user message of this turn (`SessionDb::user_message`), for regenerate.
     OriginalOf(TurnId),
+    /// What the user added when accepting a plan. Without it the message is empty.
+    PlanNote(Option<&'a PlanNote>),
 }
 
 /// The profile a claim resolved through the catalog.
@@ -70,13 +75,20 @@ impl Session {
     /// of the turn they replace, and supersede it. A retried item is `Retry` whatever kind
     /// it repeats, naming the turn the retried item ran; when the original ran no turn,
     /// the retry is placed as its own kind. A turn that replaces another also starts from the
-    /// same context and plan; a plain turn continues from the leaf's context.
+    /// same context and plan; a plain turn continues from the leaf's context. A turn that
+    /// carries out a plan continues the leaf too, and a fresh start mints its root id.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] for a replaced turn that does not exist, and
-    /// [`ErrorKind::InvalidValue`] for an item that does not start a turn.
-    pub fn placement(&self, item: &WorkItem) -> Result<TurnPlacement, Error> {
+    /// [`ErrorKind::NotFound`] for a replaced turn that does not exist,
+    /// [`ErrorKind::Conflict`] with [`PlanConflict::LeafMoved`] when a plan was not accepted
+    /// for this leaf and start, [`ErrorKind::InvalidValue`] for an item that does not start
+    /// a turn, and the errors of `ids`.
+    pub fn placement(
+        &self,
+        item: &WorkItem,
+        ids: &mut dyn IdSource,
+    ) -> Result<TurnPlacement, Error> {
         let tree = self.state.tree();
         let leaf = tree.active_leaf();
         let missing = || {
@@ -98,7 +110,8 @@ impl Session {
                 ItemPayload::Turn(
                     TurnPayload::Turn(_)
                     | TurnPayload::Regenerate { .. }
-                    | TurnPayload::EditAndResend { .. },
+                    | TurnPayload::EditAndResend { .. }
+                    | TurnPayload::CarryOutPlan(_),
                 ),
             ) => {
                 let lineage = TurnLineage::Retry {
@@ -107,7 +120,9 @@ impl Session {
                 };
                 (turn.parent_turn_id, lineage)
             }
-            (None, ItemPayload::Turn(TurnPayload::Turn(_))) => (leaf, TurnLineage::New),
+            (None, ItemPayload::Turn(TurnPayload::Turn(_) | TurnPayload::CarryOutPlan(_))) => {
+                (leaf, TurnLineage::New)
+            }
             (None, ItemPayload::Turn(TurnPayload::Regenerate { turn })) => (
                 replaced(*turn)?.parent_turn_id,
                 TurnLineage::Regenerate { supersedes: *turn },
@@ -123,13 +138,36 @@ impl Session {
                 ));
             }
         };
-        let (start, plan_id) = tree.inherited_start(parent, lineage, None)?;
+        let work = match (lineage, item.payload()) {
+            (TurnLineage::New, ItemPayload::Turn(TurnPayload::CarryOutPlan(work))) => {
+                Some(self.plan_turn(work, ids)?)
+            }
+            _ => None,
+        };
+        let (start, plan_id) = tree.inherited_start(parent, lineage, work)?;
         Ok(TurnPlacement {
             parent,
             lineage,
             branch_start: parent != leaf,
             start,
             plan_id,
+        })
+    }
+
+    /// The work of an accepted plan, unless the conversation changed since the decision.
+    fn plan_turn(&self, work: &CarryOutPlan, ids: &mut dyn IdSource) -> Result<PlanTurn, Error> {
+        let tree = self.state.tree();
+        if tree.active_leaf() != Some(work.leaf)
+            || tree.accepted_start(work.plan, work.leaf) != Some(work.start)
+        {
+            return Err(super::proposal::conflict(PlanConflict::LeafMoved));
+        }
+        Ok(PlanTurn {
+            plan: work.plan,
+            new_root: match work.start {
+                PlanStart::Continue => None,
+                PlanStart::Fresh => Some(ids.context_root_id()?),
+            },
         })
     }
 
@@ -142,11 +180,15 @@ impl Session {
             ItemPayload::Turn(TurnPayload::Regenerate { turn }) => {
                 Some(MessageSource::OriginalOf(*turn))
             }
+            ItemPayload::Turn(TurnPayload::CarryOutPlan(work)) => {
+                Some(MessageSource::PlanNote(work.note.as_ref()))
+            }
             _ => None,
         }
     }
 
-    /// Plans a claim: `TurnStarted`, `UserMessage`, `ActiveBranchSet` on a branch start, and
+    /// Plans a claim: `TurnStarted`, `UserMessage`, `ActiveBranchSet` on a branch start,
+    /// `ContextRootCreated` for a fresh start from a plan, and
     /// `TurnFinished{failed: no_profile}` without a model, with the item's change.
     ///
     /// # Errors
@@ -172,7 +214,7 @@ impl Session {
                 "no such live queue item"
             )
         })?;
-        let placement = self.placement(row)?;
+        let placement = self.placement(row, ids)?;
         let submitter = row.submitted().by;
         let mode = row.overrides().mode.unwrap_or(self.state.policy().mode());
         let turn_id = ids.turn_id()?;
@@ -224,6 +266,10 @@ impl Session {
                 },
             )?;
         }
+        if let Some(root) = self.plan_root(&placement, turn_id) {
+            let event = ContextRootCreated { root, run: None };
+            builder.event(ids.event_id()?, Actor::Master, event)?;
+        }
         if failed {
             builder.event(
                 ids.event_id()?,
@@ -257,6 +303,29 @@ impl Session {
             builder.queue(self.queue.claim(item, master).map_err(queue_error)?);
         }
         builder.finish()
+    }
+
+    /// The root a turn's commit creates when it starts fresh from its plan.
+    fn plan_root(&self, placement: &TurnPlacement, turn: TurnId) -> Option<ContextRoot> {
+        let tree = self.state.tree();
+        let id = placement
+            .start
+            .root
+            .filter(|root| tree.root(*root).is_none())?;
+        let parent = tree.turn(placement.parent?)?;
+        Some(ContextRoot {
+            head: RootHead {
+                id,
+                previous: parent.exit.root,
+                place: RootPlace::BeforeRound {
+                    turn,
+                    round: NonZeroU32::MIN,
+                },
+                anchor: Anchor::Turn(parent.turn_id),
+            },
+            seed: RootSeed::Plan(placement.plan_id?),
+            kept: BoundedVec::empty(),
+        })
     }
 
     /// Plans the steer boundary: `SteerDelivered` per pending steer item, in lane order.

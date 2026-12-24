@@ -299,12 +299,15 @@ fn the_idempotency_row_travels_in_the_commands_commit() {
         .set_title(item, title, by, Some(record.clone()), &mut harness.ids)
         .unwrap();
     assert_eq!(plan.commit().idempotency(), Some(&record));
-    assert_eq!(
-        CommandKindText::RespondApproval.as_str(),
-        "respond_approval"
-    );
-    assert_eq!(
-        CommandKindText::Queue(CommandKind::Stop).as_str(),
-        CommandKind::Stop.as_str()
-    );
+    for (kind, text) in [
+        (CommandKindText::RespondApproval, "respond_approval"),
+        (CommandKindText::DecidePlan, "decide_plan"),
+        (
+            CommandKindText::Queue(CommandKind::Stop),
+            CommandKind::Stop.as_str(),
+        ),
+    ] {
+        assert_eq!(kind.as_str(), text);
+        assert_eq!(text.parse::<CommandKindText>().unwrap(), kind);
+    }
 }

@@ -167,6 +167,18 @@ fn details_distinguish_not_found_conflict_and_precondition() {
             entity: NotFoundEntity::SESSION
         })
     );
+    let (_, detail) = map(
+        session(Session::NotFound {
+            entity: RuntimeEntity::Plan,
+        }),
+        Kind::STOP,
+    );
+    assert_eq!(
+        detail,
+        Some(ErrorDetail::NotFound {
+            entity: NotFoundEntity::PLAN
+        })
+    );
     let (_, detail) = map(session(Session::IdempotencyConflict), Kind::STOP);
     assert_eq!(
         detail,

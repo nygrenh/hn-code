@@ -129,6 +129,16 @@ fn payload(builder: &mut CommandDigestBuilder, value: &ItemPayload) {
         ItemPayload::Turn(TurnPayload::SetActiveBranch { leaf }) => {
             builder.bytes(leaf.as_bytes());
         }
+        ItemPayload::Turn(TurnPayload::CarryOutPlan(work)) => {
+            builder
+                .bytes(work.plan.as_bytes())
+                .bytes(work.leaf.as_bytes())
+                .text(work.start.as_str());
+            match &work.note {
+                Some(note) => builder.text(note.as_str()),
+                None => builder.absent(),
+            };
+        }
         ItemPayload::Workspace(command) => execute(builder, command),
         ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
             builder.bytes(from_turn.as_bytes());

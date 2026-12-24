@@ -8,6 +8,7 @@ use std::{
 };
 
 use id_base::{ContextRootId, MessageId, PlanId, TurnId};
+use work_queue::PlanStart;
 
 use crate::{
     Anchor, AutoHold, ContextStart, KeptMessage, MessagePlace, RootHead, TurnLineage, TurnRecord,
@@ -21,11 +22,12 @@ pub(super) struct Roots {
     messages: Arc<BTreeMap<MessageId, MessagePlace>>,
 }
 
-/// A plan a new turn starts fresh from, and the root its commit creates for it.
+/// An accepted plan a new turn carries out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct FreshStart {
+pub(crate) struct PlanTurn {
     pub(crate) plan: PlanId,
-    pub(crate) root: ContextRootId,
+    /// The root its commit creates, when the turn reads only the plan.
+    pub(crate) new_root: Option<ContextRootId>,
 }
 
 /// What a selection leaves a turn with.
@@ -44,30 +46,40 @@ impl TurnTree {
     /// What a turn placed at `parent` starts from, with the plan it carries out.
     ///
     /// A replacement starts like the turn it replaces, however that ended. Any other turn
-    /// continues from its parent's exit and carries out no plan, unless it starts fresh
-    /// from one after that parent.
+    /// continues from its parent's exit, unless it carries out a plan accepted there for a
+    /// fresh start: then it begins with a new root for that plan.
     pub(crate) fn inherited_start(
         &self,
         parent: Option<TurnId>,
         lineage: TurnLineage,
-        fresh: Option<FreshStart>,
+        work: Option<PlanTurn>,
     ) -> Result<(ContextStart, Option<PlanId>), Error> {
+        let mismatch = || violated(ValidationRule::ContextStartMismatch);
         let replaced = lineage.supersedes().and_then(|turn| self.turn(turn));
+        if let Some(replaced) = replaced {
+            return match work {
+                None => Ok((replaced.entry, replaced.plan_id)),
+                Some(_) => Err(mismatch()),
+            };
+        }
         let parent = parent.and_then(|parent| self.turn(parent));
-        match (replaced, fresh) {
-            (Some(replaced), None) => Ok((replaced.entry, replaced.plan_id)),
-            (None, None) => Ok((
-                parent.map_or_else(ContextStart::default, |it| it.exit),
-                None,
-            )),
-            (None, Some(fresh)) if parent.is_some() && self.root(fresh.root).is_none() => Ok((
+        let continued = parent.map_or_else(ContextStart::default, |it| it.exit);
+        let Some(PlanTurn { plan, new_root }) = work else {
+            return Ok((continued, None));
+        };
+        let accepted = parent
+            .and_then(|parent| self.accepted_start(plan, parent.turn_id))
+            .ok_or_else(|| violated(ValidationRule::PlanNotAccepted))?;
+        match (accepted, new_root) {
+            (PlanStart::Continue, None) => Ok((continued, Some(plan))),
+            (PlanStart::Fresh, Some(root)) if self.root(root).is_none() => Ok((
                 ContextStart {
-                    root: Some(fresh.root),
+                    root: Some(root),
                     hold: AutoHold::None,
                 },
-                Some(fresh.plan),
+                Some(plan),
             )),
-            (_, Some(_)) => Err(violated(ValidationRule::ContextStartMismatch)),
+            _ => Err(mismatch()),
         }
     }
 
@@ -167,11 +179,6 @@ impl TurnTree {
         let last = anchor.round().map_or(last, NonZeroU32::get);
         path.map(|turn| u64::from(turn.rounds))
             .fold(u64::from(last), u64::saturating_add)
-    }
-
-    /// Whether `turn` or a turn before it carried out `plan`.
-    pub(crate) fn carries_plan(&self, turn: TurnId, plan: PlanId) -> bool {
-        self.ancestry(turn).any(|turn| turn.plan_id == Some(plan))
     }
 
     /// Checks that `kept` lie in the range `anchor` covers, in order and without repeats.

@@ -196,6 +196,8 @@ pub enum StateOperation {
     ReadOutput,
     Recall,
     RecentCalls,
+    /// `key` is the title, `value` the text.
+    ProposePlan,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum TerminalStatus {

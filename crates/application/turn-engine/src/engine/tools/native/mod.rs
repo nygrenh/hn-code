@@ -112,6 +112,7 @@ pub(super) async fn lifecycle(
             child_digest: None,
             capture,
             store_manifest: None,
+            plan: None,
         })
         .await?;
     // An abandoned ticket counts as undelivered.

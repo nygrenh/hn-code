@@ -12,10 +12,11 @@ use crate::{
     ToolDecision, ToolPhase, TurnEnd, TurnLineage, TurnStarted,
     failure::violated,
     state::{FollowUp, RunningTurn},
-    tree::FreshStart,
+    tree::PlanTurn,
 };
 
 mod context;
+mod plan;
 
 /// Most blocks open at once in one turn.
 const MAX_OPEN_BLOCKS: usize = 4;
@@ -30,10 +31,10 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             }
             Ok(())
         }
-        Event::TitleSet(_)
-        | Event::StopApplied(_)
-        | Event::Recovered(_)
-        | Event::UserMessage(_) => Ok(()),
+        Event::TitleSet(_) | Event::StopApplied(_) | Event::Recovered(_) => Ok(()),
+        Event::UserMessage(event) => plan::check_message(state, event),
+        Event::PlanProposed(event) => plan::check_proposed(state, event),
+        Event::PlanDecided(event) => plan::check_decided(state, event),
         Event::PolicySet(event) => state.policy().check_set(event),
         Event::AllowRuleAdded(event) => {
             let remembered = event
@@ -469,7 +470,7 @@ fn check_genesis(state: &SessionState, event: &Event) -> Result<(), Error> {
     }
 }
 
-/// A `TurnStarted`'s follow-ups come next, in order; elsewhere those events are refused.
+/// Required follow-ups come next, in order; elsewhere those events are refused.
 fn check_follow_up(state: &SessionState, event: &Event) -> Result<(), Error> {
     match (state.follow_up(), event) {
         (Some(FollowUp::UserMessage(turn)), Event::UserMessage(event)) if event.turn_id == turn => {
@@ -496,6 +497,11 @@ fn check_follow_up(state: &SessionState, event: &Event) -> Result<(), Error> {
                         ..
                     }
                 ) =>
+        {
+            Ok(())
+        }
+        (Some(FollowUp::PlanScript(call)), Event::ToolCallCompleted(event))
+            if plan::completes(event, call) =>
         {
             Ok(())
         }
@@ -543,14 +549,15 @@ fn check_turn_started(state: &SessionState, event: &TurnStarted) -> Result<(), E
             return Err(violated(ValidationRule::SupersedesDifferentParent));
         }
     }
-    // A plan and a root nobody has made yet: the turn starts fresh from that plan.
-    let fresh = match (event.lineage, event.plan_id, event.start.root) {
-        (TurnLineage::New, Some(plan), Some(root)) if tree.root(root).is_none() => {
-            Some(FreshStart { plan, root })
-        }
+    // A root nobody has made yet is the one this turn's commit creates for its plan.
+    let work = match event.lineage {
+        TurnLineage::New => event.plan_id.map(|plan| PlanTurn {
+            plan,
+            new_root: event.start.root.filter(|root| tree.root(*root).is_none()),
+        }),
         _ => None,
     };
-    let (start, plan_id) = tree.inherited_start(event.parent_turn_id, event.lineage, fresh)?;
+    let (start, plan_id) = tree.inherited_start(event.parent_turn_id, event.lineage, work)?;
     if event.start != start {
         return Err(violated(ValidationRule::ContextStartMismatch));
     }

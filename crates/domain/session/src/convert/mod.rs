@@ -3,7 +3,9 @@ use crate::prelude::*;
 
 use crate::{AutoHold, SummaryMethod};
 use event_records as records;
-use work_queue::{Actor, Effect, Effects, FailureClass, InterruptReason, Mode, StateKind};
+use work_queue::{
+    Actor, Effect, Effects, FailureClass, InterruptReason, Mode, PlanStart, StateKind,
+};
 
 /// Defines the two directions between a closed type and its open stored code.
 macro_rules! closed_code {
@@ -28,6 +30,7 @@ macro_rules! closed_code {
 
 closed_code!(mode_to_record, mode_from_record, Mode, "mode" { Ask, Plan, Agent });
 closed_code!(hold_to_record, hold_from_record, AutoHold, "auto_hold" { None, UntilFull });
+closed_code!(start_to_record, start_from_record, PlanStart, "start" { Continue, Fresh });
 closed_code!(method_to_record, method_from_record, SummaryMethod, "summary_method" {
     Whole, ToAnchor, Transcript,
 });

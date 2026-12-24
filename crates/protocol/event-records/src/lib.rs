@@ -69,16 +69,16 @@ pub use actor::Actor;
 pub use body::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, BlockAborted,
     BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected, EventBody, KindBody,
-    ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, RoundAdmissionClosed,
-    SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet, ToolCallCompleted,
-    ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UnknownBody, UserMessage,
-    WorkspaceActionFinished, WorkspaceActionStarted,
+    ModelCallCompleted, ModelCallStarted, PlanDecided, PlanProposed, PolicySet, Recovered,
+    RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet,
+    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UnknownBody,
+    UserMessage, WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use code::{
     ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, Effect, EffectSet,
     Effects, FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
-    ModelCallStatus, PolicyDecision, RecoveryReason, StopResult, StopScope, SummaryMethod,
-    TitleSource, ToolStatus, TurnOrigin, TurnOutcome, WorkspaceOutcome,
+    ModelCallStatus, PlanDecision, PlanStart, PolicyDecision, RecoveryReason, StopResult,
+    StopScope, SummaryMethod, TitleSource, ToolStatus, TurnOrigin, TurnOutcome, WorkspaceOutcome,
 };
 pub use encoded::EncodedRecord;
 pub use ext::{Ext, ExtList, MAX_EXT_ENTRIES, MAX_EXT_VALUE_BYTES};

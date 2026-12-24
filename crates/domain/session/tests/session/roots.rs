@@ -7,7 +7,9 @@ use hn_code_session::{
     ActiveBranchSet, Anchor, AutoHold, ContextRoot, ContextRootCreated, ContextRootSelected,
     ContextStart, Error, IdSource, KeptMessage, PlannedCommit, RootHead, RootPlace, RootSeed,
     SummaryMethod, SummaryRun, TurnLineage, TurnStarted, UserMessage,
-    re_exports::{Actor, ContextRootId, FinishReason, ItemId, Mode, PlanId, SummaryId, TurnId},
+    re_exports::{
+        Actor, ContextRootId, FinishReason, ItemId, Mode, PlanId, PlanStart, SummaryId, TurnId,
+    },
 };
 use work_queue::{EditCommand, EnqueueCommand, Lane, TurnOverrides};
 
@@ -201,16 +203,11 @@ impl Harness {
         })
     }
 
-    /// Starts a turn fresh from `plan` after the active leaf.
+    /// Accepts `plan` for a fresh start after the active leaf, and claims the turn.
     pub fn start_fresh(&mut self, plan: PlanId) -> (ItemId, TurnId, ContextRootId) {
-        let parent = self.session.state().tree().active_leaf().unwrap();
-        let item = self.enqueue(turn_payload());
-        let turn = self.ids.turn_id().unwrap();
-        let root = self.plan_root(turn, parent, plan);
-        let id = root.root.head.id;
-        let commit = self.fresh_start(item, parent, (turn, id, plan), Some(root));
-        self.commit(commit.unwrap());
-        (item, turn, id)
+        let item = self.accept(plan, PlanStart::Fresh);
+        let turn = self.claim(item);
+        (item, turn, self.in_effect(turn).unwrap())
     }
 
     /// Commits a random valid summary at `place`, if one exists.

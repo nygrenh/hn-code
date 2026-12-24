@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use session::{
     ActorInstance, IdSource,
-    re_exports::{ApprovalId, EventId, ItemId, MessageId, RuleId, TurnId},
+    re_exports::{ApprovalId, ContextRootId, EventId, ItemId, MessageId, PlanId, RuleId, TurnId},
 };
 
 /// Mints the ids of a genesis commit.
@@ -26,6 +26,8 @@ impl IdSource for OsIds {
     mint!(message_id, MessageId);
     mint!(rule_id, RuleId);
     mint!(approval_id, ApprovalId);
+    mint!(plan_id, PlanId);
+    mint!(context_root_id, ContextRootId);
 }
 
 /// Fills `N` random bytes.

@@ -210,7 +210,8 @@ pub fn admission_resources(payload: &ItemPayload) -> ResourceSet {
             | TurnPayload::Regenerate { .. }
             | TurnPayload::EditAndResend { .. }
             | TurnPayload::SetPolicy(_)
-            | TurnPayload::SetActiveBranch { .. },
+            | TurnPayload::SetActiveBranch { .. }
+            | TurnPayload::CarryOutPlan(_),
         )
         | ItemPayload::Background(_) => ResourceSet::new([session]),
         ItemPayload::Workspace(_) => ResourceSet::new([

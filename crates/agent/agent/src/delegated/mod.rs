@@ -18,7 +18,8 @@ pub use compose::{Dispatch, ToolComposition};
 pub use context::{ScriptContext, ScriptPorts};
 pub use data::{
     BranchReads, ByteRange, MAX_RANGE_BYTES, MAX_STORE_KEY_BYTES, MAX_STORE_VALUE_BYTES,
-    OutputWrite, RangeRead, ScriptOutput, ScriptStore, StoreKey, StoreOp, StoreValue,
+    OutputWrite, RangeRead, ScriptOutput, ScriptProposals, ScriptStore, StoreKey, StoreOp,
+    StoreValue,
 };
 pub use report::ScriptReport;
 pub use source::{

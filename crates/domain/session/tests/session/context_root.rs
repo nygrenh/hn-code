@@ -6,7 +6,7 @@ use event_records::{BoundedVec, ContextSeed, FinishReason};
 use hn_code_session::{
     Anchor, AutoHold, CompletionPath, ContextRootCreated, ContextStart, ErrorKind, KeptMessage,
     RootPlace, RootSeed, SessionEntity, SessionState, ValidationRule as Rule,
-    re_exports::{ContextRootId, ItemId, MessageId, PlanId, TurnId},
+    re_exports::{ContextRootId, ItemId, MessageId, PlanId, PlanStart, TurnId},
 };
 use work_queue::{Delivery, EnqueueCommand, ItemPayload, Lane, TurnOverrides, TurnPayload};
 
@@ -16,7 +16,6 @@ use crate::{
     roots::{before, round, start},
 };
 
-const PLAN: PlanId = PlanId::from_bytes([0xb1; 16]);
 const WHOLE: ContextStart = ContextStart {
     root: None,
     hold: AutoHold::None,
@@ -268,11 +267,11 @@ fn kept_messages_are_covered_in_order_and_named_once() {
 #[test]
 fn a_carried_plan_was_carried_out_in_the_covered_range() {
     let mut harness = Harness::new();
-    let first = harness.turn_of(1);
+    let (first, plan) = harness.plan_turn();
     let carrying = |harness: &mut Harness, place, anchor| {
         let mut event = harness.summary(place, anchor);
         if let RootSeed::Summary { carried_plan, .. } = &mut event.root.seed {
-            *carried_plan = Some(PLAN);
+            *carried_plan = Some(plan);
         }
         event
     };
@@ -282,7 +281,7 @@ fn a_carried_plan_was_carried_out_in_the_covered_range() {
         Anchor::Turn(first),
     );
     assert_eq!(refused(&mut harness, event), Rule::PlanMismatch);
-    let (item, second, _) = harness.start_fresh(PLAN);
+    let (item, second, _) = harness.start_fresh(plan);
     harness.run_rounds(second, 2);
     harness.complete(item, CompletionPath::Completed);
     let event = carrying(&mut harness, RootPlace::AfterTurn(second), round(second, 1));
@@ -417,12 +416,12 @@ fn a_selection_names_an_item_of_its_commit() {
 #[test]
 fn a_fresh_start_reads_only_its_plan() {
     let mut harness = Harness::new();
-    let first = harness.turn_of(1);
+    let (first, plan) = harness.plan_turn();
     let old = harness.summarise(RootPlace::AfterTurn(first), Anchor::Turn(first));
-    let (item, second, root) = harness.start_fresh(PLAN);
+    let (item, second, root) = harness.start_fresh(plan);
     let fresh = start(Some(root), AutoHold::None);
     assert_eq!(starts(&harness, second), (fresh, fresh));
-    assert_eq!(harness.rows.turns[&second].plan_id, Some(PLAN));
+    assert_eq!(harness.rows.turns[&second].plan_id, Some(plan));
     let stored = &harness.rows.roots[&root].root;
     assert_eq!(stored.head.previous, Some(old));
     assert_eq!(
@@ -435,7 +434,7 @@ fn a_fresh_start_reads_only_its_plan() {
 
     let again = regenerate(&mut harness, second);
     assert_eq!(starts(&harness, again), (fresh, fresh));
-    assert_eq!(harness.rows.turns[&again].plan_id, Some(PLAN));
+    assert_eq!(harness.rows.turns[&again].plan_id, Some(plan));
     assert_consistent(&harness);
 
     // Another branch from the planning turn still reads the discussion.
@@ -458,11 +457,11 @@ fn a_fresh_start_reads_only_its_plan() {
 fn a_fresh_start_and_its_root_are_one_commit() {
     let mut harness = Harness::new();
     let grandparent = harness.turn_of(1);
-    let parent = harness.turn_of(1);
-    let item = harness.enqueue(turn_payload());
+    let (parent, plan) = harness.plan_turn();
+    let item = harness.accept(plan, PlanStart::Fresh);
     let turn = TurnId::from_bytes([0xc1; 16]);
-    let good = harness.plan_root(turn, parent, PLAN);
-    let named = (turn, good.root.head.id, PLAN);
+    let good = harness.plan_root(turn, parent, plan);
+    let named = (turn, good.root.head.id, plan);
 
     let missing = harness.fresh_start(item, parent, named, None);
     assert_eq!(rule_of(missing), Rule::MissingPlanRoot);
@@ -496,25 +495,10 @@ fn a_fresh_start_and_its_root_are_one_commit() {
     let result = harness.fresh_start(item, parent, named, Some(event));
     assert_eq!(rule_of(result), Rule::PreviousRootMismatch);
 
-    let plan = harness.fresh_start(item, parent, named, Some(good.clone()));
-    harness.commit(plan.unwrap());
-    let stray = harness.plan_root(turn, parent, PLAN);
+    let started = harness.fresh_start(item, parent, named, Some(good.clone()));
+    harness.commit(started.unwrap());
+    let stray = harness.plan_root(turn, parent, plan);
     assert_eq!(refused(&mut harness, stray), Rule::MisplacedPlanRoot);
-    assert_consistent(&harness);
-}
-
-#[test]
-fn a_fresh_start_branches_off_like_any_turn() {
-    let mut harness = Harness::new();
-    let parent = harness.turn_of(1);
-    harness.turn_of(1);
-    let item = harness.enqueue(turn_payload());
-    let turn = TurnId::from_bytes([0xc1; 16]);
-    let root = harness.plan_root(turn, parent, PLAN);
-    let named = (turn, root.root.head.id, PLAN);
-    let plan = harness.fresh_start(item, parent, named, Some(root));
-    harness.commit(plan.unwrap());
-    assert_eq!(harness.rows.active_leaf, Some(turn));
     assert_consistent(&harness);
 }
 

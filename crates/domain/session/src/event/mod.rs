@@ -4,8 +4,11 @@ use crate::prelude::*;
 use event_records::{self as records, EventBody, EventKind, ExtList};
 use id_base::{ItemId, TurnId};
 
+use crate::PlanDecision;
+
 pub use context::{ContextRootCreated, ContextRootSelected, SummaryRun};
 pub use control::{Recovered, StopApplied, StopRequested};
+pub use plan::{PlanDecided, PlanProposed};
 pub use session::{
     ActiveBranchSet, AllowRuleAdded, PolicySet, SessionCreated, TitleSet, TitleSource,
 };
@@ -60,6 +63,7 @@ macro_rules! mirror_event {
 
 mod context;
 mod control;
+mod plan;
 mod session;
 mod tool;
 mod turn;
@@ -163,6 +167,8 @@ session_events!(
     Recovered,
     ContextRootCreated,
     ContextRootSelected,
+    PlanProposed,
+    PlanDecided,
 );
 
 impl SessionEvent {
@@ -186,6 +192,8 @@ impl SessionEvent {
             Self::ApprovalResolved(event) => Some(event.turn_id),
             Self::ContextRootCreated(event) => Some(event.root.head.place.turn()),
             Self::ContextRootSelected(event) => Some(event.turn_id),
+            Self::PlanProposed(event) => Some(event.turn_id),
+            Self::PlanDecided(event) => Some(event.leaf_turn_id),
             _ => None,
         }
     }
@@ -203,6 +211,10 @@ impl SessionEvent {
             Self::StopRequested(event) => Some(event.stop_item_id),
             Self::StopApplied(event) => Some(event.item_id),
             Self::ContextRootSelected(event) => Some(event.item_id),
+            Self::PlanDecided(event) => match event.decision {
+                PlanDecision::Accepted { item, .. } => Some(item),
+                PlanDecision::Rejected => None,
+            },
             _ => None,
         }
     }

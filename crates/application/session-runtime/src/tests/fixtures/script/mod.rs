@@ -65,7 +65,7 @@ impl DelegatedTool for Script {
     }
 }
 
-/// Runs, in this order: `put`, `load`, `absent`, `read`, `refused`, `missing`, `list`,
+/// Runs, in this order: `put`, `plan`, `load`, `absent`, `read`, `refused`, `missing`, `list`,
 /// `subjects`, `unlisted`, `files`, `calls` in gathers of `batch`, all of them `repeat` times, `fail`.
 async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, agent::Error> {
     let key = StoreKey::try_new("fixture")?;
@@ -73,6 +73,10 @@ async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, 
         let value = StoreValue::try_new(serde_json::to_vec(value).expect("fixture value"))?;
         let key = key.clone();
         context.store().stage(StoreOp::Put { key, value })?;
+    }
+    if let Some(plan) = code.get("plan").and_then(Value::as_str) {
+        let proposals = context.proposals().expect("the turn is in Plan first mode");
+        proposals.propose("Add retry", plan)?;
     }
     if let Some(expected) = code.get("load") {
         let actual = context.store().load(&key).await?.expect("stored value");

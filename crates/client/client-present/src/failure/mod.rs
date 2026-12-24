@@ -141,6 +141,7 @@ fn missing(entity: NotFoundEntity) -> Wording {
         NotFoundEntity::Upload => "The upload is unavailable",
         NotFoundEntity::ToolCall => "The tool call no longer exists",
         NotFoundEntity::Subscription => "Live updates are unavailable",
+        NotFoundEntity::Plan => "The plan no longer exists",
         NotFoundEntity::Environment => "The project has no environment set up",
         NotFoundEntity::Unknown(_) => "The requested resource no longer exists",
     })

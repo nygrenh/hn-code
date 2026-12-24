@@ -1,13 +1,13 @@
 //! Session-scope idempotency records (S3-3 §3.3).
 use crate::prelude::*;
 
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use id_base::{ApprovalId, IdempotencyKey, ItemId, MasterId};
 use time_base::Timestamp;
 use work_queue::{Actor, AllowMatcher, CommandDigest, CommandDigestBuilder, CommandKind};
 
-use crate::ApprovalDecision;
+use crate::{ApprovalDecision, PlanAnswer, PlanChoice};
 
 /// Newest `idempotency` rows kept per session; an older key counts as new.
 pub const IDEMPOTENCY_RETENTION: u32 = 4096;
@@ -48,6 +48,8 @@ pub enum CommandKindText {
     Queue(CommandKind),
     /// An approval response.
     RespondApproval,
+    /// An answer to a plan.
+    DecidePlan,
 }
 
 impl CommandKindText {
@@ -56,6 +58,19 @@ impl CommandKindText {
         match self {
             Self::Queue(kind) => kind.as_str(),
             Self::RespondApproval => "respond_approval",
+            Self::DecidePlan => "decide_plan",
+        }
+    }
+}
+
+impl FromStr for CommandKindText {
+    type Err = work_queue::Error;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let own = [Self::RespondApproval, Self::DecidePlan];
+        match own.into_iter().find(|kind| kind.as_str() == text) {
+            Some(kind) => Ok(kind),
+            None => text.parse().map(Self::Queue),
         }
     }
 }
@@ -179,6 +194,27 @@ pub fn approval_digest(approval: ApprovalId, decision: &ApprovalDecision) -> Com
                 None => builder.absent(),
                 Some(reason) => builder.text(reason.as_str()),
             };
+        }
+    }
+    builder.finish()
+}
+
+/// Returns the digest of an answer to a plan.
+pub fn plan_digest(answer: &PlanAnswer) -> CommandDigest {
+    let mut builder = CommandDigestBuilder::new(CommandKindText::DecidePlan.as_str());
+    builder
+        .bytes(answer.plan.as_bytes())
+        .bytes(answer.expected_leaf.as_bytes());
+    match &answer.choice {
+        PlanChoice::Accept { start, note } => {
+            builder.text("accept").text(start.as_str());
+            match note {
+                None => builder.absent(),
+                Some(note) => builder.text(note.as_str()),
+            };
+        }
+        PlanChoice::Reject => {
+            builder.text("reject");
         }
     }
     builder.finish()

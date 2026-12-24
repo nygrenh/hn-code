@@ -129,6 +129,7 @@ pub(super) fn context<'a>(ports: &'a Ports, source: &str) -> agent::ScriptContex
             reads: ports,
             store: ports,
             output: ports,
+            proposals: None,
             files: None,
         },
         CancellationToken::new(),

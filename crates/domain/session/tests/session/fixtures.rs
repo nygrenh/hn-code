@@ -6,18 +6,18 @@ use event_records::{
 };
 use hn_code_session::{
     ApprovalRequested, BlockStarted, Completion, CompletionPath, Error, ErrorKind, IdSource,
-    ModelCallCompleted, ModelCallStarted, ModelChoice, PlannedCommit, ResolvedMessage, Session,
-    SessionCommit, SessionKey, SessionSeed, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
-    ToolDecision, TurnClaim, ValidationRule,
+    MessageSource, ModelCallCompleted, ModelCallStarted, ModelChoice, PlannedCommit,
+    ResolvedMessage, Session, SessionCommit, SessionKey, SessionSeed, ToolCallCompleted,
+    ToolCallRequested, ToolCallStarted, ToolDecision, TurnClaim, ValidationRule,
     re_exports::{
-        Actor, ApprovalId, AttemptId, Attribution, BlockId, DeviceId, EventId, ItemId, MasterId,
-        MessageId, Mode, ProfileId, ProjectId, QueueLimits, RuleId, SessionId, Timestamp,
-        ToolCallId, TurnId,
+        Actor, ApprovalId, AttemptId, Attribution, BlockId, ContextRootId, DeviceId, EventId,
+        ItemId, MasterId, MessageId, Mode, PlanId, ProfileId, ProjectId, QueueLimits, RuleId,
+        SessionId, Timestamp, ToolCallId, TurnId,
     },
 };
 use work_queue::{
-    Delivery, EnqueueCommand, ItemPayload, Lane, MessageContent, TurnMessage, TurnOverrides,
-    TurnPayload,
+    Delivery, EnqueueCommand, ItemPayload, Lane, MessageContent, RetryCommand, TurnMessage,
+    TurnOverrides, TurnPayload, WorkItem, WorkItemParts,
 };
 
 use crate::rows::Rows;
@@ -52,6 +52,14 @@ impl IdSource for Ids {
 
     fn approval_id(&mut self) -> Result<ApprovalId, Error> {
         Ok(ApprovalId::from_bytes(self.next_bytes()))
+    }
+
+    fn plan_id(&mut self) -> Result<PlanId, Error> {
+        Ok(PlanId::from_bytes(self.next_bytes()))
+    }
+
+    fn context_root_id(&mut self) -> Result<ContextRootId, Error> {
+        Ok(ContextRootId::from_bytes(self.next_bytes()))
     }
 }
 
@@ -207,15 +215,14 @@ impl Harness {
     }
 
     pub fn enqueue(&mut self, payload: ItemPayload) -> ItemId {
+        self.enqueue_with(payload, TurnOverrides::default())
+    }
+
+    pub fn enqueue_with(&mut self, payload: ItemPayload, overrides: TurnOverrides) -> ItemId {
         let item = self.item_id();
         let by = self.by();
-        let command = EnqueueCommand::new(
-            Lane::Turn,
-            payload,
-            TurnOverrides::default(),
-            Delivery::NextTurn,
-        )
-        .unwrap();
+        let command =
+            EnqueueCommand::new(Lane::Turn, payload, overrides, Delivery::NextTurn).unwrap();
         let mutation = self.session.queue().enqueue(item, &command, by).unwrap();
         let plan = self
             .build(|builder, _| {
@@ -235,10 +242,15 @@ impl Harness {
     }
 
     pub fn turn_claim(&mut self, item: ItemId) -> TurnClaim {
+        let row = self.session.queue().item(item).unwrap();
+        let message = match self.session.message_source(row) {
+            Some(MessageSource::PlanNote(note)) => ResolvedMessage::from_note(note).unwrap(),
+            _ => message(),
+        };
         TurnClaim {
             item,
             model: Some(model()),
-            message: message(),
+            message,
             at: self.now(),
         }
     }
@@ -248,6 +260,46 @@ impl Harness {
         let item = self.enqueue(turn_payload());
         let turn = self.claim(item);
         (item, turn)
+    }
+
+    /// Queues the retry of a finished item whose row held `payload`.
+    pub fn retry_failed(&mut self, item: ItemId, payload: ItemPayload) -> ItemId {
+        let by = self.by();
+        // The terminal row comes from the store in production.
+        let row = WorkItem::try_from(WorkItemParts {
+            id: item,
+            lane: Lane::Turn,
+            resources: work_queue::admission_resources(&payload),
+            payload,
+            state: work_queue::ItemState::Failed {
+                class: work_queue::FailureClass::Internal,
+                message: None,
+            },
+            position: work_queue::LanePosition::new(1),
+            delivery: Delivery::NextTurn,
+            overrides: TurnOverrides::default(),
+            retry_of: None,
+            revision: work_queue::ItemRevision::INITIAL,
+            submitted: by,
+            edited: None,
+            claimed_at: Some(by.at),
+            cancel_requested_at: None,
+            finished_at: Some(by.at),
+        })
+        .unwrap();
+        let command = RetryCommand {
+            item,
+            overrides: None,
+        };
+        let retry = self.item_id();
+        let queue = self.session.queue();
+        let mutation = queue.retry(retry, &command, &row, by).unwrap();
+        let plan = self.build(|builder, _| {
+            builder.queue(mutation);
+            Ok(())
+        });
+        self.commit(plan.unwrap());
+        retry
     }
 
     pub fn event(&mut self, event: impl Into<hn_code_session::SessionEvent>) {

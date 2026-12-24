@@ -46,7 +46,7 @@ pub(super) async fn try_submit(
     .map(|enqueued| enqueued.item.id())
 }
 
-fn turn_of(events: &[SessionEvent], item: ItemId) -> session::TurnStarted {
+pub(super) fn turn_of(events: &[SessionEvent], item: ItemId) -> session::TurnStarted {
     events
         .iter()
         .find_map(|event| match event {

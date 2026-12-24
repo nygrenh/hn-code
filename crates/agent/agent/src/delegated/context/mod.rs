@@ -5,7 +5,7 @@ use id_base::{SessionId, ToolCallId};
 use runtime_base::CancellationToken;
 use std::fmt;
 
-use super::{BranchReads, CallableSet, ScriptOutput, ScriptStore, SubCalls};
+use super::{BranchReads, CallableSet, ScriptOutput, ScriptProposals, ScriptStore, SubCalls};
 use super::{ScriptOptions, ScriptSource};
 
 /// The ports of one script invocation; a passive bundle of handles.
@@ -19,6 +19,8 @@ pub struct ScriptPorts<'a> {
     pub store: &'a dyn ScriptStore,
     /// Bounded printed output.
     pub output: &'a dyn ScriptOutput,
+    /// Takes a plan; `None` in a mode that has none.
+    pub proposals: Option<&'a dyn ScriptProposals>,
     /// The script's files; `None` when scripts have no file access.
     pub files: Option<&'a dyn ScriptFiles>,
 }
@@ -106,6 +108,11 @@ impl<'a> ScriptContext<'a> {
         self.ports.output
     }
 
+    /// Returns the port that takes a plan; `None` in a mode that has none.
+    pub const fn proposals(&self) -> Option<&'a dyn ScriptProposals> {
+        self.ports.proposals
+    }
+
     /// Returns the script's files; `None` when scripts have no file access.
     pub const fn files(&self) -> Option<&'a dyn ScriptFiles> {
         self.ports.files
@@ -126,6 +133,7 @@ impl fmt::Debug for ScriptContext<'_> {
             .field("source", &self.source)
             .field("options", &self.options)
             .field("callables", &self.callables.descriptors().len())
+            .field("proposals", &self.ports.proposals.is_some())
             .field("files", &self.ports.files.map(ScriptFiles::folders))
             .field("cancellation", &self.cancellation)
             .finish_non_exhaustive()

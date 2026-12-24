@@ -25,6 +25,6 @@ pub use time_base::Timestamp;
 pub use work_queue::{
     Actor, AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Attribution, CommandDigest,
     CommandKind, Effect, Effects, ExecutionAttempt, FailureClass, FailureMessage, InterruptReason,
-    ItemRevision, ItemState, Mode, QueueConfig, QueueLimits, QueueMutation, RulePattern, SetPolicy,
-    StopScope, Title, UploadMediaType, WorkItem, WorkQueue,
+    ItemRevision, ItemState, Mode, PlanNote, PlanStart, QueueConfig, QueueLimits, QueueMutation,
+    RulePattern, SetPolicy, StopScope, Title, UploadMediaType, WorkItem, WorkQueue,
 };

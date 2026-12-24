@@ -12,6 +12,7 @@ pub(crate) use block::read_blocks;
 pub(crate) use context_root::{read_root_heads, read_root_view};
 pub(crate) use message::{read_message_places, read_messages, select_user_message};
 pub(crate) use model_call::read_model_calls;
+pub(crate) use plan::{read_plan_decisions, read_plan_heads, read_plan_text};
 pub(crate) use rule::{matcher_columns, read_rules};
 pub(crate) use tool::progress;
 pub(crate) use tool::{read_running_tool_calls, read_tool_calls, select_tool_call};
@@ -23,6 +24,7 @@ mod block;
 mod context_root;
 mod message;
 mod model_call;
+mod plan;
 mod rule;
 mod tool;
 mod turn;
@@ -53,6 +55,8 @@ pub(crate) async fn apply_change(conn: &mut SqliteConnection, change: &Change) -
             exit,
         } => turn::set_starts(conn, *turn_id, *entry, *exit).await,
         Change::ContextRootInserted(record) => context_root::insert(conn, record).await,
+        Change::PlanInserted(plan) => plan::insert(conn, plan).await,
+        Change::PlanDecisionInserted(record) => plan::insert_decision(conn, record).await,
         Change::TurnEnded(ended) => turn::end(conn, ended).await,
         Change::MessageInserted(message) => message::insert(conn, message).await,
         Change::BlockInserted(block) => block::insert(conn, block).await,

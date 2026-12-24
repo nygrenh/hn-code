@@ -4,12 +4,12 @@ use std::collections::HashMap;
 
 use hn_code_work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
-    BackgroundPayload, CommandDigest, CommandDigestBuilder, CommandKind, ContentPreview, Delivery,
-    EditCommand, Effect, EnqueueCommand, ExecuteCommand, ExecuteTimeout, ItemPayload, ItemRevision,
-    Lane, MessageContent, Mode, MoveTo, PolicyRuleChange, ProfileChoice, RetryCommand, RulePattern,
-    SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage, TurnOverrides, TurnPayload,
-    WorkCommand, WorkingDir,
-    re_exports::{BlobDigest, ProfileId, RuleId},
+    BackgroundPayload, CarryOutPlan, CommandDigest, CommandDigestBuilder, CommandKind,
+    ContentPreview, Delivery, EditCommand, Effect, EnqueueCommand, ExecuteCommand, ExecuteTimeout,
+    ItemPayload, ItemRevision, Lane, MessageContent, Mode, MoveTo, PlanNote, PlanStart,
+    PolicyRuleChange, ProfileChoice, RetryCommand, RulePattern, SetPolicy, StopScope,
+    TimeoutChoice, Title, TurnMessage, TurnOverrides, TurnPayload, WorkCommand, WorkingDir,
+    re_exports::{BlobDigest, PlanId, ProfileId, RuleId},
 };
 
 use crate::fixtures::{background, command_payload, item, message, turn, turn_payload};
@@ -22,6 +22,19 @@ fn enqueue(lane: Lane, payload: ItemPayload) -> WorkCommand {
 
 fn turn_command(text: &str) -> WorkCommand {
     enqueue(Lane::Turn, turn_payload(text))
+}
+
+fn carry_out(plan: u8, leaf: u8, start: PlanStart, note: Option<&str>) -> WorkCommand {
+    let work = CarryOutPlan {
+        plan: PlanId::from_bytes([plan; 16]),
+        leaf: turn(leaf),
+        start,
+        note: note.map(|it| PlanNote::new(it).unwrap()),
+    };
+    enqueue(
+        Lane::Turn,
+        ItemPayload::Turn(TurnPayload::CarryOutPlan(work)),
+    )
 }
 
 fn turn_message(body: TurnMessage) -> WorkCommand {
@@ -158,6 +171,11 @@ fn distinct_commands() -> Vec<WorkCommand> {
             Lane::Turn,
             ItemPayload::Turn(TurnPayload::SetActiveBranch { leaf: turn(1) }),
         ),
+        carry_out(1, 1, PlanStart::Continue, None),
+        carry_out(2, 1, PlanStart::Continue, None),
+        carry_out(1, 2, PlanStart::Continue, None),
+        carry_out(1, 1, PlanStart::Fresh, None),
+        carry_out(1, 1, PlanStart::Continue, Some("a")),
         policy(
             SetPolicy::new(
                 Some(Mode::Ask),

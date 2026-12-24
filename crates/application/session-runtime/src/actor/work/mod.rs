@@ -146,6 +146,12 @@ impl SessionActor {
             ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
                 (None, Some(*from_turn))
             }
+            ItemPayload::Turn(TurnPayload::CarryOutPlan(_)) => {
+                return Err(session_runtime_err!(
+                    InvalidRequest { field: "payload" },
+                    "work on a plan starts when the plan is accepted"
+                ));
+            }
             _ => (None, None),
         };
         if turn.is_some_and(|turn| tree.turn(turn).is_none()) {
@@ -159,6 +165,15 @@ impl SessionActor {
         let Some(message) = message else {
             return Ok(Vec::new());
         };
+        let replaces_work = turn
+            .and_then(|turn| tree.turn(turn))
+            .is_some_and(|turn| turn.plan_id.is_some());
+        if message.is_empty() && !replaces_work {
+            return Err(session_runtime_err!(
+                InvalidRequest { field: "message" },
+                "the message is empty"
+            ));
+        }
         let content_size = match message.content() {
             MessageContent::Blob { digest, len, .. } => Some((*digest, *len)),
             MessageContent::Inline(_) => None,

@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use session::{
     IdSource,
-    re_exports::{ApprovalId, EventId, ItemId, MessageId, RuleId, TurnId},
+    re_exports::{ApprovalId, ContextRootId, EventId, ItemId, MessageId, PlanId, RuleId, TurnId},
 };
 
 /// Mints random ids; an entropy failure is `session::ErrorKind::Entropy`.
@@ -26,6 +26,8 @@ impl IdSource for OsIds {
     mint!(message_id, MessageId);
     mint!(rule_id, RuleId);
     mint!(approval_id, ApprovalId);
+    mint!(plan_id, PlanId);
+    mint!(context_root_id, ContextRootId);
 }
 
 /// Mints a work item id.

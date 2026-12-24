@@ -11,7 +11,7 @@ use agent::{
     ReplayState, ServedModel, ServedProvider, StructuredDiff, ToolArgs, ToolName, ToolOutcome,
 };
 use session::{
-    ToolDecision,
+    PlanDraft, ToolDecision,
     re_exports::{
         ApprovalId, ApprovalScope, AttemptId, BlobRef, BlockId, BlockKind, BoundedVec, ChildDigest,
         EffectSet, Effects, EnvironmentIdentity, FailureClass, FinishReason, ModelCallStatus,
@@ -128,6 +128,8 @@ pub enum TurnFact {
         capture: Option<ToolCapture>,
         /// Published branch store manifest.
         store_manifest: Option<BlobRef>,
+        /// The plan a successful script proposed; stored with this fact or not at all.
+        plan: Option<PlanDraft>,
     },
     /// Closes the admitted prefix of a provider round.
     RoundAdmissionClosed {
@@ -212,12 +214,14 @@ impl fmt::Debug for TurnFact {
                 tool_call,
                 status,
                 partial_effects,
+                plan,
                 ..
             } => formatter
                 .debug_struct("ToolCallCompleted")
                 .field("tool_call", tool_call)
                 .field("status", status)
                 .field("partial_effects", partial_effects)
+                .field("plan", &plan.is_some())
                 .finish_non_exhaustive(),
             Self::RoundAdmissionClosed { round, admission } => formatter
                 .debug_struct("RoundAdmissionClosed")

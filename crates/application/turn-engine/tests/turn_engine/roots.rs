@@ -16,7 +16,7 @@ use session::{
     },
 };
 
-use crate::fixtures::*;
+use crate::{fixtures::*, plans::CARRY_OUT_ABOVE};
 
 const PARENT: TurnId = TurnId::from_bytes([1; 16]);
 const ROOT: ContextRootId = ContextRootId::from_bytes([2; 16]);
@@ -124,17 +124,18 @@ fn a_summary_opens_the_first_message() {
 
 #[test]
 fn a_plan_opens_a_turn_without_a_message_of_its_own() {
-    let messages = with_root(
-        root(RootText::Plan(plan()), Vec::new()),
-        vec![user_turn(TURN, "")],
-    )
-    .messages();
+    let mut turn = user_turn(TURN, "");
+    turn.turn.plan_id = Some(plan().plan_id);
+    let messages = with_root(root(RootText::Plan(plan()), Vec::new()), vec![turn]).messages();
     assert_eq!(messages.len(), 1);
-    let shown = user(&messages, 0);
-    let note = "[Note from the system: the user accepted the plan below. Carry it out. Files may \
-have changed since it was written, so check before you edit. If the plan turns out to be wrong, \
-say so and stop before doing something different.]";
-    assert_eq!(shown, format!("{note}\n\n{}\n\n{WORK_NOTE}", plan_block()));
+    let expected = [
+        "[The plan the user accepted]".to_owned(),
+        plan_block(),
+        RESULTS.to_owned(),
+        WORK_NOTE.to_owned(),
+        CARRY_OUT_ABOVE.to_owned(),
+    ];
+    assert_eq!(user(&messages, 0), expected.join("\n\n"));
 }
 
 #[test]

@@ -62,16 +62,17 @@ pub use context_view::{
 pub use event::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolution, ApprovalResolved,
     BlockAborted, BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected,
-    ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, RoundAdmissionClosed,
-    SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested, SummaryRun, TitleSet,
-    TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnEnd, TurnFinished,
-    TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished,
-    WorkspaceActionStarted,
+    ModelCallCompleted, ModelCallStarted, PlanDecided, PlanProposed, PolicySet, Recovered,
+    RoundAdmissionClosed, SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested,
+    SummaryRun, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
+    TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd,
+    WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use failure::{ConflictCurrent, SessionEntity, SessionLimit, ValidationRule};
 pub use idempotency::{
     ActorKey, CommandKindText, IDEMPOTENCY_RETENTION, IdempotencyOutcome, IdempotencyRecord,
     IdempotencyRef, IdempotencyStatus, QUEUE_CHANGE_RETENTION, approval_digest, check_idempotency,
+    plan_digest,
 };
 pub use ids::IdSource;
 pub use plan::{
@@ -81,6 +82,10 @@ pub use plan::{
 };
 pub use policy::{AllowRule, MAX_LIVE_RULES, Policy, ToolArgs, ToolDecision};
 pub use project::{ProjectionChange, ProjectionDelta, TurnEnded, project, rebuild};
+pub use proposal::{
+    MAX_PLAN_BYTES, MAX_PLAN_TITLE_BYTES, PlanAnswer, PlanChoice, PlanConflict, PlanDecision,
+    PlanDecisionRecord, PlanDraft, PlanHead, PlanRecord, PlanStanding,
+};
 pub use record::{
     AllowRuleRecord, ApprovalRecord, BlockRecord, BlockState, MessageOrigin, MessageRecord,
     ModelCallRecord, ToolCallRecord, ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
@@ -113,6 +118,7 @@ mod ids;
 mod plan;
 mod policy;
 mod project;
+mod proposal;
 mod record;
 mod state;
 mod status;

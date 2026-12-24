@@ -5,8 +5,8 @@ use id_base::{ItemId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::item::{
-    EditAndResendItem, ExecuteItem, RegenerateItem, SetActiveBranchItem, SetPolicyItem,
-    SetTitleItem, StopItem, TurnItem,
+    CarryOutPlanItem, EditAndResendItem, ExecuteItem, RegenerateItem, SetActiveBranchItem,
+    SetPolicyItem, SetTitleItem, StopItem, TurnItem,
 };
 use crate::types::{
     Delivery, Ext, ItemKind, ItemStateW, LaneKind, MAX_NAME, OpenEnum, TurnOverrides, UnixMillis,
@@ -102,6 +102,8 @@ pub enum WorkItemPayload {
     Stop(StopItem),
     /// `set_title`.
     SetTitle(SetTitleItem),
+    /// `carry_out_plan`.
+    CarryOutPlan(CarryOutPlanItem),
 }
 
 impl Validate for WorkItemPayload {
@@ -116,6 +118,7 @@ impl Validate for WorkItemPayload {
             Self::GenerateTitle => Ok(()),
             Self::Stop(item) => item.validate(),
             Self::SetTitle(item) => item.validate(),
+            Self::CarryOutPlan(item) => item.validate(),
         }
     }
 }
@@ -133,6 +136,7 @@ impl WorkItemPayload {
             Self::GenerateTitle => ItemKind::GENERATE_TITLE,
             Self::Stop(_) => ItemKind::STOP,
             Self::SetTitle(_) => ItemKind::SET_TITLE,
+            Self::CarryOutPlan(_) => ItemKind::CARRY_OUT_PLAN,
         }
     }
 
@@ -153,6 +157,7 @@ impl WorkItemPayload {
             Self::GenerateTitle => OpenEnum::pack(tag, &()),
             Self::Stop(item) => OpenEnum::pack(tag, item),
             Self::SetTitle(item) => OpenEnum::pack(tag, item),
+            Self::CarryOutPlan(item) => OpenEnum::pack(tag, item),
         }
     }
 
@@ -175,6 +180,7 @@ impl WorkItemPayload {
             }
             ItemKind::STOP => Self::Stop(open.unpack()?),
             ItemKind::SET_TITLE => Self::SetTitle(open.unpack()?),
+            ItemKind::CARRY_OUT_PLAN => Self::CarryOutPlan(open.unpack()?),
             _ => return Ok(None),
         }))
     }

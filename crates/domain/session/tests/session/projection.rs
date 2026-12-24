@@ -5,9 +5,9 @@ use event_records::{
     EventKind, EventRecord, FinishReason, RecordMeta, ToolStatus,
 };
 use hn_code_session::{
-    BlockAborted, BlockCompleted, CompletionPath, ErrorKind, ProjectionChange, RootPlace,
-    SessionState, ToolDecision, project,
-    re_exports::{ChainHead, EventId, FailureClass, ItemId, PlanId, Timestamp, TurnId},
+    BlockAborted, BlockCompleted, CompletionPath, ErrorKind, PlanChoice, ProjectionChange,
+    RootPlace, SessionState, ToolDecision, project,
+    re_exports::{ChainHead, EventId, FailureClass, ItemId, PlanStart, Timestamp, TurnId},
     rebuild,
 };
 use proptest::prelude::*;
@@ -84,7 +84,19 @@ enum Step {
     Summary(usize),
     MidSummary(u8, usize),
     Select(usize),
-    Fresh,
+    /// Proposes `versions` plans, answers the last one and carries it out.
+    Plan {
+        versions: usize,
+        start: Option<PlanStart>,
+    },
+}
+
+fn start_choice() -> impl Strategy<Value = Option<PlanStart>> {
+    prop_oneof![
+        Just(None),
+        Just(Some(PlanStart::Continue)),
+        Just(Some(PlanStart::Fresh)),
+    ]
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -101,7 +113,8 @@ fn step() -> impl Strategy<Value = Step> {
         3 => any::<usize>().prop_map(Step::Summary),
         2 => (0u8..3, any::<usize>()).prop_map(|(rounds, at)| Step::MidSummary(rounds, at)),
         2 => any::<usize>().prop_map(Step::Select),
-        1 => Just(Step::Fresh),
+        2 => (1usize..3, start_choice())
+            .prop_map(|(versions, start)| Step::Plan { versions, start }),
     ]
 }
 
@@ -281,13 +294,20 @@ fn apply_step(harness: &mut Harness, step: Step) {
             harness.complete(item, CompletionPath::Completed);
         }
         Step::Select(choice) => harness.any_selection(choice),
-        Step::Fresh => {
-            if harness.session.state().tree().active_leaf().is_some() {
-                let plan = PlanId::from_bytes(*harness.item_id().as_bytes());
-                let (item, turn, _) = harness.start_fresh(plan);
-                harness.run_rounds(turn, 1);
-                harness.complete(item, CompletionPath::Completed);
-            }
+        Step::Plan { versions, start } => {
+            let plans: Vec<_> = (0..versions).map(|_| harness.plan_turn().1).collect();
+            let plan = plans[versions - 1];
+            assert_consistent(harness);
+            let Some(start) = start else {
+                let rejected = harness.answer(plan, PlanChoice::Reject).unwrap();
+                harness.commit(rejected);
+                return;
+            };
+            let item = harness.accept(plan, start);
+            assert_consistent(harness);
+            let turn = harness.claim(item);
+            harness.run_rounds(turn, 1);
+            harness.complete(item, CompletionPath::Completed);
         }
         Step::Title => {
             let by = harness.by();

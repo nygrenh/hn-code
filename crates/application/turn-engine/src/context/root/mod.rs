@@ -18,11 +18,8 @@ const SUMMARY_NOTE: &str = "[Note from the system: the earlier conversation was 
 const KEPT_NOTE: &str = "[Earlier messages from the user, word for word, oldest first]";
 const RESULTS_NOTE: &str = "[Results of earlier scripts are kept. recent_calls() lists them, \
      recall(id) returns one.]";
-const CARRIED_PLAN_NOTE: &str = "[The plan the user accepted]";
-const PLAN_NOTE: &str = "[Note from the system: the user accepted the plan below. Carry it out. \
-     Files may have changed since it was written, so check before you edit. If the plan turns out \
-     to be wrong, say so and stop before doing something different.]";
-
+/// The turn that carries the plan out says what to do with it.
+const ACCEPTED_PLAN_NOTE: &str = "[The plan the user accepted]";
 /// A root as text, with the sizes of what a new summary would keep of it.
 pub(super) struct RenderedRoot {
     pub(super) text: String,
@@ -53,7 +50,7 @@ pub(super) fn render_root(root: &RootView, texts: &BlobTexts) -> RenderedRoot {
             carried_plan.as_ref()
         }
         RootText::Plan(plan) => {
-            parts.push(PLAN_NOTE.to_owned());
+            parts.push(ACCEPTED_PLAN_NOTE.to_owned());
             parts.push(plan_text(plan));
             Some(plan)
         }
@@ -62,12 +59,14 @@ pub(super) fn render_root(root: &RootView, texts: &BlobTexts) -> RenderedRoot {
         parts.push(KEPT_NOTE.to_owned());
         parts.extend(kept.iter().cloned());
     }
-    if let RootText::Summary { carried_plan, .. } = &root.text {
-        parts.push(RESULTS_NOTE.to_owned());
-        if let Some(plan) = carried_plan {
-            parts.push(CARRIED_PLAN_NOTE.to_owned());
-            parts.push(plan_text(plan));
-        }
+    parts.push(RESULTS_NOTE.to_owned());
+    if let RootText::Summary {
+        carried_plan: Some(plan),
+        ..
+    } = &root.text
+    {
+        parts.push(ACCEPTED_PLAN_NOTE.to_owned());
+        parts.push(plan_text(plan));
     }
     RenderedRoot {
         text: parts.join("\n\n"),
@@ -76,7 +75,7 @@ pub(super) fn render_root(root: &RootView, texts: &BlobTexts) -> RenderedRoot {
     }
 }
 
-fn plan_text(plan: &PlanText) -> String {
+pub(super) fn plan_text(plan: &PlanText) -> String {
     let PlanText {
         plan_id,
         title,

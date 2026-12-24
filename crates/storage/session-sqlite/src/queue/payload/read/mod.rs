@@ -4,9 +4,10 @@ use crate::prelude::*;
 use id_base::ItemId;
 use work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
-    BackgroundPayload, ContentPreview, ControlPayload, ExecuteCommand, ExecuteTimeout, ItemKind,
-    ItemPayload, MessageContent, Mode, PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy,
-    StopScope, TimeoutChoice, Title, TurnMessage, TurnPayload, UploadMediaType, WorkingDir,
+    BackgroundPayload, CarryOutPlan, ContentPreview, ControlPayload, ExecuteCommand,
+    ExecuteTimeout, ItemKind, ItemPayload, MessageContent, Mode, PlanNote, PolicyRuleChange,
+    ProfileChoice, RulePattern, SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage,
+    TurnPayload, UploadMediaType, WorkingDir,
 };
 
 use crate::{
@@ -55,6 +56,9 @@ pub(in crate::queue) async fn read_payload(
                 leaf: bytes_from(&leaf, ENTITY, "leaf_turn_id")?,
             })
         }
+        ItemKind::CarryOutPlan => ItemPayload::Turn(TurnPayload::CarryOutPlan(
+            read_carry_out_plan(conn, &id).await?,
+        )),
         ItemKind::Execute => ItemPayload::Workspace(read_execute(conn, &id).await?),
         ItemKind::GenerateTitle => {
             let turn = sqlx::query_scalar!(
@@ -174,6 +178,27 @@ async fn read_edit(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<TurnPa
     Ok(TurnPayload::EditAndResend {
         turn: bytes_from(&row.turn_id, ENTITY, "turn_id")?,
         message: TurnMessage::new(content, attachments).stored(ENTITY, "attachments")?,
+    })
+}
+
+async fn read_carry_out_plan(conn: &mut SqliteConnection, id: &[u8]) -> StoreResult<CarryOutPlan> {
+    let row = sqlx::query!(
+        "SELECT plan_id, leaf_turn_id, start, note FROM payload_carry_out_plan WHERE item_id = ?1",
+        id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .sql(ENTITY)?
+    .ok_or_else(missing)?;
+    Ok(CarryOutPlan {
+        plan: bytes_from(&row.plan_id, ENTITY, "plan_id")?,
+        leaf: bytes_from(&row.leaf_turn_id, ENTITY, "leaf_turn_id")?,
+        start: text_from(&row.start, ENTITY, "start")?,
+        note: row
+            .note
+            .map(PlanNote::new)
+            .transpose()
+            .stored(ENTITY, "note")?,
     })
 }
 

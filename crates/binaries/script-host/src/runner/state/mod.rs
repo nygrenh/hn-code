@@ -17,6 +17,7 @@ pub(super) fn operation(name: &str) -> Option<StateOperation> {
         "read_output" => Some(StateOperation::ReadOutput),
         "recall" => Some(StateOperation::Recall),
         "recent_calls" => Some(StateOperation::RecentCalls),
+        "propose_plan" => Some(StateOperation::ProposePlan),
         _ => None,
     }
 }
@@ -83,6 +84,12 @@ fn parse(operation: StateOperation, call: &FunctionCall) -> Result<(String, Opti
                 args.next()
                     .ok_or_else(|| host_err!(Value, "store requires a value"))?,
             )?,
+        ),
+        StateOperation::ProposePlan => Some(
+            export
+                .value(args.next().ok_or_else(|| {
+                    host_err!(Value, "propose_plan requires a title and a plan")
+                })?)?,
         ),
         _ => None,
     };

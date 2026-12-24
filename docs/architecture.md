@@ -131,7 +131,7 @@ Before policy decides, `Tool::prepare` rewrites a call's arguments to one form: 
 
 `turn_engine::assemble` builds each request from stored rows: the system prompt, the tool, then the context root if there is one, then the turns after it. While a conversation grows, every request starts with the exact messages of the one before it, so a provider can reuse its cache. This holds until another root takes effect, the oldest turns no longer fit and are left out, or another model answers. It rests on these rules:
 
-- **The system prompt does not depend on the mode.** A note tells the model its mode, in the first turn of the request and in each turn whose mode differs from the turn before. It grants nothing; `Policy` decides.
+- **The system prompt does not depend on the mode.** A note tells the model its mode, in the first turn of the request and in each turn whose mode differs from the turn before. It grants nothing; `Policy` decides. Only the note for `plan` mode mentions `propose_plan`.
 - **Every turn keeps its notes.** A turn after a failed, stopped or interrupted one says how that one ended, in every later request too. The notes of a turn and the user's message form one user message, because some chat templates refuse two in a row.
 - **Each kind of text has a fixed limit.** How much of a long user message or a script's output is included never depends on the space left. The script itself goes back whole, also when its arguments are stored as a blob. A turn is included whole or not at all.
 - **A step that cannot go back exactly becomes text.** When a step came with a `ReplayState` and one of its calls was refused or omitted, or the state or a script cannot be read, its calls and results are sent as a plain note instead of as tool calls. A step without such state keeps its tool calls; the arguments of a refused call, and those of a script whose blob cannot be read, are replaced by a placeholder.
@@ -196,6 +196,15 @@ A provider account that cannot pay is the `Billing` error kind and failure class
 
 Paired clients use `ProbeLocalModels` for pre-save discovery and `ListLocalModels` to check a saved profile revision. A pre-save check accepts an IP-literal loopback address on the master host with the standard OpenAI-compatible API path. It reads the endpoint's model list within the interactive deadline. The address and optional bearer key are used only for that request. The adapter bypasses proxies and redirects. A client disconnect or request cancellation drops the in-flight probe, and no profile or catalogue entry is written.
 
+### Plans
+
+In `plan` mode the model investigates with read-only calls and a script ends the work with `propose_plan(title, plan)`. In another mode the call fails and says why.
+
+- **A plan is saved with the success of its script.** The turn engine checks the title and the text and holds the plan until the script ends (`StagedPlan`). The actor commits `PlanProposed` directly before the script's completion, in one transaction. A script that fails, is stopped or is overtaken by a steer saves nothing. A script proposes at most one plan.
+- **Where a plan stands is computed, not stored.** `Session::plan_standing` looks at the active branch: a newer plan there supersedes an older one, and an accepted plan counts as accepted while its work waits, runs or is on the branch. After going back to the planning turn, the plan is open again.
+- **Only `SessionHandle::respond_plan` decides.** It needs an idle session, an empty turn lane and the leaf the user saw; the first answer wins, and a refusal (`PlanRefusal`) names the reason and, for an earlier decision, who made it. Accepting commits `PlanDecided`, the change to `agent` mode if the session is in another one, and a `carry_out_plan` item in one transaction. Nothing a script does can reach this. No client can call it yet.
+- **The work starts in one of two ways.** `Continue` goes on after the conversation. `Fresh` makes a context root from the plan, so the model reads the plan alone; earlier results stay within reach of `recall`. In both cases the turn's note holds the instruction and what the user added. Retry, regenerate and edit-and-resend repeat the start of the turn they replace. An item whose conversation changed before its claim fails as `rejected`, and the plan can be accepted again.
+
 ### History and recovery
 
 A session's history is one linear hash chain (commit order). The turn tree lives in the payloads: each `TurnStarted` names its parent and the turn it supersedes, and `ActiveBranchSet` records the shared active branch. Regenerate, edit-and-resend and retry create sibling turns; nothing is mutated.
@@ -206,7 +215,7 @@ What a request reads is stored beside the tree, which never changes for it. A **
 
 `turn_engine::measure` tells how full the model's window is. It renders the same request as `assemble` and starts from the tokens the provider reported for the newest request with the same root, profile and model. `ContextUsage::summary_due` is the only check for whether a summary is due. No client sees the measure yet.
 
-No root is made outside tests yet, and nothing fills these tables: `plans` and `plan_decisions`, `context_summaries` (one row per run that writes a summary) and `summary_choices` (which model writes it). They are projections, so a rebuild empties them and refills them from events. Their queue kinds, the session status `awaiting_choice` and the attention kinds `awaiting_choice` and `plan_ready` are likewise allowed by the schemas only.
+Only a fresh start on a plan makes a root outside tests. `plans` and `plan_decisions` are filled from `PlanProposed` and `PlanDecided`. Nothing fills these tables yet: `context_summaries` (one row per run that writes a summary) and `summary_choices` (which model writes it). All of them are projections, so a rebuild empties them and refills them from events. The queue kinds for summaries, the session status `awaiting_choice` and the attention kinds `awaiting_choice` and `plan_ready` are likewise allowed by the schemas only.
 
 On open, an item found running is closed as `Interrupted`: open blocks are aborted, a running tool call and a pending approval are closed as interrupted, and `effects` is `possible` exactly when an execution attempt had started. Nothing is re-run automatically. A claim (`Queued → Running` with its start record) and a completion (final events with the item's terminal state) are each one transaction.
 

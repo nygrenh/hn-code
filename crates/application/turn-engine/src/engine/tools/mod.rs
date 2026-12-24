@@ -21,6 +21,7 @@ mod intake;
 mod native;
 mod preview;
 mod progress;
+mod proposal;
 mod schema;
 mod service;
 
@@ -197,6 +198,7 @@ impl Run<'_> {
             mut halt,
             delivered,
             unconsumed_reads,
+            plan,
         } = ended?;
         let report = outcome.script_report().cloned();
         let deadline = self.closing_deadline();
@@ -328,6 +330,7 @@ impl Run<'_> {
             child_digest: Some(digest),
             capture: sealed.capture,
             store_manifest: manifest,
+            plan: plan.filter(|_| status == ToolStatus::Ok),
         };
         let acked = if halt.is_some() {
             self.commit_closing(fact).await
@@ -380,6 +383,7 @@ fn refused(id: ToolCallId, status: ToolStatus, text: &str) -> TurnFact {
         child_digest: None,
         capture: None,
         store_manifest: None,
+        plan: None,
     }
 }
 

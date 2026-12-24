@@ -75,8 +75,8 @@ pub struct AssembledContext {
 /// unchanged. So a turn's messages come only from its own rows and those of the turn before it.
 ///
 /// The root's text opens the first message. A turn opens with a note when it is the first one
-/// sent, when its mode differs from the turn before, or when that turn did not complete. A turn
-/// that failed with `ContextTooLarge` is left out with everything before it.
+/// sent, when its mode differs from the turn before, when that turn did not complete, or when it
+/// carries out a plan. A turn that failed with `ContextTooLarge` is left out with everything before it.
 ///
 /// No side effects.
 ///

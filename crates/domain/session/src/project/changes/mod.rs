@@ -12,8 +12,9 @@ use work_queue::Actor;
 use crate::{
     AllowRule, AllowRuleRecord, ApprovalRecord, AutoHold, BlockRecord, BlockState,
     ContextRootRecord, ContextStart, MessageOrigin, MessageRecord, ModelCallRecord,
-    ProjectionChange as Change, SessionEvent as Event, SessionState, ToolCallRecord, ToolCallState,
-    TurnLineage, TurnOrigin, TurnRecord, TurnState, WorkspaceActionRecord,
+    PlanDecisionRecord, PlanHead, PlanRecord, ProjectionChange as Change, SessionEvent as Event,
+    SessionState, ToolCallRecord, ToolCallState, TurnLineage, TurnOrigin, TurnRecord, TurnState,
+    WorkspaceActionRecord,
 };
 
 use super::TurnEnded;
@@ -363,6 +364,26 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                 .into_iter()
                 .collect()
         }
+        Event::PlanProposed(event) => {
+            let event = *event;
+            vec![Change::PlanInserted(Box::new(PlanRecord {
+                head: PlanHead {
+                    plan_id: event.plan_id,
+                    turn_id: event.turn_id,
+                    revises: event.revises,
+                    proposed_seq: seq,
+                },
+                tool_call_id: event.tool_call_id,
+                draft: event.draft,
+            }))]
+        }
+        Event::PlanDecided(event) => vec![Change::PlanDecisionInserted(PlanDecisionRecord {
+            plan_id: event.plan_id,
+            leaf: event.leaf_turn_id,
+            decision: event.decision,
+            decided_by: actor,
+            decided_seq: seq,
+        })],
         Event::StopRequested(_) | Event::StopApplied(_) | Event::Recovered(_) => Vec::new(),
     }
 }

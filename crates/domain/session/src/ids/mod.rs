@@ -1,7 +1,7 @@
 //! Id minting behind a port: this crate reads no entropy itself.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, EventId, MessageId, RuleId, TurnId};
+use id_base::{ApprovalId, ContextRootId, EventId, MessageId, PlanId, RuleId, TurnId};
 
 /// Mints the ids of planned events and rows.
 ///
@@ -23,4 +23,8 @@ pub trait IdSource {
     fn rule_id(&mut self) -> Result<RuleId, Error>;
     /// Mints an approval id.
     fn approval_id(&mut self) -> Result<ApprovalId, Error>;
+    /// Mints a plan id.
+    fn plan_id(&mut self) -> Result<PlanId, Error>;
+    /// Mints a context root id.
+    fn context_root_id(&mut self) -> Result<ContextRootId, Error>;
 }

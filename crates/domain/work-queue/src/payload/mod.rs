@@ -7,6 +7,7 @@ pub use content::{
     Attachment, AttachmentName, ContentPreview, InlineText, MessageContent, TurnMessage,
     UploadMediaType,
 };
+pub use plan::{CarryOutPlan, PlanNote, PlanStart};
 pub use policy::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Effect, PolicyRuleChange,
     ProfileChoice, RulePattern, SetPolicy, TimeoutChoice,
@@ -14,6 +15,7 @@ pub use policy::{
 pub use workspace::{Argv, ExecuteCommand, ExecuteTimeout, WorkingDir};
 
 mod content;
+mod plan;
 mod policy;
 mod workspace;
 
@@ -30,6 +32,8 @@ text_enum!(
         SetPolicy = "set_policy",
         /// Switches the active branch.
         SetActiveBranch = "set_active_branch",
+        /// Carries out a plan the user accepted.
+        CarryOutPlan = "carry_out_plan",
         /// Runs a command in the project folder.
         Execute = "execute",
         /// Generates the session title.
@@ -58,7 +62,8 @@ impl ItemKind {
             | Self::Regenerate
             | Self::EditAndResend
             | Self::SetPolicy
-            | Self::SetActiveBranch => LaneKind::Turn,
+            | Self::SetActiveBranch
+            | Self::CarryOutPlan => LaneKind::Turn,
             Self::Execute => LaneKind::Workspace,
             Self::GenerateTitle => LaneKind::Background,
             Self::Stop | Self::SetTitle => LaneKind::Control,
@@ -75,7 +80,10 @@ impl ItemKind {
 
     /// Returns `true` when the kind accepts per-turn overrides.
     pub const fn allows_overrides(self) -> bool {
-        matches!(self, Self::Turn | Self::Regenerate | Self::EditAndResend)
+        matches!(
+            self,
+            Self::Turn | Self::Regenerate | Self::EditAndResend | Self::CarryOutPlan
+        )
     }
 
     /// Returns `true` when the kind can be a steer item.
@@ -127,6 +135,8 @@ pub enum TurnPayload {
         /// The new active leaf.
         leaf: TurnId,
     },
+    /// Carries out an accepted plan. Only the answer to a plan makes this item.
+    CarryOutPlan(CarryOutPlan),
 }
 
 /// A background-lane payload.
@@ -170,6 +180,7 @@ impl ItemPayload {
             Self::Turn(TurnPayload::EditAndResend { .. }) => ItemKind::EditAndResend,
             Self::Turn(TurnPayload::SetPolicy(_)) => ItemKind::SetPolicy,
             Self::Turn(TurnPayload::SetActiveBranch { .. }) => ItemKind::SetActiveBranch,
+            Self::Turn(TurnPayload::CarryOutPlan(_)) => ItemKind::CarryOutPlan,
             Self::Workspace(_) => ItemKind::Execute,
             Self::Background(BackgroundPayload::GenerateTitle { .. }) => ItemKind::GenerateTitle,
             Self::Control(ControlPayload::Stop(_)) => ItemKind::Stop,
@@ -186,6 +197,7 @@ impl ItemPayload {
             Self::Turn(TurnPayload::Turn(message))
             | Self::Turn(TurnPayload::EditAndResend { message, .. }) => message.text_bytes(),
             Self::Turn(TurnPayload::SetPolicy(policy)) => policy.text_bytes(),
+            Self::Turn(TurnPayload::CarryOutPlan(work)) => work.text_bytes(),
             Self::Workspace(command) => command.text_bytes(),
             Self::Control(ControlPayload::SetTitle(title)) => title.as_str().len(),
             Self::Turn(TurnPayload::Regenerate { .. } | TurnPayload::SetActiveBranch { .. })

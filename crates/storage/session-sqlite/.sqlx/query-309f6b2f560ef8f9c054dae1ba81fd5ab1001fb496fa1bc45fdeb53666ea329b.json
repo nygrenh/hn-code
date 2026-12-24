@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT plan_id, turn_id, revises_plan_id, proposed_seq FROM plans ORDER BY proposed_seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "plan_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "plans",
+            "name": "plan_id"
+          }
+        }
+      },
+      {
+        "name": "turn_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "plans",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "name": "revises_plan_id",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "plans",
+            "name": "revises_plan_id"
+          }
+        }
+      },
+      {
+        "name": "proposed_seq",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "plans",
+            "name": "proposed_seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, true, false]
+  },
+  "hash": "309f6b2f560ef8f9c054dae1ba81fd5ab1001fb496fa1bc45fdeb53666ea329b"
+}

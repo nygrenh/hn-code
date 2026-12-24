@@ -10,8 +10,8 @@ use crate::check::{Check, CheckMode};
 pub use values::{
     ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, Effect, Effects,
     FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
-    ModelCallStatus, PolicyDecision, RecoveryReason, StopResult, StopScope, SummaryMethod,
-    TitleSource, ToolStatus, TurnOrigin, TurnOutcome, WorkspaceOutcome,
+    ModelCallStatus, PlanDecision, PlanStart, PolicyDecision, RecoveryReason, StopResult,
+    StopScope, SummaryMethod, TitleSource, ToolStatus, TurnOrigin, TurnOutcome, WorkspaceOutcome,
 };
 
 /// Defines an open code enum: registered variants plus `Unknown(u16)`.

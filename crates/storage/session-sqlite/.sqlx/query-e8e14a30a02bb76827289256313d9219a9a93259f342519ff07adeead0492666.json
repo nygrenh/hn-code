@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO plans\n           (plan_id, turn_id, tool_call_id, revises_plan_id, title, body, proposed_seq)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "e8e14a30a02bb76827289256313d9219a9a93259f342519ff07adeead0492666"
+}

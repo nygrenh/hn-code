@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{EnqueueRequest, ErrorKind, RetryRequest, SessionHandle, SetTitleRequest};
 
-async fn archive(handle: &SessionHandle) -> Result<(), Error> {
+pub(super) async fn archive(handle: &SessionHandle) -> Result<(), Error> {
     timeout(WAIT, handle.archive())
         .await
         .expect("archive in time")

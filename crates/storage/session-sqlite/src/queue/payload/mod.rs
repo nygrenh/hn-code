@@ -3,8 +3,9 @@ use crate::prelude::*;
 
 use id_base::ItemId;
 use work_queue::{
-    BackgroundPayload, ControlPayload, ExecuteCommand, ItemPayload, MessageContent,
-    PolicyRuleChange, ProfileChoice, SetPolicy, StopScope, TimeoutChoice, TurnMessage, TurnPayload,
+    BackgroundPayload, CarryOutPlan, ControlPayload, ExecuteCommand, ItemPayload, MessageContent,
+    PlanNote, PolicyRuleChange, ProfileChoice, SetPolicy, StopScope, TimeoutChoice, TurnMessage,
+    TurnPayload,
 };
 
 use crate::{
@@ -109,6 +110,9 @@ pub(super) async fn insert_payload(
             .sql(ENTITY)?;
             Ok(())
         }
+        ItemPayload::Turn(TurnPayload::CarryOutPlan(work)) => {
+            insert_carry_out_plan(conn, &id, work).await
+        }
         ItemPayload::Workspace(command) => insert_execute(conn, &id, command).await,
         ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
             let turn = blob(from_turn);
@@ -175,6 +179,30 @@ async fn insert_turn(
     .await
     .sql(ENTITY)?;
     insert_attachments(conn, id, message).await
+}
+
+async fn insert_carry_out_plan(
+    conn: &mut SqliteConnection,
+    id: &[u8],
+    work: &CarryOutPlan,
+) -> StoreResult<()> {
+    let plan = blob(&work.plan);
+    let leaf = blob(&work.leaf);
+    let start = work.start.as_str();
+    let note = work.note.as_ref().map(PlanNote::as_str);
+    sqlx::query!(
+        "INSERT INTO payload_carry_out_plan (item_id, plan_id, leaf_turn_id, start, note)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        id,
+        plan,
+        leaf,
+        start,
+        note,
+    )
+    .execute(&mut *conn)
+    .await
+    .sql(ENTITY)?;
+    Ok(())
 }
 
 async fn insert_attachments(
@@ -335,6 +363,10 @@ pub(super) async fn delete_payload(conn: &mut SqliteConnection, item: ItemId) ->
     .execute(&mut *conn)
     .await
     .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM payload_carry_out_plan WHERE item_id = ?1", id)
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
     sqlx::query!("DELETE FROM payload_execute WHERE item_id = ?1", id)
         .execute(&mut *conn)
         .await

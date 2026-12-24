@@ -71,8 +71,13 @@ pub(super) fn select(input: &ContextInput<'_>) -> Result<Selection, Error> {
             .last()
             .is_none_or(|previous| previous.turn.mode != turn.turn.mode);
         let ended = ended_note(input, turn, older.last());
+        let plan = (turn.turn.plan_id.is_some() && turn.covered_rounds == 0)
+            .then(|| notes::plan_note(turn.plan.as_ref()));
+        let note_bytes = |note: &Option<String>| note.as_deref().map_or(0, notes::note_bytes);
         let head = byte_count(
-            notes::note_bytes(mode).saturating_add(ended.as_deref().map_or(0, notes::note_bytes)),
+            notes::note_bytes(mode)
+                .saturating_add(note_bytes(&ended))
+                .saturating_add(note_bytes(&plan)),
         );
         let room = if is_current { bound } else { limit }.checked_sub(used.saturating_add(head));
         let rendered = match room {
@@ -86,6 +91,9 @@ pub(super) fn select(input: &ContextInput<'_>) -> Result<Selection, Error> {
             trimmed = true;
             break;
         };
+        if let Some(note) = plan {
+            notes::open_with(&note, &mut rendered.messages);
+        }
         if let Some(note) = ended {
             notes::open_with(&note, &mut rendered.messages);
         }

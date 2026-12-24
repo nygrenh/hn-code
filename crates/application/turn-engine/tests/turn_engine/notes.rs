@@ -13,13 +13,14 @@ use session::{
 use crate::fixtures::*;
 
 const PLAN_NOTE: &str = "[Note from the system: the mode is now \"Plan first\". Investigate with \
-read-only tools. Changes to files and commands are refused. When you know enough, answer with one \
-concrete plan, then stop and wait for the user. Do not start the work, and do not ask for \
-permission to start.\n\
+read-only tools. Changes to files and commands are refused. When you know enough, call \
+propose_plan(title, plan) once, alone in its script, then end your answer with one or two sentences. \
+The plan may be at most 24576 bytes. Do not repeat the plan in the answer, and do not ask for \
+permission to start; the user decides in the app.\n\
 A good plan lets someone else do the work without asking you: the goal, the changes and where they \
 go, the order, how to check the result, and what you assumed. Facts you can look up are not \
 questions. If a choice is really the user's, ask it instead of proposing a plan.\n\
-If the user wants changes, answer with a complete new plan.]";
+If the user wants changes, propose a complete new plan.]";
 const ASK_NOTE: &str = "[Note from the system: the mode is now \"Answer questions\". Read and \
 answer. Changes to files and commands are refused.]";
 const FORMAT: ReplayFormat = ReplayFormat::OpenRouterReasoningDetailsV1;

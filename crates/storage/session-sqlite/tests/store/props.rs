@@ -5,15 +5,15 @@ use hn_code_session_sqlite::SqliteSessionStore;
 use proptest::prelude::*;
 use session::{
     ActorInstance, ApprovalDecision, BlockAborted, BlockCompleted, Completion, CompletionPath,
-    RecoveryInput, ResolvedMessage, RootPlace, Session, SessionDb, SessionStore, StopOrigin,
-    ToolDecision, WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd,
+    PlanChoice, RecoveryInput, ResolvedMessage, RootPlace, Session, SessionDb, SessionStore,
+    StopOrigin, ToolDecision, WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd,
     re_exports::{ApprovalId, AttemptId, ItemId, PlanId, ToolCallId, TurnId},
 };
 use work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, Delivery, EditCommand, Effect, EnqueueCommand,
-    FailureClass, InterruptReason, ItemPayload, Lane, MessageContent, MoveTo, PolicyRuleChange,
-    ProfileChoice, SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage, TurnOverrides,
-    TurnPayload,
+    FailureClass, InterruptReason, ItemPayload, Lane, MessageContent, MoveTo, PlanNote, PlanStart,
+    PolicyRuleChange, ProfileChoice, SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage,
+    TurnOverrides, TurnPayload,
 };
 
 use crate::{
@@ -42,7 +42,13 @@ enum Step {
     Summary(usize),
     MidSummary(u8, usize),
     Select(usize),
-    Fresh(u8),
+    Plan(Option<PlanStart>, bool),
+    Accept(usize, PlanStart),
+    Reject(usize),
+}
+
+fn plan_start() -> impl Strategy<Value = PlanStart> {
+    prop_oneof![Just(PlanStart::Continue), Just(PlanStart::Fresh)]
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -65,7 +71,9 @@ fn step() -> impl Strategy<Value = Step> {
         2 => any::<usize>().prop_map(Step::Summary),
         2 => (0u8..3, any::<usize>()).prop_map(|(rounds, at)| Step::MidSummary(rounds, at)),
         2 => any::<usize>().prop_map(Step::Select),
-        1 => any::<u8>().prop_map(Step::Fresh),
+        3 => (proptest::option::of(plan_start()), any::<bool>()).prop_map(|(it, ok)| Step::Plan(it, ok)),
+        1 => (any::<usize>(), plan_start()).prop_map(|(index, start)| Step::Accept(index, start)),
+        1 => any::<usize>().prop_map(Step::Reject),
     ]
 }
 
@@ -429,6 +437,39 @@ async fn run_crash(fixture: &mut Fixture, mask: u8, cut: u8) {
     drop(db);
 }
 
+async fn pick_plan(fixture: &Fixture, index: usize) -> Option<PlanId> {
+    let plans = fixture.db.load().await.unwrap().plans;
+    let picked = index.checked_rem(plans.len())?;
+    Some(plans[picked].plan_id)
+}
+
+/// Accepts `plan` if the session allows it, and carries it out.
+async fn run_plan(fixture: &mut Fixture, plan: PlanId, start: PlanStart, succeeds: bool) {
+    let choice = PlanChoice::Accept {
+        start,
+        note: Some(PlanNote::new("be quick").unwrap()),
+    };
+    let Ok(commit) = fixture.answer(plan, choice) else {
+        return;
+    };
+    fixture.commit(commit).await;
+    let item = fixture.session.queue().lane_items(&Lane::Turn)[0].id();
+    fixture.assert_reloads().await;
+    let turn = fixture.carry_out(item).await;
+    fixture.assert_reloads().await;
+    fixture.run_rounds(turn, 1).await;
+    let path = if succeeds {
+        CompletionPath::Completed
+    } else {
+        CompletionPath::Failed {
+            class: FailureClass::ProviderUnavailable,
+            message: None,
+            detail: None,
+        }
+    };
+    fixture.complete(item, path).await;
+}
+
 async fn apply_step(fixture: &mut Fixture, step: Step) {
     match step {
         Step::Turn => {
@@ -508,12 +549,24 @@ async fn apply_step(fixture: &mut Fixture, step: Step) {
             fixture.complete(item, CompletionPath::Completed).await;
         }
         Step::Select(choice) => fixture.any_selection(choice).await,
-        Step::Fresh(plan) => {
-            let parent = fixture.planning_turn().await;
-            let plan = PlanId::from_bytes([plan; 16]);
-            let (item, turn, _) = fixture.start_fresh(parent, plan).await;
-            fixture.run_rounds(turn, 1).await;
-            fixture.complete(item, CompletionPath::Completed).await;
+        Step::Plan(start, succeeds) => {
+            let (_, plan) = fixture.plan_turn().await;
+            fixture.assert_reloads().await;
+            if let Some(start) = start {
+                run_plan(fixture, plan, start, succeeds).await;
+            }
+        }
+        Step::Accept(index, start) => {
+            if let Some(plan) = pick_plan(fixture, index).await {
+                run_plan(fixture, plan, start, true).await;
+            }
+        }
+        Step::Reject(index) => {
+            if let Some(plan) = pick_plan(fixture, index).await
+                && let Ok(commit) = fixture.answer(plan, PlanChoice::Reject)
+            {
+                fixture.commit(commit).await;
+            }
         }
     }
 }

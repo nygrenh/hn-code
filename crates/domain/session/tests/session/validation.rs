@@ -1034,28 +1034,9 @@ fn placement_of_a_retried_item_supersedes_its_turn_under_the_same_parent() {
             detail: None,
         },
     );
-    // The terminal row comes from the store in production.
-    let failed_row = work_queue::WorkItem::try_from(terminal_parts(&mut harness, item)).unwrap();
-    let retry = work_queue::RetryCommand {
-        item,
-        overrides: None,
-    };
-    let retry_id = harness.item_id();
-    let by = harness.by();
-    let mutation = harness
-        .session
-        .queue()
-        .retry(retry_id, &retry, &failed_row, by)
-        .unwrap();
-    let plan = harness
-        .build(|builder, _| {
-            builder.queue(mutation);
-            Ok(())
-        })
-        .unwrap();
-    harness.commit(plan);
+    let retry_id = harness.retry_failed(item, turn_payload());
     let row = harness.session.queue().item(retry_id).unwrap().clone();
-    let placement = harness.session.placement(&row).unwrap();
+    let placement = harness.session.placement(&row, &mut harness.ids).unwrap();
     assert_eq!(placement.parent, Some(first));
     assert_eq!(
         placement.lineage,
@@ -1071,30 +1052,6 @@ fn placement_of_a_retried_item_supersedes_its_turn_under_the_same_parent() {
         harness.session.state().tree().active_path(),
         vec![first, turn]
     );
-}
-
-pub fn terminal_parts(harness: &mut Harness, item: ItemId) -> work_queue::WorkItemParts {
-    let by = harness.by();
-    work_queue::WorkItemParts {
-        id: item,
-        lane: work_queue::Lane::Turn,
-        payload: turn_payload(),
-        state: work_queue::ItemState::Failed {
-            class: work_queue::FailureClass::Internal,
-            message: None,
-        },
-        position: work_queue::LanePosition::new(1),
-        delivery: work_queue::Delivery::NextTurn,
-        overrides: work_queue::TurnOverrides::default(),
-        retry_of: None,
-        revision: work_queue::ItemRevision::INITIAL,
-        resources: work_queue::admission_resources(&turn_payload()),
-        submitted: by,
-        edited: None,
-        claimed_at: Some(by.at),
-        cancel_requested_at: None,
-        finished_at: Some(by.at),
-    }
 }
 
 #[test]
@@ -1122,7 +1079,10 @@ fn placement_rejects_a_replaced_turn_that_does_not_exist() {
         turn: new_turn_id(99),
     }));
     let row = harness.session.queue().item(item).unwrap().clone();
-    let error = harness.session.placement(&row).unwrap_err();
+    let error = harness
+        .session
+        .placement(&row, &mut harness.ids)
+        .unwrap_err();
     assert_eq!(
         error.kind(),
         ErrorKind::NotFound {

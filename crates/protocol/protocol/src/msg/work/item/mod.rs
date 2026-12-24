@@ -2,16 +2,17 @@
 //! `session_id, idempotency_key`, and `WorkItemDetail.payload` by item kind.
 use crate::prelude::*;
 
-use id_base::{ProfileId, RuleId, TurnId};
+use id_base::{PlanId, ProfileId, RuleId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
     AllowRuleSpecW, AttachmentRefW, Delivery, MAX_ATTACHMENTS, MAX_PATH, MAX_TITLE, MessageContent,
-    Mode, TurnOverrides,
+    Mode, PlanStart, TurnOverrides,
 };
-use crate::validate::{BoundReason, bound, count, list, range, text, text_list};
+use crate::validate::{BoundReason, bound, count, list, opt_text, range, text, text_list};
 
 const MAX_RULE_EDITS: usize = 16;
+const MAX_PLAN_NOTE: usize = 24_576;
 const MAX_ARGV: usize = 64;
 const MAX_EXECUTE_TIMEOUT_S: u32 = 1_800;
 /// Shortest approval timeout in seconds.
@@ -186,6 +187,26 @@ pub struct SetTitleItem {
 impl Validate for SetTitleItem {
     fn validate(&self) -> Result<(), Error> {
         text("title", &self.title, 1, MAX_TITLE)
+    }
+}
+
+/// Work on an accepted plan, as queued by the answer to the plan.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CarryOutPlanItem {
+    /// The plan.
+    pub plan_id: PlanId,
+    /// The leaf the work goes on from.
+    pub leaf_turn_id: TurnId,
+    /// After the conversation, or from the plan alone.
+    pub start: PlanStart,
+    /// What the user added, 1..24576 bytes.
+    pub note: Option<String>,
+}
+
+impl Validate for CarryOutPlanItem {
+    fn validate(&self) -> Result<(), Error> {
+        opt_text("note", self.note.as_deref(), 1, MAX_PLAN_NOTE)
     }
 }
 

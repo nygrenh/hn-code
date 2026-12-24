@@ -17,6 +17,7 @@ mod environments;
 mod errors;
 mod fixtures;
 mod notes;
+mod plans;
 mod prefix;
 mod replay;
 mod roots;

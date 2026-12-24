@@ -45,6 +45,12 @@ impl SessionState {
         for message in &snapshot.messages {
             tree.insert_message(*message);
         }
+        for plan in &snapshot.plans {
+            tree.insert_plan(*plan);
+        }
+        for decision in &snapshot.plan_decisions {
+            tree.insert_decision(*decision);
+        }
         tree.set_active_leaf(summary.active_leaf);
         tree.check_links()?;
         let running = restore_running(snapshot, &tree)?;

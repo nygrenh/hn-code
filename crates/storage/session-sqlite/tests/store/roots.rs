@@ -1,17 +1,17 @@
 //! Commits context roots through the store and checks what a context read returns.
 use std::num::NonZeroU32;
 
-use event_records::{BoundedText, BoundedVec, BranchCause, Content, FinishReason, Usage};
+use event_records::{BoundedText, BoundedVec, Content, FinishReason, Usage};
 use session::{
-    ActiveBranchSet, Anchor, AutoHold, BranchTurn, CompletionPath, ContextLimits, ContextRead,
-    ContextRoot, ContextRootCreated, ContextRootSelected, ContextStart, ContextView, Error,
-    IdSource, KeptMessage, MessageOrigin, PlannedCommit, RootHead, RootPlace, RootSeed, SessionDb,
-    SummaryMethod, SummaryRun, ThinkingRead, TurnLineage, TurnStarted, UserMessage,
-    re_exports::{Actor, ContextRootId, ItemId, Mode, PlanId, SummaryId, TurnId},
+    Anchor, AutoHold, BranchTurn, CompletionPath, ContextLimits, ContextRead, ContextRoot,
+    ContextRootCreated, ContextRootSelected, ContextStart, ContextView, Error, IdSource,
+    KeptMessage, MessageOrigin, PlannedCommit, RootHead, RootPlace, RootSeed, SessionDb,
+    SummaryMethod, SummaryRun, ThinkingRead,
+    re_exports::{Actor, ContextRootId, SummaryId, TurnId},
 };
 use work_queue::{Delivery, EditCommand, EnqueueCommand, Lane, TurnOverrides};
 
-use crate::support::{Fixture, profile, turn_payload};
+use crate::support::{Fixture, turn_payload};
 
 /// A read without a limit.
 pub const WHOLE: ContextLimits = ContextLimits {
@@ -46,7 +46,7 @@ pub fn whole(read: ContextRead) -> ContextView {
 }
 
 impl Fixture {
-    /// Gives every root the plan and summary rows it points to; no event writes those yet.
+    /// Gives every summary root the run it points to; no event writes those yet.
     pub async fn root_parents(&self) {
         let raw = self.raw().await;
         sqlx::query!(
@@ -59,12 +59,6 @@ impl Fixture {
                  iif(NEW.before_round IS NULL, 'command', 'automatic'), 1, zeroblob(16), 'x', 'm', 9,
                  'completed', 'whole', 1, 1, 1, 0, 0, 0, 1, NEW.created_seq, NEW.created_seq
                FROM turns WHERE turn_id = NEW.at_turn_id AND NEW.seed = 'summary';
-               INSERT INTO plans (plan_id, turn_id, tool_call_id, title, body, proposed_seq)
-               SELECT NEW.plan_id, turn_id, tool_call_id, 'title', 'body', NEW.created_seq
-               FROM tool_calls WHERE turn_id = NEW.anchor_turn_id AND NEW.seed = 'plan'
-                 AND tool_call_id NOT IN (SELECT tool_call_id FROM plans)
-                 AND NOT EXISTS (SELECT 1 FROM plans WHERE plan_id = NEW.plan_id)
-               LIMIT 1;
              END"
         )
         .execute(raw.pool())
@@ -89,16 +83,6 @@ impl Fixture {
     pub async fn turn_of(&mut self, rounds: u32) -> TurnId {
         let (item, turn) = self.start_turn().await;
         self.run_rounds(turn, rounds).await;
-        self.complete(item, CompletionPath::Completed).await;
-        turn
-    }
-
-    /// A finished turn with a tool call, which a plan can come from.
-    pub async fn planning_turn(&mut self) -> TurnId {
-        let (item, turn) = self.start_turn().await;
-        let round = self.open_round(turn).await;
-        self.ensure_parent(turn, round).await;
-        self.finish_parent(turn).await;
         self.complete(item, CompletionPath::Completed).await;
         turn
     }
@@ -166,68 +150,6 @@ impl Fixture {
             builder.queue_all(cancelled);
             Ok(())
         })
-    }
-
-    /// Starts a turn fresh from `plan` after `parent`.
-    pub async fn start_fresh(
-        &mut self,
-        parent: TurnId,
-        plan: PlanId,
-    ) -> (ItemId, TurnId, ContextRootId) {
-        let item = self.enqueue(turn_payload()).await;
-        let turn = self.ids.turn_id().unwrap();
-        let root = ContextRootId::from_bytes(*self.item_id().as_bytes());
-        let previous = self.in_effect(parent);
-        let by = self.by();
-        let branches = self.session.state().tree().active_leaf() != Some(parent);
-        let planned = self.build(|builder, ids| {
-            let started = TurnStarted {
-                turn_id: turn,
-                item_id: item,
-                parent_turn_id: Some(parent),
-                lineage: TurnLineage::New,
-                profile_id: Some(profile()),
-                provider_kind: BoundedText::new("openai").unwrap(),
-                model: BoundedText::new("gpt").unwrap(),
-                mode: Mode::Agent,
-                start: start(Some(root), AutoHold::None),
-                plan_id: Some(plan),
-            };
-            builder.event(ids.event_id()?, Actor::Master, started)?;
-            let message = UserMessage {
-                turn_id: turn,
-                message_id: ids.message_id()?,
-                content: Content::Inline(BoundedText::default()),
-                attachments: BoundedVec::empty(),
-            };
-            builder.event(ids.event_id()?, Actor::Master, message)?;
-            if branches {
-                let set = ActiveBranchSet {
-                    leaf_turn_id: turn,
-                    item_id: None,
-                    cause: BranchCause::BranchStarted,
-                };
-                builder.event(ids.event_id()?, Actor::Master, set)?;
-            }
-            let created = ContextRootCreated {
-                root: ContextRoot {
-                    head: RootHead {
-                        id: root,
-                        previous,
-                        place: before(turn, 1),
-                        anchor: Anchor::Turn(parent),
-                    },
-                    seed: RootSeed::Plan(plan),
-                    kept: BoundedVec::empty(),
-                },
-                run: None,
-            };
-            builder.event(ids.event_id()?, Actor::Master, created)?;
-            builder.queue(builder.session().queue().claim(item, by).unwrap());
-            Ok(())
-        });
-        self.commit(planned.unwrap()).await;
-        (item, turn, root)
     }
 
     /// Every turn from the first one to `leaf`, read one by one.

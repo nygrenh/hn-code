@@ -7,17 +7,18 @@ pub use exec::{CommandExecutor, OutputSpool, OutputStream, SpooledOutput};
 pub use folder::{ChangeTracker, FileLimits, RepositoryPath};
 pub use runtime_base::{BlockingPool, CancellationToken};
 pub use session::{
-    ApprovalDecision, ApprovalRecord, ModelChoice, SessionKey, SessionStatus, SessionStore,
-    SessionSummary, TurnEnd,
+    ApprovalDecision, ApprovalRecord, ModelChoice, PlanAnswer, PlanChoice, PlanDecision,
+    SessionKey, SessionStatus, SessionStore, SessionSummary, TurnEnd,
     re_exports::{
         ApprovalId, ApprovalOutcome, BlobRef, BlockId, BlockKind, EncodedRecord, EventHash,
-        EventSeq, IdempotencyKey, ItemId, MediaType, ProfileId, ProjectId, SessionId, ToolCallId,
-        TurnId,
+        EventSeq, IdempotencyKey, ItemId, MediaType, PlanId, ProfileId, ProjectId, SessionId,
+        ToolCallId, TurnId,
     },
 };
 pub use turn_engine::{
     ASSUMED_BYTES_PER_TOKEN, ContextBudget, EnvironmentAnswer, TurnConfig, TurnPhase, WindowSource,
 };
 pub use work_queue::{
-    Actor, EnqueueCommand, QueueLimits, ResourceRequest, StateKind, StopScope, Title, WorkItem,
+    Actor, EnqueueCommand, PlanNote, PlanStart, QueueLimits, ResourceRequest, StateKind, StopScope,
+    Title, WorkItem,
 };

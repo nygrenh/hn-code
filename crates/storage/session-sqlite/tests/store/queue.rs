@@ -5,10 +5,10 @@ use session::{
     re_exports::{ItemId, ProfileId, RuleId, TurnId},
 };
 use work_queue::{
-    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, BackgroundPayload, Delivery,
-    EditCommand, Effect, EnqueueCommand, ItemPayload, ItemRevision, Lane, LaneKey, Mode, MoveTo,
-    PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy, TimeoutChoice, TurnMessage,
-    TurnOverrides, TurnPayload,
+    AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, BackgroundPayload, CarryOutPlan,
+    Delivery, EditCommand, Effect, EnqueueCommand, ItemPayload, ItemRevision, Lane, LaneKey, Mode,
+    MoveTo, PlanNote, PlanStart, PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy,
+    TimeoutChoice, TurnMessage, TurnOverrides, TurnPayload,
 };
 
 use crate::support::{Fixture, assert_corrupt, kind_of, turn_payload};
@@ -69,11 +69,18 @@ async fn assert_round_trip(fixture: &mut Fixture, lane: Lane, payload: ItemPaylo
 #[tokio::test]
 async fn every_enqueueable_payload_reads_back_equal() {
     let mut fixture = Fixture::new().await;
-    let (item, turn) = fixture.start_turn().await;
-    fixture
-        .complete(item, session::CompletionPath::Completed)
-        .await;
+    let (turn, plan) = fixture.plan_turn().await;
+    let work = |start, note: Option<&str>| {
+        ItemPayload::Turn(TurnPayload::CarryOutPlan(CarryOutPlan {
+            plan,
+            leaf: turn,
+            start,
+            note: note.map(|it| PlanNote::new(it).unwrap()),
+        }))
+    };
     let turn_lane = [
+        work(PlanStart::Continue, None),
+        work(PlanStart::Fresh, Some(&"n".repeat(24_576))),
         turn_payload(),
         ItemPayload::Turn(TurnPayload::Regenerate { turn }),
         ItemPayload::Turn(TurnPayload::EditAndResend {

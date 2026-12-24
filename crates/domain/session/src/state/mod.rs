@@ -20,7 +20,7 @@ mod identity_set;
 mod restore;
 mod running;
 
-/// A follow-up `TurnStarted` requires next, in this order, within its commit.
+/// An event that must come next, in this order, within the same commit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FollowUp {
     UserMessage(TurnId),
@@ -32,6 +32,8 @@ pub(crate) enum FollowUp {
         plan: PlanId,
     },
     NoProfileFailure(TurnId),
+    /// The success of the script that proposed a plan.
+    PlanScript(ToolCallId),
 }
 
 /// An open workspace action: what validation and recovery need.
@@ -141,7 +143,7 @@ impl SessionState {
         self.approvals.get(&approval)
     }
 
-    /// Returns `true` once every follow-up of the last `TurnStarted` has been seen.
+    /// Returns `true` once every required follow-up has been seen.
     pub fn is_settled(&self) -> bool {
         self.follow_ups.is_empty()
     }
@@ -261,6 +263,14 @@ impl SessionState {
                     });
                 }
             }
+            ProjectionChange::PlanInserted(plan) => {
+                self.tree.insert_plan(plan.head);
+                self.follow_ups
+                    .push_back(FollowUp::PlanScript(plan.tool_call_id));
+            }
+            ProjectionChange::PlanDecisionInserted(record) => {
+                self.tree.insert_decision(*record);
+            }
             ProjectionChange::TurnEnded(ended) => {
                 if let Some(turn) = self.tree.turn_mut(ended.event.turn_id) {
                     ended.write_to(turn);
@@ -312,6 +322,7 @@ impl SessionState {
                 }
             }
             ProjectionChange::ToolCallEnded { event, .. } => {
+                self.settle(FollowUp::PlanScript(event.tool_call_id));
                 if let Some(approval) = self
                     .running
                     .as_ref()
@@ -362,6 +373,7 @@ impl FollowUp {
             Self::BranchSet(_) => ValidationRule::BranchStartWithoutActiveBranchSet,
             Self::PlanRoot { .. } => ValidationRule::MissingPlanRoot,
             Self::NoProfileFailure(_) => ValidationRule::NoProfileNotFailed,
+            Self::PlanScript(_) => ValidationRule::PlanWithoutScript,
         }
     }
 

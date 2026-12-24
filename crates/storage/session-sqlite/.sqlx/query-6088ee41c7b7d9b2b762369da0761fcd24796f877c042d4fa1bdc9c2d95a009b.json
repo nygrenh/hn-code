@@ -1,0 +1,101 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT decided_seq, plan_id, leaf_turn_id, decision, start, start_item_id,\n                decided_by_kind, decided_by_device\n         FROM plan_decisions AS d\n         WHERE NOT EXISTS (SELECT 1 FROM plan_decisions AS later\n                           WHERE later.plan_id = d.plan_id AND later.decided_seq > d.decided_seq)\n         ORDER BY decided_seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "decided_seq",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "plan_decisions",
+            "name": "decided_seq"
+          }
+        }
+      },
+      {
+        "name": "plan_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "plan_decisions",
+            "name": "plan_id"
+          }
+        }
+      },
+      {
+        "name": "leaf_turn_id",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "plan_decisions",
+            "name": "leaf_turn_id"
+          }
+        }
+      },
+      {
+        "name": "decision",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plan_decisions",
+            "name": "decision"
+          }
+        }
+      },
+      {
+        "name": "start",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plan_decisions",
+            "name": "start"
+          }
+        }
+      },
+      {
+        "name": "start_item_id",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "plan_decisions",
+            "name": "start_item_id"
+          }
+        }
+      },
+      {
+        "name": "decided_by_kind",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plan_decisions",
+            "name": "decided_by_kind"
+          }
+        }
+      },
+      {
+        "name": "decided_by_device",
+        "ordinal": 7,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "plan_decisions",
+            "name": "decided_by_device"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, false, false, true, true, false, true]
+  },
+  "hash": "6088ee41c7b7d9b2b762369da0761fcd24796f877c042d4fa1bdc9c2d95a009b"
+}

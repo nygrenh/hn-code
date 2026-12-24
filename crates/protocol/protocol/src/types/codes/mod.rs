@@ -159,7 +159,12 @@ open_code!(
         GENERATE_TITLE = 10 => "generate_title",
         STOP = 11 => "stop",
         SET_TITLE = 12 => "set_title",
+        CARRY_OUT_PLAN = 13 => "carry_out_plan",
     }
+);
+open_code!(
+    /// What the work on an accepted plan starts from.
+    PlanStart { CONTINUE = 1 => "continue", FRESH = 2 => "fresh" }
 );
 open_code!(
     /// State of one execution attempt.

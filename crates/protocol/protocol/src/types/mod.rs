@@ -14,7 +14,7 @@ pub use codes::{
     DataCollectionCode, DeviceKind, Effects, EndReason, EnvironmentProblemW, EnvironmentStatusW,
     FailureClass, FallbackPolicyCode, FileChangeW, GoodbyeReason, ItemKind, ItemState, LaneKind,
     LocalModelListStatus, ModalityCode, Mode, ModelParamCode, OutputStream, PageReset,
-    ParameterPolicyCode, Permission, PriceKind, ProviderKindCode, QuantizationCode,
+    ParameterPolicyCode, Permission, PlanStart, PriceKind, ProviderKindCode, QuantizationCode,
     ReasoningBudgetSupport, ReasoningLevel, ReasoningModeCode, ReasoningRequirement,
     ReasoningVisibilityCode, RefreshCatalog, ResetReason, RetentionCode, SessionStatus, SortByCode,
     SortPartitionCode, TitleSource, ToolEffect, TurnPhase, WindowSourceCode,

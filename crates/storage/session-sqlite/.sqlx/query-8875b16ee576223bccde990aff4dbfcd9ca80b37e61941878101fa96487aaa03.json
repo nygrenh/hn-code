@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT plan_id, leaf_turn_id, start, note FROM payload_carry_out_plan WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "plan_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_carry_out_plan",
+            "name": "plan_id"
+          }
+        }
+      },
+      {
+        "name": "leaf_turn_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_carry_out_plan",
+            "name": "leaf_turn_id"
+          }
+        }
+      },
+      {
+        "name": "start",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_carry_out_plan",
+            "name": "start"
+          }
+        }
+      },
+      {
+        "name": "note",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_carry_out_plan",
+            "name": "note"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false, false, true]
+  },
+  "hash": "8875b16ee576223bccde990aff4dbfcd9ca80b37e61941878101fa96487aaa03"
+}

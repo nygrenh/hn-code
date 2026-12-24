@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_carry_out_plan (item_id, plan_id, leaf_turn_id, start, note)\n         VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "1f2e1a691642af1885cde723915b7be20a8b9ae7a08e1b1fa440fee873b0dedd"
+}

@@ -71,10 +71,10 @@ pub use item::{
 pub use lane::{Lane, LaneKey, LaneKind};
 pub use payload::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
-    BackgroundPayload, ContentPreview, ControlPayload, Effect, ExecuteCommand, ExecuteTimeout,
-    InlineText, ItemFamily, ItemKind, ItemPayload, MessageContent, PolicyRuleChange, ProfileChoice,
-    RulePattern, SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage, TurnPayload,
-    UploadMediaType, WorkingDir,
+    BackgroundPayload, CarryOutPlan, ContentPreview, ControlPayload, Effect, ExecuteCommand,
+    ExecuteTimeout, InlineText, ItemFamily, ItemKind, ItemPayload, MessageContent, PlanNote,
+    PlanStart, PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy, StopScope, TimeoutChoice,
+    Title, TurnMessage, TurnPayload, UploadMediaType, WorkingDir,
 };
 pub use queue::{
     FinishOutcome, QueueChangeKind, QueueConfig, QueueLimitKind, QueueLimits, QueueMutation,

@@ -56,3 +56,7 @@
 0x0502 ContextRootCreated critical record-hash = 1353c8dfe572775d0b98c1c8f44ba74cc3e02c7da04bbb3f1224408c9684f411
 0x0503 ContextRootSelected critical body = ff*16 01 ff*16 02 ff*16 00
 0x0503 ContextRootSelected critical record-hash = c03814844adf9e82ce67fe2955631cb9f33d10ee24faef5f5fc08dcf83c375b8
+0x0600 PlanProposed noncritical body = ff*48 01 ff*16 c801 78*200 80c001 78*24576 00
+0x0600 PlanProposed noncritical record-hash = 43af60237a4b8e941f40f29fc15ce5ad7e31da959c6c07d30f919597ac6ee29d
+0x0601 PlanDecided noncritical body = ff*32 02010201 ff*16 00
+0x0601 PlanDecided noncritical record-hash = ff91e1815b885e07f334733aa6efd0293d2549647e144d755e65c841764476d9

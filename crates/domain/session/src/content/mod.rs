@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use event_records::{ArgsContent, AttachmentRef, BlobRef, BoundedText, BoundedVec, Content};
 use integrity_base::BlobDigest;
-use work_queue::{MessageContent, TurnMessage};
+use work_queue::{MessageContent, PlanNote, TurnMessage};
 
 use crate::{MessageRecord, convert::record_error};
 
@@ -165,6 +165,19 @@ impl ResolvedMessage {
         Ok(Self {
             content: record.content.clone(),
             attachments: BoundedVec::new(record.attachments.clone()).map_err(record_error)?,
+        })
+    }
+
+    /// The message of a turn that carries out a plan: the user's note, or nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::LimitExceeded`] when the note is longer than an inline message.
+    pub fn from_note(note: Option<&PlanNote>) -> Result<Self, Error> {
+        let text = note.map_or("", PlanNote::as_str);
+        Ok(Self {
+            content: Content::Inline(BoundedText::new(text).map_err(record_error)?),
+            attachments: BoundedVec::empty(),
         })
     }
 

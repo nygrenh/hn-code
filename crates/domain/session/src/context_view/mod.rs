@@ -79,6 +79,8 @@ pub struct BranchTurn {
     pub tool_calls: Vec<ToolCallRecord>,
     /// Completed model calls, by round.
     pub rounds: Vec<RoundRecord>,
+    /// The plan it carries out. Left out with its opening, or when the root presents it.
+    pub plan: Option<PlanText>,
 }
 
 impl BranchTurn {
@@ -96,6 +98,9 @@ impl BranchTurn {
         self.rounds.retain(|round| round.round > covered);
         self.messages
             .retain(|message| covered == 0 || message.before_round > covered);
+        if covered > 0 {
+            self.plan = None;
+        }
     }
 
     fn inline_bytes(&self) -> u64 {
@@ -131,11 +136,12 @@ impl BranchTurn {
                 ReplayBody::Blob(_) => 0,
             })
             .sum();
-        byte_count(messages + blocks + tools + replay)
+        let plan = self.plan.as_ref().map_or(0, PlanText::bytes);
+        byte_count(messages + blocks + tools + replay + plan)
     }
 }
 
-/// A plan a root presents.
+/// The text of a plan as a request reads it.
 #[derive(Clone, Eq, PartialEq)]
 pub struct PlanText {
     /// The plan.
@@ -147,6 +153,12 @@ pub struct PlanText {
 }
 
 debug_fields!(PlanText: plan_id);
+
+impl PlanText {
+    const fn bytes(&self) -> usize {
+        self.title.len() + self.body.len()
+    }
+}
 
 /// The text a root puts in place of what it covers.
 #[derive(Clone, Eq, PartialEq)]
@@ -197,13 +209,21 @@ pub struct RootView {
 }
 
 impl RootView {
+    /// Whether its text shows `plan` in full.
+    pub fn presents(&self, plan: PlanId) -> bool {
+        let shown = match &self.text {
+            RootText::Summary { carried_plan, .. } => carried_plan.as_ref(),
+            RootText::Plan(shown) => Some(shown),
+        };
+        shown.is_some_and(|shown| shown.plan_id == plan)
+    }
+
     fn inline_bytes(&self) -> u64 {
-        let plan = |plan: &PlanText| plan.title.len() + plan.body.len();
         let text = match &self.text {
             RootText::Summary { text, carried_plan } => {
-                content_bytes(text) + carried_plan.as_ref().map_or(0, plan)
+                content_bytes(text) + carried_plan.as_ref().map_or(0, PlanText::bytes)
             }
-            RootText::Plan(text) => plan(text),
+            RootText::Plan(plan) => plan.bytes(),
         };
         let kept: usize = self
             .kept
@@ -289,6 +309,10 @@ impl ContextReader {
             turn.covered_rounds = anchor.and_then(Anchor::round).map_or(0, NonZeroU32::get);
         }
         turn.retain_sent(self.limits.thinking);
+        let root = self.root.as_ref();
+        turn.plan = turn
+            .plan
+            .filter(|plan| !root.is_some_and(|root| root.presents(plan.plan_id)));
         self.bytes = self
             .bytes
             .saturating_add(TURN_BYTES)

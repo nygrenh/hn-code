@@ -14,6 +14,7 @@ mod effects;
 mod forms;
 mod lifecycle;
 mod limits;
+mod proposals;
 mod recall;
 mod shape;
 mod shapes;

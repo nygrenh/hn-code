@@ -345,7 +345,9 @@ fn session_runtime(
             },
             "store operation timed out",
         ),
-        SessionKind::Port
+        // No request answers a plan yet, so none can be refused.
+        SessionKind::PlanRefused { .. }
+        | SessionKind::Port
         | SessionKind::Workspace
         | SessionKind::Blob
         | SessionKind::Entropy
@@ -573,6 +575,7 @@ fn runtime_entity(entity: RuntimeEntity) -> NotFoundEntity {
         RuntimeEntity::Turn => NotFoundEntity::TURN,
         RuntimeEntity::Blob => NotFoundEntity::BLOB,
         RuntimeEntity::Approval => NotFoundEntity::APPROVAL,
+        RuntimeEntity::Plan => NotFoundEntity::PLAN,
     }
 }
 

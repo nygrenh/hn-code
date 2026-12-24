@@ -6,31 +6,28 @@ use hn_code_session::{
     RootPlace, TurnLineage, TurnStarted, ValidationRule as Rule,
     re_exports::{Actor, ContextRootId, ItemId, Mode, PlanId, TurnId},
 };
-use work_queue::{
-    FailureClass, ItemPayload, MessageContent, RetryCommand, TurnMessage, TurnPayload, WorkItem,
-};
+use work_queue::{FailureClass, ItemPayload, MessageContent, PlanStart, TurnMessage, TurnPayload};
 
 use crate::{
     fixtures::{Harness, profile, rule_of, turn_payload},
+    plans::work,
     roots::{before, round, start},
-    validation::terminal_parts,
 };
-
-const PLAN: PlanId = PlanId::from_bytes([0xb1; 16]);
 
 /// A turn that began with a plan and ended with an undone summary, and the one before it.
 struct Summarised {
     harness: Harness,
     first: TurnId,
     second: TurnId,
+    plan: PlanId,
     entry: ContextStart,
     exit: ContextStart,
 }
 
 fn summarised() -> Summarised {
     let mut harness = Harness::new();
-    let first = harness.turn_of(1);
-    let (item, second, fresh) = harness.start_fresh(PLAN);
+    let (first, plan) = harness.plan_turn();
+    let (item, second, fresh) = harness.start_fresh(plan);
     harness.run_rounds(second, 2);
     harness.complete(item, CompletionPath::Completed);
     let place = RootPlace::AfterTurn(second);
@@ -43,6 +40,7 @@ fn summarised() -> Summarised {
         harness,
         first,
         second,
+        plan,
         entry: start(Some(fresh), AutoHold::None),
         exit,
     }
@@ -58,9 +56,9 @@ fn claim_payload(harness: &mut Harness, payload: TurnPayload) -> TurnId {
     harness.claim(item)
 }
 
-fn start_event(harness: &Harness, item: ItemId, parent: Option<TurnId>) -> TurnStarted {
+fn start_event(harness: &mut Harness, item: ItemId, parent: Option<TurnId>) -> TurnStarted {
     let row = harness.session.queue().item(item).unwrap();
-    let placement = harness.session.placement(row).unwrap();
+    let placement = harness.session.placement(row, &mut harness.ids).unwrap();
     TurnStarted {
         turn_id: TurnId::from_bytes([0xc1; 16]),
         item_id: item,
@@ -113,13 +111,14 @@ fn a_regenerated_or_edited_turn_starts_like_the_one_it_replaces() {
         mut harness,
         first,
         second,
+        plan,
         entry,
         exit,
     } = summarised();
     let again = claim_payload(&mut harness, TurnPayload::Regenerate { turn: second });
-    assert_eq!(row(&harness, again), (entry, entry, Some(PLAN)));
+    assert_eq!(row(&harness, again), (entry, entry, Some(plan)));
     assert_eq!(harness.rows.turns[&again].parent_turn_id, Some(first));
-    assert_eq!(row(&harness, second), (entry, exit, Some(PLAN)));
+    assert_eq!(row(&harness, second), (entry, exit, Some(plan)));
     harness.complete(
         harness.rows.turns[&again].item_id,
         CompletionPath::Completed,
@@ -133,7 +132,7 @@ fn a_regenerated_or_edited_turn_starts_like_the_one_it_replaces() {
             message: TurnMessage::new(content, Vec::new()).unwrap(),
         },
     );
-    assert_eq!(row(&harness, edited), (entry, entry, Some(PLAN)));
+    assert_eq!(row(&harness, edited), (entry, entry, Some(plan)));
 }
 
 #[test]
@@ -156,8 +155,8 @@ fn a_sibling_branch_is_not_affected_by_the_other_ones_exit() {
 #[test]
 fn a_retry_starts_like_the_failed_turn() {
     let mut harness = Harness::new();
-    harness.turn_of(1);
-    let (item, _, fresh) = harness.start_fresh(PLAN);
+    let (first, plan) = harness.plan_turn();
+    let (item, _, fresh) = harness.start_fresh(plan);
     let entry = start(Some(fresh), AutoHold::None);
     harness.complete(
         item,
@@ -167,27 +166,12 @@ fn a_retry_starts_like_the_failed_turn() {
             detail: None,
         },
     );
-    let failed_row = WorkItem::try_from(terminal_parts(&mut harness, item)).unwrap();
-    let command = RetryCommand {
-        item,
-        overrides: None,
-    };
-    let retry_id = harness.item_id();
-    let by = harness.by();
-    let mutation = harness
-        .session
-        .queue()
-        .retry(retry_id, &command, &failed_row, by)
-        .unwrap();
-    let plan = harness
-        .build(|builder, _| {
-            builder.queue(mutation);
-            Ok(())
-        })
-        .unwrap();
-    harness.commit(plan);
-    let turn = harness.claim(retry_id);
-    assert_eq!(row(&harness, turn), (entry, entry, Some(PLAN)));
+    let payload = work(plan, first, PlanStart::Fresh);
+    let retry = harness.retry_failed(item, payload);
+    let turn = harness.claim(retry);
+    assert_eq!(harness.rows.roots.len(), 1, "the root is made once");
+    assert_eq!(harness.rows.active_leaf, Some(turn));
+    assert_eq!(row(&harness, turn), (entry, entry, Some(plan)));
 }
 
 #[test]
@@ -218,12 +202,13 @@ fn a_turn_with_another_start_or_plan_is_refused() {
     let Summarised {
         mut harness,
         second,
+        plan,
         entry,
         exit,
         ..
     } = summarised();
     let item = harness.enqueue(turn_payload());
-    let good = start_event(&harness, item, Some(second));
+    let good = start_event(&mut harness, item, Some(second));
     assert_eq!((good.lineage, good.start), (TurnLineage::New, exit));
     for changed in [
         ContextStart::default(),
@@ -244,32 +229,32 @@ fn a_turn_with_another_start_or_plan_is_refused() {
         assert_eq!(refused(&mut harness, event), Rule::ContextStartMismatch);
     }
     let event = TurnStarted {
-        plan_id: Some(PLAN),
+        plan_id: Some(plan),
         ..good.clone()
     };
-    assert_eq!(refused(&mut harness, event), Rule::PlanMismatch);
-    // An unknown root with a plan is a fresh start, which needs a parent and no hold.
+    assert_eq!(refused(&mut harness, event), Rule::PlanNotAccepted);
+    // An unknown root with a plan is a fresh start, which needs a decision on the parent.
     let unknown = Some(ContextRootId::from_bytes([9; 16]));
     let held = TurnStarted {
-        plan_id: Some(PLAN),
+        plan_id: Some(plan),
         start: start(unknown, AutoHold::UntilFull),
         ..good.clone()
     };
     let rootless = TurnStarted {
-        plan_id: Some(PLAN),
+        plan_id: Some(plan),
         start: start(unknown, AutoHold::None),
         parent_turn_id: None,
         ..good
     };
     for event in [held, rootless] {
-        assert_eq!(refused(&mut harness, event), Rule::ContextStartMismatch);
+        assert_eq!(refused(&mut harness, event), Rule::PlanNotAccepted);
     }
 
     let item = harness.enqueue(ItemPayload::Turn(TurnPayload::Regenerate { turn: second }));
     let parent = harness.rows.turns[&second].parent_turn_id;
     let event = TurnStarted {
         plan_id: None,
-        ..start_event(&harness, item, parent)
+        ..start_event(&mut harness, item, parent)
     };
     assert_eq!(refused(&mut harness, event), Rule::PlanMismatch);
 }
@@ -314,7 +299,7 @@ fn a_request_from_another_root_than_the_turns_is_refused() {
 fn an_unknown_hold_is_refused() {
     let mut harness = Harness::new();
     let item = harness.enqueue(turn_payload());
-    let event = start_event(&harness, item, None);
+    let event = start_event(&mut harness, item, None);
     let mut body = event_records::TurnStarted::try_from(event).unwrap();
     body.auto_hold = event_records::AutoHold::Unknown(99);
     let error = TurnStarted::try_from(body).unwrap_err();

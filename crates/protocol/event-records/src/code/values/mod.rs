@@ -14,6 +14,14 @@ open_code!(
     SummaryMethod { Whole = 1, ToAnchor = 2, Transcript = 3 }
 );
 open_code!(
+    /// What a user answered to a plan.
+    PlanDecision { Accepted = 1, Rejected = 2 }
+);
+open_code!(
+    /// What the turn that carries out a plan reads: the whole branch, or only the plan.
+    PlanStart { Continue = 1, Fresh = 2 }
+);
+open_code!(
     /// Who set a session title.
     TitleSource { Auto = 1, User = 2 }
 );

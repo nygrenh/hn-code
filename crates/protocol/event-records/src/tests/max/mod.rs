@@ -20,11 +20,11 @@ use crate::{
     DiffFile, DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FileCounts,
     FinishReason, GitRev, InterruptReason, ItemState, KeptMessage, MAX_BLOB_BYTES,
     MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode, ModelCallStatus, NotableChild, OutputLimit,
-    PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ReplyCut, ResultContent,
-    ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission, RoundCutoff, StopResult,
-    StopScope, StopTarget, SummaryMethod, SummarySeed, TitleSource, ToolCapture, ToolDeadline,
-    ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage,
-    WorkspaceOutcome,
+    PlanDecision, PlanStart, PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ReplyCut,
+    ResultContent, ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission,
+    RoundCutoff, StopResult, StopScope, StopTarget, SummaryMethod, SummarySeed, TitleSource,
+    ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin,
+    TurnOutcome, Usage, WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -182,6 +182,8 @@ max_code!(
     Matcher,
     Mode,
     ModelCallStatus,
+    PlanDecision,
+    PlanStart,
     PolicyDecision,
     RecoveryReason,
     StopResult,

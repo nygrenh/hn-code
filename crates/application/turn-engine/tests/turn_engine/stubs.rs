@@ -16,9 +16,9 @@ use runtime_base::BlockingPoolLimits;
 use session::{
     IdSource, Policy, Session, SessionKey, SessionSeed,
     re_exports::{
-        Actor, AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalId, DeviceId, Effect, EventId,
-        MasterId, MessageId, Mode, ProjectId, QueueLimits, RuleId, RulePattern, SetPolicy,
-        Timestamp, TurnId,
+        Actor, AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalId, ContextRootId, DeviceId,
+        Effect, EventId, MasterId, MessageId, Mode, PlanId, ProjectId, QueueLimits, RuleId,
+        RulePattern, SetPolicy, Timestamp, TurnId,
     },
 };
 use work_queue::{PolicyRuleChange, ProfileChoice, TimeoutChoice};
@@ -140,6 +140,12 @@ impl IdSource for Ids {
     }
     fn approval_id(&mut self) -> Result<ApprovalId, session::Error> {
         Ok(ApprovalId::from_bytes(self.next()))
+    }
+    fn plan_id(&mut self) -> Result<PlanId, session::Error> {
+        Ok(PlanId::from_bytes(self.next()))
+    }
+    fn context_root_id(&mut self) -> Result<ContextRootId, session::Error> {
+        Ok(ContextRootId::from_bytes(self.next()))
     }
 }
 

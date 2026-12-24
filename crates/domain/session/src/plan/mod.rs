@@ -20,6 +20,7 @@ pub use workspace::WorkspaceEnd;
 mod claim;
 mod complete;
 mod control;
+mod proposal;
 mod recover;
 mod workspace;
 

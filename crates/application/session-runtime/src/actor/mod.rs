@@ -35,6 +35,7 @@ mod collect;
 mod control;
 mod facts;
 mod open;
+mod proposal;
 mod queue;
 mod run;
 mod spill;

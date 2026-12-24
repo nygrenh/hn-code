@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{DeltaMode, Enqueued, ErrorKind, RetryRequest, SessionHandle, SubscriptionItem};
 
-async fn try_retry(handle: &SessionHandle, item: ItemId) -> Result<Enqueued, Error> {
+pub(super) async fn try_retry(handle: &SessionHandle, item: ItemId) -> Result<Enqueued, Error> {
     timeout(
         WAIT,
         handle.retry(RetryRequest {

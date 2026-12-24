@@ -6,7 +6,7 @@ use std::{num::NonZeroUsize, sync::Arc};
 use folder::Changes;
 use runtime_base::TaskOwner;
 use session::{
-    MessageSource, ResolvedMessage, StopOrigin, TurnClaim,
+    ConflictCurrent, MessageSource, ResolvedMessage, StopOrigin, TurnClaim,
     re_exports::{ItemId, TurnId},
 };
 use tokio::{sync::oneshot, time::Instant};
@@ -291,6 +291,10 @@ impl SessionActor {
                     .transpose()
                     .map_err(|source| Error::session(source, "stored message is invalid"))?
             }
+            Some(MessageSource::PlanNote(note)) => Some(
+                ResolvedMessage::from_note(note)
+                    .map_err(|source| Error::session(source, "plan note is invalid"))?,
+            ),
             None => None,
         };
         let Some(message) = message else {
@@ -309,10 +313,15 @@ impl SessionActor {
             Err(error) if error.kind() == session::ErrorKind::Entropy => {
                 return Err(Error::session(error, "id minting failed"));
             }
-            Err(_) => {
-                return self
-                    .fail_unclaimed(row.id(), "the turn to replace is gone")
-                    .await;
+            Err(error) => {
+                let reason = match error.kind() {
+                    session::ErrorKind::Conflict {
+                        current: ConflictCurrent::Plan(_),
+                        ..
+                    } => "The conversation changed before the work started. Accept the plan again.",
+                    _ => "the turn to replace is gone",
+                };
+                return self.fail_unclaimed(row.id(), reason).await;
             }
         };
         self.commit(planned).await?;

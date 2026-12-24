@@ -83,6 +83,7 @@ fn branch_turn(turn: &TurnRecord, text: &str) -> BranchTurn {
         blocks: Vec::new(),
         tool_calls: Vec::new(),
         rounds: Vec::new(),
+        plan: None,
     }
 }
 

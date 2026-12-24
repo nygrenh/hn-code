@@ -2,9 +2,11 @@
 use crate::prelude::*;
 
 use session::{
-    BlockCompleted, BlockStarted, ModelCallStarted, PlannedCommit, SessionEvent, ToolCallRequested,
-    ToolCallStarted,
-    re_exports::{ApprovalId, BlockId, BlockKind, BoundedText, ItemId, ToolCallId, TurnId},
+    BlockCompleted, BlockStarted, ModelCallStarted, PlanDraft, PlannedCommit, SessionEvent,
+    ToolCallRequested, ToolCallStarted,
+    re_exports::{
+        ApprovalId, BlockId, BlockKind, BoundedText, ItemId, ToolCallId, ToolStatus, TurnId,
+    },
 };
 use tokio::{sync::oneshot, time::Instant};
 use turn_engine::TurnFact;
@@ -90,16 +92,23 @@ impl SessionActor {
         }
     }
 
-    async fn commit_fact(&mut self, turn: TurnId, fact: TurnFact) -> Result<(), Error> {
+    async fn commit_fact(&mut self, turn: TurnId, mut fact: TurnFact) -> Result<(), Error> {
         self.check_open(&fact)?;
+        let plan = match &mut fact {
+            TurnFact::ToolCallCompleted { plan, .. } => plan.take(),
+            _ => None,
+        };
         let (mut event, after) = self.fact_events(turn, fact).await?;
         self.settle_success(&mut event);
+        let proposed = self.plan_event(plan, &event)?;
         let mut builder = self.session.begin(now()?);
-        let id = session::IdSource::event_id(&mut self.ids)
-            .map_err(|source| Error::session(source, "id minting failed"))?;
-        builder
-            .event(id, Actor::Master, event)
-            .map_err(|source| Error::session(source, "event rejected"))?;
+        for event in proposed.into_iter().chain([event]) {
+            let id = session::IdSource::event_id(&mut self.ids)
+                .map_err(|source| Error::session(source, "id minting failed"))?;
+            builder
+                .event(id, Actor::Master, event)
+                .map_err(|source| Error::session(source, "event rejected"))?;
+        }
         let planned = builder
             .finish()
             .map_err(|source| Error::session(source, "commit rejected"))?;
@@ -118,6 +127,24 @@ impl SessionActor {
             self.live.close_output(SpoolKey::from(tool_call));
         }
         Ok(())
+    }
+
+    /// `PlanProposed`, which goes before the success of the script that proposed `plan`.
+    fn plan_event(
+        &mut self,
+        plan: Option<PlanDraft>,
+        end: &SessionEvent,
+    ) -> Result<Option<SessionEvent>, Error> {
+        match (plan, end) {
+            (Some(plan), SessionEvent::ToolCallCompleted(end)) if end.status == ToolStatus::Ok => {
+                let proposed = self
+                    .session
+                    .plan_proposed(end.tool_call_id, plan, &mut self.ids)
+                    .map_err(|source| Error::session(source, "plan rejected"))?;
+                Ok(Some(proposed.into()))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The event of one fact, with what changes once they commit.
@@ -237,6 +264,7 @@ impl SessionActor {
                 child_digest,
                 capture,
                 store_manifest,
+                plan: _,
             } => {
                 after.output_done = Some(tool_call);
                 let mut event = self

@@ -15,6 +15,7 @@ pub const fn item_kind(kind: ItemKind) -> Wording {
         ItemKind::GenerateTitle => "Generate title",
         ItemKind::Stop => "Stop work",
         ItemKind::SetTitle => "Rename session",
+        ItemKind::CarryOutPlan => "Carry out plan",
         ItemKind::Unknown(_) => "Queued action",
     })
 }

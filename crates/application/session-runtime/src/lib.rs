@@ -16,6 +16,7 @@
 //! Error kinds: `Busy` (a full inbox), `Unavailable` (the actor is gone), `NotFound`,
 //! `IdempotencyConflict`, `InvalidRequest`, `Unsupported`, `CursorMismatch`, `Precondition`,
 //! `ApprovalResolved` (a late approval answer, with the first writer's outcome),
+//! `PlanRefused` (a plan that cannot be answered now, with the reason),
 //! `Session` (a domain or store error with its kind), `Queue` (a queue rule or bound),
 //! `FenceLost`, `Timeout` (`store_op_deadline`), `Port` (a master port failed),
 //! `WorkspaceBusy` (`resource_wait_max` expired), `Workspace` (a command did not run),
@@ -39,6 +40,7 @@ error_base::define_error!(
             outcome: event_records::ApprovalOutcome,
             by: Option<work_queue::Actor>
         },
+        PlanRefused { reason: PlanRefusal },
         Session { kind: session::ErrorKind },
         Queue { kind: work_queue::ErrorKind },
         FenceLost,
@@ -59,8 +61,9 @@ pub use config::{ActorConfig, ActorConfigParts};
 pub use error::{Inbox, RuntimeEntity};
 pub use handle::{
     ApprovalResponded, BlobsCollected, CollectBlobsRequest, EditRequest, Edited, EnqueueRequest,
-    Enqueued, RespondApprovalRequest, RetryRequest, SessionHandle, SetTitleRequest, StopAccepted,
-    StopRequest, StopTargetState, TitleAccepted,
+    Enqueued, PlanOutcome, PlanRefusal, PlanResponded, RespondApprovalRequest, RespondPlanRequest,
+    RetryRequest, SessionHandle, SetTitleRequest, StopAccepted, StopRequest, StopTargetState,
+    TitleAccepted,
 };
 pub use live::OutputChunk;
 pub use ports::{

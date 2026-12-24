@@ -17,7 +17,9 @@ use protocol::{
     TurnOverrides, UnixMillis, WireActor, WorkItemSummary,
 };
 use time_base::Timestamp;
-use work_queue::{Delivery, ItemPayload, Lane, MessageContent, StateKind, TurnPayload, WorkItem};
+use work_queue::{
+    Delivery, ItemPayload, Lane, MessageContent, PlanNote, StateKind, TurnPayload, WorkItem,
+};
 
 pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_effect};
 pub(crate) use environment::{environment_source, project_environment};
@@ -372,6 +374,7 @@ const fn item_kind(kind: work_queue::ItemKind) -> ItemKind {
         Kind::GenerateTitle => ItemKind::GENERATE_TITLE,
         Kind::Stop => ItemKind::STOP,
         Kind::SetTitle => ItemKind::SET_TITLE,
+        Kind::CarryOutPlan => ItemKind::CARRY_OUT_PLAN,
     }
 }
 
@@ -380,6 +383,10 @@ fn preview(payload: &ItemPayload) -> String {
         ItemPayload::Turn(
             TurnPayload::Turn(message) | TurnPayload::EditAndResend { message, .. },
         ) => message.content(),
+        ItemPayload::Turn(TurnPayload::CarryOutPlan(work)) => {
+            let note = work.note.as_ref().map_or("", PlanNote::as_str);
+            return truncate(note, MAX_ITEM_PREVIEW);
+        }
         ItemPayload::Control(work_queue::ControlPayload::SetTitle(title)) => {
             return truncate(title.as_str(), MAX_ITEM_PREVIEW);
         }

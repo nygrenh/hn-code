@@ -7,10 +7,10 @@ use crate::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, ArgsContent, BlobRef,
     BlockAborted, BlockCompleted, BlockStarted, BoundedText, Content, ContextRootCreated,
     ContextRootSelected, Criticality, MAX_EVENT_BYTES, Mode, ModelCallCompleted, ModelCallStarted,
-    PolicySet, Recovered, ReplayBody, ResultContent, RoundAdmissionClosed, SessionCreated,
-    SteerDelivered, StopApplied, StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested,
-    ToolCallStarted, TurnFinished, TurnStarted, UserMessage, WorkspaceActionFinished,
-    WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
+    PlanDecided, PlanProposed, PolicySet, Recovered, ReplayBody, ResultContent,
+    RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet,
+    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UserMessage,
+    WorkspaceActionFinished, WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
 };
 
 pub(crate) use max::MaxInstance;
@@ -102,6 +102,8 @@ fn max_bodies() -> Vec<EventBody> {
         Recovered::max_instance().into(),
         ContextRootCreated::max_instance().into(),
         ContextRootSelected::max_instance().into(),
+        PlanProposed::max_instance().into(),
+        PlanDecided::max_instance().into(),
     ]
 }
 

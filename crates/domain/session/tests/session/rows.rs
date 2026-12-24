@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use event_records::EncodedRecord;
 use hn_code_session::{
     AllowRuleRecord, ApprovalRecord, AttemptChange, BlockRecord, ContextRootRecord, MessagePlace,
-    MessageRecord, ModelCallRecord, ProjectionChange as Change, ProjectionDelta, QueueMeta,
-    RunningRows, Session, SessionCommit, SessionMeta, SessionSnapshot, TitleSource, ToolCallRecord,
-    ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
+    MessageRecord, ModelCallRecord, PlanDecisionRecord, PlanRecord, ProjectionChange as Change,
+    ProjectionDelta, QueueMeta, RunningRows, Session, SessionCommit, SessionMeta, SessionSnapshot,
+    TitleSource, ToolCallRecord, ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
     re_exports::{
-        ApprovalId, AttemptId, BlockId, ContextRootId, ExecutionAttempt, ItemId, MessageId, RuleId,
-        ToolCallId, TurnId,
+        ApprovalId, AttemptId, BlockId, ContextRootId, ExecutionAttempt, ItemId, MessageId, PlanId,
+        RuleId, ToolCallId, TurnId,
     },
 };
 use work_queue::AttemptState;
@@ -30,6 +30,9 @@ pub struct Rows {
     pub title: Option<(String, TitleSource)>,
     pub active_leaf: Option<TurnId>,
     pub roots: BTreeMap<ContextRootId, ContextRootRecord>,
+    pub plans: BTreeMap<PlanId, PlanRecord>,
+    /// By sequence, so the last one of a plan is its latest.
+    pub decisions: Vec<PlanDecisionRecord>,
     pub policy_revision: u64,
 }
 
@@ -50,6 +53,8 @@ impl Rows {
             title: None,
             active_leaf: None,
             roots: BTreeMap::new(),
+            plans: BTreeMap::new(),
+            decisions: Vec::new(),
             policy_revision: 1,
         }
     }
@@ -115,6 +120,10 @@ impl Rows {
             Change::ContextRootInserted(record) => {
                 self.roots.insert(record.root.head.id, (**record).clone());
             }
+            Change::PlanInserted(plan) => {
+                self.plans.insert(plan.head.plan_id, (**plan).clone());
+            }
+            Change::PlanDecisionInserted(record) => self.decisions.push(*record),
             Change::TurnEnded(ended) => {
                 let turn = self.turns.get_mut(&ended.event.turn_id).unwrap();
                 turn.state = ended.state();
@@ -294,6 +303,15 @@ impl Rows {
                     turn_id: row.turn_id,
                     before_round: row.before_round,
                     seq: row.seq,
+                })
+                .collect(),
+            plans: self.plans.values().map(|row| row.head).collect(),
+            plan_decisions: self
+                .plans
+                .keys()
+                .filter_map(|plan| {
+                    let mut rows = self.decisions.iter().rev();
+                    rows.find(|row| row.plan_id == *plan).copied()
                 })
                 .collect(),
             running,

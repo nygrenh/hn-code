@@ -4,10 +4,11 @@ use crate::prelude::*;
 use std::collections::BTreeMap;
 
 use id_base::ItemId;
-use work_queue::{QueueChangeKind, StateKind};
+use work_queue::{ItemPayload, QueueChangeKind, StateKind, TurnPayload};
 
 use crate::{
-    CommitBuilder, PlannedCommit, SessionCommit, TurnEnd, WorkspaceActionEnd, failure::violated,
+    CommitBuilder, PlanDecided, PlanDecision, PlannedCommit, SessionCommit, TurnEnd,
+    WorkspaceActionEnd, failure::violated,
 };
 
 impl CommitBuilder<'_> {
@@ -37,6 +38,9 @@ impl CommitBuilder<'_> {
                         return Err(violated(ValidationRule::UnknownItem));
                     }
                 }
+                SessionEvent::PlanDecided(event) if !self.start_queued(event) => {
+                    return Err(violated(ValidationRule::PlanWithoutStart));
+                }
                 SessionEvent::WorkspaceActionStarted(event) => {
                     let claimed = self.queue.iter().any(|mutation| {
                         mutation.item().id() == event.item_id
@@ -63,6 +67,21 @@ impl CommitBuilder<'_> {
             }
         }
         Ok(())
+    }
+
+    /// An accepted plan comes with the new item that carries it out as accepted.
+    fn start_queued(&self, event: &PlanDecided) -> bool {
+        let PlanDecision::Accepted { start, item } = event.decision else {
+            return true;
+        };
+        self.queue.iter().any(|mutation| {
+            let row = mutation.item();
+            row.id() == item
+                && mutation.change() == QueueChangeKind::Enqueued
+                && matches!(row.payload(), ItemPayload::Turn(TurnPayload::CarryOutPlan(work))
+                    if (work.plan, work.leaf, work.start)
+                        == (event.plan_id, event.leaf_turn_id, start))
+        })
     }
 
     /// `SteerDelivered` and the item's `delivered` change come together.

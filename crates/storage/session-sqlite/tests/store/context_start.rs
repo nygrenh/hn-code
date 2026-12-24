@@ -3,19 +3,18 @@ use event_records::{BlobRef, BoundedText, BoundedVec, Content, MediaType};
 use session::{
     Anchor, AutoHold, CompletionPath, ContextRead, ContextStart, ErrorKind, KeptMessage, PlanText,
     RootPlace, RootSeed, RootText, SessionDb, SessionEntity, ThinkingRead,
-    re_exports::{BlobDigest, PlanId, TurnId},
+    re_exports::{BlobDigest, TurnId},
 };
 use sqlx::sqlite::SqliteConnection;
-use work_queue::{ItemPayload, TurnPayload};
+use work_queue::{ItemPayload, PlanStart, TurnPayload};
 
 use crate::{
+    plans::{PLAN_BODY, PLAN_TITLE},
     rebuild::{assert_rebuild_matches, comparable},
     roots::{WHOLE, before, round, start, whole},
     schema_log::begin_deferred,
     support::{Fixture, assert_corrupt, kind_of},
 };
-
-const PLAN: PlanId = PlanId::from_bytes([0xb1; 16]);
 
 async fn fixture() -> Fixture {
     let fixture = Fixture::new().await;
@@ -151,9 +150,12 @@ async fn a_regenerate_starts_where_the_replaced_turn_did() {
 #[tokio::test]
 async fn a_fresh_start_reads_its_plan_and_its_turns() {
     let mut fixture = fixture().await;
-    let planning = fixture.planning_turn().await;
+    let (planning, id) = fixture.plan_turn().await;
     let talk = fixture.turn_of(1).await;
-    let (item, turn, root) = fixture.start_fresh(planning, PLAN).await;
+    fixture.switch_to(planning).await;
+    let item = fixture.accept(id, PlanStart::Fresh).await;
+    let turn = fixture.carry_out(item).await;
+    let root = fixture.in_effect(turn).expect("a root");
     fixture.assert_reloads().await;
     fixture.run_rounds(turn, 2).await;
     fixture.complete(item, CompletionPath::Completed).await;
@@ -161,18 +163,18 @@ async fn a_fresh_start_reads_its_plan_and_its_turns() {
     let read = view.root.as_ref().expect("the root");
     assert_eq!((read.id, read.anchor), (root, Anchor::Turn(planning)));
     let plan = PlanText {
-        plan_id: PLAN,
-        title: "title".to_owned(),
-        body: "body".to_owned(),
+        plan_id: id,
+        title: PLAN_TITLE.to_owned(),
+        body: PLAN_BODY.to_owned(),
     };
     assert_eq!(read.text, RootText::Plan(plan.clone()));
     assert_eq!(view.turns.len(), 1);
-    assert_eq!(view.turns[0].turn.plan_id, Some(PLAN));
+    assert_eq!(view.turns[0].turn.plan_id, Some(id));
 
     // A summary of the plan's own turn carries the plan on.
     let mut event = fixture.summary(RootPlace::AfterTurn(turn), round(turn, 1));
     if let RootSeed::Summary { carried_plan, .. } = &mut event.root.seed {
-        *carried_plan = Some(PLAN);
+        *carried_plan = Some(id);
     }
     fixture.event(event).await;
     let view = whole(fixture.db.read_context(turn, WHOLE).await.unwrap());

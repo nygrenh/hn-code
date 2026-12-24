@@ -19,6 +19,7 @@ mod context_view;
 mod contracts;
 mod conversions;
 mod fixtures;
+mod plans;
 mod policy;
 mod projection;
 mod roots;

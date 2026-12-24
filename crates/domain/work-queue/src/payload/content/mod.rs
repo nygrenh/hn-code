@@ -162,6 +162,12 @@ impl TurnMessage {
         &self.attachments
     }
 
+    /// Returns whether it says nothing: no text and no attachment.
+    pub fn is_empty(&self) -> bool {
+        self.attachments.is_empty()
+            && matches!(&self.content, MessageContent::Inline(text) if text.as_str().is_empty())
+    }
+
     pub(crate) fn text_bytes(&self) -> usize {
         let content = match &self.content {
             MessageContent::Inline(text) => text.as_str().len(),

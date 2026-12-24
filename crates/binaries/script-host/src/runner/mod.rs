@@ -23,7 +23,7 @@ const VM_MEMORY: usize = 128 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 const MAX_FEED_MS: u32 = 120_000;
 const OUTPUT_EXCEEDED: &str = "script output limit exceeded";
-const GLOBALS: [&str; 9] = [
+const GLOBALS: [&str; 10] = [
     "tools",
     "store",
     "load",
@@ -32,6 +32,7 @@ const GLOBALS: [&str; 9] = [
     "read_output",
     "recall",
     "recent_calls",
+    "propose_plan",
     shape::HOST,
 ];
 

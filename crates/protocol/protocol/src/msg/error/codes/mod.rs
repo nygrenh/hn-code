@@ -74,6 +74,7 @@ open_code!(
         SUBSCRIPTION = 11 => "subscription",
         TOOL_CALL = 12 => "tool_call",
         ENVIRONMENT = 13 => "environment",
+        PLAN = 14 => "plan",
     }
 );
 open_code!(

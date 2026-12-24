@@ -12,9 +12,9 @@ use session::{
     ResolvedMessage, Session, SessionCommit, SessionDb, SessionKey, SessionSeed, ToolCallCompleted,
     ToolCallRequested, ToolCallStarted, ToolDecision, TurnClaim,
     re_exports::{
-        Actor, ApprovalId, AttemptId, Attribution, BlockId, DeviceId, EventId, ItemId, MasterId,
-        MessageId, Mode, ProfileId, ProjectId, QueueLimits, RuleId, SessionId, Timestamp,
-        ToolCallId, TurnId,
+        Actor, ApprovalId, AttemptId, Attribution, BlockId, ContextRootId, DeviceId, EventId,
+        ItemId, MasterId, MessageId, Mode, PlanId, ProfileId, ProjectId, QueueLimits, RuleId,
+        SessionId, Timestamp, ToolCallId, TurnId,
     },
 };
 use sqlx::migrate::Migrator;
@@ -57,6 +57,14 @@ impl IdSource for Ids {
 
     fn approval_id(&mut self) -> Result<ApprovalId, Error> {
         Ok(ApprovalId::from_bytes(self.next_bytes()))
+    }
+
+    fn plan_id(&mut self) -> Result<PlanId, Error> {
+        Ok(PlanId::from_bytes(self.next_bytes()))
+    }
+
+    fn context_root_id(&mut self) -> Result<ContextRootId, Error> {
+        Ok(ContextRootId::from_bytes(self.next_bytes()))
     }
 }
 
@@ -349,10 +357,14 @@ impl Fixture {
     }
 
     pub async fn claim(&mut self, item: ItemId) -> TurnId {
+        self.claim_with(item, message()).await
+    }
+
+    pub async fn claim_with(&mut self, item: ItemId, message: ResolvedMessage) -> TurnId {
         let claim = TurnClaim {
             item,
             model: Some(model()),
-            message: message(),
+            message,
             at: self.now(),
         };
         let plan = self.session.claim_turn(claim, &mut self.ids).unwrap();
@@ -430,48 +442,49 @@ impl Fixture {
     }
 
     pub async fn finish_parent(&mut self, turn: TurnId) {
-        let parent = self
-            .session
-            .state()
-            .running()
-            .unwrap()
+        if let Some((round, end)) = self.parent_end(turn) {
+            self.event(end).await;
+            self.close_admission(turn, round).await;
+        }
+    }
+
+    /// The end of the open script and the round it belongs to.
+    pub fn parent_end(&self, turn: TurnId) -> Option<(u32, ToolCallCompleted)> {
+        let running = self.session.state().running().unwrap();
+        let (id, tool) = running
             .tools()
             .iter()
-            .find(|(_, tool)| tool.parent.is_none())
-            .map(|(id, tool)| (*id, tool.clone()));
-        if let Some((id, tool)) = parent {
-            let round = tool.round;
-            let mut end = tool_completed(
-                turn,
-                id,
-                if tool.aborted {
-                    ToolStatus::Error
-                } else {
-                    ToolStatus::Ok
-                },
-            );
-            if tool.digest.partial_effects == event_records::Effects::Possible
-                || (tool.aborted && tool.digest.world_changing_started)
-            {
-                end.partial_effects = work_queue::Effects::Possible;
-            }
-            end.child_digest = Some(tool.digest);
-            self.event(end).await;
-            let running = self.session.state().running().unwrap();
-            let admitted = running.admitted_count();
-            let cutoff =
-                (admitted < running.intent_count()).then_some(if running.permission_cutoff() {
-                    event_records::RoundCutoff::PermissionDenied
-                } else {
-                    event_records::RoundCutoff::Failure
-                });
-            self.event(session::RoundAdmissionClosed {
-                turn_id: turn,
-                round,
-                admission: event_records::RoundAdmission { admitted, cutoff },
-            })
-            .await;
+            .find(|(_, tool)| tool.parent.is_none())?;
+        let status = if tool.aborted {
+            ToolStatus::Error
+        } else {
+            ToolStatus::Ok
+        };
+        let mut end = tool_completed(turn, *id, status);
+        if tool.digest.partial_effects == event_records::Effects::Possible
+            || (tool.aborted && tool.digest.world_changing_started)
+        {
+            end.partial_effects = work_queue::Effects::Possible;
         }
+        end.child_digest = Some(tool.digest.clone());
+        Some((tool.round, end))
+    }
+
+    pub async fn close_admission(&mut self, turn: TurnId, round: u32) {
+        let running = self.session.state().running().unwrap();
+        let admitted = running.admitted_count();
+        let cutoff =
+            (admitted < running.intent_count()).then_some(if running.permission_cutoff() {
+                event_records::RoundCutoff::PermissionDenied
+            } else {
+                event_records::RoundCutoff::Failure
+            });
+        self.event(session::RoundAdmissionClosed {
+            turn_id: turn,
+            round,
+            admission: event_records::RoundAdmission { admitted, cutoff },
+        })
+        .await;
     }
 
     pub async fn ensure_parent(&mut self, turn: TurnId, round: u32) -> ToolCallId {

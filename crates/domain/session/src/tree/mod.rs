@@ -10,8 +10,9 @@ use id_base::{ItemId, TurnId};
 
 use crate::{TurnRecord, TurnState};
 
-pub(crate) use roots::FreshStart;
+pub(crate) use roots::PlanTurn;
 
+mod plans;
 mod roots;
 
 text_enum!(
@@ -37,6 +38,7 @@ pub struct TurnTree {
     by_item: Arc<BTreeMap<ItemId, TurnId>>,
     active_leaf: Option<TurnId>,
     roots: roots::Roots,
+    plans: plans::Plans,
 }
 
 impl TurnTree {
@@ -124,7 +126,7 @@ impl TurnTree {
     }
 
     /// Checks what a stored tree must satisfy: parents exist, depths follow
-    /// them, and context roots lie on their branch.
+    /// them, context roots lie on their branch, and plans name stored turns.
     pub(crate) fn check_links(&self) -> Result<(), Error> {
         let corrupt = |detail| {
             session_err!(
@@ -182,6 +184,7 @@ impl TurnTree {
         if running > 1 {
             return Err(corrupt("state"));
         }
-        self.check_roots()
+        self.check_roots()?;
+        self.check_plans()
     }
 }

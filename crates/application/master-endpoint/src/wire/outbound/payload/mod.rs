@@ -6,14 +6,14 @@
 use crate::prelude::*;
 
 use protocol::{
-    AllowRuleSpecW, AttachmentRefW, BlobRefW, EditAndResendItem, ExecuteItem, RegenerateItem,
-    RuleMatcher, SetActiveBranchItem, SetPolicyItem, SetTitleItem, StopItem, TurnItem,
-    TurnOverrides, WireDigest, WorkItemPayload,
+    AllowRuleSpecW, AttachmentRefW, BlobRefW, CarryOutPlanItem, EditAndResendItem, ExecuteItem,
+    RegenerateItem, RuleMatcher, SetActiveBranchItem, SetPolicyItem, SetTitleItem, StopItem,
+    TurnItem, TurnOverrides, WireDigest, WorkItemPayload,
 };
 use work_queue::{
     AllowMatcher, AllowRuleSpec, BackgroundPayload, ControlPayload, Delivery, ItemPayload,
-    MessageContent, PolicyRuleChange, ProfileChoice, TimeoutChoice, TurnMessage, TurnPayload,
-    WorkItem,
+    MessageContent, PlanStart, PolicyRuleChange, ProfileChoice, TimeoutChoice, TurnMessage,
+    TurnPayload, WorkItem,
 };
 
 use super::{environment::environment_id, mode, tool_effect};
@@ -85,6 +85,17 @@ pub(crate) fn work_item_payload(item: &WorkItem) -> Option<WorkItemPayload> {
         ItemPayload::Turn(TurnPayload::SetActiveBranch { leaf }) => {
             WorkItemPayload::SetActiveBranch(SetActiveBranchItem {
                 leaf_turn_id: *leaf,
+            })
+        }
+        ItemPayload::Turn(TurnPayload::CarryOutPlan(work)) => {
+            WorkItemPayload::CarryOutPlan(CarryOutPlanItem {
+                plan_id: work.plan,
+                leaf_turn_id: work.leaf,
+                start: match work.start {
+                    PlanStart::Continue => protocol::PlanStart::CONTINUE,
+                    PlanStart::Fresh => protocol::PlanStart::FRESH,
+                },
+                note: work.note.as_ref().map(|note| note.as_str().to_owned()),
             })
         }
         ItemPayload::Workspace(command) => WorkItemPayload::Execute(ExecuteItem {

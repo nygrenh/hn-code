@@ -42,6 +42,7 @@ pub(super) async fn answer(
         StateOperation::ReadOutput => output::page(context.reads(), &key, value).await,
         StateOperation::Recall => recall::recall(context, &key, recalls).await,
         StateOperation::RecentCalls => recent::recent_calls(context, value).await,
+        StateOperation::ProposePlan => propose(context, &key, value),
     }
 }
 
@@ -72,6 +73,22 @@ fn store(context: &ScriptContext<'_>, key: String, value: &Value) -> Answer {
             key: store_key(key)?,
             value,
         })
+        .map(|()| Value::None)
+        .map_err(|error| refused(&error))
+}
+
+fn propose(context: &ScriptContext<'_>, title: &str, plan: Option<Value>) -> Answer {
+    let Some(proposals) = context.proposals() else {
+        return Err(raise(
+            RaisedKind::Runtime,
+            "plans can be proposed only in \"Plan first\" mode, and this turn is in another mode",
+        ));
+    };
+    let Some(Value::String(plan)) = plan else {
+        return Err(raise(RaisedKind::Type, "the plan must be a string"));
+    };
+    proposals
+        .propose(title, &plan)
         .map(|()| Value::None)
         .map_err(|error| refused(&error))
 }

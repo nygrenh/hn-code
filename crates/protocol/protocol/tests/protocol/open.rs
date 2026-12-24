@@ -271,6 +271,12 @@ fn work_item_payload_tag_is_the_item_kind() {
         WorkItemPayload::SetTitle(SetTitleItem {
             title: "t".to_owned(),
         }),
+        WorkItemPayload::CarryOutPlan(CarryOutPlanItem {
+            plan_id: PlanId::from_bytes([2; 16]),
+            leaf_turn_id: TurnId::from_bytes([1; 16]),
+            start: PlanStart::FRESH,
+            note: Some("be quick".to_owned()),
+        }),
     ];
     for payload in payloads {
         let open = payload.to_open().expect("encode");

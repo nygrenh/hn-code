@@ -3,10 +3,9 @@ use crate::prelude::*;
 
 use std::num::NonZeroU32;
 
-use id_base::{ContextRootId, PlanId, TurnId};
+use id_base::{ContextRootId, TurnId};
 use session::{
-    Anchor, ContextRootRecord, KeptText, PlanText, RootHead, RootPlace, RootSeed, RootText,
-    RootView,
+    Anchor, ContextRootRecord, KeptText, RootHead, RootPlace, RootSeed, RootText, RootView,
 };
 
 use crate::{
@@ -17,7 +16,7 @@ use crate::{
     error::corrupt,
 };
 
-use super::message::select_message;
+use super::{message::select_message, plan::read_plan_text};
 
 const ENTITY: SessionEntity = SessionEntity::ContextRoot;
 
@@ -166,7 +165,7 @@ pub(crate) async fn read_root_view(
     };
     let plan = match optional_bytes_from(row.plan_id.as_deref(), ENTITY, "plan_id")? {
         None => None,
-        Some(plan) => Some(read_plan(conn, plan).await?),
+        Some(plan) => Some(read_plan_text(conn, plan).await?),
     };
     let joined = JoinedBlob {
         digest: row.content_blob,
@@ -184,20 +183,6 @@ pub(crate) async fn read_root_view(
         anchor,
         text,
         kept: read_kept(conn, &id).await?,
-    })
-}
-
-async fn read_plan(conn: &mut SqliteConnection, plan: PlanId) -> StoreResult<PlanText> {
-    let id = blob(&plan);
-    let row = sqlx::query!("SELECT title, body FROM plans WHERE plan_id = ?1", id)
-        .fetch_optional(&mut *conn)
-        .await
-        .sql(ENTITY)?
-        .ok_or_else(|| corrupt(ENTITY, "plan_id"))?;
-    Ok(PlanText {
-        plan_id: plan,
-        title: row.title,
-        body: row.body,
     })
 }
 
