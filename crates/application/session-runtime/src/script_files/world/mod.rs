@@ -102,7 +102,7 @@ impl World {
             FileForm::Bytes => FileReply::Bytes(bytes),
             FileForm::Text => String::from_utf8(bytes)
                 .map(FileReply::Text)
-                .map_err(|error| text::not_utf8(&self.shown(place)).with_source(error))?,
+                .map_err(|error| text::not_utf8(&self.shown(place), error))?,
         };
         if let Some((path, version)) = version {
             seen.record(path, version);

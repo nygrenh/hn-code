@@ -309,6 +309,7 @@ fn raised(failure: FileFailure) -> MontyException {
         FileFailureKind::IsDirectory => ExcType::IsADirectoryError,
         FileFailureKind::NotDirectory => ExcType::NotADirectoryError,
         FileFailureKind::Permission => ExcType::PermissionError,
+        FileFailureKind::NotUtf8 => ExcType::UnicodeDecodeError,
         FileFailureKind::CrossDevice | FileFailureKind::TooLarge | FileFailureKind::Other => {
             ExcType::OSError
         }

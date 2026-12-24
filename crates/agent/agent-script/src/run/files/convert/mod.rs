@@ -51,6 +51,7 @@ pub(super) fn failure(error: &FileError) -> FileFailure {
         FileErrorKind::Permission => FileFailureKind::Permission,
         FileErrorKind::CrossDevice => FileFailureKind::CrossDevice,
         FileErrorKind::TooLarge => FileFailureKind::TooLarge,
+        FileErrorKind::NotUtf8 => FileFailureKind::NotUtf8,
         FileErrorKind::Other => FileFailureKind::Other,
     };
     text::failure(kind, error.text())

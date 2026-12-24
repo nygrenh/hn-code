@@ -148,6 +148,10 @@ fn every_request_and_value_round_trips() {
         Ok(FileValue::Written(3)),
         Ok(FileValue::Done),
         Err(failure),
+        Err(FileFailure {
+            kind: FileFailureKind::NotUtf8,
+            text: String::from("'a' is not UTF-8 text"),
+        }),
     ];
     for result in results {
         let message = Message::FileResult {

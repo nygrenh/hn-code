@@ -22,6 +22,10 @@ fn file_mistakes_name_the_replacement() {
         ("p.write_text(t, newline='')", "only the text"),
         ("p.write_text(t, 'utf-8')", "only the text"),
         ("p.touch()", "write_text(\"\")"),
+        (
+            "try: ...\nexcept UnicodeDecodeError as e:\n    print(e.reason)",
+            "`str(error)`",
+        ),
         ("open(p, 'x')", "exists()"),
         ("open(p, mode='xb')", "exists()"),
         ("sorted(open(p))", "splitlines()"),
@@ -54,6 +58,8 @@ fn working_file_code_is_left_alone() {
         "sorted([line for line in open(p)])",
         // The first use loads the file.
         "with open(p) as f:\n    f.seek(0)\n    print(sorted(f))",
+        "try: ...\nexcept UnicodeDecodeError as e:\n    print(e)\nprint(e.start)",
+        "try: ...\nexcept ValueError as e:\n    print(e.start)",
         // The script's own functions of these names.
         "class A:\n    def touch(self): ...\nA().touch()",
         "class A:\n    def read_text(self, a): ...\nA().read_text(1)",

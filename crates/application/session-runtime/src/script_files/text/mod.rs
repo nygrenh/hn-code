@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use std::{error::Error as _, io};
+use std::{error::Error as _, io, string::FromUtf8Error};
 
 use agent::{FileError, FileErrorKind};
 
@@ -86,11 +86,15 @@ pub(super) fn too_large(path: &str, bytes: u64, limit: u64) -> FileError {
     )
 }
 
-pub(super) fn not_utf8(path: &str) -> FileError {
+pub(super) fn not_utf8(path: &str, error: FromUtf8Error) -> FileError {
+    let at = error.utf8_error().valid_up_to();
+    let byte = error.as_bytes().get(at).copied().unwrap_or_default();
     FileError::new(
-        FileErrorKind::Other,
-        format!("'{path}' is not UTF-8 text. Read it as bytes."),
+        FileErrorKind::NotUtf8,
+        format!("'{path}' is not UTF-8 text: byte 0x{byte:02x} in position {at}. Use read_bytes()."),
     )
+    // Without the bytes, which can be the whole file.
+    .with_source(error.utf8_error())
 }
 
 pub(super) fn cancelled() -> FileError {

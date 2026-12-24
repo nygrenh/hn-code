@@ -21,6 +21,8 @@ pub enum FileErrorKind {
     CrossDevice,
     /// A size, entry or quota limit.
     TooLarge,
+    /// The content is not the text that was asked for.
+    NotUtf8,
     /// Anything else, such as an I/O failure or a time limit.
     Other,
 }

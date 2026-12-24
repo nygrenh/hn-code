@@ -5,13 +5,16 @@
 )]
 use crate::prelude::*;
 
-use ruff_python_ast::{Arguments, Expr, ExprAttribute, ExprCall, StmtWith};
+use ruff_python_ast::{Arguments, ExceptHandler, Expr, ExprAttribute, ExprCall, StmtWith};
 use ruff_text_size::{Ranged, TextRange};
 
 use super::Scan;
 
 /// Functions that read an iterable without letting the script wait, so a file cannot load.
 const EAGER: [&str; 3] = ["enumerate", "sorted", "zip"];
+
+/// Fields the type checker accepts and the interpreter's `UnicodeDecodeError` lacks.
+const DECODE_FIELDS: [&str; 5] = ["encoding", "object", "start", "end", "reason"];
 
 impl Scan<'_> {
     /// Reports a module that does not exist here but has a direct replacement.
@@ -71,6 +74,19 @@ impl Scan<'_> {
         self.report(call.range(), message);
     }
 
+    pub(super) fn decode_detail(&mut self, attribute: &ExprAttribute) {
+        let field = attribute.attr.as_str();
+        if DECODE_FIELDS.contains(&field)
+            && matches!(attribute.value.as_ref(), Expr::Name(name)
+                if self.decoding.iter().any(|error| error.as_str() == name.id.as_str()))
+        {
+            self.report(
+                attribute.range(),
+                &format!("a `UnicodeDecodeError` has no `{field}` here; its text is `str(error)`"),
+            );
+        }
+    }
+
     fn exclusive(&mut self, call: &ExprCall) {
         let mode = call.arguments.find_argument_value("mode", 1);
         if self.is_open(call)
@@ -116,6 +132,15 @@ impl Scan<'_> {
     fn is_open(&self, call: &ExprCall) -> bool {
         is_name(&call.func, "open") && self.names.genuine("open")
     }
+}
+
+/// The name under which `handler` catches exactly a `UnicodeDecodeError`.
+pub(super) fn decode_error(handler: &ExceptHandler) -> Option<String> {
+    let ExceptHandler::ExceptHandler(handler) = handler;
+    let caught = handler.type_.as_ref()?;
+    is_name(caught, "UnicodeDecodeError")
+        .then(|| handler.name.as_ref().map(ToString::to_string))
+        .flatten()
 }
 
 fn is_name(expr: &Expr, wanted: &str) -> bool {

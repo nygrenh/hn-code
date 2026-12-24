@@ -71,13 +71,13 @@ async fn failures_are_the_python_exceptions() {
         (FileErrorKind::Permission, "PermissionError"),
         (FileErrorKind::CrossDevice, "OSError"),
         (FileErrorKind::TooLarge, "OSError"),
+        (FileErrorKind::NotUtf8, "UnicodeDecodeError"),
         (FileErrorKind::Other, "OSError"),
     ] {
         let mut world = World::new(&[]);
         world.failure = Some((kind, "because of this."));
         let engine = over(world);
-        let code =
-            "try:\n    open('a')\nexcept OSError as error:\n    print(type(error).__name__, error)";
+        let code = "try:\n    open('a')\nexcept (OSError, ValueError) as error:\n    print(type(error).__name__, error)";
         assert_eq!(
             printed(&engine, code).await,
             format!("{exception} because of this.\n")
@@ -284,4 +284,45 @@ async fn findings_about_files_are_true() {
         assert!(matches!(outcome.status(), ToolStatus::Error { .. }));
         assert_eq!(engine.printed(), "", "{code}: {outcome:?}");
     }
+}
+
+/// Skipping binary files works as in Python: the read fails, with a `ValueError` and no `OSError`.
+#[tokio::test]
+async fn text_that_is_not_utf8_is_a_decode_error() {
+    let raw = Node::File(vec![b'a', 0xff]);
+    let engine = engine(&[
+        ("a.txt", text("fine")),
+        ("b.bin", raw.clone()),
+        ("/data/scratch/c", raw),
+    ]);
+    let code = r#"
+from pathlib import Path
+for path in [Path("a.txt"), Path("b.bin"), SCRATCH / "c"]:
+    try:
+        print(path.read_text())
+    except UnicodeDecodeError:
+        continue
+for read in [lambda f: f.read(), lambda f: f.readline(), lambda f: [line for line in f]]:
+    with open("b.bin") as f:
+        try:
+            read(f)
+        except OSError:
+            print("wrong")
+        except ValueError as error:
+            print(type(error).__name__, error, getattr(error, "reason", None))
+print(open("b.bin", "rb").read(), Path("b.bin").read_bytes())
+open("b.bin").read()
+"#;
+    let outcome = run(&engine, code).await;
+    let line = "UnicodeDecodeError '/work/app/b.bin' is not UTF-8 text. None\n";
+    assert_eq!(
+        engine.printed(),
+        format!("fine\n{}b'a\\xff' b'a\\xff'\n", line.repeat(3))
+    );
+    assert!(
+        outcome
+            .summary()
+            .starts_with("script.py:17:1: UnicodeDecodeError: '/work/app/b.bin' is not"),
+        "{outcome:?}"
+    );
 }

@@ -213,7 +213,7 @@ pub struct FileFailure {
     pub text: String,
 }
 
-/// Which `OSError` a [`FileFailure`] raises.
+/// Which exception a [`FileFailure`] raises: `UnicodeDecodeError` for `NotUtf8`, else an `OSError`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum FileFailureKind {
     NotFound,
@@ -223,6 +223,7 @@ pub enum FileFailureKind {
     Permission,
     CrossDevice,
     TooLarge,
+    NotUtf8,
     Other,
 }
 

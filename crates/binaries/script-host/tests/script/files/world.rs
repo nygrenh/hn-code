@@ -90,7 +90,7 @@ impl World {
                     (Some((_, Node::File(bytes))), FileForm::Text) => String::from_utf8(bytes)
                         .map(FileReply::Text)
                         .map_err(|_invalid| {
-                            error(FileErrorKind::Other, &path, "is not UTF-8 text.")
+                            error(FileErrorKind::NotUtf8, &path, "is not UTF-8 text.")
                         }),
                     (Some(_), _) => Err(error(FileErrorKind::IsDirectory, &path, "is a folder.")),
                     (None, _) => Err(missing(&path)),

@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use ruff_python_ast::{
-    Expr, ExprCall, ModModule, Number, Stmt,
-    visitor::{Visitor, walk_expr, walk_stmt},
+    ExceptHandler, Expr, ExprCall, ModModule, Number, Stmt,
+    visitor::{Visitor, walk_except_handler, walk_expr, walk_stmt},
 };
 use ruff_python_parser::Parsed;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -49,6 +49,7 @@ pub(crate) fn check(source: &str, parsed: &Parsed<ModModule>, located: usize) ->
         located,
         depth: 0,
         unread: Vec::new(),
+        decoding: Vec::new(),
         findings: Vec::new(),
     };
     scan.visit_body(&parsed.syntax().body);
@@ -78,6 +79,8 @@ struct Scan<'a> {
     depth: usize,
     /// Open files whose only use follows, so nothing has read them.
     unread: Vec<String>,
+    /// Names of the decode errors that enclosing handlers caught.
+    decoding: Vec<String>,
     findings: Vec<String>,
 }
 
@@ -206,9 +209,17 @@ impl<'a> Visitor<'a> for Scan<'a> {
                 self.gathered(call);
                 self.file_call(call);
             }
+            Expr::Attribute(attribute) => self.decode_detail(attribute),
             _ => {}
         }
         walk_expr(self, expr);
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ExceptHandler) {
+        let caught = self.decoding.len();
+        self.decoding.extend(files::decode_error(handler));
+        walk_except_handler(self, handler);
+        self.decoding.truncate(caught);
     }
 }
 

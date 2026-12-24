@@ -205,7 +205,11 @@ async fn reads_are_counted_and_known_to_the_ledger() {
     let bytes = ask(&files, FileRequest::Read { place, form }).await;
     assert_eq!(bytes.expect("bytes"), FileReply::Bytes(vec![0xff, 0]));
     for (path, kind, says) in [
-        ("bytes", FileErrorKind::Other, "'bytes' is not UTF-8 text"),
+        (
+            "bytes",
+            FileErrorKind::NotUtf8,
+            "'bytes' is not UTF-8 text: byte 0xff in position 0. Use read_bytes().",
+        ),
         ("no", FileErrorKind::NotFound, "'no' does not exist."),
         ("sub", FileErrorKind::IsDirectory, "'sub' is a folder."),
         (
