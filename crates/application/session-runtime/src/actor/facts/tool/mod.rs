@@ -75,8 +75,13 @@ impl SessionActor {
                 "approval arguments differ from request"
             ));
         }
+        let args_preview = BoundedText::truncated(args.as_str());
         let args_blob = match row.args {
             ArgsContent::Blob { blob, .. } => Some(blob),
+            // An approval holds fewer bytes inline than the call does.
+            ArgsContent::Inline(text) if text.len() > args_preview.len() => {
+                Some(self.ports.blobs.put_text(text.into_string()).await?)
+            }
             ArgsContent::Inline(_) => None,
         };
         let timeout = self
@@ -99,7 +104,7 @@ impl SessionActor {
             tool_call_id: tool_call,
             tool_name: BoundedText::truncated(tool_name.as_str()),
             effects,
-            args_preview: BoundedText::truncated(args.as_str()),
+            args_preview,
             args: args_blob,
             args_digest,
             args_size,

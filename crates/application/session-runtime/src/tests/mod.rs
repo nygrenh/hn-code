@@ -8,6 +8,7 @@ use crate::prelude::*;
 
 mod adoption;
 mod approval;
+mod approval_request;
 mod archive;
 mod branches;
 mod changes;
