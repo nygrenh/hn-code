@@ -26,5 +26,6 @@ mod script_files;
 mod steer;
 mod stop;
 mod stubs;
+mod summary;
 mod tools;
 mod usage;

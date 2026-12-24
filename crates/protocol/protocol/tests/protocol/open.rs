@@ -291,6 +291,13 @@ fn work_item_payload_tag_is_the_item_kind() {
             start: PlanStart::FRESH,
             note: Some("be quick".to_owned()),
         }),
+        WorkItemPayload::Summarise(SummariseItem {
+            focus: Some("the parser".to_owned()),
+        }),
+        WorkItemPayload::SelectContextRoot(SelectContextRootItem {
+            turn_id: TurnId::from_bytes([1; 16]),
+            context_root_id: None,
+        }),
     ];
     for payload in payloads {
         let open = payload.to_open().expect("encode");

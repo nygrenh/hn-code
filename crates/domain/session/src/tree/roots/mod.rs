@@ -85,7 +85,8 @@ impl TurnTree {
 
     /// What selecting `root` after `turn` gives, or why it is refused.
     ///
-    /// Going back holds automatic summaries off. When the root `turn` opened with is left
+    /// It may be one the current root replaced, one made in `turn`, or the one `turn` began
+    /// with, whose hold comes back too. Going back holds automatic summaries off. When the root `turn` opened with is left
     /// behind, regenerating `turn` does not bring it back either.
     pub(crate) fn selected_start(
         &self,
@@ -96,22 +97,21 @@ impl TurnTree {
             return Err(violated(ValidationRule::RootAlreadySelected));
         }
         let older = root.is_none_or(|root| self.chain(turn.exit.root).any(|it| it.id == root));
+        let began_with = root.is_some() && root == turn.entry.root;
         if let Some(root) = root {
             let head = self
                 .root(root)
                 .ok_or_else(|| violated(ValidationRule::UnknownRoot))?;
-            if !older && head.place.turn() != turn.turn_id {
+            if !older && !began_with && head.place.turn() != turn.turn_id {
                 return Err(violated(ValidationRule::RootOffBranch));
             }
         }
-        let exit = ContextStart {
-            root,
-            hold: if older {
-                AutoHold::UntilFull
-            } else {
-                AutoHold::None
-            },
+        let hold = match (older, began_with) {
+            (true, _) => AutoHold::UntilFull,
+            (false, true) => turn.entry.hold,
+            (false, false) => AutoHold::None,
         };
+        let exit = ContextStart { root, hold };
         let opens = |head: &&RootHead| head.place.opens(turn.turn_id);
         let entry = if let Some(opening) = self.chain(root).find(opens) {
             ContextStart {
@@ -182,6 +182,7 @@ impl TurnTree {
     }
 
     /// Checks that `kept` lie in the range `anchor` covers, in order and without repeats.
+    /// Only stored messages can be kept, and those hold nothing but what a person wrote.
     pub(crate) fn check_kept(&self, anchor: Anchor, kept: &[KeptMessage]) -> Result<(), Error> {
         let path: BTreeSet<TurnId> = if kept.is_empty() {
             BTreeSet::new()

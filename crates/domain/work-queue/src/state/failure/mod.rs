@@ -49,6 +49,8 @@ text_enum!(
         OutputLimit = "output_limit",
         /// The provider's content filter stopped the last reply.
         ContentFilter = "content_filter",
+        /// The conversation could not be summarised.
+        SummaryFailed = "summary_failed",
     }
 );
 

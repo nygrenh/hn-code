@@ -77,6 +77,8 @@ impl Target {
             | Mutation::Regenerate { session, .. }
             | Mutation::EditAndResend { session, .. }
             | Mutation::SetActiveBranch { session, .. }
+            | Mutation::Summarise { session, .. }
+            | Mutation::SelectContextRoot { session, .. }
             | Mutation::SetPolicy { session, .. }
             | Mutation::GenerateTitle { session }
             | Mutation::Stop {

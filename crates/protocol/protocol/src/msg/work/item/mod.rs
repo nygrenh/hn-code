@@ -2,7 +2,7 @@
 //! `session_id, idempotency_key`, and `WorkItemDetail.payload` by item kind.
 use crate::prelude::*;
 
-use id_base::{PlanId, ProfileId, RuleId, TurnId};
+use id_base::{ContextRootId, PlanId, ProfileId, RuleId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
@@ -13,6 +13,8 @@ use crate::validate::{BoundReason, bound, count, list, opt_text, range, text, te
 
 const MAX_RULE_EDITS: usize = 16;
 pub(crate) const MAX_PLAN_NOTE: usize = 24_576;
+/// Longest text a user adds to a request for a summary.
+const MAX_SUMMARY_FOCUS: usize = 2_048;
 const MAX_ARGV: usize = 64;
 const MAX_EXECUTE_TIMEOUT_S: u32 = 1_800;
 /// Shortest approval timeout in seconds.
@@ -210,4 +212,33 @@ impl Validate for CarryOutPlanItem {
     }
 }
 
-no_bounds!(RegenerateItem, SetActiveBranchItem, StopItem);
+/// Has the session's default model summarise the active branch.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummariseItem {
+    /// What the summary should pay attention to, 1..2048 bytes.
+    pub focus: Option<String>,
+}
+
+impl Validate for SummariseItem {
+    fn validate(&self) -> Result<(), Error> {
+        opt_text("focus", self.focus.as_deref(), 1, MAX_SUMMARY_FOCUS)
+    }
+}
+
+/// Chooses what the messages after a turn start from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectContextRootItem {
+    /// The turn; it must still be the active leaf.
+    pub turn_id: TurnId,
+    /// The context root; `None` = the start of the conversation.
+    pub context_root_id: Option<ContextRootId>,
+}
+
+no_bounds!(
+    RegenerateItem,
+    SelectContextRootItem,
+    SetActiveBranchItem,
+    StopItem
+);

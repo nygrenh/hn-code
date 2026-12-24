@@ -288,6 +288,8 @@ pub(crate) fn mutation_body(
         | Mutation::EditAndResend { .. }
         | Mutation::Retry { .. }
         | Mutation::SetActiveBranch { .. }
+        | Mutation::Summarise { .. }
+        | Mutation::SelectContextRoot { .. }
         | Mutation::SetPolicy { .. }
         | Mutation::GenerateTitle { .. }
         | Mutation::MoveQueueItem { .. }

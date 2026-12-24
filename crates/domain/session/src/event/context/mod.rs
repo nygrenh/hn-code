@@ -44,13 +44,7 @@ impl TryFrom<records::ContextRootCreated> for ContextRootCreated {
     type Error = Error;
 
     fn try_from(body: records::ContextRootCreated) -> Result<Self, Error> {
-        let place = match body.before_round {
-            None => RootPlace::AfterTurn(body.at_turn_id),
-            Some(round) => RootPlace::BeforeRound {
-                turn: body.at_turn_id,
-                round: positive(round, "before_round")?,
-            },
-        };
+        let place = place(body.at_turn_id, body.before_round)?;
         let anchor = match body.anchor_round {
             None => Anchor::Turn(body.anchor_turn_id),
             Some(round) => Anchor::Round {
@@ -230,6 +224,17 @@ impl TryFrom<ContextRootSelected> for records::ContextRootSelected {
             ext: empty_ext(),
         })
     }
+}
+
+/// The stored form of a place.
+pub(super) fn place(turn: TurnId, before_round: Option<u32>) -> Result<RootPlace, Error> {
+    Ok(match before_round {
+        None => RootPlace::AfterTurn(turn),
+        Some(round) => RootPlace::BeforeRound {
+            turn,
+            round: positive(round, "before_round")?,
+        },
+    })
 }
 
 fn positive(value: u32, field: &'static str) -> Result<NonZeroU32, Error> {

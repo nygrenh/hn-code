@@ -13,8 +13,8 @@ use session::{
 use crate::ContextReads;
 
 use super::{
-    BlobTexts, ContextBudget, ContextInput, ContextUsage, ParentEnd, RequestModel, SummaryHold,
-    TrimmedView, latest_sample, measure, no_current_turn,
+    BlobTexts, ContextBudget, ContextInput, ContextUsage, ParentEnd, RequestModel, Scope,
+    SummaryHold, TrimmedView, latest_sample, measure, no_current_turn,
 };
 
 mod blobs;
@@ -77,7 +77,7 @@ pub async fn measure_next(
     model: &RequestModel,
 ) -> Result<MeasuredContext, Error> {
     let loaded = ContextLoader::default()
-        .load(reads, setup, Some(model))
+        .load(reads, setup, Some(model), Scope::Request)
         .await?;
     Ok(MeasuredContext {
         usage: measure(&loaded.input(setup))?,
@@ -95,8 +95,8 @@ pub(crate) struct ContextLoader {
 
 /// Everything one request is assembled from besides its setup.
 pub(crate) struct LoadedContext {
-    view: TrimmedView,
-    blob_texts: BlobTexts,
+    pub(super) view: TrimmedView,
+    pub(super) blob_texts: BlobTexts,
     parents: BTreeMap<TurnId, ParentEnd>,
     model: RequestModel,
     hold: SummaryHold,
@@ -121,15 +121,20 @@ impl LoadedContext {
 }
 
 impl ContextLoader {
-    /// Reads the branch for a request to `model`; `None` takes the model of its last turn.
+    /// Reads as much of the branch as `scope` says, for a request to `model`; `None` takes the
+    /// model of its last turn.
     pub(crate) async fn load(
         &mut self,
         reads: &dyn ContextReads,
         setup: &RequestSetup,
         model: Option<&RequestModel>,
+        scope: Scope,
     ) -> Result<LoadedContext, Error> {
         let limits = ContextLimits {
-            max_bytes: setup.budget.max_bytes(),
+            max_bytes: match scope {
+                Scope::Request => setup.budget.max_bytes(),
+                Scope::Everything => u64::MAX,
+            },
             thinking: match setup.caps.reasoning_replay {
                 ReasoningReplay::Required => ThinkingRead::Keep,
                 ReasoningReplay::NotRequired => ThinkingRead::Skip,
@@ -149,7 +154,10 @@ impl ContextLoader {
             .blob_texts(
                 reads,
                 &mut view,
-                budget.effective_bytes(),
+                match scope {
+                    Scope::Request => Some(budget.effective_bytes()),
+                    Scope::Everything => None,
+                },
                 setup.caps.replay_format,
             )
             .await?;

@@ -101,11 +101,15 @@ impl SessionModel {
             }
             EventBody::PlanProposed(body) => self.plan_proposed(record, *body, changes)?,
             EventBody::PlanDecided(body) => self.plan_decided(record, &body, changes)?,
+            EventBody::ContextSummaryStarted(body) => {
+                self.summary_started(record, *body, changes)?;
+            }
+            EventBody::ContextSummaryFailed(body) => self.summary_failed(record, *body, changes)?,
             EventBody::ContextRootCreated(body) => {
-                self.turn_mut(body.at_turn_id, seq)?.context_root = Some(body.root_id);
+                self.context_root_created(record, *body, changes)?;
             }
             EventBody::ContextRootSelected(body) => {
-                self.turn_mut(body.turn_id, seq)?.context_root = body.root_id;
+                self.context_root_selected(seq, &body, changes)?;
             }
             // Allow-rule, model-call start, stop and recovery records are audit only.
             _ => {}
@@ -127,7 +131,11 @@ impl SessionModel {
             .ok_or_else(|| Self::invalid(seq))
     }
 
-    fn turn_mut(&mut self, turn: TurnId, seq: u64) -> Result<&mut TurnView, IntegrityFailure> {
+    pub(super) fn turn_mut(
+        &mut self,
+        turn: TurnId,
+        seq: u64,
+    ) -> Result<&mut TurnView, IntegrityFailure> {
         let index = self.require_turn(turn, seq)?;
         self.view
             .turns
@@ -183,6 +191,7 @@ impl SessionModel {
             mode: Mode::from_code(body.mode.code()),
             plan: body.plan_id,
             context_root: body.context_root_id,
+            began_with: body.context_root_id,
             submitted_by: actor_view(header.actor()),
             started_at: header.occurred_at(),
             state: TurnState::Running {

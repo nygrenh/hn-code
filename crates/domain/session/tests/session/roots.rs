@@ -1,19 +1,20 @@
 //! Builds real context roots on the harness, and tries random ones.
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 
 use event_records::{BoundedText, BoundedVec, BranchCause, Content, Usage};
 use hn_code_session::{
     ActiveBranchSet, Anchor, AutoHold, ContextRoot, ContextRootCreated, ContextRootSelected,
-    ContextStart, Error, IdSource, KeptMessage, PlannedCommit, RootHead, RootPlace, RootSeed,
-    SummaryMethod, SummaryRun, TurnLineage, TurnStarted, UserMessage,
+    ContextStart, ContextSummaryStarted, Error, IdSource, KeptMessage, PlannedCommit, RootHead,
+    RootPlace, RootSeed, SummaryCause, SummaryMethod, SummaryRun, TurnLineage, TurnStarted,
+    UserMessage,
     re_exports::{
         Actor, ContextRootId, FinishReason, ItemId, Mode, PlanId, PlanStart, SummaryId, TurnId,
     },
 };
-use work_queue::{EditCommand, EnqueueCommand, Lane, TurnOverrides};
+use work_queue::{EditCommand, EnqueueCommand, ItemPayload, Lane, TurnOverrides, TurnPayload};
 
-use crate::fixtures::{Harness, profile, turn_payload};
+use crate::fixtures::{Harness, model, profile, turn_payload};
 
 pub fn round(turn: TurnId, round: u32) -> Anchor {
     Anchor::Round {
@@ -98,10 +99,75 @@ impl Harness {
         })
     }
 
+    /// The start of a run at `place`, for `item`.
+    pub fn run_started(
+        &self,
+        summary_id: SummaryId,
+        place: RootPlace,
+        item_id: ItemId,
+    ) -> ContextSummaryStarted {
+        ContextSummaryStarted {
+            summary_id,
+            item_id,
+            place,
+            cause: match place {
+                RootPlace::AfterTurn(_) => SummaryCause::Command { focus: None },
+                RootPlace::BeforeRound { .. } => SummaryCause::Automatic,
+            },
+            choice_id: None,
+            prompt_version: NonZeroU16::MIN,
+            writer: model(),
+            tokens_before: 9,
+        }
+    }
+
+    /// The whole run of a summary in one commit: its item, its start and its root.
+    pub fn try_summary(&mut self, event: ContextRootCreated) -> Result<PlannedCommit, Error> {
+        let RootSeed::Summary { summary, .. } = event.root.seed else {
+            return self.try_event(event);
+        };
+        let place = event.root.head.place;
+        let command = matches!(place, RootPlace::AfterTurn(_));
+        let running = self.session.state().running().map(|run| run.item_id());
+        let item = match running {
+            Some(item) if !command => item,
+            _ => self.item_id(),
+        };
+        let started = self.run_started(summary, place, item);
+        let by = self.by();
+        let payload = ItemPayload::Turn(TurnPayload::Summarise { focus: None });
+        let enqueue = EnqueueCommand::new(
+            Lane::Turn,
+            payload,
+            TurnOverrides::default(),
+            work_queue::Delivery::NextTurn,
+        )
+        .unwrap();
+        self.build(|builder, ids| {
+            if command {
+                let queued = builder.session().queue().enqueue(item, &enqueue, by);
+                builder.queue(queued.unwrap());
+            }
+            builder.event(ids.event_id()?, by.by, started)?;
+            if command {
+                let claimed = builder.session().queue().claim(item, by);
+                builder.queue(claimed.unwrap());
+            }
+            builder.event(ids.event_id()?, Actor::Master, event)?;
+            if command {
+                let outcome = work_queue::FinishOutcome::Succeeded;
+                let finished = builder.session().queue().finish(item, outcome, by);
+                builder.queue_all(finished.unwrap());
+            }
+            Ok(())
+        })
+    }
+
     pub fn summarise(&mut self, place: RootPlace, anchor: Anchor) -> ContextRootId {
         let event = self.summary(place, anchor);
         let id = event.root.head.id;
-        self.event(event);
+        let plan = self.try_summary(event).unwrap();
+        self.commit(plan);
         id
     }
 
@@ -227,7 +293,7 @@ impl Harness {
         for anchor in anchors {
             let mut event = self.summary(place, anchor);
             event.root.kept = self.covered(&path, anchor);
-            if let Ok(plan) = self.try_event(event) {
+            if let Ok(plan) = self.try_summary(event) {
                 self.commit(plan);
                 return;
             }

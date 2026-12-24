@@ -56,18 +56,28 @@ pub(super) fn plan_note(plan: Option<&PlanText>) -> String {
     }
 }
 
+/// Tells the model that it does not see the whole conversation.
+pub(super) const LEFT_OUT_NOTE: &str = "[Note from the system: older turns of this conversation no \
+     longer fit and are left out here. Results of their scripts are kept: recent_calls() lists \
+     them, recall(id) returns one. If you need something else from them, say that you cannot see \
+     it and ask the user.]";
+
 /// Bytes [`open_with`] adds for `note` at most.
 pub(super) const fn note_bytes(note: &str) -> usize {
     note.len() + SEPARATOR.len()
 }
 
-/// Puts `note` before the turn's first message. It joins a user message, because some
-/// chat templates refuse two user messages in a row.
-pub(super) fn open_with(note: &str, messages: &mut Vec<ChatMessage>) {
-    if let Some(ChatMessage::User { text }) = messages.first_mut() {
-        *text = format!("{note}{SEPARATOR}{text}");
-    } else {
-        let text = note.to_owned();
-        messages.insert(0, ChatMessage::User { text });
+/// Puts `notes` before a turn's messages. They join the first one only when the user wrote it,
+/// `opens`: anything else was sent before and must not change.
+pub(super) fn open_with(notes: &[&str], opens: bool, messages: &mut Vec<ChatMessage>) {
+    if notes.is_empty() {
+        return;
+    }
+    let head = notes.join(SEPARATOR);
+    match messages.first_mut() {
+        Some(ChatMessage::User { text }) if opens => {
+            *text = format!("{head}{SEPARATOR}{text}");
+        }
+        _ => messages.insert(0, ChatMessage::User { text: head }),
     }
 }

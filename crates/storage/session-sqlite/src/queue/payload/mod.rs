@@ -4,8 +4,8 @@ use crate::prelude::*;
 use id_base::ItemId;
 use work_queue::{
     BackgroundPayload, CarryOutPlan, ControlPayload, ExecuteCommand, ItemPayload, MessageContent,
-    PlanNote, PolicyRuleChange, ProfileChoice, SetPolicy, StopScope, TimeoutChoice, TurnMessage,
-    TurnPayload,
+    PlanNote, PolicyRuleChange, ProfileChoice, SetPolicy, StopScope, SummaryFocus, TimeoutChoice,
+    TurnMessage, TurnPayload,
 };
 
 use crate::{
@@ -112,6 +112,33 @@ pub(super) async fn insert_payload(
         }
         ItemPayload::Turn(TurnPayload::CarryOutPlan(work)) => {
             insert_carry_out_plan(conn, &id, work).await
+        }
+        ItemPayload::Turn(TurnPayload::Summarise { focus }) => {
+            let focus = focus.as_ref().map(SummaryFocus::as_str);
+            sqlx::query!(
+                "INSERT INTO payload_summarise (item_id, focus) VALUES (?1, ?2)",
+                id,
+                focus,
+            )
+            .execute(&mut *conn)
+            .await
+            .sql(ENTITY)?;
+            Ok(())
+        }
+        ItemPayload::Turn(TurnPayload::SelectContextRoot(select)) => {
+            let turn = blob(&select.turn);
+            let root = optional_blob(select.root.as_ref());
+            sqlx::query!(
+                "INSERT INTO payload_select_context_root (item_id, turn_id, root_id)
+                 VALUES (?1, ?2, ?3)",
+                id,
+                turn,
+                root,
+            )
+            .execute(&mut *conn)
+            .await
+            .sql(ENTITY)?;
+            Ok(())
         }
         ItemPayload::Workspace(command) => insert_execute(conn, &id, command).await,
         ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
@@ -367,6 +394,17 @@ pub(super) async fn delete_payload(conn: &mut SqliteConnection, item: ItemId) ->
         .execute(&mut *conn)
         .await
         .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM payload_summarise WHERE item_id = ?1", id)
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    sqlx::query!(
+        "DELETE FROM payload_select_context_root WHERE item_id = ?1",
+        id
+    )
+    .execute(&mut *conn)
+    .await
+    .sql(ENTITY)?;
     sqlx::query!("DELETE FROM payload_execute WHERE item_id = ?1", id)
         .execute(&mut *conn)
         .await

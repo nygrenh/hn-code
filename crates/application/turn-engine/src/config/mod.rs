@@ -24,6 +24,8 @@ pub struct TurnConfigParts {
     pub tool_deadline_max: Duration,
     /// Time a tool gets past its deadline before its future is dropped.
     pub tool_kill_grace: Duration,
+    /// All requests of one summary together, beside the turn's own time.
+    pub summary_max: Duration,
     /// Turn time excluding approval waits.
     pub turn_active_budget: Duration,
     /// Wait for the folder, process or model; enforced behind the port.
@@ -46,6 +48,7 @@ impl Default for TurnConfigParts {
             provider_first_event: Duration::from_secs(60),
             provider_idle: Duration::from_secs(120),
             provider_call_max: Duration::from_secs(15 * MINUTE),
+            summary_max: Duration::from_secs(30 * MINUTE),
             tool_deadline_max: Duration::from_secs(30 * MINUTE),
             tool_kill_grace: Duration::from_secs(3),
             turn_active_budget: Duration::from_secs(60 * MINUTE),
@@ -76,6 +79,7 @@ impl TurnConfig {
             ("provider_first_event", parts.provider_first_event),
             ("provider_idle", parts.provider_idle),
             ("provider_call_max", parts.provider_call_max),
+            ("summary_max", parts.summary_max),
             ("tool_deadline_max", parts.tool_deadline_max),
             ("turn_active_budget", parts.turn_active_budget),
             ("resource_wait_max", parts.resource_wait_max),

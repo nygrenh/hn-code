@@ -18,7 +18,7 @@ use session::{
     re_exports::{
         Actor, AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalId, ContextRootId, DeviceId,
         Effect, EventId, MasterId, MessageId, Mode, PlanId, ProjectId, QueueLimits, RuleId,
-        RulePattern, SetPolicy, Timestamp, TurnId,
+        RulePattern, SetPolicy, SummaryId, Timestamp, TurnId,
     },
 };
 use work_queue::{PolicyRuleChange, ProfileChoice, TimeoutChoice};
@@ -143,6 +143,9 @@ impl IdSource for Ids {
     }
     fn plan_id(&mut self) -> Result<PlanId, session::Error> {
         Ok(PlanId::from_bytes(self.next()))
+    }
+    fn summary_id(&mut self) -> Result<SummaryId, session::Error> {
+        Ok(SummaryId::from_bytes(self.next()))
     }
     fn context_root_id(&mut self) -> Result<ContextRootId, session::Error> {
         Ok(ContextRootId::from_bytes(self.next()))

@@ -17,6 +17,7 @@ use super::codes::{
 use super::event::IntegrityFailure;
 use super::money::CostView;
 use super::plan::PlansView;
+use super::summary::SummariesView;
 use super::tool::{ApprovalView, DiffSummaryView, ToolCallView, WorkspaceActionView};
 use super::usage::ContextUsage;
 
@@ -292,6 +293,8 @@ pub struct TurnView {
     pub plan: Option<PlanId>,
     /// The context root follow-ups start from; `None` reads the whole branch.
     pub context_root: Option<ContextRootId>,
+    /// The root the turn began with.
+    pub began_with: Option<ContextRootId>,
     /// Who submitted it.
     pub submitted_by: Actor,
     /// When it started.
@@ -446,6 +449,8 @@ pub struct SessionView {
     pub workspace_actions: Vec<Arc<WorkspaceActionView>>,
     /// Every plan of the session, and which one waits.
     pub plans: PlansView,
+    /// Every summary run and context root of the session.
+    pub summaries: SummariesView,
     /// The last measured context usage; [`Self::context_usage`] says whether it still holds.
     pub context: Option<Box<ContextUsage>>,
     /// Absolute path of the scratch folder on the master; `None` until

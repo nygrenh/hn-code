@@ -15,6 +15,7 @@ use crate::{
 pub use claim::{MessageSource, ModelChoice, TurnClaim, TurnPlacement};
 pub use complete::{Completion, CompletionPath, OpenBlockEnd, StopOrigin};
 pub use recover::{RecoveryInput, SpoolOwner, SpooledOutput};
+pub use summary::{FailedSummary, SummaryClaim, WrittenSummary};
 pub use workspace::WorkspaceEnd;
 
 mod claim;
@@ -22,6 +23,7 @@ mod complete;
 mod control;
 mod proposal;
 mod recover;
+mod summary;
 mod workspace;
 
 /// What binds a chain to its session and master.

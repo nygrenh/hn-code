@@ -105,6 +105,7 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
         entries,
         plan: None,
         context_root: None,
+        began_with: None,
         live_children: std::collections::BTreeMap::new(),
     };
     SessionView {
@@ -133,6 +134,7 @@ pub(crate) fn view(blocks: &[(BlockId, BlockState)], state: TurnState) -> Sessio
         turns: vec![Arc::new(turn)],
         kept_records: Vec::new(),
         plans: Default::default(),
+        summaries: Default::default(),
         context: None,
         scratch_root: None,
         workspace_actions: Vec::new(),

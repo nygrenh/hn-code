@@ -179,11 +179,11 @@ fn a_covered_opening_shows_no_plan() {
 fn trimming_counts_the_plan() {
     let mut assembly = Assembly::of(talk("be quick"));
     let opening = format!("{WORK_NOTE}\n\n{}\n\nbe quick", below());
-    let two = (opening.len() + "why?".len()) as u64;
+    let two = (opening.len() + "why?".len()) as u64 + LEFT_OUT_BYTES;
     assembly.budget = ContextBudget::new(two);
-    assert_eq!(users(&assembly), [opening, "why?".to_owned()]);
+    assert_eq!(users(&assembly), [left_out(&opening), "why?".to_owned()]);
     assembly.budget = ContextBudget::new(two - 1);
-    assert_eq!(users(&assembly), [opened("why?")]);
+    assert_eq!(users(&assembly), [left_out(&opened("why?"))]);
 }
 
 #[tokio::test(start_paused = true)]

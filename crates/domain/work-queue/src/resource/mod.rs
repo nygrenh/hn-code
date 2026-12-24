@@ -211,7 +211,9 @@ pub fn admission_resources(payload: &ItemPayload) -> ResourceSet {
             | TurnPayload::EditAndResend { .. }
             | TurnPayload::SetPolicy(_)
             | TurnPayload::SetActiveBranch { .. }
-            | TurnPayload::CarryOutPlan(_),
+            | TurnPayload::CarryOutPlan(_)
+            | TurnPayload::Summarise { .. }
+            | TurnPayload::SelectContextRoot(_),
         )
         | ItemPayload::Background(_) => ResourceSet::new([session]),
         ItemPayload::Workspace(_) => ResourceSet::new([

@@ -342,6 +342,14 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
             let request = inbound::set_active_branch(&body, conn.queue_actor())?;
             work::enqueue(conn, kind, body.session_id, request).await
         }
+        ClientBody::EnqueueSummarise(body) => {
+            let request = inbound::summarise(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
+        ClientBody::EnqueueSelectContextRoot(body) => {
+            let request = inbound::select_context_root(&body, conn.queue_actor())?;
+            work::enqueue(conn, kind, body.session_id, request).await
+        }
         ClientBody::EnqueueSetPolicy(body) => {
             let request = inbound::set_policy(&body, conn.queue_actor())?;
             work::enqueue(conn, kind, body.session_id, request).await

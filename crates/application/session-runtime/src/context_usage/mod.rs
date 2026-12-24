@@ -6,10 +6,12 @@ use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 use agent::ToolComposition;
 use session::{
     SessionDb, SessionSummary,
-    re_exports::{BoundedText, ContextRootId, EventSeq, ProfileId, TurnId},
+    re_exports::{BoundedText, ContextRootId, EventSeq, ProfileId, SummaryFocus, TurnId},
 };
 use tokio::{sync::Mutex, time::timeout};
-use turn_engine::{ContextUsage, RequestModel, RequestSetup, measure_next};
+use turn_engine::{
+    ContextUsage, RequestModel, RequestSetup, SummaryPlan, measure_next, plan_summary,
+};
 
 use crate::{ModelResolver, ResolvedModel, SessionBlobs, prompt::system_prompt};
 
@@ -131,34 +133,14 @@ impl ContextMeter {
                 .await
                 .map_err(|_elapsed| Error::timeout())??,
         };
-        let Some(ResolvedModel {
-            choice,
-            provider,
-            budget,
-            ..
-        }) = model
-        else {
+        let Some(model) = model else {
             return Ok(None);
         };
-        let setup = RequestSetup::new(
-            Some(system_prompt(&parts.folder, &choice.model, &parts.tools)),
-            &parts.tools,
-            provider.capabilities(),
-            budget,
-        );
-        let reader = BranchReader {
-            db: Arc::clone(&parts.db),
-            blobs: Arc::clone(&parts.blobs),
-            leaf: target.leaf,
-            deadline: parts.deadline,
-        };
-        let request = RequestModel {
-            profile_id: Some(choice.profile_id),
-            model: choice.model.clone(),
-        };
+        let (reader, setup, request) = self.next_request(target.leaf, &model);
         let measured = measure_next(&reader, &setup, &request)
             .await
             .map_err(|source| session_runtime_err!(Port, "context was not measured", source))?;
+        let choice = model.choice;
         Ok(Some(ContextUsageView {
             usage: measured.usage,
             head_seq: target.head_seq,
@@ -167,6 +149,46 @@ impl ContextMeter {
             profile_id: choice.profile_id,
             model: choice.model,
         }))
+    }
+
+    /// Reads the branch that ends with `leaf` for a summary by `model`. Calls no model.
+    pub(crate) async fn plan_summary(
+        &self,
+        leaf: Option<TurnId>,
+        model: &ResolvedModel,
+        focus: Option<SummaryFocus>,
+    ) -> Result<SummaryPlan, Error> {
+        let (reader, setup, request) = self.next_request(leaf, model);
+        plan_summary(&reader, setup, &request, focus)
+            .await
+            .map_err(|source| session_runtime_err!(Port, "conversation was not read", source))
+    }
+
+    /// What `model` gets after `leaf`: the branch, and the parts that are the same every time.
+    fn next_request(
+        &self,
+        leaf: Option<TurnId>,
+        model: &ResolvedModel,
+    ) -> (BranchReader, RequestSetup, RequestModel) {
+        let parts = &self.parts;
+        let choice = &model.choice;
+        let setup = RequestSetup::new(
+            Some(system_prompt(&parts.folder, &choice.model, &parts.tools)),
+            &parts.tools,
+            model.provider.capabilities(),
+            model.budget,
+        );
+        let reader = BranchReader {
+            db: Arc::clone(&parts.db),
+            blobs: Arc::clone(&parts.blobs),
+            leaf,
+            deadline: parts.deadline,
+        };
+        let request = RequestModel {
+            profile_id: Some(choice.profile_id),
+            model: choice.model.clone(),
+        };
+        (reader, setup, request)
     }
 }
 

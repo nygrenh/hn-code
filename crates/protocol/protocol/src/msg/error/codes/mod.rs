@@ -80,6 +80,7 @@ open_code!(
         ENVIRONMENT = 13 => "environment",
         PLAN = 14 => "plan",
         SCRATCH_PATH = 15 => "scratch_path",
+        CONTEXT_ROOT = 16 => "context_root",
     }
 );
 open_code!(

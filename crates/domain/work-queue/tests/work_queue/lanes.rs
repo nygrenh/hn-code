@@ -40,6 +40,8 @@ fn item_kinds_map_to_the_stored_lane_kind_table() {
         (ItemKind::SetPolicy, LaneKind::Turn),
         (ItemKind::SetActiveBranch, LaneKind::Turn),
         (ItemKind::CarryOutPlan, LaneKind::Turn),
+        (ItemKind::Summarise, LaneKind::Turn),
+        (ItemKind::SelectContextRoot, LaneKind::Turn),
         (ItemKind::Execute, LaneKind::Workspace),
         (ItemKind::GenerateTitle, LaneKind::Background),
         (ItemKind::Stop, LaneKind::Control),

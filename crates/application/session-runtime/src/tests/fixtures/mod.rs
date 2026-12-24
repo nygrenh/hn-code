@@ -258,6 +258,8 @@ pub(crate) struct FakeModels {
     pub(crate) title: Arc<FakeProvider>,
     pub(crate) no_profile: AtomicBool,
     pub(crate) budget: ContextBudget,
+    /// The model and budget every profile names from now on, instead of the first ones.
+    pub(crate) switched: Mutex<Option<(&'static str, ContextBudget)>>,
     /// How often a turn, a title or a measurement asked for a model.
     pub(crate) resolved: AtomicUsize,
     /// Lookups wait here while it is closed to them.
@@ -271,16 +273,18 @@ impl FakeModels {
         profile: Option<ProfileId>,
     ) -> Option<ResolvedModel> {
         let none = self.no_profile.load(Ordering::SeqCst);
+        let switched = *self.switched.lock().expect("lock");
+        let (model, budget) = switched.unwrap_or(("fake-model", self.budget));
         profile.filter(|_| !none).map(|profile_id| {
             let provider: Arc<dyn ModelProvider> = Arc::clone(provider) as _;
             ResolvedModel {
                 choice: ModelChoice {
                     profile_id,
                     provider_kind: BoundedText::new("fake").expect("fits"),
-                    model: BoundedText::new("fake-model").expect("fits"),
+                    model: BoundedText::new(model).expect("fits"),
                 },
                 provider,
-                budget: self.budget,
+                budget,
                 system: None,
             }
         })
@@ -445,6 +449,7 @@ impl Harness {
                 title: Arc::new(FakeProvider::new(title_scripts)),
                 no_profile: AtomicBool::new(false),
                 budget: ContextBudget::new(1 << 20),
+                switched: Mutex::new(None),
                 resolved: AtomicUsize::new(0),
                 gate: Semaphore::new(1),
             }),

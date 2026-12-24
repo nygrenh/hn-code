@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_select_context_root (item_id, turn_id, root_id)\n                 VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "bbc4515035c7a0dfec57b19077bb3d0157255915835bc890a412ea1a42a35ce8"
+}

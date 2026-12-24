@@ -142,6 +142,7 @@ impl SessionActor {
             usage,
             folder,
             turn: None,
+            summary: None,
             job: None,
             background: None,
             admission: None,

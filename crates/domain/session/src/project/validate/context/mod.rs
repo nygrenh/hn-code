@@ -3,8 +3,11 @@ use crate::prelude::*;
 
 use std::num::NonZeroU32;
 
+use id_base::SummaryId;
+
 use crate::{
-    Anchor, ContextRoot, ContextRootSelected, RootPlace, RootSeed, SessionState, failure::violated,
+    Anchor, ContextRoot, ContextRootSelected, ContextSummaryStarted, OpenSummary, RootPlace,
+    RootSeed, SessionEvent as Event, SessionState, failure::violated,
 };
 
 /// Rounds a summary must cover beyond the root before it. A plan may cover the same.
@@ -21,8 +24,11 @@ pub(super) fn check_created(state: &SessionState, root: &ContextRoot) -> Result<
         .turn(head.place.turn())
         .ok_or_else(|| violated(ValidationRule::InvalidRootPlace))?;
     let (in_effect, progress) = match root.seed {
-        RootSeed::Summary { .. } => {
+        RootSeed::Summary { summary, .. } => {
             check_place(state, head.place)?;
+            if check_open(state, summary)?.place != head.place {
+                return Err(violated(ValidationRule::InvalidRootPlace));
+            }
             (turn.exit.root, SUMMARY_PROGRESS)
         }
         RootSeed::Plan(_) => {
@@ -46,6 +52,41 @@ pub(super) fn check_created(state: &SessionState, root: &ContextRoot) -> Result<
         return Err(violated(ValidationRule::PlanMismatch));
     }
     tree.check_kept(head.anchor, root.kept.as_slice())
+}
+
+/// A run starts where its root may be made, while no other is open.
+pub(super) fn check_started(
+    state: &SessionState,
+    event: &ContextSummaryStarted,
+) -> Result<(), Error> {
+    if state.open_summary().is_some() {
+        return Err(violated(ValidationRule::SummaryAlreadyRunning));
+    }
+    check_place(state, event.place)
+}
+
+/// Returns the open run, which must be `summary`.
+pub(super) fn check_open(state: &SessionState, summary: SummaryId) -> Result<OpenSummary, Error> {
+    state
+        .open_summary()
+        .filter(|open| open.summary_id == summary)
+        .ok_or_else(|| violated(ValidationRule::SummaryNotRunning))
+}
+
+/// Nothing moves the branch or its next request while a summary of it is written.
+pub(super) fn check_summary_left(state: &SessionState, event: &Event) -> Result<(), Error> {
+    let moves = matches!(
+        event,
+        Event::TurnStarted(_)
+            | Event::TurnFinished(_)
+            | Event::ModelCallStarted(_)
+            | Event::ActiveBranchSet(_)
+            | Event::ContextRootSelected(_)
+    );
+    if moves && state.open_summary().is_some() {
+        return Err(violated(ValidationRule::SummaryLeft));
+    }
+    Ok(())
 }
 
 /// The accepted plan a summary passes on.

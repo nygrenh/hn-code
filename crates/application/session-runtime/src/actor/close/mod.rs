@@ -35,6 +35,9 @@ impl SessionActor {
         if let Some(child) = self.turn.as_ref() {
             child.owner.cancel();
         }
+        if let Some(child) = self.summary.as_ref() {
+            child.owner.cancel();
+        }
         if let Some(job) = self.job.as_ref() {
             job.owner.cancel();
         }
@@ -57,6 +60,7 @@ impl SessionActor {
                 }
             }
         }
+        self.close_summary(deadline).await?;
         if let Some(job) = self.job.as_ref() {
             let deadline = job.drain_deadline.unwrap_or(deadline);
             let report = self.drain_job(deadline).await?;
@@ -123,6 +127,9 @@ impl SessionActor {
         self.accepting = false;
         self.admission = None;
         if let Some(mut child) = self.turn.take() {
+            let _report = child.owner.shutdown(Instant::now().into_std()).await;
+        }
+        if let Some(mut child) = self.summary.take() {
             let _report = child.owner.shutdown(Instant::now().into_std()).await;
         }
         if let Some(mut job) = self.job.take() {

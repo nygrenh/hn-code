@@ -150,6 +150,8 @@ body_enum!(
         EnqueueSetPolicy,
         EnqueueExecute,
         EnqueueGenerateTitle,
+        EnqueueSummarise,
+        EnqueueSelectContextRoot,
         MoveQueueItem,
         ReplaceQueueItem,
         SetQueueItemOptions,

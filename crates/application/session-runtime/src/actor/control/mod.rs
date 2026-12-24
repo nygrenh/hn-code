@@ -156,6 +156,14 @@ impl SessionActor {
                     self.begin_drain(origin);
                 }
                 StateKind::Stopping
+                    if self
+                        .summary
+                        .as_ref()
+                        .is_some_and(|child| child.item == target.item) =>
+                {
+                    self.stop_summary(origin);
+                }
+                StateKind::Stopping
                     if self.job.as_ref().is_some_and(|job| job.item == target.item) =>
                 {
                     self.begin_job_drain(origin);

@@ -7,17 +7,20 @@ use agent::{
     ChatMessage, ChatRequest, FinishReason, KeptCall, ModelEvent, ProviderCaps, ReasoningReplay,
     ReplayFormat, ReplayState, Tool, re_exports::CancellationToken,
 };
-use hn_code_turn_engine::{ContextBudget, CutOff, Outcome, ParentEnd, TurnConfig};
+use hn_code_turn_engine::{
+    ContextBudget, CutOff, Outcome, ParentEnd, RequestModel, RequestSetup, SummaryPlan, TurnConfig,
+    plan_summary,
+};
 use proptest::prelude::*;
 use session::{
-    Anchor, BranchTurn, KeptText, PlanText, RootText, RootView, TurnState,
+    Anchor, BranchTurn, KeptText, PlanText, RootText, RootView, SummaryMethod, TurnState,
     re_exports::{
         BlobDigest, BlobRef, BoundedText, Content, ContextRootId, Effects, ItemId, MediaType, Mode,
         PlanId, ToolCallId, TurnId,
     },
 };
 
-use crate::fixtures::*;
+use crate::{fixtures::*, summary::GOOD};
 
 const FORMAT: ReplayFormat = ReplayFormat::OpenRouterReasoningDetailsV1;
 
@@ -74,6 +77,8 @@ struct Plan {
     root: Rooted,
     /// Whether a summary runs inside the turn, before its third round.
     split: bool,
+    /// Whether a model is asked for a summary after the turn.
+    writes: bool,
 }
 
 /// A context root made after a turn.
@@ -90,6 +95,16 @@ enum Rooted {
     Plan {
         fresh: bool,
     },
+    /// The user undoes the root, or selects an earlier or a later one again.
+    Select(usize),
+}
+
+/// A request for a summary made after a turn.
+struct Written {
+    /// How many requests the session had made.
+    after: usize,
+    root: Option<ContextRootId>,
+    messages: Vec<ChatMessage>,
 }
 
 fn plan() -> impl Strategy<Value = Plan> {
@@ -128,9 +143,10 @@ fn plan() -> impl Strategy<Value = Plan> {
         any::<bool>(),
         rooted(),
         prop::bool::weighted(0.2),
+        any::<bool>(),
     )
         .prop_map(
-            |(mode, rounds, end, steered, blob, reasons, root, split)| Plan {
+            |(mode, rounds, end, steered, blob, reasons, root, split, writes)| Plan {
                 mode,
                 rounds,
                 end,
@@ -139,6 +155,7 @@ fn plan() -> impl Strategy<Value = Plan> {
                 reasons,
                 root,
                 split,
+                writes,
             },
         )
 }
@@ -150,6 +167,7 @@ fn rooted() -> impl Strategy<Value = Rooted> {
             Rooted::Summary { back, keeps, carries }
         }),
         2 => any::<bool>().prop_map(|fresh| Rooted::Plan { fresh }),
+        3 => (0_usize..4).prop_map(Rooted::Select),
     ]
 }
 
@@ -271,6 +289,9 @@ struct Session {
     roots: Vec<Option<ContextRootId>>,
     /// The root in effect.
     root: Option<RootView>,
+    /// Every root made, for undo and redo.
+    all_roots: Vec<RootView>,
+    written: Vec<Written>,
     made: u8,
     /// The plan the next turn carries out.
     start: Option<PlanText>,
@@ -384,7 +405,14 @@ impl Session {
         }
         self.turns.push(ended);
         self.requests.extend(provider.requests());
+        if plan.writes {
+            self.write(caps).await;
+        }
         match plan.root {
+            Rooted::Select(back) => {
+                let index = self.all_roots.len().checked_sub(back);
+                self.root = index.and_then(|index| self.all_roots.get(index)).cloned();
+            }
             Rooted::No => {}
             Rooted::Summary {
                 back,
@@ -394,6 +422,7 @@ impl Session {
                 let places = self.places();
                 let anchor = places[places.len() - 1 - back.min(places.len() - 1)];
                 self.root = Some(self.summary(anchor, keeps, carries));
+                self.all_roots.extend(self.root.clone());
             }
             Rooted::Plan { fresh } => {
                 let id = self.root_id();
@@ -405,9 +434,49 @@ impl Session {
                         text: RootText::Plan(plan.clone()),
                         kept: Vec::new(),
                     });
+                    self.all_roots.extend(self.root.clone());
                 }
                 self.start = Some(plan);
             }
+        }
+    }
+
+    /// Asks for a summary of everything so far and keeps the request.
+    async fn write(&mut self, caps: ProviderCaps) {
+        let port = FakePort::new("");
+        port.edit(|state| {
+            state.current = None;
+            state.older.clone_from(&self.turns);
+            state.blobs.clone_from(&self.blobs);
+            state.parent_ends.clone_from(&self.parent_ends);
+            state.root.clone_from(&self.root);
+        });
+        let budget = ContextBudget::new(agent::MAX_CHAT_REQUEST_BYTES as u64);
+        let system = spec(Mode::Agent, TurnConfig::default()).system;
+        let setup = RequestSetup::new(system, &composition(tools()), caps, budget);
+        let model = RequestModel::from(&turn_record(TURN));
+        let plan = plan_summary(&port, setup, &model, None).await;
+        let SummaryPlan::Ready(draft) = plan.expect("plans") else {
+            return;
+        };
+        let mut provider = FakeProvider::new(vec![text_round(GOOD)]);
+        provider.caps = caps;
+        let cancel = CancellationToken::new();
+        let config = TurnConfig::default();
+        let written = draft.write(&provider, &config, &cancel);
+        let Ok(written) = written.await else { return };
+        if written.method == SummaryMethod::Whole {
+            let request = provider.requests().remove(0);
+            let last = self.requests.last().expect("a request");
+            assert_eq!(
+                (request.system(), request.tools()),
+                (last.system(), last.tools())
+            );
+            self.written.push(Written {
+                after: self.requests.len(),
+                root: self.root.as_ref().map(|root| root.id),
+                messages: request.messages().to_vec(),
+            });
         }
     }
 
@@ -498,16 +567,36 @@ proptest! {
             prop_assert_eq!(pair[0].tools(), pair[1].tools());
             let (before, after) = (pair[0].messages(), pair[1].messages());
             if roots[0] != roots[1] {
-                let id = roots[1].expect("no root is undone").to_string();
-                let summary = format!("<summary {id}>");
-                let opens = matches!(&after[0], ChatMessage::User { text }
-                    if text.contains(&summary) || text.starts_with("[The plan the user accepted]"));
-                prop_assert!(opens, "the new root opens the request");
+                let ChatMessage::User { text } = &after[0] else {
+                    panic!("a request starts with a user message");
+                };
+                let summary = "[Note from the system: the earlier conversation was summarised";
+                let rooted =
+                    text.starts_with(summary) || text.starts_with("[The plan the user accepted]");
+                prop_assert_eq!(rooted, roots[1].is_some(), "the root in effect opens it");
+                let own = roots[1].is_none_or(|id| {
+                    !text.starts_with(summary) || text.contains(&format!("<summary {id}>"))
+                });
+                prop_assert!(own, "it is the selected one");
                 continue;
             }
             prop_assert!(after.len() > before.len());
             for (index, message) in before.iter().enumerate() {
                 prop_assert!(*message == after[index], "message {} changed", index);
+            }
+        }
+        for written in &session.written {
+            let (request, covered) = written.messages.split_last().expect("the last message");
+            let asks = matches!(request, ChatMessage::User { text }
+                if text.starts_with("Do not continue the task."));
+            prop_assert!(asks, "one message at the end asks for the summary");
+            let last = written.after - 1;
+            if session.roots[last] == written.root {
+                prop_assert!(covered.starts_with(session.requests[last].messages()));
+            }
+            // The next request extends the same start.
+            if session.roots.get(written.after) == Some(&written.root) {
+                prop_assert!(session.requests[written.after].messages().starts_with(covered));
             }
         }
     }

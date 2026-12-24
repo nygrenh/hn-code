@@ -11,6 +11,8 @@ pub const fn item_kind(kind: ItemKind) -> Wording {
         ItemKind::EditAndResend => "Edit and resend message",
         ItemKind::SetPolicy => "Change session settings",
         ItemKind::SetActiveBranch => "Switch conversation path",
+        ItemKind::Summarise => "Summarise conversation",
+        ItemKind::SelectContextRoot => "Undo or restore summary",
         ItemKind::Execute => "Run command",
         ItemKind::GenerateTitle => "Generate title",
         ItemKind::Stop => "Stop work",

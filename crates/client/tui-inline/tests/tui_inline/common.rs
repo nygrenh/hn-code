@@ -138,6 +138,7 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
         entries,
         plan: None,
         context_root: None,
+        began_with: None,
         live_children: std::collections::BTreeMap::new(),
     }
 }
@@ -173,6 +174,7 @@ pub fn view(session: u8, mut turns: Vec<TurnView>) -> SessionView {
         turns: turns.into_iter().map(Arc::new).collect(),
         kept_records: Vec::new(),
         plans: Default::default(),
+        summaries: Default::default(),
         scratch_root: None,
         context: None,
         workspace_actions: Vec::new(),

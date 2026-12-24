@@ -6,7 +6,7 @@ use std::{num::NonZeroUsize, sync::Arc};
 use folder::Changes;
 use runtime_base::TaskOwner;
 use session::{
-    ConflictCurrent, MessageSource, ResolvedMessage, StopOrigin, TurnClaim,
+    ConflictCurrent, MessageSource, ResolvedMessage, StopOrigin, TurnClaim, ValidationRule,
     re_exports::{ItemId, TurnId},
 };
 use tokio::{sync::oneshot, time::Instant};
@@ -18,7 +18,7 @@ use work_queue::{
 
 use crate::{ResolvedModel, ResourcePermit, project_folder::FolderGuard};
 
-use super::{SessionActor, now};
+use super::{SessionActor, now, summary::SummaryStart};
 
 pub(super) use resolve::message_digests;
 
@@ -32,6 +32,8 @@ pub(super) enum Admitted {
     Turn(Result<(Option<ResourcePermit>, Option<ResolvedModel>), Error>),
     /// The exclusive folder lock, and `session-active` when it was not held.
     Workspace(Result<(FolderGuard, Option<ResourcePermit>), Error>),
+    /// `session-active` when it was not held, and what a summary can cover.
+    Summary(Result<(Option<ResourcePermit>, SummaryStart), Error>),
     /// `session-active` when it was not held.
     Background(Result<Option<ResourcePermit>, Error>),
 }
@@ -89,11 +91,17 @@ impl SessionActor {
             return Ok(());
         }
         while self.accepting && self.admission.is_none() {
-            if let Some(head) = self.turn.is_none().then(|| self.runnable_turn()).flatten() {
+            let turn_lane_idle = self.turn.is_none() && self.summary.is_none();
+            if let Some(head) = turn_lane_idle.then(|| self.runnable_turn()).flatten() {
                 match head.payload() {
                     ItemPayload::Turn(
-                        TurnPayload::SetPolicy(_) | TurnPayload::SetActiveBranch { .. },
+                        TurnPayload::SetPolicy(_)
+                        | TurnPayload::SetActiveBranch { .. }
+                        | TurnPayload::SelectContextRoot(_),
                     ) => self.apply_instant(&head).await?,
+                    ItemPayload::Turn(TurnPayload::Summarise { focus }) => {
+                        self.admit_summary(&head, focus.clone())?;
+                    }
                     _ => self.admit(&head)?,
                 }
                 continue;
@@ -149,6 +157,9 @@ impl SessionActor {
             ItemPayload::Turn(TurnPayload::SetPolicy(_)) => {
                 self.session.apply_set_policy(item.id(), at, &mut self.ids)
             }
+            ItemPayload::Turn(TurnPayload::SelectContextRoot(_)) => self
+                .session
+                .apply_select_context_root(item.id(), at, &mut self.ids),
             _ => self
                 .session
                 .apply_set_active_branch(item.id(), at, &mut self.ids),
@@ -159,8 +170,8 @@ impl SessionActor {
                 Err(Error::session(error, "id minting failed"))
             }
             // The change no longer applies: the item fails `rejected`, the lane moves on.
-            Err(_) => {
-                self.fail_unclaimed(item.id(), "the change no longer applies")
+            Err(error) => {
+                self.fail_unclaimed(item.id(), rejection(error.kind()))
                     .await
             }
         }
@@ -259,6 +270,7 @@ impl SessionActor {
             Admitted::Workspace(workspace) => {
                 self.on_workspace_admitted(admission.item, workspace).await
             }
+            Admitted::Summary(start) => self.on_summary_admitted(admission.item, start).await,
             Admitted::Background(permit) => {
                 self.on_background_admitted(admission.item, permit).await
             }
@@ -360,5 +372,20 @@ impl SessionActor {
 
     pub(super) fn new_owner(&self) -> TaskOwner {
         TaskOwner::with_parent("session-turn", NonZeroUsize::MIN, &self.token)
+    }
+}
+
+/// Why a change to the conversation was not made.
+fn rejection(kind: session::ErrorKind) -> &'static str {
+    let session::ErrorKind::Validation { rule } = kind else {
+        return "the change no longer applies";
+    };
+    match rule {
+        ValidationRule::NotIdleLeaf => "the conversation went on since",
+        ValidationRule::RootAlreadySelected => "the model already reads the conversation this way",
+        ValidationRule::UnknownRoot | ValidationRule::RootOffBranch => {
+            "that summary is not part of this conversation"
+        }
+        _ => "the change no longer applies",
     }
 }

@@ -123,6 +123,7 @@ view_code!(
         ProviderModelUnavailable = 17 => "provider_model_unavailable",
         OutputLimit = 18 => "output_limit",
         ContentFilter = 19 => "content_filter",
+        SummaryFailed = 20 => "summary_failed",
     }
 );
 view_code!(
@@ -180,7 +181,13 @@ view_code!(
         Stop = 11 => "stop",
         SetTitle = 12 => "set_title",
         CarryOutPlan = 13 => "carry_out_plan",
+        Summarise = 14 => "summarise",
+        SelectContextRoot = 15 => "select_context_root",
     }
+);
+view_code!(
+    /// Who or what asked for a summary.
+    SummaryCause { Automatic = 1 => "automatic", Overflow = 2 => "overflow", Command = 3 => "command" }
 );
 view_code!(
     /// State of one execution attempt of a work item.
@@ -268,6 +275,7 @@ view_code!(
         ToolCall = 12 => "tool_call",
         Environment = 13 => "environment",
         Plan = 14 => "plan",
+        ContextRoot = 16 => "context_root",
     }
 );
 view_code!(

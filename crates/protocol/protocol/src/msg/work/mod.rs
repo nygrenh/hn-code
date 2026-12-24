@@ -1,4 +1,4 @@
-//! Work items (0x0401-0x0413, S3-2 §3.5). Acceptance means durably queued;
+//! Work items (0x0401-0x0417, S3-2 §3.5). Acceptance means durably queued;
 //! later failures are durable outcomes, never RPC errors.
 use crate::prelude::*;
 
@@ -10,8 +10,9 @@ use crate::types::{Replayed, TurnOverrides};
 pub(crate) use item::MAX_PLAN_NOTE;
 pub use item::{
     CarryOutPlanItem, EditAndResendItem, ExecuteItem, MAX_APPROVAL_TIMEOUT_S,
-    MIN_APPROVAL_TIMEOUT_S, ProfileChoice, RegenerateItem, SetActiveBranchItem, SetPolicyItem,
-    SetTitleItem, StopItem, StopScope, TimeoutChoice, TurnItem,
+    MIN_APPROVAL_TIMEOUT_S, ProfileChoice, RegenerateItem, SelectContextRootItem,
+    SetActiveBranchItem, SetPolicyItem, SetTitleItem, StopItem, StopScope, SummariseItem,
+    TimeoutChoice, TurnItem,
 };
 pub use summary::{LaneW, WorkItemPayload, WorkItemSummary};
 
@@ -52,6 +53,10 @@ enqueue! {
     EnqueueEditAndResend(EditAndResendItem) => ENQUEUE_EDIT_AND_RESEND;
     /// Switches the active branch in the turn lane (0x0409).
     EnqueueSetActiveBranch(SetActiveBranchItem) => ENQUEUE_SET_ACTIVE_BRANCH;
+    /// Has the session's model summarise the conversation (0x0415).
+    EnqueueSummarise(SummariseItem) => ENQUEUE_SUMMARISE;
+    /// Undoes a summary, or selects one again (0x0417).
+    EnqueueSelectContextRoot(SelectContextRootItem) => ENQUEUE_SELECT_CONTEXT_ROOT;
     /// Edits the session policy in the turn lane (0x040B).
     EnqueueSetPolicy(SetPolicyItem) => ENQUEUE_SET_POLICY;
     /// Runs a command in the project folder (0x040D).

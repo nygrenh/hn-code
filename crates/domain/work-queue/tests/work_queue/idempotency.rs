@@ -7,9 +7,10 @@ use hn_code_work_queue::{
     BackgroundPayload, CarryOutPlan, CommandDigest, CommandDigestBuilder, CommandKind,
     ContentPreview, Delivery, EditCommand, Effect, EnqueueCommand, ExecuteCommand, ExecuteTimeout,
     ItemPayload, ItemRevision, Lane, MessageContent, Mode, MoveTo, PlanNote, PlanStart,
-    PolicyRuleChange, ProfileChoice, RetryCommand, RulePattern, SetPolicy, StopScope,
-    TimeoutChoice, Title, TurnMessage, TurnOverrides, TurnPayload, WorkCommand, WorkingDir,
-    re_exports::{BlobDigest, PlanId, ProfileId, RuleId},
+    PolicyRuleChange, ProfileChoice, RetryCommand, RulePattern, SelectContextRoot, SetPolicy,
+    StopScope, SummaryFocus, TimeoutChoice, Title, TurnMessage, TurnOverrides, TurnPayload,
+    WorkCommand, WorkingDir,
+    re_exports::{BlobDigest, ContextRootId, PlanId, ProfileId, RuleId},
 };
 
 use crate::fixtures::{background, command_payload, item, message, turn, turn_payload};
@@ -34,6 +35,25 @@ fn carry_out(plan: u8, leaf: u8, start: PlanStart, note: Option<&str>) -> WorkCo
     enqueue(
         Lane::Turn,
         ItemPayload::Turn(TurnPayload::CarryOutPlan(work)),
+    )
+}
+
+fn summarise(focus: Option<&str>) -> WorkCommand {
+    let focus = focus.map(|it| SummaryFocus::new(it).unwrap());
+    enqueue(
+        Lane::Turn,
+        ItemPayload::Turn(TurnPayload::Summarise { focus }),
+    )
+}
+
+fn select_root(leaf: u8, root: Option<u8>) -> WorkCommand {
+    let select = SelectContextRoot {
+        turn: turn(leaf),
+        root: root.map(|root| ContextRootId::from_bytes([root; 16])),
+    };
+    enqueue(
+        Lane::Turn,
+        ItemPayload::Turn(TurnPayload::SelectContextRoot(select)),
     )
 }
 
@@ -96,6 +116,13 @@ fn distinct_commands() -> Vec<WorkCommand> {
         mode: None,
     };
     vec![
+        summarise(None),
+        summarise(Some("a")),
+        summarise(Some("b")),
+        select_root(1, None),
+        select_root(1, Some(1)),
+        select_root(1, Some(2)),
+        select_root(2, Some(2)),
         turn_command("a"),
         turn_command("b"),
         WorkCommand::Enqueue(

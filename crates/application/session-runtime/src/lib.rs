@@ -5,6 +5,7 @@
 //! and recovers interrupted items. [`SessionActor::run`] is the actor's task, owned by the
 //! caller's supervisor; [`SessionHandle`] is how everything else talks to it.
 //!
+//! The turn lane runs turns, and `Summarise` through the same model as a child of its own.
 //! The turn and workspace lanes run here: tool calls with durable approvals, the
 //! project folder (guarded by a writer-preferring RW lock, with each turn's file changes
 //! recorded), `Execute` items, output spools and live deltas.

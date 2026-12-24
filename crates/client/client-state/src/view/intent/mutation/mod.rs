@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use id_base::{
-    ApprovalId, DeviceId, InviteId, ItemId, MasterId, PlanId, ProfileId, ProjectId, RuleId,
-    SessionId, TurnId,
+    ApprovalId, ContextRootId, DeviceId, InviteId, ItemId, MasterId, PlanId, ProfileId, ProjectId,
+    RuleId, SessionId, TurnId,
 };
 
 use super::super::catalog::{OpenRouterView, ProfileParams, ProviderView};
@@ -138,6 +138,24 @@ pub enum Mutation {
         session: Q<SessionId>,
         /// The new leaf.
         leaf: TurnId,
+    },
+    /// Has the session's default model summarise the active branch (turn lane).
+    Summarise {
+        /// The session.
+        session: Q<SessionId>,
+        /// What it should pay attention to, 1 to 2048 bytes.
+        focus: Option<String>,
+    },
+    /// Undoes a summary or selects one again (turn lane).
+    /// [`SessionView::undo_root`](crate::view::SessionView::undo_root) and
+    /// [`SessionView::redo_root`](crate::view::SessionView::redo_root) name the choices.
+    SelectContextRoot {
+        /// The session.
+        session: Q<SessionId>,
+        /// The active leaf.
+        turn: TurnId,
+        /// The root later messages start from; `None` reads the whole branch.
+        root: Option<ContextRootId>,
     },
     /// Edits the session policy (turn lane).
     SetPolicy {
@@ -367,6 +385,10 @@ pub enum MutationKind {
     Retry,
     /// [`Mutation::SetActiveBranch`].
     SetActiveBranch,
+    /// [`Mutation::Summarise`].
+    Summarise,
+    /// [`Mutation::SelectContextRoot`].
+    SelectContextRoot,
     /// [`Mutation::SetPolicy`].
     SetPolicy,
     /// [`Mutation::GenerateTitle`].
@@ -436,6 +458,8 @@ impl Mutation {
             | Self::EditAndResend { session, .. }
             | Self::Retry { session, .. }
             | Self::SetActiveBranch { session, .. }
+            | Self::Summarise { session, .. }
+            | Self::SelectContextRoot { session, .. }
             | Self::SetPolicy { session, .. }
             | Self::GenerateTitle { session }
             | Self::MoveQueueItem { session, .. }
@@ -474,6 +498,8 @@ impl Mutation {
             Self::EditAndResend { .. } => MutationKind::EditAndResend,
             Self::Retry { .. } => MutationKind::Retry,
             Self::SetActiveBranch { .. } => MutationKind::SetActiveBranch,
+            Self::Summarise { .. } => MutationKind::Summarise,
+            Self::SelectContextRoot { .. } => MutationKind::SelectContextRoot,
             Self::SetPolicy { .. } => MutationKind::SetPolicy,
             Self::GenerateTitle { .. } => MutationKind::GenerateTitle,
             Self::MoveQueueItem { .. } => MutationKind::MoveQueueItem,
@@ -502,6 +528,8 @@ impl Mutation {
             Self::Regenerate { .. } => Some(ItemKind::Regenerate),
             Self::EditAndResend { .. } => Some(ItemKind::EditAndResend),
             Self::SetActiveBranch { .. } => Some(ItemKind::SetActiveBranch),
+            Self::Summarise { .. } => Some(ItemKind::Summarise),
+            Self::SelectContextRoot { .. } => Some(ItemKind::SelectContextRoot),
             Self::SetPolicy { .. } => Some(ItemKind::SetPolicy),
             Self::GenerateTitle { .. } => Some(ItemKind::GenerateTitle),
             Self::Stop { .. } => Some(ItemKind::Stop),
@@ -553,6 +581,8 @@ impl Mutation {
             | Self::Regenerate { .. }
             | Self::EditAndResend { .. }
             | Self::SetActiveBranch { .. }
+            | Self::Summarise { .. }
+            | Self::SelectContextRoot { .. }
             | Self::SetPolicy { .. }
             | Self::GenerateTitle { .. }
             | Self::Stop { .. }
@@ -598,6 +628,8 @@ impl Mutation {
             | Self::EditAndResend { .. }
             | Self::Retry { .. }
             | Self::SetActiveBranch { .. }
+            | Self::Summarise { .. }
+            | Self::SelectContextRoot { .. }
             | Self::SetPolicy { .. }
             | Self::GenerateTitle { .. }
             | Self::Stop { .. }
@@ -644,6 +676,8 @@ impl Mutation {
             | Self::EditAndResend { .. }
             | Self::Retry { .. }
             | Self::SetActiveBranch { .. }
+            | Self::Summarise { .. }
+            | Self::SelectContextRoot { .. }
             | Self::SetPolicy { .. }
             | Self::GenerateTitle { .. }
             | Self::Stop { .. }
@@ -682,6 +716,8 @@ impl Mutation {
             | Self::Regenerate { .. }
             | Self::Retry { .. }
             | Self::SetActiveBranch { .. }
+            | Self::Summarise { .. }
+            | Self::SelectContextRoot { .. }
             | Self::SetPolicy { .. }
             | Self::GenerateTitle { .. }
             | Self::MoveQueueItem { .. }

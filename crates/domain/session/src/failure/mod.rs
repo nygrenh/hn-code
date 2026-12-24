@@ -19,6 +19,8 @@ text_enum!(
         Turn = "turn",
         /// `context_roots`.
         ContextRoot = "context_root",
+        /// `context_summaries`.
+        ContextSummary = "context_summary",
         /// `plans` and `plan_decisions`.
         Plan = "plan",
         /// `messages`.
@@ -133,6 +135,12 @@ text_enum!(
         RootCoversNothingNew = "root_covers_nothing_new",
         /// A kept message is not covered, out of order or repeated.
         InvalidKeptMessage = "invalid_kept_message",
+        /// A summary is already being written.
+        SummaryAlreadyRunning = "summary_already_running",
+        /// The end of a summary names another run than the open one.
+        SummaryNotRunning = "summary_not_running",
+        /// A turn goes on, ends or starts while a summary is being written.
+        SummaryLeft = "summary_left",
         /// `ContextRootSelected` names a turn that is not the idle active leaf.
         NotIdleLeaf = "not_idle_leaf",
         /// The selected root does not exist.

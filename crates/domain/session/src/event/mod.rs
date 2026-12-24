@@ -12,6 +12,7 @@ pub use plan::{PlanDecided, PlanProposed};
 pub use session::{
     ActiveBranchSet, AllowRuleAdded, PolicySet, SessionCreated, TitleSet, TitleSource,
 };
+pub use summary::{ContextSummaryFailed, ContextSummaryStarted};
 pub use tool::{
     ApprovalRequested, ApprovalResolution, ApprovalResolved, ToolCallCompleted, ToolCallRequested,
     ToolCallStarted,
@@ -65,6 +66,7 @@ mod context;
 mod control;
 mod plan;
 mod session;
+mod summary;
 mod tool;
 mod turn;
 mod workspace;
@@ -165,6 +167,8 @@ session_events!(
     StopRequested,
     StopApplied,
     Recovered,
+    ContextSummaryStarted,
+    ContextSummaryFailed,
     ContextRootCreated,
     ContextRootSelected,
     PlanProposed,
@@ -190,6 +194,7 @@ impl SessionEvent {
             Self::ToolCallCompleted(event) => Some(event.turn_id),
             Self::ApprovalRequested(event) => Some(event.turn_id),
             Self::ApprovalResolved(event) => Some(event.turn_id),
+            Self::ContextSummaryStarted(event) => Some(event.place.turn()),
             Self::ContextRootCreated(event) => Some(event.root.head.place.turn()),
             Self::ContextRootSelected(event) => Some(event.turn_id),
             Self::PlanProposed(event) => Some(event.turn_id),
@@ -210,6 +215,7 @@ impl SessionEvent {
             Self::WorkspaceActionFinished(event) => Some(event.item_id),
             Self::StopRequested(event) => Some(event.stop_item_id),
             Self::StopApplied(event) => Some(event.item_id),
+            Self::ContextSummaryStarted(event) => Some(event.item_id),
             Self::ContextRootSelected(event) => Some(event.item_id),
             Self::PlanDecided(event) => match event.decision {
                 PlanDecision::Accepted { item, .. } => Some(item),

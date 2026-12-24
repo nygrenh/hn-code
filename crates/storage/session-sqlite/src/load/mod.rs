@@ -11,8 +11,8 @@ use crate::{
     meta::select_meta,
     projection::{
         read_active_approvals, read_all_turns, read_blocks, read_message_places, read_model_calls,
-        read_open_actions, read_plan_decisions, read_plan_heads, read_root_heads, read_rules,
-        read_running_tool_calls, select_approval, select_user_message,
+        read_open_actions, read_open_summary, read_plan_decisions, read_plan_heads,
+        read_root_heads, read_rules, read_running_tool_calls, select_approval, select_user_message,
     },
     queue::{read_live_items, select_meta as select_queue_meta},
     state::read_summary,
@@ -26,6 +26,7 @@ impl SqliteSessionDb {
         let rules = read_rules(&mut tx).await?;
         let turns = read_all_turns(&mut tx).await?;
         let roots = read_root_heads(&mut tx).await?;
+        let open_summary = read_open_summary(&mut tx).await?;
         let plans = read_plan_heads(&mut tx).await?;
         let plan_decisions = read_plan_decisions(&mut tx).await?;
         let messages = read_message_places(&mut tx).await?;
@@ -55,6 +56,7 @@ impl SqliteSessionDb {
             rules,
             turns,
             roots,
+            open_summary,
             plans,
             plan_decisions,
             messages,

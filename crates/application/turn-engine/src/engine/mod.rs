@@ -12,10 +12,11 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::{
     ContextBudget, Outcome, PartialBlock, RequestSetup, TurnConfig, TurnFact, TurnFailure,
-    TurnPort, TurnReport, assemble, context::ContextLoader,
+    TurnPort, TurnReport, assemble,
+    context::{ContextLoader, Scope},
 };
 
-use halt::Halt;
+pub(crate) use halt::Halt;
 
 pub use tools::script_prompt;
 pub(crate) use tools::{MAX_INTENT_BYTES, MAX_RESULT_BYTES};
@@ -212,7 +213,9 @@ impl<'a> Run<'a> {
         self.offered = tools.map(|tool| tool.name().clone()).collect();
         // Taken out, because the guard borrows the run while the loader is filled.
         let mut loader = std::mem::take(&mut self.loader);
-        let loaded = self.guard(loader.load(self.ports.port, &setup, None)).await;
+        let loaded = self
+            .guard(loader.load(self.ports.port, &setup, None, Scope::Request))
+            .await;
         self.loader = loader;
         let loaded = loaded?;
         let input = loaded.input(&setup);

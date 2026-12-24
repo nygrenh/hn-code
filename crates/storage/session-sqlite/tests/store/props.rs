@@ -41,6 +41,8 @@ enum Step {
     Crash(u8, u8),
     Summary(usize),
     MidSummary(u8, usize),
+    /// A summary that a crash interrupts, or that fails.
+    LostSummary(bool),
     Select(usize),
     Plan(Option<PlanStart>, bool),
     Accept(usize, PlanStart),
@@ -70,6 +72,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => (any::<u8>(), 0u8..9).prop_map(|(mask, cut)| Step::Crash(mask, cut)),
         2 => any::<usize>().prop_map(Step::Summary),
         2 => (0u8..3, any::<usize>()).prop_map(|(rounds, at)| Step::MidSummary(rounds, at)),
+        1 => any::<bool>().prop_map(Step::LostSummary),
         2 => any::<usize>().prop_map(Step::Select),
         3 => (proptest::option::of(plan_start()), any::<bool>()).prop_map(|(it, ok)| Step::Plan(it, ok)),
         1 => (any::<usize>(), plan_start()).prop_map(|(index, start)| Step::Accept(index, start)),
@@ -548,6 +551,11 @@ async fn apply_step(fixture: &mut Fixture, step: Step) {
             fixture.run_rounds(turn, 1).await;
             fixture.complete(item, CompletionPath::Completed).await;
         }
+        Step::LostSummary(crash) => {
+            if fixture.session.state().tree().active_leaf().is_some() {
+                fixture.lost_summary(crash).await;
+            }
+        }
         Step::Select(choice) => fixture.any_selection(choice).await,
         Step::Plan(start, succeeds) => {
             let (_, plan) = fixture.plan_turn().await;
@@ -585,7 +593,6 @@ proptest! {
             .unwrap();
         runtime.block_on(async {
             let mut fixture = Fixture::new().await;
-            fixture.root_parents().await;
             for step in steps {
                 apply_step(&mut fixture, step).await;
                 fixture.assert_reloads().await;

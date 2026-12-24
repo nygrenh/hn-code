@@ -62,11 +62,11 @@ pub use context_view::{
 pub use event::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolution, ApprovalResolved,
     BlockAborted, BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected,
-    ModelCallCompleted, ModelCallStarted, PlanDecided, PlanProposed, PolicySet, Recovered,
-    RoundAdmissionClosed, SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested,
-    SummaryRun, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
-    TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd,
-    WorkspaceActionFinished, WorkspaceActionStarted,
+    ContextSummaryFailed, ContextSummaryStarted, ModelCallCompleted, ModelCallStarted, PlanDecided,
+    PlanProposed, PolicySet, Recovered, RoundAdmissionClosed, SessionCreated, SessionEvent,
+    SteerDelivered, StopApplied, StopRequested, SummaryRun, TitleSet, TitleSource,
+    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnEnd, TurnFinished, TurnLineage,
+    TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use failure::{ConflictCurrent, SessionEntity, SessionLimit, ValidationRule};
 pub use idempotency::{
@@ -76,9 +76,9 @@ pub use idempotency::{
 };
 pub use ids::IdSource;
 pub use plan::{
-    Completion, CompletionPath, MessageSource, ModelChoice, OpenBlockEnd, RecoveryInput, Session,
-    SessionKey, SessionSeed, SpoolOwner, SpooledOutput, StopOrigin, TurnClaim, TurnPlacement,
-    WorkspaceEnd,
+    Completion, CompletionPath, FailedSummary, MessageSource, ModelChoice, OpenBlockEnd,
+    RecoveryInput, Session, SessionKey, SessionSeed, SpoolOwner, SpooledOutput, StopOrigin,
+    SummaryClaim, TurnClaim, TurnPlacement, WorkspaceEnd, WrittenSummary,
 };
 pub use policy::{AllowRule, MAX_LIVE_RULES, Policy, ToolArgs, ToolDecision};
 pub use project::{ProjectionChange, ProjectionDelta, TurnEnded, project, rebuild};
@@ -99,6 +99,7 @@ pub use store::{
     ScriptCursor, ScriptPage, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
     SessionSummary, TitleOrigin, subject_text,
 };
+pub use summary::{OpenSummary, SummaryCause, SummaryEnd, SummaryFailure, SummaryRecord};
 pub use tree::{TurnOrigin, TurnTree};
 
 // Declared first so its macros are in textual scope for every module.
@@ -123,6 +124,7 @@ mod record;
 mod state;
 mod status;
 mod store;
+mod summary;
 mod tree;
 
 pub mod prelude;

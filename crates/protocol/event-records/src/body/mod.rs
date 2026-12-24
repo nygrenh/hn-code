@@ -11,7 +11,9 @@ use crate::{
     kind::{Criticality, KindInfo},
 };
 
-pub use context::{ContextRootCreated, ContextRootSelected};
+pub use context::{
+    ContextRootCreated, ContextRootSelected, ContextSummaryFailed, ContextSummaryStarted,
+};
 pub use control::{Recovered, StopApplied, StopRequested};
 pub use plan::{PlanDecided, PlanProposed};
 pub use session::{ActiveBranchSet, AllowRuleAdded, PolicySet, SessionCreated, TitleSet};
@@ -181,6 +183,8 @@ event_registry! {
     StopRequested = STOP_REQUESTED, 0x0400, NonCritical;
     StopApplied = STOP_APPLIED, 0x0401, NonCritical;
     Recovered = RECOVERED, 0x0402, NonCritical;
+    ContextSummaryStarted = CONTEXT_SUMMARY_STARTED, 0x0500, NonCritical;
+    ContextSummaryFailed = CONTEXT_SUMMARY_FAILED, 0x0501, NonCritical;
     ContextRootCreated = CONTEXT_ROOT_CREATED, 0x0502, Critical;
     ContextRootSelected = CONTEXT_ROOT_SELECTED, 0x0503, Critical;
     PlanProposed = PLAN_PROPOSED, 0x0600, NonCritical;

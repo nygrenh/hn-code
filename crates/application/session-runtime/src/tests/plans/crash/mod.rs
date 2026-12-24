@@ -20,7 +20,7 @@ use super::{
 use crate::SessionHandle;
 
 /// Returns whether the armed commit was reached before `work` ended.
-async fn reached(rule: &Rule, work: impl Future<Output = ()>) -> bool {
+pub(in crate::tests) async fn reached(rule: &Rule, work: impl Future<Output = ()>) -> bool {
     tokio::select! {
         hit = timeout(WAIT, rule.hit.notified()) => hit.map(|()| true).expect("in time"),
         () = work => false,
@@ -136,7 +136,7 @@ async fn an_answer_and_its_work_survive_a_crash_at_every_commit() {
     ] {
         for model in [true, false] {
             for nth in 0.. {
-                if !crash_at(nth, fault.clone(), model, start).await {
+                if !Box::pin(crash_at(nth, fault.clone(), model, start)).await {
                     assert!(nth >= 2, "the answer and the claim were reached");
                     break;
                 }

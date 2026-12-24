@@ -45,7 +45,7 @@ closed_code!(class_to_record, class_from_record, FailureClass, "failure_class" {
     ProviderAuth, ProviderRateLimited, ProviderUnavailable, ProviderTimeout,
     ProviderInvalidResponse, ProviderInvalidRequest, ContextTooLarge, NoProfile,
     TurnBudgetExceeded, WorkspaceError, WorkspaceBusy, ResourceBusy, Internal, Rejected,
-    ProviderBilling, ProviderModelUnavailable, OutputLimit, ContentFilter,
+    ProviderBilling, ProviderModelUnavailable, OutputLimit, ContentFilter, SummaryFailed,
 });
 
 pub(crate) fn actor_to_record(actor: Actor) -> records::Actor {

@@ -29,8 +29,8 @@ pub use codes::{
     ParameterPolicy, Permission, PlanOutcome, PlanStart, PolicyDecision, ProviderKind,
     Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
     ReasoningVisibility, Retention, RpcCode, ScratchKind, SessionStatus, SortBy, SortPartition,
-    TitleSource, TokenBasis, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase,
-    UsageLevel, WindowSource, WorkspaceOutcome,
+    SummaryCause, TitleSource, TokenBasis, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome,
+    TurnPhase, UsageLevel, WindowSource, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket, VersionSkew,
@@ -77,6 +77,10 @@ pub use session::{
     KeptRecordView, MessageOrigin, OpenBlock, ProjectionState, RoundView, SessionView, StreamState,
     SyncState, TranscriptEntry, TurnFinish, TurnState, TurnView, UsageView, UserMessageView,
 };
+pub use summary::{
+    ContextAnchor, ContextChoice, ContextPlace, ContextRootView, ContextSeed, KeptMessageView,
+    SummariesView, SummaryProblem, SummarySpent, SummaryState, SummaryView,
+};
 pub use tool::{
     ApprovalCardState, ApprovalResolution, ApprovalView, ChildSummaryView, DiffFileView,
     DiffSummaryView, LiveOutput, OutputTail, ToolCallState, ToolCallView, ToolResultView,
@@ -119,6 +123,7 @@ mod rule;
 mod scratch;
 mod script;
 mod session;
+mod summary;
 mod tool;
 mod usage;
 mod work;

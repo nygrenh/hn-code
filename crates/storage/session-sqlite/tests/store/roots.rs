@@ -1,17 +1,20 @@
 //! Commits context roots through the store and checks what a context read returns.
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 
 use event_records::{BoundedText, BoundedVec, Content, FinishReason, Usage};
 use session::{
     Anchor, AutoHold, BranchTurn, CompletionPath, ContextLimits, ContextRead, ContextRoot,
-    ContextRootCreated, ContextRootSelected, ContextStart, ContextView, Error, IdSource,
-    KeptMessage, MessageOrigin, PlannedCommit, RootHead, RootPlace, RootSeed, SessionDb,
-    SummaryMethod, SummaryRun, ThinkingRead,
-    re_exports::{Actor, ContextRootId, SummaryId, TurnId},
+    ContextRootCreated, ContextRootSelected, ContextStart, ContextSummaryStarted, ContextView,
+    Error, IdSource, KeptMessage, MessageOrigin, PlannedCommit, RootHead, RootPlace, RootSeed,
+    SessionDb, SummaryCause, SummaryMethod, SummaryRun, ThinkingRead,
+    re_exports::{Actor, ContextRootId, ItemId, SummaryId, TurnId},
 };
-use work_queue::{Delivery, EditCommand, EnqueueCommand, Lane, TurnOverrides};
+use work_queue::{
+    Delivery, EditCommand, EnqueueCommand, FinishOutcome, ItemPayload, Lane, TurnOverrides,
+    TurnPayload,
+};
 
-use crate::support::{Fixture, turn_payload};
+use crate::support::{Fixture, model, turn_payload};
 
 /// A read without a limit.
 pub const WHOLE: ContextLimits = ContextLimits {
@@ -46,27 +49,6 @@ pub fn whole(read: ContextRead) -> ContextView {
 }
 
 impl Fixture {
-    /// Gives every summary root the run it points to; no event writes those yet.
-    pub async fn root_parents(&self) {
-        let raw = self.raw().await;
-        sqlx::query!(
-            "CREATE TRIGGER test_root_parents BEFORE INSERT ON context_roots BEGIN
-               INSERT INTO context_summaries (summary_id, item_id, at_turn_id, before_round, cause,
-                 prompt_version, profile_id, provider_kind, model, tokens_before, state, method, requests,
-                 usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,
-                 latency_ms, started_seq, ended_seq)
-               SELECT NEW.summary_id, item_id, turn_id, NEW.before_round,
-                 iif(NEW.before_round IS NULL, 'command', 'automatic'), 1, zeroblob(16), 'x', 'm', 9,
-                 'completed', 'whole', 1, 1, 1, 0, 0, 0, 1, NEW.created_seq, NEW.created_seq
-               FROM turns WHERE turn_id = NEW.at_turn_id AND NEW.seed = 'summary';
-             END"
-        )
-        .execute(raw.pool())
-        .await
-        .expect("create trigger");
-        raw.close().await;
-    }
-
     pub fn in_effect(&self, turn: TurnId) -> Option<ContextRootId> {
         let turn = self.session.state().tree().turn(turn).unwrap();
         turn.exit.root
@@ -115,10 +97,77 @@ impl Fixture {
         }
     }
 
+    /// The start of a run at `place`, for `item`.
+    pub fn run_started(
+        &self,
+        summary_id: SummaryId,
+        place: RootPlace,
+        item_id: ItemId,
+    ) -> ContextSummaryStarted {
+        ContextSummaryStarted {
+            summary_id,
+            item_id,
+            place,
+            cause: match place {
+                RootPlace::AfterTurn(_) => SummaryCause::Command { focus: None },
+                RootPlace::BeforeRound { .. } => SummaryCause::Automatic,
+            },
+            choice_id: None,
+            prompt_version: NonZeroU16::MIN,
+            writer: model(),
+            tokens_before: 9,
+        }
+    }
+
+    /// The whole run of a summary in one commit: its item, its start and its root.
+    pub fn try_summary(&mut self, event: ContextRootCreated) -> Result<PlannedCommit, Error> {
+        let summary = summary_of(&event.root);
+        let place = event.root.head.place;
+        let command = matches!(place, RootPlace::AfterTurn(_));
+        let running = self.session.state().running().map(|run| run.item_id());
+        let item = match running {
+            Some(item) if !command => item,
+            _ => self.item_id(),
+        };
+        let started = self.run_started(summary, place, item);
+        let by = self.by();
+        let payload = ItemPayload::Turn(TurnPayload::Summarise { focus: None });
+        let enqueue = EnqueueCommand::new(
+            Lane::Turn,
+            payload,
+            TurnOverrides::default(),
+            Delivery::NextTurn,
+        )
+        .unwrap();
+        self.build(|builder, ids| {
+            if command {
+                let queued = builder.session().queue().enqueue(item, &enqueue, by);
+                builder.queue(queued.unwrap());
+            }
+            builder.event(ids.event_id()?, by.by, started)?;
+            if command {
+                let claimed = builder.session().queue().claim(item, by);
+                builder.queue(claimed.unwrap());
+            }
+            builder.event(ids.event_id()?, Actor::Master, event)?;
+            if command {
+                let outcome = FinishOutcome::Succeeded;
+                let finished = builder.session().queue().finish(item, outcome, by);
+                builder.queue_all(finished.unwrap());
+            }
+            Ok(())
+        })
+    }
+
+    pub async fn commit_summary(&mut self, event: ContextRootCreated) {
+        let plan = self.try_summary(event).unwrap();
+        self.commit(plan).await;
+    }
+
     pub async fn summarise(&mut self, place: RootPlace, anchor: Anchor) -> ContextRootId {
         let event = self.summary(place, anchor);
         let id = event.root.head.id;
-        self.event(event).await;
+        self.commit_summary(event).await;
         id
     }
 
@@ -238,12 +287,7 @@ impl Fixture {
         for anchor in anchors {
             let mut event = self.summary(place, anchor);
             event.root.kept = first_message(&first);
-            let plan = self.build(|builder, ids| {
-                builder
-                    .event(ids.event_id()?, Actor::Master, event)
-                    .map(|_| ())
-            });
-            if let Ok(plan) = plan {
+            if let Ok(plan) = self.try_summary(event) {
                 self.commit(plan).await;
                 return;
             }
@@ -281,4 +325,12 @@ fn first_message(turn: &BranchTurn) -> BoundedVec<KeptMessage, 128> {
         kept_bytes: NonZeroU32::new(2),
     }])
     .unwrap()
+}
+
+/// The run a summary root came from.
+fn summary_of(root: &ContextRoot) -> SummaryId {
+    match root.seed {
+        RootSeed::Summary { summary, .. } => summary,
+        RootSeed::Plan(_) => panic!("a summary"),
+    }
 }

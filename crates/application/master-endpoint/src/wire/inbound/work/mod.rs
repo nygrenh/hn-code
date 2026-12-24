@@ -6,7 +6,8 @@ use protocol::WireError;
 use session_runtime::EnqueueRequest;
 use work_queue::{
     ApprovalTimeout, BackgroundPayload, Delivery, EnqueueCommand, ItemPayload, Lane, LaneKey,
-    PolicyRuleChange, ProfileChoice, SetPolicy, TimeoutChoice, TurnOverrides, TurnPayload,
+    PolicyRuleChange, ProfileChoice, SelectContextRoot, SetPolicy, SummaryFocus, TimeoutChoice,
+    TurnOverrides, TurnPayload,
 };
 
 use super::{allow_rule, check, mode, overrides, turn_message, turn_request};
@@ -55,6 +56,37 @@ pub(crate) fn set_active_branch(
         TurnPayload::SetActiveBranch {
             leaf: body.item.leaf_turn_id,
         },
+        TurnOverrides::default(),
+        Delivery::NextTurn,
+        by,
+        body.idempotency_key,
+    )
+}
+
+pub(crate) fn summarise(
+    body: &protocol::EnqueueSummarise,
+    by: work_queue::Actor,
+) -> Result<EnqueueRequest, WireError> {
+    let focus = body.item.focus.as_deref().map(SummaryFocus::new);
+    let focus = check("focus", focus.transpose())?;
+    turn_request(
+        TurnPayload::Summarise { focus },
+        TurnOverrides::default(),
+        Delivery::NextTurn,
+        by,
+        body.idempotency_key,
+    )
+}
+
+pub(crate) fn select_context_root(
+    body: &protocol::EnqueueSelectContextRoot,
+    by: work_queue::Actor,
+) -> Result<EnqueueRequest, WireError> {
+    turn_request(
+        TurnPayload::SelectContextRoot(SelectContextRoot {
+            turn: body.item.turn_id,
+            root: body.item.context_root_id,
+        }),
         TurnOverrides::default(),
         Delivery::NextTurn,
         by,

@@ -103,6 +103,19 @@ pub fn opened(body: &str) -> String {
     format!("{WORK_NOTE}\n\n{body}")
 }
 
+/// What a request says that does not hold every turn.
+pub const LEFT_OUT: &str = "[Note from the system: older turns of this conversation no longer fit \
+                            and are left out here. Results of their scripts are kept: \
+                            recent_calls() lists them, recall(id) returns one. If you need \
+                            something else from them, say that you cannot see it and ask the user.]";
+/// The bytes it adds.
+pub const LEFT_OUT_BYTES: u64 = LEFT_OUT.len() as u64 + 2;
+
+/// `opened` text as the start of what still fits.
+pub fn left_out(opening: &str) -> String {
+    format!("{LEFT_OUT}\n\n{opening}")
+}
+
 /// A turn with only its user message.
 pub fn user_turn(turn_id: TurnId, body: &str) -> BranchTurn {
     BranchTurn {

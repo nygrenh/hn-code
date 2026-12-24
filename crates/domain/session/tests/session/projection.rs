@@ -83,6 +83,8 @@ enum Step {
     Title,
     Summary(usize),
     MidSummary(u8, usize),
+    /// A summary that fails, or that a crash interrupts.
+    LostSummary(bool),
     Select(usize),
     /// Proposes `versions` plans, answers the last one and carries it out.
     Plan {
@@ -112,6 +114,7 @@ fn step() -> impl Strategy<Value = Step> {
         1 => Just(Step::Title),
         3 => any::<usize>().prop_map(Step::Summary),
         2 => (0u8..3, any::<usize>()).prop_map(|(rounds, at)| Step::MidSummary(rounds, at)),
+        1 => any::<bool>().prop_map(Step::LostSummary),
         2 => any::<usize>().prop_map(Step::Select),
         2 => (1usize..3, start_choice())
             .prop_map(|(versions, start)| Step::Plan { versions, start }),
@@ -282,6 +285,11 @@ fn apply_step(harness: &mut Harness, step: Step) {
         Step::Summary(choice) => {
             if let Some(leaf) = harness.session.state().tree().active_leaf() {
                 harness.any_summary(RootPlace::AfterTurn(leaf), choice);
+            }
+        }
+        Step::LostSummary(crash) => {
+            if harness.session.state().tree().active_leaf().is_some() {
+                harness.lost_summary(crash);
             }
         }
         Step::MidSummary(rounds, choice) => {

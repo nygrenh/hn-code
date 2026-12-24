@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_summaries (summary_id, item_id, at_turn_id, cause, prompt_version,\n           profile_id, provider_kind, model, tokens_before, state, started_seq)\n         SELECT zeroblob(16), item_id, turn_id, 'command', 1, zeroblob(16), 'x', 'm', 9, 'running', 1\n         FROM turns",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "d338d3c2095fb26bf5b09e9280cbbd080940c6fb38e4de0d0b6d9aa2cf60f0f8"
+}

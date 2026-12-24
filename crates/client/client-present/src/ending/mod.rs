@@ -143,6 +143,9 @@ pub fn failure_class(class: FailureClass, profile: Option<ProfileId>) -> Wording
             Wording::label("The provider's content filter stopped the reply")
                 .with_next(NextStep::ChooseModel)
         }
+        FailureClass::SummaryFailed => {
+            Wording::label("The conversation was not summarised").with_next(NextStep::Retry)
+        }
         FailureClass::Unknown(_) => Wording::label("The master reported an unfamiliar failure"),
     }
 }

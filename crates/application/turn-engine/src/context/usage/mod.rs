@@ -7,13 +7,15 @@ use crate::prelude::*;
 
 use session::{AutoHold, ContextStart};
 
-use super::{ASSUMED_BYTES_PER_TOKEN, ContextInput, ContextWindow, select::Selection};
+use super::{
+    ASSUMED_BYTES_PER_TOKEN, ContextInput, ContextWindow,
+    keep::{Keep, KeepSteps, TokenRate, share},
+    select::Selection,
+};
 
-use after::after_summary;
 pub use sample::RequestModel;
 pub(crate) use sample::latest_sample;
 
-mod after;
 mod sample;
 
 /// The share of the input limit a summary must free, and its least size in tokens.
@@ -132,7 +134,7 @@ impl ContextUsage {
     fn percent(&self, tokens: u64) -> Option<u16> {
         match self.window {
             ContextWindow::Known { tokens: size, .. } => {
-                Some(u16::try_from(ratio(tokens, 100, size)).unwrap_or(u16::MAX))
+                Some(u16::try_from(share(tokens, 100, size)).unwrap_or(u16::MAX))
             }
             ContextWindow::Unknown { .. } => None,
         }
@@ -143,12 +145,16 @@ impl ContextUsage {
 pub(super) fn measure(input: &ContextInput<'_>, selection: &Selection) -> ContextUsage {
     let bytes = selection.bytes();
     let used = used_tokens(input, selection, bytes);
-    let tokens = |part: u64| ratio(part, used.tokens, bytes);
+    let rate = TokenRate {
+        tokens: used.tokens,
+        bytes,
+    };
+    let tokens = |part: u64| rate.tokens(part);
 
     let limit = input.budget.input_limit();
     let reserve = (limit / RESERVE_SHARE).max(MIN_RESERVE_TOKENS);
     let trigger = limit.saturating_sub(reserve);
-    let after = after_summary(selection, limit, tokens);
+    let after = Keep::of(selection, KeepSteps::Share, limit, rate).tokens;
     let worth_it = used.tokens.max(trigger).saturating_sub(after) >= reserve;
     let summary_at = match input.hold {
         SummaryHold::None if worth_it => trigger,
@@ -190,7 +196,7 @@ fn used_tokens(input: &ContextInput<'_>, selection: &Selection, bytes: u64) -> T
     let view = &input.view.view;
     let Some(call) = sample::latest(view, input.model) else {
         let tokens = match sample::latest_of_any(view) {
-            Some(call) => ratio(bytes, call.usage.usage.input, call.usage.context_bytes),
+            Some(call) => share(bytes, call.usage.usage.input, call.usage.context_bytes),
             None => bytes.div_ceil(ASSUMED_BYTES_PER_TOKEN),
         };
         return TokenEstimate {
@@ -209,7 +215,7 @@ fn used_tokens(input: &ContextInput<'_>, selection: &Selection, bytes: u64) -> T
     };
     let reported = usage.input.saturating_add(output);
     let known = call.usage.context_bytes.saturating_add(reply_bytes);
-    let by_ratio = |bytes: u64| ratio(bytes, usage.input, call.usage.context_bytes);
+    let by_ratio = |bytes: u64| share(bytes, usage.input, call.usage.context_bytes);
     let tokens = if bytes >= known {
         reported.saturating_add(by_ratio(bytes - known))
     } else {
@@ -241,12 +247,4 @@ fn parts(selection: &Selection, used: u64, tokens: impl Fn(u64) -> u64) -> Usage
         conversation: used.saturating_sub(known),
         latest_results,
     }
-}
-
-/// `bytes` at `tokens` per `of` bytes, rounded down.
-fn ratio(bytes: u64, tokens: u64, of: u64) -> u64 {
-    let Some(tokens) = (u128::from(bytes) * u128::from(tokens)).checked_div(u128::from(of)) else {
-        return 0;
-    };
-    u64::try_from(tokens).unwrap_or(u64::MAX)
 }

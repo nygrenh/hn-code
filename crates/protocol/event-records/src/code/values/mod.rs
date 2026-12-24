@@ -10,6 +10,10 @@ open_code!(
     AutoHold { None = 1, UntilFull = 2 }
 );
 open_code!(
+    /// What started a summary: a full context, a request refused for its size, or a user.
+    SummaryCause { Automatic = 1, Overflow = 2, Command = 3 }
+);
+open_code!(
     /// How much of the conversation the writer of a summary was given.
     SummaryMethod { Whole = 1, ToAnchor = 2, Transcript = 3 }
 );
@@ -54,6 +58,7 @@ open_code!(
         ProviderModelUnavailable = 17,
         OutputLimit = 18,
         ContentFilter = 19,
+        SummaryFailed = 20,
     }
 );
 open_code!(

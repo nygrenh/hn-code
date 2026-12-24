@@ -7,7 +7,7 @@ use crate::prelude::*;
 
 use id_base::{
     ApprovalId, AttemptId, BlockId, ContextRootId, ItemId, MasterId, MessageId, PlanId, ProfileId,
-    ProjectId, RuleId, SummaryId, ToolCallId, TurnId,
+    ProjectId, RuleId, SummaryChoiceId, SummaryId, ToolCallId, TurnId,
 };
 use integrity_base::{BlobDigest, EnvironmentIdentity};
 use money_base::PicoUsd;
@@ -22,9 +22,9 @@ use crate::{
     MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode, ModelCallStatus, NotableChild, OutputLimit,
     PlanDecision, PlanStart, PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ReplyCut,
     ResultContent, ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission,
-    RoundCutoff, StopResult, StopScope, StopTarget, SummaryMethod, SummarySeed, TitleSource,
-    ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin,
-    TurnOutcome, Usage, WorkspaceOutcome,
+    RoundCutoff, StopResult, StopScope, StopTarget, SummaryCause, SummaryFailure, SummaryMethod,
+    SummarySeed, TitleSource, ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolStatus,
+    ToolSubject, TurnOrigin, TurnOutcome, Usage, WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -129,6 +129,7 @@ max_value!(
         deletions: u32::MAX,
     },
     ContextSeed => ContextSeed::Summary(Box::new(MaxInstance::max_instance())),
+    SummaryFailure => SummaryFailure::Model(MaxInstance::max_instance()),
     SummarySeed => SummarySeed {
         summary_id: MaxInstance::max_instance(),
         content: MaxInstance::max_instance(),
@@ -161,6 +162,7 @@ max_id!(
     ProfileId,
     ProjectId,
     RuleId,
+    SummaryChoiceId,
     SummaryId,
     ToolCallId,
     TurnId,
@@ -188,6 +190,7 @@ max_code!(
     RecoveryReason,
     StopResult,
     StopScope,
+    SummaryCause,
     SummaryMethod,
     TitleSource,
     ToolStatus,

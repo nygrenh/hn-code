@@ -51,6 +51,8 @@ fn new_item_lane(mutation: &Mutation) -> Option<LaneKey> {
         | Mutation::Regenerate { .. }
         | Mutation::EditAndResend { .. }
         | Mutation::SetActiveBranch { .. }
+        | Mutation::Summarise { .. }
+        | Mutation::SelectContextRoot { .. }
         | Mutation::SetPolicy { .. } => (LaneKind::Turn, None),
         Mutation::GenerateTitle { .. } => (LaneKind::Background, Some(String::from(TITLE_LANE))),
         Mutation::Execute { .. } => (LaneKind::Workspace, None),
@@ -87,6 +89,7 @@ fn provisional_preview(mutation: &Mutation) -> String {
         Mutation::SendTurn { markdown, .. } | Mutation::EditAndResend { markdown, .. } => {
             markdown.as_str()
         }
+        Mutation::Summarise { focus, .. } => focus.as_deref().unwrap_or_default(),
         Mutation::Execute { argv, .. } => return utf8_prefix(&argv.join(" "), ITEM_PREVIEW),
         Mutation::RegisterProject { .. }
         | Mutation::UpdateProject { .. }
@@ -100,6 +103,7 @@ fn provisional_preview(mutation: &Mutation) -> String {
         | Mutation::Regenerate { .. }
         | Mutation::Retry { .. }
         | Mutation::SetActiveBranch { .. }
+        | Mutation::SelectContextRoot { .. }
         | Mutation::SetPolicy { .. }
         | Mutation::GenerateTitle { .. }
         | Mutation::MoveQueueItem { .. }
@@ -235,6 +239,8 @@ fn apply_edit(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry) -> b
         | Mutation::EditAndResend { .. }
         | Mutation::Retry { .. }
         | Mutation::SetActiveBranch { .. }
+        | Mutation::Summarise { .. }
+        | Mutation::SelectContextRoot { .. }
         | Mutation::SetPolicy { .. }
         | Mutation::GenerateTitle { .. }
         | Mutation::MoveQueueItem { .. }
@@ -296,6 +302,8 @@ fn add_provisional(lanes: &mut BTreeMap<LaneKey, LaneRows>, entry: &OutboxEntry)
         | Mutation::UnarchiveSession { .. }
         | Mutation::DeleteSession { .. }
         | Mutation::SetActiveBranch { .. }
+        | Mutation::Summarise { .. }
+        | Mutation::SelectContextRoot { .. }
         | Mutation::SetPolicy { .. }
         | Mutation::GenerateTitle { .. }
         | Mutation::MoveQueueItem { .. }

@@ -1063,3 +1063,14 @@ fn a_session_detail_bounds_the_path_of_its_scratch_folder() {
         rejects(&detail, "scratch_root", reason);
     }
 }
+
+#[test]
+fn a_summary_focus_is_absent_or_has_text_within_its_bound() {
+    let item = |focus: Option<usize>| SummariseItem {
+        focus: focus.map(|bytes| "x".repeat(bytes)),
+    };
+    item(None).validate().expect("no focus");
+    item(Some(2_048)).validate().expect("the longest");
+    rejects(&item(Some(0)), "focus", TooShort);
+    rejects(&item(Some(2_049)), "focus", TooLong);
+}

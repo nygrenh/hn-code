@@ -12,9 +12,10 @@ use work_queue::{
 };
 
 use crate::{
-    ApprovalResolution, ApprovalResolved, BlockAborted, BlockCompleted, CommitBuilder, IdSource,
-    ModelCallCompleted, PlannedCommit, Session, SpoolOwner, SpooledOutput, StopApplied,
-    ToolCallCompleted, TurnEnd, TurnFinished, convert::queue_error, failure::violated,
+    ApprovalResolution, ApprovalResolved, BlockAborted, BlockCompleted, CommitBuilder,
+    FailedSummary, IdSource, ModelCallCompleted, PlannedCommit, Session, SpoolOwner, SpooledOutput,
+    StopApplied, SummaryFailure, ToolCallCompleted, TurnEnd, TurnFinished, convert::queue_error,
+    failure::violated,
 };
 
 /// How a running turn ended. Interruption is planned by recovery alone.
@@ -95,6 +96,7 @@ pub(super) struct Closing<'a> {
     pub(super) tool: ToolStatus,
     pub(super) approval: ApprovalResolution,
     pub(super) model: ModelCallStatus,
+    pub(super) summary: SummaryFailure,
     pub(super) spools: &'a [SpooledOutput],
     pub(super) approval_by: Actor,
 }
@@ -109,6 +111,10 @@ pub(super) fn close_running(
         return Ok(());
     };
     let turn_id = running.turn_id();
+    if let Some(open) = builder.session().state().open_summary() {
+        let failed = FailedSummary::unmeasured(closing.summary);
+        super::summary::fail_run(builder, &open, failed, Actor::Master, ids)?;
+    }
     for block_id in running.open_blocks().iter().copied() {
         let kept = closing.blocks.iter().find(|end| end.block == block_id);
         match kept {
@@ -428,6 +434,11 @@ impl Session {
                     ApprovalResolution::Interrupted
                 },
                 model: ModelCallStatus::Cancelled,
+                summary: if stopping {
+                    SummaryFailure::Stopped
+                } else {
+                    SummaryFailure::Interrupted
+                },
                 spools: &spools,
                 approval_by: stopper,
             },

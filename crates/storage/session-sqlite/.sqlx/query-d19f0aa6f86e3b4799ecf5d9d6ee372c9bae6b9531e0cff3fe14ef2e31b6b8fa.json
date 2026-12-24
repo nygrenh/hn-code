@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT focus FROM payload_summarise WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "focus",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payload_summarise",
+            "name": "focus"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [true]
+  },
+  "hash": "d19f0aa6f86e3b4799ecf5d9d6ee372c9bae6b9531e0cff3fe14ef2e31b6b8fa"
+}

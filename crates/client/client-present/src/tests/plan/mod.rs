@@ -11,8 +11,8 @@ use client_state::re_exports::{DeviceId, ItemId, MasterId, SessionId, ToolCallId
 use client_state::view::{
     Actor, Mode, Permission, PlanAnswer, PlanDecision, PlanDecisionView, PlanOutcome, PlanRefusal,
     PlanStart, PlanView, PlansView, ProjectionState, Q, SessionPermissions, SessionStatus,
-    SessionView, SyncState, TitleSource, TokenBasis, TurnFinish, TurnOrigin, TurnOutcome,
-    TurnState, TurnView, UsageFreshness, UsageLevel, UsageView,
+    SessionView, SummariesView, SyncState, TitleSource, TokenBasis, TurnFinish, TurnOrigin,
+    TurnOutcome, TurnState, TurnView, UsageFreshness, UsageLevel, UsageView,
 };
 use id_base::{ContextRootId, PlanId};
 use time_base::Timestamp;
@@ -60,6 +60,7 @@ pub(super) fn turn(id: u8, parent: Option<u8>) -> TurnView {
         entries: Vec::new(),
         plan: None,
         context_root: None,
+        began_with: None,
         live_children: std::collections::BTreeMap::new(),
     }
 }
@@ -105,6 +106,7 @@ pub(super) fn view(turns: Vec<TurnView>, plans: Vec<PlanView>) -> SessionView {
         active_path: turns.iter().map(|turn| turn.id).collect(),
         turns: turns.into_iter().map(Arc::new).collect(),
         kept_records: Vec::new(),
+        summaries: SummariesView::default(),
         plans: PlansView {
             all: plans.into_iter().map(Arc::new).collect(),
             waiting: None,

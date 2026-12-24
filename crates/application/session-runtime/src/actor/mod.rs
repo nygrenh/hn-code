@@ -25,6 +25,7 @@ use crate::{
 
 use approval::Waiter;
 use background::BackgroundJob;
+use summary::SummaryChild;
 use turn::{Admission, TurnChild};
 use workspace::WorkspaceJob;
 
@@ -41,6 +42,7 @@ mod queue;
 mod run;
 mod spill;
 mod spools;
+mod summary;
 mod turn;
 mod usage;
 mod work;
@@ -74,6 +76,7 @@ pub struct SessionActor {
     token: CancellationToken,
     folder: FolderLock,
     turn: Option<TurnChild>,
+    summary: Option<SummaryChild>,
     job: Option<WorkspaceJob>,
     background: Option<BackgroundJob>,
     admission: Option<Admission>,
@@ -97,6 +100,7 @@ impl fmt::Debug for SessionActor {
             .field("session_id", &self.key.session_id)
             .field("fence", &self.lease.fence())
             .field("turn", &self.turn.is_some())
+            .field("summary", &self.summary.is_some())
             .field("job", &self.job.is_some())
             .field("background", &self.background.is_some())
             .field("archived", &self.archived)
@@ -171,6 +175,7 @@ impl SessionActor {
     /// Drops `session-active` once nothing runs or waits for admission.
     fn release_idle(&mut self) {
         if self.turn.is_none()
+            && self.summary.is_none()
             && self.job.is_none()
             && self.background.is_none()
             && self.admission.is_none()

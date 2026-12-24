@@ -1,16 +1,18 @@
 use crate::prelude::*;
 
 use id_base::{DeviceId, EventId, ItemId, MasterId, ProjectId, SessionId};
+use money_base::PicoUsd;
 use time_base::Timestamp;
 
 use crate::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, ArgsContent, BlobRef,
     BlockAborted, BlockCompleted, BlockStarted, BoundedText, Content, ContextRootCreated,
-    ContextRootSelected, Criticality, MAX_EVENT_BYTES, Mode, ModelCallCompleted, ModelCallStarted,
-    PlanDecided, PlanProposed, PolicySet, Recovered, ReplayBody, ResultContent,
-    RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet,
-    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UserMessage,
-    WorkspaceActionFinished, WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
+    ContextRootSelected, ContextSummaryFailed, ContextSummaryStarted, Criticality, MAX_EVENT_BYTES,
+    Mode, ModelCallCompleted, ModelCallStarted, PlanDecided, PlanProposed, PolicySet, Recovered,
+    ReplayBody, ResultContent, RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied,
+    StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished,
+    TurnStarted, Usage, UserMessage, WorkspaceActionFinished, WorkspaceActionStarted,
+    body::REGISTRY, record::RecordWire,
 };
 
 pub(crate) use max::MaxInstance;
@@ -100,6 +102,8 @@ fn max_bodies() -> Vec<EventBody> {
         StopRequested::max_instance().into(),
         StopApplied::max_instance().into(),
         Recovered::max_instance().into(),
+        ContextSummaryStarted::max_instance().into(),
+        ContextSummaryFailed::max_instance().into(),
         ContextRootCreated::max_instance().into(),
         ContextRootSelected::max_instance().into(),
         PlanProposed::max_instance().into(),
@@ -291,4 +295,23 @@ fn both_ways_to_look_through_a_project_share_a_counter() {
     ] {
         assert_eq!(ChildGroup::from_name(name), group, "{name}");
     }
+}
+
+#[test]
+fn usage_adds_up_and_a_cost_is_unknown_only_while_both_are() {
+    let one = Usage {
+        input: u64::MAX,
+        output: 2,
+        cost: Some(PicoUsd::from_pico(5)),
+        ..Usage::default()
+    };
+    let other = Usage {
+        input: 1,
+        output: 3,
+        ..Usage::default()
+    };
+    let sum = one.saturating_add(other);
+    assert_eq!((sum.input, sum.output), (u64::MAX, 5));
+    assert_eq!((sum.cost, sum.upstream_cost), (one.cost, None));
+    assert_eq!(sum, other.saturating_add(one));
 }

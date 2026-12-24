@@ -5,8 +5,8 @@ use id_base::{ItemId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use super::item::{
-    CarryOutPlanItem, EditAndResendItem, ExecuteItem, RegenerateItem, SetActiveBranchItem,
-    SetPolicyItem, SetTitleItem, StopItem, TurnItem,
+    CarryOutPlanItem, EditAndResendItem, ExecuteItem, RegenerateItem, SelectContextRootItem,
+    SetActiveBranchItem, SetPolicyItem, SetTitleItem, StopItem, SummariseItem, TurnItem,
 };
 use crate::types::{
     Delivery, Ext, ItemKind, ItemStateW, LaneKind, MAX_NAME, OpenEnum, TurnOverrides, UnixMillis,
@@ -104,6 +104,10 @@ pub enum WorkItemPayload {
     SetTitle(SetTitleItem),
     /// `carry_out_plan`.
     CarryOutPlan(CarryOutPlanItem),
+    /// `summarise`.
+    Summarise(SummariseItem),
+    /// `select_context_root`.
+    SelectContextRoot(SelectContextRootItem),
 }
 
 impl Validate for WorkItemPayload {
@@ -119,6 +123,8 @@ impl Validate for WorkItemPayload {
             Self::Stop(item) => item.validate(),
             Self::SetTitle(item) => item.validate(),
             Self::CarryOutPlan(item) => item.validate(),
+            Self::Summarise(item) => item.validate(),
+            Self::SelectContextRoot(item) => item.validate(),
         }
     }
 }
@@ -137,6 +143,8 @@ impl WorkItemPayload {
             Self::Stop(_) => ItemKind::STOP,
             Self::SetTitle(_) => ItemKind::SET_TITLE,
             Self::CarryOutPlan(_) => ItemKind::CARRY_OUT_PLAN,
+            Self::Summarise(_) => ItemKind::SUMMARISE,
+            Self::SelectContextRoot(_) => ItemKind::SELECT_CONTEXT_ROOT,
         }
     }
 
@@ -158,6 +166,8 @@ impl WorkItemPayload {
             Self::Stop(item) => OpenEnum::pack(tag, item),
             Self::SetTitle(item) => OpenEnum::pack(tag, item),
             Self::CarryOutPlan(item) => OpenEnum::pack(tag, item),
+            Self::Summarise(item) => OpenEnum::pack(tag, item),
+            Self::SelectContextRoot(item) => OpenEnum::pack(tag, item),
         }
     }
 
@@ -181,6 +191,8 @@ impl WorkItemPayload {
             ItemKind::STOP => Self::Stop(open.unpack()?),
             ItemKind::SET_TITLE => Self::SetTitle(open.unpack()?),
             ItemKind::CARRY_OUT_PLAN => Self::CarryOutPlan(open.unpack()?),
+            ItemKind::SUMMARISE => Self::Summarise(open.unpack()?),
+            ItemKind::SELECT_CONTEXT_ROOT => Self::SelectContextRoot(open.unpack()?),
             _ => return Ok(None),
         }))
     }

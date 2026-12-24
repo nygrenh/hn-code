@@ -14,6 +14,7 @@ pub(crate) use load::ContextLoader;
 pub use load::{MeasuredContext, RequestSetup, measure_next};
 pub use parent::{CutOff, ParentEnd};
 pub(crate) use render::{MAX_USER_TEXT_BYTES, carries_args, has_args, is_exact};
+pub(crate) use source::SummarySource;
 pub use texts::BlobTexts;
 pub(crate) use texts::decode_prefix;
 pub use trim::TrimmedView;
@@ -22,7 +23,10 @@ pub use usage::{
     ContextUsage, RequestModel, SummaryHold, TokenBasis, TokenEstimate, UsageLevel, UsageParts,
 };
 
+pub(crate) use select::Scope;
+
 mod budget;
+mod keep;
 mod load;
 mod notes;
 mod parent;
@@ -30,6 +34,7 @@ mod render;
 mod reply;
 mod root;
 mod select;
+mod source;
 mod texts;
 mod trim;
 mod usage;
@@ -77,9 +82,10 @@ pub struct AssembledContext {
 /// Without trimming, the messages of one request start the next one with the same root
 /// unchanged. So a turn's messages come only from its own rows and those of the turn before it.
 ///
-/// The root's text opens the first message. A turn opens with a note when it is the first one
-/// sent, when its mode differs from the turn before, when that turn did not complete, or when it
-/// carries out a plan. A turn that failed with `ContextTooLarge` is left out with everything before it.
+/// The root's text opens the first message, then a note when older turns were left out. A turn opens
+/// with a note when it is the first one sent, when its mode differs from the turn before, when
+/// that turn did not complete, or when it carries out a plan. A turn that failed with
+/// `ContextTooLarge` is left out with everything before it, until a later root is made.
 ///
 /// No side effects.
 ///
@@ -93,7 +99,7 @@ pub fn assemble(call: ModelCallRef, input: &ContextInput<'_>) -> Result<Assemble
     if current.map(|turn| turn.turn.turn_id) != Some(call.turn_id()) {
         return Err(no_current_turn());
     }
-    let selection = select::select(input)?;
+    let selection = select::select(input, Scope::Request)?;
     let usage = usage::measure(input, &selection);
     let request = ChatRequest::try_new(ChatRequestParts {
         call,
@@ -119,7 +125,7 @@ pub fn assemble(call: ModelCallRef, input: &ContextInput<'_>) -> Result<Assemble
 ///
 /// As [`assemble`], but any end of the view and an empty one are fine.
 pub fn measure(input: &ContextInput<'_>) -> Result<ContextUsage, Error> {
-    let selection = select::select(input)?;
+    let selection = select::select(input, Scope::Request)?;
     Ok(usage::measure(input, &selection))
 }
 

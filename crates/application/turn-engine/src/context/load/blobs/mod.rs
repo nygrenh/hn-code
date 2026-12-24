@@ -57,18 +57,21 @@ impl ContextLoader {
     /// Texts of the view's blobs: the root's, then newest turn first.
     ///
     /// Once the loaded texts pass `limit`, the next older turn cannot fit in the request, so
-    /// it leaves `view` with everything before it and nothing of it is read.
+    /// it leaves `view` with everything before it and nothing of it is read. `None` loads all.
     pub(super) async fn blob_texts(
         &mut self,
         reads: &dyn ContextReads,
         view: &mut TrimmedView,
-        limit: u64,
+        limit: Option<u64>,
         replay: Option<ReplayFormat>,
     ) -> Result<BlobTexts, Error> {
         let mut texts = BlobTexts::new();
-        let limit = usize::try_from(limit)
-            .unwrap_or(usize::MAX)
-            .min(MAX_CHAT_REQUEST_BYTES);
+        let bounded = limit.is_some();
+        let limit = limit.map_or(usize::MAX, |limit| {
+            usize::try_from(limit)
+                .unwrap_or(usize::MAX)
+                .min(MAX_CHAT_REQUEST_BYTES)
+        });
         let mut shown = 0_usize;
         let mut cut = 0;
         for wanted in view.view.root.iter().flat_map(root_blobs) {
@@ -87,7 +90,7 @@ impl ContextLoader {
                     continue;
                 }
                 shown = shown.saturating_add(self.add(reads, &mut texts, &wanted).await?);
-                if current && shown > MAX_CHAT_REQUEST_BYTES {
+                if bounded && current && shown > MAX_CHAT_REQUEST_BYTES {
                     return Err(too_large());
                 }
             }

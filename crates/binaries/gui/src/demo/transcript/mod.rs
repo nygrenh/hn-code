@@ -94,6 +94,7 @@ pub(super) fn turn(
         entries,
         plan: None,
         context_root: None,
+        began_with: None,
         live_children: std::collections::BTreeMap::new(),
     })
 }
@@ -216,6 +217,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         turns: vec![Arc::new(first), Arc::new(second)],
         kept_records: vec![],
         plans: Default::default(),
+        summaries: Default::default(),
         context: None,
         scratch_root: None,
         workspace_actions: vec![],

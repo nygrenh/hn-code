@@ -12,12 +12,13 @@ use id_base::{AttemptId, EventId, ItemId};
 use time_base::Timestamp;
 use work_queue::{
     Actor, AttemptAction, AttemptState, ExecutionAttempt, ItemPayload, MessageContent,
-    QueueChangeKind, QueueMutation, TurnMessage, TurnPayload, WorkItem,
+    QueueChangeKind, QueueMutation, StateKind, TurnMessage, TurnPayload, WorkItem,
 };
 
 use crate::{
     AttemptChange, BlobHold, BlobHolder, BlobRegistration, IdempotencyRecord, NewEvent,
-    PlannedCommit, ProjectionDelta, QueueWrite, RootSeed, Session, SessionLimit, StopTargetRecord,
+    OpenSummary, PlannedCommit, ProjectionDelta, QueueWrite, RootPlace, RootSeed, Session,
+    SessionLimit, StopTargetRecord,
     convert::{actor_to_record, record_error},
     project,
     status::next_error_mark,
@@ -44,6 +45,8 @@ pub struct CommitBuilder<'s> {
     pub(super) projection: ProjectionDelta,
     pub(super) queue: Vec<QueueMutation>,
     anchors: BTreeMap<ItemId, Anchors>,
+    /// The state the item of an ended summary command must reach.
+    pub(super) summary_ends: BTreeMap<ItemId, StateKind>,
     pub(super) stop_targets: Vec<StopTargetRecord>,
     pub(super) attempts: Vec<AttemptChange>,
     pub(super) finished_attempts: BTreeSet<AttemptId>,
@@ -64,6 +67,7 @@ impl<'s> CommitBuilder<'s> {
             projection: ProjectionDelta::default(),
             queue: Vec::new(),
             anchors: BTreeMap::new(),
+            summary_ends: BTreeMap::new(),
             stop_targets: Vec::new(),
             attempts: Vec::new(),
             finished_attempts: BTreeSet::new(),
@@ -222,6 +226,14 @@ impl<'s> CommitBuilder<'s> {
         }
     }
 
+    /// Records that a command's run ends now, and returns its item.
+    fn command_ended(&mut self, state: StateKind) -> Option<ItemId> {
+        let open = self.next.state.open_summary();
+        let item = open.filter(OpenSummary::is_command)?.item_id;
+        self.summary_ends.insert(item, state);
+        Some(item)
+    }
+
     /// Records what `event` implies, against the state before it applies.
     fn track(&mut self, event: &SessionEvent, seq: EventSeq) {
         let state = &self.next.state;
@@ -246,6 +258,15 @@ impl<'s> CommitBuilder<'s> {
             SessionEvent::ContextRootSelected(event) => {
                 claim = Some(event.item_id);
                 terminal = Some(event.item_id);
+            }
+            SessionEvent::ContextSummaryStarted(event) => {
+                claim = matches!(event.place, RootPlace::AfterTurn(_)).then_some(event.item_id);
+            }
+            SessionEvent::ContextSummaryFailed(event) => {
+                terminal = self.command_ended(event.failure.item_state());
+            }
+            SessionEvent::ContextRootCreated(_) => {
+                terminal = self.command_ended(StateKind::Succeeded);
             }
             SessionEvent::TitleSet(event) => terminal = event.item_id,
             SessionEvent::StopRequested(event) => terminal = Some(event.stop_item_id),

@@ -34,6 +34,7 @@ mod e2e;
 mod e2e_plans;
 mod e2e_queue;
 mod e2e_revoke;
+mod e2e_summaries;
 mod environments;
 mod errors;
 mod fixture;

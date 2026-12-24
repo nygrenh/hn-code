@@ -201,6 +201,8 @@ fn revision_hint(current: u32, change: Option<MutationKind>) -> String {
             | MutationKind::EditAndResend
             | MutationKind::Retry
             | MutationKind::SetActiveBranch
+            | MutationKind::Summarise
+            | MutationKind::SelectContextRoot
             | MutationKind::SetPolicy
             | MutationKind::GenerateTitle
             | MutationKind::MoveQueueItem

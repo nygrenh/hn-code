@@ -143,6 +143,17 @@ impl SessionActor {
             }
             ItemPayload::Turn(TurnPayload::Regenerate { turn }) => (None, Some(*turn)),
             ItemPayload::Turn(TurnPayload::SetActiveBranch { leaf }) => (None, Some(*leaf)),
+            ItemPayload::Turn(TurnPayload::SelectContextRoot(select)) => {
+                if select.root.is_some_and(|root| tree.root(root).is_none()) {
+                    return Err(session_runtime_err!(
+                        NotFound {
+                            entity: RuntimeEntity::ContextRoot
+                        },
+                        "no such summary"
+                    ));
+                }
+                (None, Some(select.turn))
+            }
             ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
                 (None, Some(*from_turn))
             }

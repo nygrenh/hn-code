@@ -16,7 +16,7 @@ mod cut;
 mod invocation;
 mod result;
 mod tool;
-pub use context::{ContextSeed, KeptMessage, SummarySeed};
+pub use context::{ContextSeed, KeptMessage, SummaryFailure, SummarySeed};
 pub use cut::{OutputLimit, ReplyCut};
 pub use invocation::{
     ApprovalScope, CaptureLoss, CaptureState, ToolCapture, ToolDeadline, ToolSubject,
@@ -103,6 +103,27 @@ pub struct Usage {
     /// Upstream inference cost of a bring-your-own-key call, when reported.
     #[serde(with = "crate::serde_with::option_pico_usd")]
     pub upstream_cost: Option<PicoUsd>,
+}
+
+impl Usage {
+    /// Adds counters and costs, each capped at its largest value. A cost stays unknown only
+    /// while both are.
+    #[must_use]
+    pub fn saturating_add(self, other: Self) -> Self {
+        let cost = |one: Option<PicoUsd>, other: Option<PicoUsd>| match (one, other) {
+            (Some(one), Some(other)) => Some(one.saturating_add(other)),
+            (one, other) => one.or(other),
+        };
+        Self {
+            input: self.input.saturating_add(other.input),
+            output: self.output.saturating_add(other.output),
+            reasoning: self.reasoning.saturating_add(other.reasoning),
+            cache_read: self.cache_read.saturating_add(other.cache_read),
+            cache_write: self.cache_write.saturating_add(other.cache_write),
+            cost: cost(self.cost, other.cost),
+            upstream_cost: cost(self.upstream_cost, other.upstream_cost),
+        }
+    }
 }
 
 /// A tool allow-rule.

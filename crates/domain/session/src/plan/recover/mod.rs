@@ -9,12 +9,15 @@ use time_base::Timestamp;
 use work_queue::{Actor, Attribution, ExecutionAttempt, InterruptReason};
 
 use crate::{
-    ApprovalResolution, IdSource, PlannedCommit, Recovered, Session, TurnEnd, WorkspaceActionEnd,
-    WorkspaceActionFinished,
+    ApprovalResolution, FailedSummary, IdSource, PlannedCommit, Recovered, Session, SummaryFailure,
+    TurnEnd, WorkspaceActionEnd, WorkspaceActionFinished,
     convert::{queue_error, record_error},
 };
 
-use super::complete::{Closing, close_running, finish_event};
+use super::{
+    complete::{Closing, close_running, finish_event},
+    summary::fail_run,
+};
 
 /// Whose output a spool holds.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -120,6 +123,7 @@ impl Session {
                         tool: ToolStatus::Interrupted,
                         approval: ApprovalResolution::Interrupted,
                         model: ModelCallStatus::Interrupted,
+                        summary: SummaryFailure::Interrupted,
                         spools: &input.spools,
                         approval_by: Actor::Master,
                     },
@@ -139,6 +143,14 @@ impl Session {
                     Actor::Master,
                     ids,
                 )?;
+            }
+            let command = self
+                .state
+                .open_summary()
+                .filter(|open| open.item_id == recovered.item && open.is_command());
+            if let Some(open) = command {
+                let failed = FailedSummary::unmeasured(SummaryFailure::Interrupted);
+                fail_run(&mut builder, &open, failed, Actor::Master, ids)?;
             }
             if self.state.open_action(recovered.item).is_some() {
                 let spool = input

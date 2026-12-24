@@ -7,8 +7,8 @@ use crate::prelude::*;
 
 use protocol::{
     AllowRuleSpecW, AttachmentRefW, BlobRefW, CarryOutPlanItem, EditAndResendItem, ExecuteItem,
-    RegenerateItem, RuleMatcher, SetActiveBranchItem, SetPolicyItem, SetTitleItem, StopItem,
-    TurnItem, TurnOverrides, WireDigest, WorkItemPayload,
+    RegenerateItem, RuleMatcher, SelectContextRootItem, SetActiveBranchItem, SetPolicyItem,
+    SetTitleItem, StopItem, SummariseItem, TurnItem, TurnOverrides, WireDigest, WorkItemPayload,
 };
 use work_queue::{
     AllowMatcher, AllowRuleSpec, BackgroundPayload, ControlPayload, Delivery, ItemPayload,
@@ -85,6 +85,17 @@ pub(crate) fn work_item_payload(item: &WorkItem) -> Option<WorkItemPayload> {
         ItemPayload::Turn(TurnPayload::SetActiveBranch { leaf }) => {
             WorkItemPayload::SetActiveBranch(SetActiveBranchItem {
                 leaf_turn_id: *leaf,
+            })
+        }
+        ItemPayload::Turn(TurnPayload::Summarise { focus }) => {
+            WorkItemPayload::Summarise(SummariseItem {
+                focus: focus.as_ref().map(|focus| focus.as_str().to_owned()),
+            })
+        }
+        ItemPayload::Turn(TurnPayload::SelectContextRoot(select)) => {
+            WorkItemPayload::SelectContextRoot(SelectContextRootItem {
+                turn_id: select.turn,
+                context_root_id: select.root,
             })
         }
         ItemPayload::Turn(TurnPayload::CarryOutPlan(work)) => {

@@ -35,7 +35,7 @@ fn precondition(body: ServerBody) -> PreconditionCurrent {
     }
 }
 
-fn not_found(body: ServerBody) -> NotFoundEntity {
+pub(crate) fn not_found(body: ServerBody) -> NotFoundEntity {
     match error(body).detail().unwrap() {
         Some(ErrorDetail::NotFound { entity }) => entity,
         other => panic!("expected not_found, got {other:?}"),

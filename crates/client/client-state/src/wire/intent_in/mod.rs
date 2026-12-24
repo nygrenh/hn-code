@@ -225,6 +225,21 @@ fn stored_work(master: MasterId, body: ClientBody) -> Option<(Mutation, Idempote
             },
             body.idempotency_key,
         ),
+        ClientBody::EnqueueSummarise(body) => (
+            Mutation::Summarise {
+                session: session(body.session_id),
+                focus: body.item.focus,
+            },
+            body.idempotency_key,
+        ),
+        ClientBody::EnqueueSelectContextRoot(body) => (
+            Mutation::SelectContextRoot {
+                session: session(body.session_id),
+                turn: body.item.turn_id,
+                root: body.item.context_root_id,
+            },
+            body.idempotency_key,
+        ),
         ClientBody::EnqueueSetPolicy(body) => (
             Mutation::SetPolicy {
                 session: session(body.session_id),

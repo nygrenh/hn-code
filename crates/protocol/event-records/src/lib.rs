@@ -68,17 +68,19 @@ error_base::define_error!(
 pub use actor::Actor;
 pub use body::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, BlockAborted,
-    BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected, EventBody, KindBody,
-    ModelCallCompleted, ModelCallStarted, PlanDecided, PlanProposed, PolicySet, Recovered,
-    RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet,
-    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UnknownBody,
-    UserMessage, WorkspaceActionFinished, WorkspaceActionStarted,
+    BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected, ContextSummaryFailed,
+    ContextSummaryStarted, EventBody, KindBody, ModelCallCompleted, ModelCallStarted, PlanDecided,
+    PlanProposed, PolicySet, Recovered, RoundAdmissionClosed, SessionCreated, SteerDelivered,
+    StopApplied, StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
+    TurnFinished, TurnStarted, UnknownBody, UserMessage, WorkspaceActionFinished,
+    WorkspaceActionStarted,
 };
 pub use code::{
     ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, Effect, EffectSet,
     Effects, FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
     ModelCallStatus, PlanDecision, PlanStart, PolicyDecision, RecoveryReason, StopResult,
-    StopScope, SummaryMethod, TitleSource, ToolStatus, TurnOrigin, TurnOutcome, WorkspaceOutcome,
+    StopScope, SummaryCause, SummaryMethod, TitleSource, ToolStatus, TurnOrigin, TurnOutcome,
+    WorkspaceOutcome,
 };
 pub use encoded::EncodedRecord;
 pub use ext::{Ext, ExtList, MAX_EXT_ENTRIES, MAX_EXT_VALUE_BYTES};
@@ -93,8 +95,8 @@ pub use shared::{
     DiffSummary, FileCounts, GitRev, KeptMessage, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES,
     MAX_RESULT_BYTES, MediaType, NotableChild, OutputLimit, REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE,
     ReplayBody, ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields, ResultRecords,
-    ResultScalar, ResultValue, RoundAdmission, RoundCutoff, StopTarget, SummarySeed, ToolCapture,
-    ToolDeadline, ToolOrigin, ToolResult, ToolSubject, Usage,
+    ResultScalar, ResultValue, RoundAdmission, RoundCutoff, StopTarget, SummaryFailure,
+    SummarySeed, ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolSubject, Usage,
 };
 pub use text::{BoundedBytes, BoundedText};
 pub use vec::BoundedVec;

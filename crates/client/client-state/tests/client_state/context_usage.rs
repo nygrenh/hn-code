@@ -1,8 +1,8 @@
 //! Context usage in the view: the latest value, and when it no longer describes the view.
 
-use event_records::{AutoHold, ContextRootSelected, ExtList};
+use event_records::{BoundedVec, ContextRootCreated, ContextSeed, ExtList};
 use hn_code_client_state::view::{SessionChange, UsageFreshness, UsageLevel, UsageWindow};
-use id_base::{ContextRootId, ItemId, ProfileId, TurnId};
+use id_base::{ContextRootId, ProfileId, TurnId};
 use protocol::{
     ContextUsagePush, ContextUsageW, ServerBody, SessionEvents, SubId, SummaryHoldW,
     TokenBasisCode, UsageLevelCode, UsagePartsW, UsageWindowW, WindowSourceCode,
@@ -76,21 +76,23 @@ fn a_value_is_stale_once_its_leaf_or_root_is_not_the_views() {
     push(&mut harness, sub, usage(Some(TURN), None));
     assert_eq!(freshness(&harness), UsageFreshness::Current);
 
-    let select = |root| {
-        move |chain: &mut Chain| {
-            chain.event(
-                ContextRootSelected {
-                    turn_id: TURN,
-                    root_id: root,
-                    hold: AutoHold::None,
-                    item_id: ItemId::from_bytes([1; 16]),
-                    ext: ExtList::empty(),
-                }
-                .into(),
-            )
-        }
-    };
-    feed(&mut harness, &select(Some(ROOT)));
+    feed(&mut harness, &|chain| {
+        chain.event(
+            ContextRootCreated {
+                root_id: ROOT,
+                previous_root_id: None,
+                at_turn_id: TURN,
+                before_round: None,
+                anchor_turn_id: TURN,
+                anchor_round: None,
+                seed: ContextSeed::Plan,
+                plan_id: None,
+                kept_messages: BoundedVec::default(),
+                ext: ExtList::empty(),
+            }
+            .into(),
+        )
+    });
     assert_eq!(freshness(&harness), UsageFreshness::Stale, "another root");
     push(&mut harness, sub, usage(Some(TURN), Some(ROOT)));
     assert_eq!(freshness(&harness), UsageFreshness::Current);

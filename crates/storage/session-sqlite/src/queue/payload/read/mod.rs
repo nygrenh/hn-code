@@ -6,8 +6,8 @@ use work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
     BackgroundPayload, CarryOutPlan, ContentPreview, ControlPayload, ExecuteCommand,
     ExecuteTimeout, ItemKind, ItemPayload, MessageContent, Mode, PlanNote, PolicyRuleChange,
-    ProfileChoice, RulePattern, SetPolicy, StopScope, TimeoutChoice, Title, TurnMessage,
-    TurnPayload, UploadMediaType, WorkingDir,
+    ProfileChoice, RulePattern, SelectContextRoot, SetPolicy, StopScope, SummaryFocus,
+    TimeoutChoice, Title, TurnMessage, TurnPayload, UploadMediaType, WorkingDir,
 };
 
 use crate::{
@@ -59,6 +59,34 @@ pub(in crate::queue) async fn read_payload(
         ItemKind::CarryOutPlan => ItemPayload::Turn(TurnPayload::CarryOutPlan(
             read_carry_out_plan(conn, &id).await?,
         )),
+        ItemKind::Summarise => {
+            let focus =
+                sqlx::query_scalar!("SELECT focus FROM payload_summarise WHERE item_id = ?1", id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .sql(ENTITY)?
+                    .ok_or_else(missing)?;
+            ItemPayload::Turn(TurnPayload::Summarise {
+                focus: focus
+                    .map(SummaryFocus::new)
+                    .transpose()
+                    .stored(ENTITY, "focus")?,
+            })
+        }
+        ItemKind::SelectContextRoot => {
+            let row = sqlx::query!(
+                "SELECT turn_id, root_id FROM payload_select_context_root WHERE item_id = ?1",
+                id,
+            )
+            .fetch_optional(&mut *conn)
+            .await
+            .sql(ENTITY)?
+            .ok_or_else(missing)?;
+            ItemPayload::Turn(TurnPayload::SelectContextRoot(SelectContextRoot {
+                turn: bytes_from(&row.turn_id, ENTITY, "turn_id")?,
+                root: optional_bytes_from(row.root_id.as_deref(), ENTITY, "root_id")?,
+            }))
+        }
         ItemKind::Execute => ItemPayload::Workspace(read_execute(conn, &id).await?),
         ItemKind::GenerateTitle => {
             let turn = sqlx::query_scalar!(

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE context_summaries SET state = ?2, failure = ?3, failure_message = ?4, method = ?5,\n           requests = ?6, usage_input = ?7, usage_output = ?8, usage_reasoning = ?9,\n           usage_cache_read = ?10, usage_cache_write = ?11, usage_cost = ?12,\n           usage_upstream_cost = ?13, served_model = ?14, served_provider = ?15,\n           latency_ms = ?16, ended_seq = ?17\n         WHERE summary_id = ?1 AND state = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 17
+    },
+    "nullable": []
+  },
+  "hash": "5d545fab8e80acd66e29ca326e06bdbb1520b5dde3607fc4adc17ee09508e9be"
+}

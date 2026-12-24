@@ -14,7 +14,7 @@ use session::{
     re_exports::{
         Actor, ApprovalId, AttemptId, Attribution, BlockId, ContextRootId, DeviceId, EventId,
         ItemId, MasterId, MessageId, Mode, PlanId, ProfileId, ProjectId, QueueLimits, RuleId,
-        SessionId, Timestamp, ToolCallId, TurnId,
+        SessionId, SummaryId, Timestamp, ToolCallId, TurnId,
     },
 };
 use sqlx::migrate::Migrator;
@@ -61,6 +61,10 @@ impl IdSource for Ids {
 
     fn plan_id(&mut self) -> Result<PlanId, Error> {
         Ok(PlanId::from_bytes(self.next_bytes()))
+    }
+
+    fn summary_id(&mut self) -> Result<SummaryId, Error> {
+        Ok(SummaryId::from_bytes(self.next_bytes()))
     }
 
     fn context_root_id(&mut self) -> Result<ContextRootId, Error> {

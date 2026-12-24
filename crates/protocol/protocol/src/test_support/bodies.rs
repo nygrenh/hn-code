@@ -299,6 +299,23 @@ pub fn client_bodies() -> Vec<ClientBody> {
             },
         }
         .into(),
+        EnqueueSummarise {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: SummariseItem {
+                focus: Some(s(2_048)),
+            },
+        }
+        .into(),
+        EnqueueSelectContextRoot {
+            session_id: sid(),
+            idempotency_key: key(),
+            item: SelectContextRootItem {
+                turn_id: tid(),
+                context_root_id: Some(ContextRootId::from_bytes(ID)),
+            },
+        }
+        .into(),
         EnqueueSetPolicy {
             session_id: sid(),
             idempotency_key: key(),

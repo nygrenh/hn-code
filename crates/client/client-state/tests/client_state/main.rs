@@ -42,6 +42,7 @@ mod scratch;
 mod secrets;
 mod store;
 mod suggested_rule;
+mod summaries;
 mod tool_args;
 mod tool_events;
 mod tools;

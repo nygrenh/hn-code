@@ -28,11 +28,11 @@ use super::{
 };
 use crate::{ErrorKind, PlanResponded, RespondPlanRequest, SessionHandle};
 
-mod crash;
+pub(super) mod crash;
 mod refused;
 mod waiting;
 
-const BODY: &str = "1. Change the client.";
+pub(super) const BODY: &str = "1. Change the client.";
 
 fn planning_command() -> EnqueueCommand {
     let command = turn_command("plan the retry");
@@ -50,7 +50,7 @@ fn planning_command() -> EnqueueCommand {
 }
 
 /// The rounds of a turn that proposes a plan.
-fn planning_rounds() -> Vec<Vec<Step>> {
+pub(super) fn planning_rounds() -> Vec<Vec<Step>> {
     vec![
         script_round("plan", json!({"plan": BODY})),
         text_round("Here is the plan."),
@@ -68,7 +68,7 @@ fn proposed(events: &[SessionEvent]) -> Vec<&PlanProposed> {
 }
 
 /// Runs a turn that proposes a plan.
-async fn plan_turn(harness: &Harness, handle: &SessionHandle) -> (TurnId, PlanId) {
+pub(super) async fn plan_turn(harness: &Harness, handle: &SessionHandle) -> (TurnId, PlanId) {
     let item = enqueue_command(handle, planning_command()).await;
     let row = harness.wait_item(item, ItemState::is_terminal).await;
     assert_eq!(row.state(), &ItemState::Succeeded);
@@ -78,7 +78,7 @@ async fn plan_turn(harness: &Harness, handle: &SessionHandle) -> (TurnId, PlanId
 }
 
 /// A session whose first turn proposed a plan; `after` are the rounds that follow.
-async fn planned(after: Vec<Vec<Step>>) -> (Harness, SessionHandle, TurnId, PlanId) {
+pub(super) async fn planned(after: Vec<Vec<Step>>) -> (Harness, SessionHandle, TurnId, PlanId) {
     let mut rounds = planning_rounds();
     rounds.extend(after);
     let mut harness = Harness::new(rounds, config(|_| {})).await;
@@ -116,7 +116,12 @@ async fn respond(
 }
 
 /// Accepts a plan and returns the item that carries it out.
-async fn accept(handle: &SessionHandle, plan: PlanId, leaf: TurnId, start: PlanStart) -> ItemId {
+pub(super) async fn accept(
+    handle: &SessionHandle,
+    plan: PlanId,
+    leaf: TurnId,
+    start: PlanStart,
+) -> ItemId {
     let answered = respond(handle, request(plan, leaf, accepting(start, None))).await;
     let PlanDecision::Accepted { item, .. } = answered.expect("accepted").decision else {
         panic!("the plan was accepted");

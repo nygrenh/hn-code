@@ -156,6 +156,8 @@ impl App {
                 | MutationKind::EditAndResend
                 | MutationKind::Retry
                 | MutationKind::SetActiveBranch
+                | MutationKind::Summarise
+                | MutationKind::SelectContextRoot
                 | MutationKind::SetPolicy
                 | MutationKind::GenerateTitle
                 | MutationKind::MoveQueueItem

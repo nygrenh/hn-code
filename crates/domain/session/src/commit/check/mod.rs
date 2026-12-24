@@ -42,15 +42,12 @@ impl CommitBuilder<'_> {
                     return Err(violated(ValidationRule::PlanWithoutStart));
                 }
                 SessionEvent::WorkspaceActionStarted(event) => {
-                    let claimed = self.queue.iter().any(|mutation| {
-                        mutation.item().id() == event.item_id
-                            && mutation.change() == QueueChangeKind::Claimed
-                    }) || self
-                        .base_item(event.item_id)
-                        .is_some_and(|item| item.state().is_executing());
-                    if !claimed {
+                    if !self.item_claimed(event.item_id) {
                         return Err(violated(ValidationRule::ItemNotClaimed));
                     }
+                }
+                SessionEvent::ContextSummaryStarted(event) if !self.item_claimed(event.item_id) => {
+                    return Err(violated(ValidationRule::ItemNotClaimed));
                 }
                 SessionEvent::StopApplied(event) => {
                     let stopping = self
@@ -67,6 +64,14 @@ impl CommitBuilder<'_> {
             }
         }
         Ok(())
+    }
+
+    fn item_claimed(&self, item: ItemId) -> bool {
+        self.queue.iter().any(|mutation| {
+            mutation.item().id() == item && mutation.change() == QueueChangeKind::Claimed
+        }) || self
+            .base_item(item)
+            .is_some_and(|item| item.state().is_executing())
     }
 
     /// An accepted plan comes with the new item that carries it out as accepted.
@@ -108,7 +113,7 @@ impl CommitBuilder<'_> {
 
     /// No turn or workspace end without its item's terminal state, and vice versa.
     fn check_completions(&self) -> Result<(), Error> {
-        let mut ends: BTreeMap<ItemId, StateKind> = BTreeMap::new();
+        let mut ends = self.summary_ends.clone();
         for event in &self.typed {
             match event {
                 SessionEvent::TurnFinished(event) => {
@@ -144,7 +149,10 @@ impl CommitBuilder<'_> {
             let turn_open = state
                 .running()
                 .is_some_and(|running| running.item_id() == item.id());
-            if turn_open || state.open_action(item.id()).is_some() {
+            let summary_open = state
+                .open_summary()
+                .is_some_and(|open| open.item_id == item.id());
+            if turn_open || summary_open || state.open_action(item.id()).is_some() {
                 return Err(violated(ValidationRule::CompletionMismatch));
             }
         }

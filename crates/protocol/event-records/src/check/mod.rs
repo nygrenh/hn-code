@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use id_base::{
     ApprovalId, AttemptId, BlockId, ContextRootId, ItemId, MasterId, MessageId, PlanId, ProfileId,
-    ProjectId, RuleId, SummaryId, ToolCallId, TurnId,
+    ProjectId, RuleId, SummaryChoiceId, SummaryId, ToolCallId, TurnId,
 };
 use integrity_base::{BlobDigest, EnvironmentIdentity};
 use time_base::Timestamp;
@@ -54,6 +54,7 @@ always_valid!(
     ProfileId,
     ProjectId,
     RuleId,
+    SummaryChoiceId,
     SummaryId,
     Timestamp,
     ToolCallId,

@@ -1,9 +1,55 @@
 //! Context kinds (0x0500-0x05FF): what a branch's requests start reading from.
 use crate::prelude::*;
 
-use id_base::{ContextRootId, ItemId, PlanId, TurnId};
+use id_base::{ContextRootId, ItemId, PlanId, ProfileId, SummaryChoiceId, SummaryId, TurnId};
 
-use crate::{AutoHold, BoundedVec, ContextSeed, KeptMessage};
+use crate::{
+    AutoHold, BoundedText, BoundedVec, ContextSeed, KeptMessage, SummaryCause, SummaryFailure,
+    SummaryMethod, Usage,
+};
+
+event_body!(
+    /// `0x0500`: a model began to write a summary of a branch.
+    ContextSummaryStarted {
+        summary_id: SummaryId,
+        /// The `summarise` item, or the item of the turn it runs in.
+        item_id: ItemId,
+        /// Where its root will be: before a round of this turn, or after the turn.
+        at_turn_id: TurnId,
+        before_round: Option<u32>,
+        cause: SummaryCause,
+        /// What the user asked it to pay attention to; only on their command.
+        focus: Option<BoundedText<2048>>,
+        /// The answer that chose the writer.
+        choice_id: Option<SummaryChoiceId>,
+        /// The version of the request for a summary.
+        prompt_version: u16,
+        /// The writer.
+        profile_id: ProfileId,
+        provider_kind: BoundedText<32>,
+        model: BoundedText<128>,
+        /// Estimated tokens of the next request without the summary.
+        tokens_before: u64,
+    }
+);
+
+event_body!(
+    /// `0x0501`: the summary was not written. Nothing a request reads changed.
+    ContextSummaryFailed {
+        summary_id: SummaryId,
+        failure: SummaryFailure,
+        /// A sanitised message.
+        message: Option<BoundedText<1024>>,
+        /// How much the writer was last given; `None` before its first request.
+        method: Option<SummaryMethod>,
+        /// Model requests made.
+        requests: u16,
+        /// Their usage together.
+        usage: Usage,
+        /// How long the run took.
+        latency_ms: u64,
+    }
+);
 
 event_body!(
     /// `0x0502`, critical: a text replaced everything up to an anchor for later requests.

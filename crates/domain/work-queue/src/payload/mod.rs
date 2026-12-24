@@ -7,6 +7,7 @@ pub use content::{
     Attachment, AttachmentName, ContentPreview, InlineText, MessageContent, TurnMessage,
     UploadMediaType,
 };
+pub use context::{SelectContextRoot, SummaryFocus};
 pub use plan::{CarryOutPlan, PlanNote, PlanStart};
 pub use policy::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Effect, PolicyRuleChange,
@@ -15,6 +16,7 @@ pub use policy::{
 pub use workspace::{Argv, ExecuteCommand, ExecuteTimeout, WorkingDir};
 
 mod content;
+mod context;
 mod plan;
 mod policy;
 mod workspace;
@@ -34,6 +36,10 @@ text_enum!(
         SetActiveBranch = "set_active_branch",
         /// Carries out a plan the user accepted.
         CarryOutPlan = "carry_out_plan",
+        /// Summarises the conversation so far for later requests.
+        Summarise = "summarise",
+        /// Undoes or redoes a summary.
+        SelectContextRoot = "select_context_root",
         /// Runs a command in the project folder.
         Execute = "execute",
         /// Generates the session title.
@@ -63,7 +69,9 @@ impl ItemKind {
             | Self::EditAndResend
             | Self::SetPolicy
             | Self::SetActiveBranch
-            | Self::CarryOutPlan => LaneKind::Turn,
+            | Self::CarryOutPlan
+            | Self::Summarise
+            | Self::SelectContextRoot => LaneKind::Turn,
             Self::Execute => LaneKind::Workspace,
             Self::GenerateTitle => LaneKind::Background,
             Self::Stop | Self::SetTitle => LaneKind::Control,
@@ -137,6 +145,13 @@ pub enum TurnPayload {
     },
     /// Carries out an accepted plan. Only the answer to a plan makes this item.
     CarryOutPlan(CarryOutPlan),
+    /// Summarises the branch up to the active leaf, ordered with the turns around it.
+    Summarise {
+        /// What the summary should pay attention to.
+        focus: Option<SummaryFocus>,
+    },
+    /// Undoes or redoes a summary, ordered with the turns around it.
+    SelectContextRoot(SelectContextRoot),
 }
 
 /// A background-lane payload.
@@ -181,6 +196,8 @@ impl ItemPayload {
             Self::Turn(TurnPayload::SetPolicy(_)) => ItemKind::SetPolicy,
             Self::Turn(TurnPayload::SetActiveBranch { .. }) => ItemKind::SetActiveBranch,
             Self::Turn(TurnPayload::CarryOutPlan(_)) => ItemKind::CarryOutPlan,
+            Self::Turn(TurnPayload::Summarise { .. }) => ItemKind::Summarise,
+            Self::Turn(TurnPayload::SelectContextRoot(_)) => ItemKind::SelectContextRoot,
             Self::Workspace(_) => ItemKind::Execute,
             Self::Background(BackgroundPayload::GenerateTitle { .. }) => ItemKind::GenerateTitle,
             Self::Control(ControlPayload::Stop(_)) => ItemKind::Stop,
@@ -198,9 +215,16 @@ impl ItemPayload {
             | Self::Turn(TurnPayload::EditAndResend { message, .. }) => message.text_bytes(),
             Self::Turn(TurnPayload::SetPolicy(policy)) => policy.text_bytes(),
             Self::Turn(TurnPayload::CarryOutPlan(work)) => work.text_bytes(),
+            Self::Turn(TurnPayload::Summarise { focus }) => {
+                focus.as_ref().map_or(0, |focus| focus.as_str().len())
+            }
             Self::Workspace(command) => command.text_bytes(),
             Self::Control(ControlPayload::SetTitle(title)) => title.as_str().len(),
-            Self::Turn(TurnPayload::Regenerate { .. } | TurnPayload::SetActiveBranch { .. })
+            Self::Turn(
+                TurnPayload::Regenerate { .. }
+                | TurnPayload::SetActiveBranch { .. }
+                | TurnPayload::SelectContextRoot(_),
+            )
             | Self::Background(_)
             | Self::Control(ControlPayload::Stop(_)) => 0,
         };

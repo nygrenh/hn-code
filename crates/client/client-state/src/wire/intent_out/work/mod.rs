@@ -8,10 +8,11 @@ use crate::prelude::*;
 use id_base::IdempotencyKey;
 use protocol::{
     BlobRefW, CancelQueueItem, ClientBody, EditAndResendItem, EnqueueEditAndResend, EnqueueExecute,
-    EnqueueGenerateTitle, EnqueueRegenerate, EnqueueRetry, EnqueueSetActiveBranch,
-    EnqueueSetPolicy, EnqueueTurn, ExecuteItem, MoveQueueItem, MoveTo, ProfileChoice,
-    RegenerateItem, ReplaceQueueItem, SetActiveBranchItem, SetPolicyItem, SetQueueItemOptions,
-    Stop, TimeoutChoice, TurnItem,
+    EnqueueGenerateTitle, EnqueueRegenerate, EnqueueRetry, EnqueueSelectContextRoot,
+    EnqueueSetActiveBranch, EnqueueSetPolicy, EnqueueSummarise, EnqueueTurn, ExecuteItem,
+    MoveQueueItem, MoveTo, ProfileChoice, RegenerateItem, ReplaceQueueItem, SelectContextRootItem,
+    SetActiveBranchItem, SetPolicyItem, SetQueueItemOptions, Stop, SummariseItem, TimeoutChoice,
+    TurnItem,
 };
 
 use super::{content, wire_delivery, wire_mode, wire_overrides, wire_rule};
@@ -87,6 +88,25 @@ pub(super) fn work_body(
                 },
             })
         }
+        Mutation::Summarise { session, focus } => ClientBody::EnqueueSummarise(EnqueueSummarise {
+            session_id: *session.id(),
+            idempotency_key: key,
+            item: SummariseItem {
+                focus: focus.clone(),
+            },
+        }),
+        Mutation::SelectContextRoot {
+            session,
+            turn,
+            root,
+        } => ClientBody::EnqueueSelectContextRoot(EnqueueSelectContextRoot {
+            session_id: *session.id(),
+            idempotency_key: key,
+            item: SelectContextRootItem {
+                turn_id: *turn,
+                context_root_id: *root,
+            },
+        }),
         Mutation::SetPolicy {
             session,
             mode,

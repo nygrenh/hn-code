@@ -24,6 +24,7 @@ const MAX_OPEN_BLOCKS: usize = 4;
 pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error> {
     check_genesis(state, event)?;
     check_follow_up(state, event)?;
+    context::check_summary_left(state, event)?;
     match event {
         Event::SessionCreated(event) => {
             if event.master_id != state.key().master_id {
@@ -119,6 +120,10 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         }
         Event::ContextRootCreated(event) => context::check_created(state, &event.root),
         Event::ContextRootSelected(event) => context::check_selected(state, event),
+        Event::ContextSummaryStarted(event) => context::check_started(state, event),
+        Event::ContextSummaryFailed(event) => {
+            context::check_open(state, event.summary_id).map(drop)
+        }
         Event::ModelCallCompleted(event) => {
             if running(state, event.turn_id)?.open_round != Some(event.round) {
                 return Err(violated(ValidationRule::NoOpenModelCall));

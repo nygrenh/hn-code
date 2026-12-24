@@ -16,12 +16,6 @@ use crate::{
     support::{Fixture, assert_corrupt, kind_of},
 };
 
-async fn fixture() -> Fixture {
-    let fixture = Fixture::new().await;
-    fixture.root_parents().await;
-    fixture
-}
-
 async fn starts(fixture: &Fixture, turn: TurnId) -> (ContextStart, ContextStart) {
     let snapshot = fixture.db.load().await.expect("load");
     let row = snapshot
@@ -41,7 +35,7 @@ async fn assert_stored(fixture: &Fixture) {
 
 #[tokio::test]
 async fn a_summary_is_read_instead_of_what_it_covers() {
-    let mut fixture = fixture().await;
+    let mut fixture = Fixture::new().await;
     let first = fixture.turn_of(1).await;
     let second = fixture.turn_of(3).await;
     let message = fixture.branch(second).await[0].messages[0].clone();
@@ -52,7 +46,7 @@ async fn a_summary_is_read_instead_of_what_it_covers() {
     }])
     .unwrap();
     let id = event.root.head.id;
-    fixture.event(event).await;
+    fixture.commit_summary(event).await;
     let after = start(Some(id), AutoHold::None);
     let none = ContextStart::default();
     assert_eq!(starts(&fixture, second).await, (none, after));
@@ -83,7 +77,7 @@ async fn a_summary_is_read_instead_of_what_it_covers() {
 
 #[tokio::test]
 async fn requests_measure_the_root_they_used() {
-    let mut fixture = fixture().await;
+    let mut fixture = Fixture::new().await;
     let first = fixture.turn_of(1).await;
     let root = fixture
         .summarise(RootPlace::AfterTurn(first), Anchor::Turn(first))
@@ -99,7 +93,7 @@ async fn requests_measure_the_root_they_used() {
 
 #[tokio::test]
 async fn an_undo_reads_everything_again_and_survives_a_rebuild() {
-    let mut fixture = fixture().await;
+    let mut fixture = Fixture::new().await;
     let first = fixture.turn_of(2).await;
     let place = RootPlace::AfterTurn(first);
     let one = fixture.summarise(place, round(first, 1)).await;
@@ -122,7 +116,7 @@ async fn an_undo_reads_everything_again_and_survives_a_rebuild() {
 
 #[tokio::test]
 async fn a_regenerate_starts_where_the_replaced_turn_did() {
-    let mut fixture = fixture().await;
+    let mut fixture = Fixture::new().await;
     let first = fixture.turn_of(1).await;
     let (item, second) = fixture.start_turn().await;
     let opening = fixture
@@ -149,7 +143,7 @@ async fn a_regenerate_starts_where_the_replaced_turn_did() {
 
 #[tokio::test]
 async fn a_fresh_start_reads_its_plan_and_its_turns() {
-    let mut fixture = fixture().await;
+    let mut fixture = Fixture::new().await;
     let (planning, id) = fixture.plan_turn().await;
     let talk = fixture.turn_of(1).await;
     fixture.switch_to(planning).await;
@@ -176,7 +170,7 @@ async fn a_fresh_start_reads_its_plan_and_its_turns() {
     if let RootSeed::Summary { carried_plan, .. } = &mut event.root.seed {
         *carried_plan = Some(id);
     }
-    fixture.event(event).await;
+    fixture.commit_summary(event).await;
     let view = whole(fixture.db.read_context(turn, WHOLE).await.unwrap());
     let RootText::Summary { carried_plan, .. } = view.root.unwrap().text else {
         panic!("a summary");
@@ -190,7 +184,7 @@ async fn a_fresh_start_reads_its_plan_and_its_turns() {
 
 #[tokio::test]
 async fn a_long_summary_is_a_blob_held_by_its_event() {
-    let mut fixture = fixture().await;
+    let mut fixture = Fixture::new().await;
     let first = fixture.turn_of(1).await;
     let blob = BlobRef {
         digest: BlobDigest::from_bytes([9; 32]),
@@ -205,7 +199,7 @@ async fn a_long_summary_is_a_blob_held_by_its_event() {
     if let RootSeed::Summary { text, .. } = &mut event.root.seed {
         *text = content.clone();
     }
-    fixture.event(event).await;
+    fixture.commit_summary(event).await;
     assert!(fixture.db.blob_authorised(blob.digest).await.unwrap());
     let view = whole(fixture.db.read_context(first, WHOLE).await.unwrap());
     assert!(
@@ -217,7 +211,7 @@ async fn a_long_summary_is_a_blob_held_by_its_event() {
 
 #[tokio::test]
 async fn a_read_over_its_limit_returns_the_newest_turns_and_the_root() {
-    let mut fixture = fixture().await;
+    let mut fixture = Fixture::new().await;
     let first = fixture.turn_of(1).await;
     let root = fixture
         .summarise(RootPlace::AfterTurn(first), Anchor::Turn(first))
@@ -240,7 +234,7 @@ async fn a_read_over_its_limit_returns_the_newest_turns_and_the_root() {
 
 #[tokio::test]
 async fn an_unknown_turn_has_no_context() {
-    let fixture = fixture().await;
+    let fixture = Fixture::new().await;
     let unknown = TurnId::from_bytes([200; 16]);
     let expected = ErrorKind::NotFound {
         entity: SessionEntity::Turn,
@@ -282,7 +276,7 @@ enum Tamper {
 #[tokio::test]
 async fn a_root_off_its_branch_is_corrupt() {
     for statement in [Tamper::Anchor, Tamper::Start] {
-        let mut fixture = fixture().await;
+        let mut fixture = Fixture::new().await;
         let first = fixture.turn_of(1).await;
         let second = fixture.turn_of(1).await;
         fixture
@@ -315,10 +309,19 @@ async fn a_root_off_its_branch_is_corrupt() {
 
 #[tokio::test]
 async fn a_rebuild_drops_context_rows_no_event_made() {
-    let mut fixture = fixture().await;
+    let mut fixture = Fixture::new().await;
     fixture.turn_of(1).await;
     let raw = fixture.raw().await;
     let mut tx = begin_deferred(&raw).await;
+    sqlx::query!(
+        "INSERT INTO context_summaries (summary_id, item_id, at_turn_id, cause, prompt_version,
+           profile_id, provider_kind, model, tokens_before, state, started_seq)
+         SELECT zeroblob(16), item_id, turn_id, 'command', 1, zeroblob(16), 'x', 'm', 9, 'running', 1
+         FROM turns"
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("summary");
     sqlx::query!(
         "INSERT INTO context_roots (root_id, at_turn_id, anchor_turn_id, seed, summary_id,
            content_inline, content_len, created_seq, created_at)

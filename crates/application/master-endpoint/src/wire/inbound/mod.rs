@@ -36,7 +36,10 @@ pub(crate) use profile::{
     add_profile, probe_local_models, provider_kind, provider_secret, update_profile,
 };
 pub(crate) use script::{approval_before, child_cursor, script_cursor};
-pub(crate) use work::{edit_and_resend, generate_title, regenerate, set_active_branch, set_policy};
+pub(crate) use work::{
+    edit_and_resend, generate_title, regenerate, select_context_root, set_active_branch,
+    set_policy, summarise,
+};
 
 mod environment;
 mod models;

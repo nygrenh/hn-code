@@ -8,7 +8,7 @@ use crate::prelude::*;
 use agent::KeptCall;
 use session::{
     BranchTurn, TurnState,
-    re_exports::{Effects, FailureClass},
+    re_exports::{ContextRootId, Effects, FailureClass},
 };
 
 /// How the parent of a turn ended.
@@ -115,16 +115,17 @@ fn joined(calls: &[KeptCall]) -> String {
         .join("; ")
 }
 
-/// Whether later requests must leave this turn and everything older out.
-pub(super) fn is_cutoff(turn: &BranchTurn) -> bool {
+/// Whether requests from `root` must leave this turn and everything older out: it failed for its
+/// size, and no root was made since.
+pub(super) fn is_cutoff(turn: &BranchTurn, root: Option<ContextRootId>) -> bool {
+    let sent = turn.rounds.last().map(|round| round.measured.root);
     turn.turn.failure_class == Some(FailureClass::ContextTooLarge)
+        && sent.unwrap_or(turn.turn.entry.root) == root
 }
 
 const fn reason(class: FailureClass) -> &'static str {
     match class {
-        FailureClass::ContextTooLarge => {
-            "its context was too large, so it and older turns are left out here"
-        }
+        FailureClass::ContextTooLarge => "its context was too large",
         FailureClass::TurnBudgetExceeded => "its time budget was spent",
         FailureClass::ProviderTimeout => "the model provider timed out",
         FailureClass::ProviderInvalidRequest => "the model provider rejected the request",

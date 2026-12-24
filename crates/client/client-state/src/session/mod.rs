@@ -13,8 +13,8 @@ use protocol::{
 
 use crate::view::{
     BlockState, BlockView, IntegrityFailure, KeptRecordView, Mode, OpenBlock, PlansView,
-    ProjectionState, SessionChange, SessionStatus, SessionView, StreamState, SyncState,
-    TitleSource, TranscriptEntry, TurnPhase, TurnState, WaitingPlanView,
+    ProjectionState, SessionChange, SessionStatus, SessionView, StreamState, SummariesView,
+    SyncState, TitleSource, TranscriptEntry, TurnPhase, TurnState, WaitingPlanView,
 };
 use crate::wire::events::{fault_of, verified_record};
 
@@ -26,6 +26,7 @@ mod args;
 mod output;
 mod plans;
 mod project;
+mod summaries;
 
 /// Most record bytes kept unprojected in memory; a cache holds them all (P6).
 const MAX_KEPT_BYTES: usize = 8 * 1024 * 1024;
@@ -86,6 +87,7 @@ impl SessionModel {
                 kept_records: Vec::new(),
                 workspace_actions: Vec::new(),
                 plans: PlansView::default(),
+                summaries: SummariesView::default(),
                 context: None,
                 scratch_root: None,
             },

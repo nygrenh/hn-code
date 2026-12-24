@@ -214,6 +214,8 @@ impl MasterState {
                 | Mutation::EditAndResend { .. }
                 | Mutation::Retry { .. }
                 | Mutation::SetActiveBranch { .. }
+                | Mutation::Summarise { .. }
+                | Mutation::SelectContextRoot { .. }
                 | Mutation::SetPolicy { .. }
                 | Mutation::GenerateTitle { .. }
                 | Mutation::MoveQueueItem { .. }
@@ -265,6 +267,8 @@ impl MasterState {
                 | (Mutation::EditAndResend { .. }, _)
                 | (Mutation::Retry { .. }, _)
                 | (Mutation::SetActiveBranch { .. }, _)
+                | (Mutation::Summarise { .. }, _)
+                | (Mutation::SelectContextRoot { .. }, _)
                 | (Mutation::SetPolicy { .. }, _)
                 | (Mutation::GenerateTitle { .. }, _)
                 | (Mutation::MoveQueueItem { .. }, _)

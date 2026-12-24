@@ -1,5 +1,7 @@
 //! Every event kind converts to its body, through the canonical bytes, and back.
 
+use std::num::NonZeroU16;
+
 use event_records::{
     self as records, ArgsContent, BlobRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec,
     BranchCause, ChainLink, Content, DiffSummary, EffectSet, EncodedRecord, EventBody, EventRecord,
@@ -10,17 +12,18 @@ use event_records::{
 use hn_code_session::{
     ActiveBranchSet, AllowRule, AllowRuleAdded, Anchor, ApprovalRequested, ApprovalResolution,
     ApprovalResolved, BlockAborted, BlockCompleted, BlockStarted, ContextRoot, ContextRootCreated,
-    ContextRootSelected, ErrorKind, KeptMessage, ModelCallCompleted, ModelCallStarted, PlanDecided,
-    PlanDecision, PlanDraft, PlanProposed, PolicySet, Recovered, RootHead, RootPlace, RootSeed,
-    SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested, SummaryMethod,
+    ContextRootSelected, ContextSummaryFailed, ContextSummaryStarted, ErrorKind, KeptMessage,
+    ModelCallCompleted, ModelCallStarted, PlanDecided, PlanDecision, PlanDraft, PlanProposed,
+    PolicySet, Recovered, RootHead, RootPlace, RootSeed, SessionCreated, SessionEvent,
+    SteerDelivered, StopApplied, StopRequested, SummaryCause, SummaryFailure, SummaryMethod,
     SummaryRun, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
     ToolDecision, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd,
     WorkspaceActionFinished, WorkspaceActionStarted,
     re_exports::{
         AllowMatcher, AllowRuleTool, ApprovalId, ApprovalTimeout, AttemptId, BlobDigest, BlockId,
         ContextRootId, Effect, Effects, EventId, FailureClass, InterruptReason, ItemId, MessageId,
-        Mode, PlanId, PlanStart, RuleId, RulePattern, SummaryId, Timestamp, Title, ToolCallId,
-        TurnId,
+        Mode, PlanId, PlanStart, RuleId, RulePattern, SummaryChoiceId, SummaryFocus, SummaryId,
+        Timestamp, Title, ToolCallId, TurnId,
     },
 };
 
@@ -544,6 +547,29 @@ fn every_event() -> Vec<SessionEvent> {
             item_id: item(1),
         }
         .into(),
+        ContextSummaryStarted {
+            summary_id: SummaryId::from_bytes([3; 16]),
+            item_id: item(1),
+            place: RootPlace::AfterTurn(turn(1)),
+            cause: SummaryCause::Command {
+                focus: Some(SummaryFocus::new("the tests").unwrap()),
+            },
+            choice_id: Some(SummaryChoiceId::from_bytes([5; 16])),
+            prompt_version: NonZeroU16::MIN,
+            writer: crate::fixtures::model(),
+            tokens_before: 99_000,
+        }
+        .into(),
+        ContextSummaryFailed {
+            summary_id: SummaryId::from_bytes([3; 16]),
+            failure: SummaryFailure::Model(FailureClass::ProviderBilling),
+            message: Some(text("no credits")),
+            method: Some(SummaryMethod::ToAnchor),
+            requests: 1,
+            usage: Usage::default(),
+            latency_ms: 4,
+        }
+        .into(),
         plan_proposed().into(),
         plan_decided(PlanDecision::Rejected).into(),
         plan_decided(PlanDecision::Accepted {
@@ -569,7 +595,7 @@ fn every_event() -> Vec<SessionEvent> {
 fn every_kind_round_trips_through_canonical_bytes() {
     let events = every_event();
     let kinds: std::collections::BTreeSet<_> = events.iter().map(|event| event.kind()).collect();
-    assert_eq!(kinds.len(), 29, "every registered kind is covered");
+    assert_eq!(kinds.len(), 31, "every registered kind is covered");
     for event in events {
         let body = EventBody::try_from(event.clone()).unwrap();
         let meta = RecordMeta {

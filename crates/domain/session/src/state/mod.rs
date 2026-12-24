@@ -9,8 +9,8 @@ use id_base::{
 use work_queue::{Mode, Title};
 
 use crate::{
-    ApprovalEntry, ApprovalState, MessagePlace, Policy, ProjectionChange, ProjectionDelta,
-    RootSeed, SessionKey, TitleOrigin, TitleSource, TurnEnd, TurnTree,
+    ApprovalEntry, ApprovalState, MessagePlace, OpenSummary, Policy, ProjectionChange,
+    ProjectionDelta, RootSeed, SessionKey, TitleOrigin, TitleSource, TurnEnd, TurnTree,
 };
 
 pub(crate) use running::args_identity;
@@ -60,6 +60,7 @@ pub struct SessionState {
     seen_approvals: identity_set::IdentitySet,
     seen_tool_ids: identity_set::IdentitySet,
     open_actions: BTreeMap<ItemId, OpenAction>,
+    open_summary: Option<OpenSummary>,
     follow_ups: VecDeque<FollowUp>,
 }
 
@@ -86,6 +87,7 @@ impl SessionState {
             seen_approvals: identity_set::IdentitySet::default(),
             seen_tool_ids: identity_set::IdentitySet::default(),
             open_actions: BTreeMap::new(),
+            open_summary: None,
             follow_ups: VecDeque::new(),
         })
     }
@@ -166,6 +168,11 @@ impl SessionState {
 
     pub(crate) fn open_action(&self, item: ItemId) -> Option<OpenAction> {
         self.open_actions.get(&item).copied()
+    }
+
+    /// Returns the summary that is being written.
+    pub const fn open_summary(&self) -> Option<OpenSummary> {
+        self.open_summary
     }
 
     /// Applies a validated delta from [`project`](crate::project).
@@ -253,6 +260,14 @@ impl SessionState {
                     turn.exit = *exit;
                 }
             }
+            ProjectionChange::SummaryInserted(record) => {
+                self.open_summary = Some(OpenSummary {
+                    summary_id: record.event.summary_id,
+                    item_id: record.event.item_id,
+                    place: record.event.place,
+                });
+            }
+            ProjectionChange::SummaryEnded { .. } => self.open_summary = None,
             ProjectionChange::ContextRootInserted(record) => {
                 self.tree.insert_root(record.root.head);
                 if let RootSeed::Plan(plan) = record.root.seed {

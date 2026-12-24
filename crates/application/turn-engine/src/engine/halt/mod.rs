@@ -8,7 +8,7 @@ use crate::{Disposition, TurnFailure, disposition};
 
 /// Ends the round loop before the model finished.
 #[derive(Debug)]
-pub(super) enum Halt {
+pub(crate) enum Halt {
     /// The token fired.
     Stop,
     /// The turn failed.
@@ -16,11 +16,11 @@ pub(super) enum Halt {
 }
 
 impl Halt {
-    pub(super) fn fail(class: FailureClass, message: &str) -> Self {
+    pub(crate) fn fail(class: FailureClass, message: &str) -> Self {
         Self::Fail(Box::new(TurnFailure::new(class, message)))
     }
 
-    pub(super) fn budget() -> Self {
+    pub(crate) fn budget() -> Self {
         Self::fail(
             FailureClass::TurnBudgetExceeded,
             "turn active budget is spent",
@@ -28,19 +28,19 @@ impl Halt {
     }
 
     /// The two ends that cancel pending approvals as a Stop does.
-    pub(super) fn is_stop_or_budget(&self) -> bool {
+    pub(crate) fn is_stop_or_budget(&self) -> bool {
         match self {
             Self::Stop => true,
             Self::Fail(failure) => failure.class == FailureClass::TurnBudgetExceeded,
         }
     }
 
-    pub(super) fn invalid_response(message: &str) -> Self {
+    pub(crate) fn invalid_response(message: &str) -> Self {
         Self::fail(FailureClass::ProviderInvalidResponse, message)
     }
 
     /// Maps an error. `Cancelled` is a Stop only when the token really fired.
-    pub(super) fn from_error(error: Error, cancel: &CancellationToken) -> Self {
+    pub(crate) fn from_error(error: Error, cancel: &CancellationToken) -> Self {
         let (class, retry_after) = match error.kind() {
             ErrorKind::Agent { kind } => match disposition(&kind) {
                 Disposition::Stop if cancel.is_cancelled() => return Self::Stop,

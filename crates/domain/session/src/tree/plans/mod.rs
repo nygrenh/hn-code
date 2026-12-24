@@ -7,7 +7,7 @@ use std::{
 };
 
 use id_base::{PlanId, TurnId};
-use work_queue::PlanStart;
+use work_queue::{Mode, PlanStart};
 
 use crate::{PlanDecision, PlanDecisionRecord, PlanHead, PlanStanding, TurnTree};
 
@@ -64,6 +64,18 @@ impl TurnTree {
     /// Whether `turn` or a turn before it carried out `plan`.
     pub(crate) fn carries_plan(&self, turn: TurnId, plan: PlanId) -> bool {
         self.ancestry(turn).any(|turn| turn.plan_id == Some(plan))
+    }
+
+    /// The accepted plan the work after `turn` still follows, when `covered` or a turn before
+    /// it carried it out. A newer plan, or a turn that does not work, ends it.
+    pub(crate) fn carried_plan(&self, turn: TurnId, covered: TurnId) -> Option<PlanId> {
+        let worker = self
+            .ancestry(turn)
+            .take_while(|turn| turn.mode == Mode::Agent)
+            .find(|turn| turn.plan_id.is_some())?;
+        worker
+            .plan_id
+            .filter(|_| self.is_ancestor(worker.turn_id, covered))
     }
 
     /// The start a user accepted for `plan` when `leaf` was the active leaf.

@@ -87,6 +87,8 @@ pub(crate) fn failure_title(kind: MutationKind) -> Option<&'static str> {
         MutationKind::ArchiveProject => "Project not archived",
         MutationKind::UnarchiveProject => "Project not restored",
         MutationKind::SetActiveBranch => "Conversation path not changed",
+        MutationKind::Summarise => "Conversation not summarised",
+        MutationKind::SelectContextRoot => "Summary not changed",
         MutationKind::Regenerate => "Response not regenerated",
         MutationKind::EditAndResend => "Edited message not sent",
         MutationKind::MoveQueueItem => "Item not moved",

@@ -18,7 +18,8 @@ use protocol::{
 };
 use time_base::Timestamp;
 use work_queue::{
-    Delivery, ItemPayload, Lane, MessageContent, PlanNote, StateKind, TurnPayload, WorkItem,
+    Delivery, ItemPayload, Lane, MessageContent, PlanNote, StateKind, SummaryFocus, TurnPayload,
+    WorkItem,
 };
 
 pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_effect};
@@ -284,6 +285,7 @@ pub(crate) const fn failure_class(class: work_queue::FailureClass) -> FailureCla
         Class::ProviderModelUnavailable => FailureClass::PROVIDER_MODEL_UNAVAILABLE,
         Class::OutputLimit => FailureClass::OUTPUT_LIMIT,
         Class::ContentFilter => FailureClass::CONTENT_FILTER,
+        Class::SummaryFailed => FailureClass::SUMMARY_FAILED,
         Class::ContextTooLarge => FailureClass::CONTEXT_TOO_LARGE,
         Class::NoProfile => FailureClass::NO_PROFILE,
         Class::TurnBudgetExceeded => FailureClass::TURN_BUDGET_EXCEEDED,
@@ -383,6 +385,8 @@ const fn item_kind(kind: work_queue::ItemKind) -> ItemKind {
         Kind::Stop => ItemKind::STOP,
         Kind::SetTitle => ItemKind::SET_TITLE,
         Kind::CarryOutPlan => ItemKind::CARRY_OUT_PLAN,
+        Kind::Summarise => ItemKind::SUMMARISE,
+        Kind::SelectContextRoot => ItemKind::SELECT_CONTEXT_ROOT,
     }
 }
 
@@ -394,6 +398,10 @@ fn preview(payload: &ItemPayload) -> String {
         ItemPayload::Turn(TurnPayload::CarryOutPlan(work)) => {
             let note = work.note.as_ref().map_or("", PlanNote::as_str);
             return truncate(note, MAX_ITEM_PREVIEW);
+        }
+        ItemPayload::Turn(TurnPayload::Summarise { focus }) => {
+            let focus = focus.as_ref().map_or("", SummaryFocus::as_str);
+            return truncate(focus, MAX_ITEM_PREVIEW);
         }
         ItemPayload::Control(work_queue::ControlPayload::SetTitle(title)) => {
             return truncate(title.as_str(), MAX_ITEM_PREVIEW);

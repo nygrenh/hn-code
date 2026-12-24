@@ -12,9 +12,9 @@ use work_queue::Actor;
 use crate::{
     AllowRule, AllowRuleRecord, ApprovalRecord, AutoHold, BlockRecord, BlockState,
     ContextRootRecord, ContextStart, MessageOrigin, MessageRecord, ModelCallRecord,
-    PlanDecisionRecord, PlanRecord, ProjectionChange as Change, SessionEvent as Event,
-    SessionState, ToolCallRecord, ToolCallState, TurnLineage, TurnOrigin, TurnRecord, TurnState,
-    WorkspaceActionRecord,
+    PlanDecisionRecord, PlanRecord, ProjectionChange as Change, RootSeed, SessionEvent as Event,
+    SessionState, SummaryEnd, SummaryRecord, ToolCallRecord, ToolCallState, TurnLineage,
+    TurnOrigin, TurnRecord, TurnState, WorkspaceActionRecord,
 };
 
 use super::TurnEnded;
@@ -178,7 +178,9 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
             let total = state
                 .tree()
                 .turn(event.turn_id)
-                .map_or(Usage::default(), |turn| add_usage(turn.usage, event.usage));
+                .map_or(Usage::default(), |turn| {
+                    turn.usage.saturating_add(event.usage)
+                });
             vec![
                 Change::TurnUsage {
                     turn_id: event.turn_id,
@@ -330,6 +332,17 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
             event,
             finished_seq: seq,
         }],
+        Event::ContextSummaryStarted(event) => {
+            vec![Change::SummaryInserted(Box::new(SummaryRecord {
+                event: *event,
+                started_seq: seq,
+            }))]
+        }
+        Event::ContextSummaryFailed(event) => vec![Change::SummaryEnded {
+            summary_id: event.summary_id,
+            end: Box::new(SummaryEnd::Failed(*event)),
+            ended_seq: seq,
+        }],
         Event::ContextRootCreated(event) => {
             let head = event.root.head;
             let turn_id = head.place.turn();
@@ -337,11 +350,19 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                 root: Some(head.id),
                 hold: AutoHold::None,
             };
-            let mut changes = vec![Change::ContextRootInserted(Box::new(ContextRootRecord {
+            let mut changes = Vec::new();
+            if let (RootSeed::Summary { summary, .. }, Some(run)) = (&event.root.seed, event.run) {
+                changes.push(Change::SummaryEnded {
+                    summary_id: *summary,
+                    end: Box::new(SummaryEnd::Completed(run)),
+                    ended_seq: seq,
+                });
+            }
+            changes.push(Change::ContextRootInserted(Box::new(ContextRootRecord {
                 root: event.root,
                 created_seq: seq,
                 created_at: at,
-            }))];
+            })));
             changes.extend(state.tree().turn(turn_id).map(|turn| {
                 let opens = head.place.opens(turn_id);
                 Change::TurnStartsChanged {
@@ -393,24 +414,4 @@ fn rule_added(rule: AllowRule, seq: EventSeq, actor: Actor) -> Change {
         removed_seq: None,
         added_by: actor,
     }))
-}
-
-fn add_usage(left: Usage, right: Usage) -> Usage {
-    Usage {
-        input: left.input.saturating_add(right.input),
-        output: left.output.saturating_add(right.output),
-        reasoning: left.reasoning.saturating_add(right.reasoning),
-        cache_read: left.cache_read.saturating_add(right.cache_read),
-        cache_write: left.cache_write.saturating_add(right.cache_write),
-        cost: add_cost(left.cost, right.cost),
-        upstream_cost: add_cost(left.upstream_cost, right.upstream_cost),
-    }
-}
-
-// An unreported cost adds nothing; a reported one is kept.
-fn add_cost(left: Option<PicoUsd>, right: Option<PicoUsd>) -> Option<PicoUsd> {
-    match (left, right) {
-        (Some(left), Some(right)) => Some(left.saturating_add(right)),
-        (left, right) => left.or(right),
-    }
 }

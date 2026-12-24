@@ -139,6 +139,19 @@ fn payload(builder: &mut CommandDigestBuilder, value: &ItemPayload) {
                 None => builder.absent(),
             };
         }
+        ItemPayload::Turn(TurnPayload::Summarise { focus }) => {
+            match focus {
+                Some(focus) => builder.text(focus.as_str()),
+                None => builder.absent(),
+            };
+        }
+        ItemPayload::Turn(TurnPayload::SelectContextRoot(select)) => {
+            builder.bytes(select.turn.as_bytes());
+            match select.root {
+                Some(root) => builder.bytes(root.as_bytes()),
+                None => builder.absent(),
+            };
+        }
         ItemPayload::Workspace(command) => execute(builder, command),
         ItemPayload::Background(BackgroundPayload::GenerateTitle { from_turn }) => {
             builder.bytes(from_turn.as_bytes());

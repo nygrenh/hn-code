@@ -54,6 +54,7 @@ impl SessionState {
         tree.set_active_leaf(summary.active_leaf);
         tree.check_links()?;
         let running = restore_running(snapshot, &tree)?;
+        check_summary(snapshot, running.as_ref())?;
         let approvals = snapshot
             .approvals
             .iter()
@@ -106,8 +107,37 @@ impl SessionState {
                     (action.item_id, open)
                 })
                 .collect::<BTreeMap<_, _>>(),
+            open_summary: snapshot.open_summary,
             follow_ups: VecDeque::new(),
         })
+    }
+}
+
+/// An open summary belongs to an executing item, and to the running turn if it is in one.
+fn check_summary(snapshot: &SessionSnapshot, running: Option<&RunningTurn>) -> Result<(), Error> {
+    let Some(open) = snapshot.open_summary else {
+        return Ok(());
+    };
+    let executing = snapshot
+        .items
+        .iter()
+        .any(|item| item.id() == open.item_id && item.state().is_executing());
+    let turn = running.map(|running| (running.turn_id(), running.item_id()));
+    let placed = if open.is_command() {
+        turn.is_none() && snapshot.summary.active_leaf == Some(open.place.turn())
+    } else {
+        turn == Some((open.place.turn(), open.item_id))
+    };
+    if executing && placed {
+        Ok(())
+    } else {
+        Err(session_err!(
+            Corrupt {
+                entity: SessionEntity::ContextSummary,
+                detail: "running"
+            },
+            "stored summary run is inconsistent"
+        ))
     }
 }
 

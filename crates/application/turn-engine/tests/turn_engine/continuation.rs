@@ -226,7 +226,7 @@ fn a_turn_over_the_context_cuts_history_for_every_descendant() {
     let texts = users(&context);
     let after = &texts[0];
     assert!(
-        after.starts_with(WORK_NOTE) && after.ends_with("after"),
+        after.starts_with(&left_out(WORK_NOTE)) && after.ends_with("after"),
         "{after}"
     );
     assert!(after.contains("its context was too large"));
@@ -291,7 +291,7 @@ fn a_current_turn_over_the_request_bound_is_too_large_and_an_older_one_is_droppe
     );
     let turns = vec![big(user_turn(OLD, "")), user_turn(TURN, "now")];
     let context = try_assemble(turns, CAPS, &texts, &BTreeMap::new()).expect("assembles");
-    assert_eq!(users(&context), [opened("now")]);
+    assert_eq!(users(&context), [left_out(&opened("now"))]);
 }
 
 #[tokio::test(start_paused = true)]

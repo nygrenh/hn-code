@@ -55,6 +55,7 @@ impl SessionActor {
     ) -> Result<BlobsCollected, Error> {
         // Child-owned data can be published before its referencing actor commit.
         if self.turn.is_some()
+            || self.summary.is_some()
             || self.job.is_some()
             || self.background.is_some()
             || self.ports.operations.is_active()

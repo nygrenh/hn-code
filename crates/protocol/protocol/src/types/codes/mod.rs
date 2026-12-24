@@ -90,6 +90,7 @@ open_code!(
         PROVIDER_MODEL_UNAVAILABLE = 17 => "provider_model_unavailable",
         OUTPUT_LIMIT = 18 => "output_limit",
         CONTENT_FILTER = 19 => "content_filter",
+        SUMMARY_FAILED = 20 => "summary_failed",
     }
 );
 open_code!(
@@ -160,6 +161,8 @@ open_code!(
         STOP = 11 => "stop",
         SET_TITLE = 12 => "set_title",
         CARRY_OUT_PLAN = 13 => "carry_out_plan",
+        SUMMARISE = 14 => "summarise",
+        SELECT_CONTEXT_ROOT = 15 => "select_context_root",
     }
 );
 open_code!(

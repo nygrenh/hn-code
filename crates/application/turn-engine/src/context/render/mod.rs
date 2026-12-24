@@ -12,16 +12,18 @@ use session::{
     re_exports::{ArgsContent, Content, FinishReason, ReplayBody, ReplayContent, ToolOrigin},
 };
 
-use super::BlobTexts;
+use super::{BlobTexts, byte_count};
 use crate::convert::block_kind_from_record;
 
 use size::step_bytes;
-pub(super) use size::{StepBytes, message_bytes};
+pub(super) use size::{StepBytes, UserBytes, message_bytes};
+pub(super) use transcript::reply_text;
 pub(super) use user::{message_text, user_text};
 
 mod plain;
 mod result;
 mod size;
+mod transcript;
 mod user;
 
 /// Most bytes of one user message the context carries; the rest is cut with a note.
@@ -115,14 +117,18 @@ pub(super) fn render_turn(
     };
     let mut used = 0_u64;
     for round in rounds {
-        let user = turn.messages.iter().filter(|m| m.before_round == round);
-        let mut messages: Vec<ChatMessage> = user
-            .map(|message| message_text(message, texts, None))
-            .filter(|text| !text.is_empty())
-            .map(|text| ChatMessage::User { text })
-            .collect();
-        let users = messages.len();
-        rendered.opens |= rendered.steps.is_empty() && users > 0;
+        let (mut messages, mut users) = (Vec::new(), Vec::new());
+        for message in turn.messages.iter().filter(|m| m.before_round == round) {
+            let text = message_text(message, texts, None);
+            if !text.is_empty() {
+                users.push(UserBytes {
+                    id: message.message_id,
+                    bytes: byte_count(text.len()),
+                });
+                messages.push(ChatMessage::User { text });
+            }
+        }
+        rendered.opens |= rendered.steps.is_empty() && !users.is_empty();
         let exact = is_exact(turn, round) && has_args(turn, round, texts);
         messages.extend(render_reply(turn, round, caps, texts, exact)?);
         let step = step_bytes(

@@ -5,7 +5,7 @@ use id_base::{MessageId, SummaryId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BoundedText, Content, SummaryMethod, Usage,
+    BoundedText, Content, FailureClass, SummaryMethod, Usage,
     check::{Check, CheckMode},
 };
 
@@ -69,5 +69,35 @@ pub struct KeptMessage {
 impl Check for KeptMessage {
     fn check(&self, _: CheckMode) -> Result<(), Error> {
         Ok(())
+    }
+}
+
+/// Why a summary was not written. Closed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SummaryFailure {
+    /// The model could not be called, or its call failed.
+    Model(FailureClass),
+    /// Two answers in a row were cut off, empty, or not a summary.
+    UnusableAnswer,
+    /// The summary would not have been shorter than what it replaces.
+    NotSmaller,
+    /// The conversation is too long for this model, even in parts.
+    TooLong,
+    /// A user stopped it.
+    Stopped,
+    /// The master stopped while it ran.
+    Interrupted,
+}
+
+impl Check for SummaryFailure {
+    fn check(&self, mode: CheckMode) -> Result<(), Error> {
+        match self {
+            Self::Model(class) => class.check(mode),
+            Self::UnusableAnswer
+            | Self::NotSmaller
+            | Self::TooLong
+            | Self::Stopped
+            | Self::Interrupted => Ok(()),
+        }
     }
 }

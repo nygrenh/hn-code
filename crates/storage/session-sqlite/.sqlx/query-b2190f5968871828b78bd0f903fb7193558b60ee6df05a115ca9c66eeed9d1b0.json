@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT turn_id, root_id FROM payload_select_context_root WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "turn_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_select_context_root",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "name": "root_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "payload_select_context_root",
+            "name": "root_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true]
+  },
+  "hash": "b2190f5968871828b78bd0f903fb7193558b60ee6df05a115ca9c66eeed9d1b0"
+}

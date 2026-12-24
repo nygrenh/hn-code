@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT state FROM work_items WHERE item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "state",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "work_items",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false]
+  },
+  "hash": "873a36551b228b8485f649c45091d6bd8d0fd05c5f7e768ab27a216f2a4f3eb3"
+}

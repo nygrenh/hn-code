@@ -34,4 +34,5 @@ mod schema_context;
 mod schema_log;
 mod schema_projections;
 mod schema_queue;
+mod summaries;
 mod support;

@@ -264,3 +264,64 @@ fn a_view_without_the_current_turn_is_corrupt_even_with_a_root() {
     let error = hn_code_turn_engine::assemble(call, &assembly.input()).expect_err("no turn");
     assert_eq!(error.kind(), ErrorKind::CorruptView { field: "turns" });
 }
+
+/// A turn whose first round a summary covers, and what a request showed of the rest before.
+fn split(steer: bool) -> BranchTurn {
+    let kind = event_records::BlockKind::Text;
+    let mut turn = user_turn(TURN, "go on");
+    turn.messages.clear();
+    turn.covered_rounds = 1;
+    if steer {
+        let steer = message(TURN, MessageOrigin::Steer, 2, "mind the tests");
+        turn.messages.push(steer);
+    }
+    turn.blocks.push(block(TURN, 2, 0, kind, "second reply"));
+    turn
+}
+
+#[test]
+fn a_root_inside_a_turn_joins_only_what_the_user_wrote() {
+    let summary = || summary(text("Goal: tidy."));
+    let head = format!(
+        "{}\n\n{RESULTS}\n\n{WORK_NOTE}",
+        summary_block("Goal: tidy.")
+    );
+    let steered = with_root(summary(), vec![split(true)]).messages();
+    assert_eq!(steered.len(), 2);
+    assert_eq!(user(&steered, 0), format!("{head}\n\nmind the tests"));
+
+    let mut anchored = with_root(summary(), vec![split(false)]);
+    let sent = anchored.messages();
+    assert_eq!((sent.len(), user(&sent, 0)), (2, head.as_str()));
+
+    // The step is shown as text, so its first message is a note that was sent before.
+    let id = "c1";
+    let mut plain = split(false);
+    plain.blocks.clear();
+    let call = tool_record(TURN, 2, 0, id, Some(session::re_exports::ToolStatus::Ok));
+    plain.tool_calls.push(call);
+    anchored.view.view.turns = vec![plain];
+    anchored.caps.reasoning_replay = agent::ReasoningReplay::Required;
+    anchored.caps.replay_format = Some(agent::ReplayFormat::OpenRouterReasoningDetailsV1);
+    let sent = anchored.messages();
+    assert_eq!((sent.len(), user(&sent, 0)), (2, head.as_str()));
+    assert!(user(&sent, 1).starts_with("[Note from the system: the tool calls you made here"));
+}
+
+#[test]
+fn a_turn_that_was_too_large_counts_again_after_a_summary() {
+    let mut failed = user_turn(PARENT, "huge");
+    failed.turn.state = TurnState::Failed;
+    failed.turn.failure_class = Some(FailureClass::ContextTooLarge);
+    let turns = vec![failed, user_turn(TURN, "now")];
+    let sent = with_root(summary(text("Goal: tidy.")), turns.clone()).messages();
+    assert!(
+        user(&sent, 0).ends_with("huge"),
+        "the root was made after it failed"
+    );
+    let sent = Assembly::of(turns).messages();
+    assert!(
+        user(&sent, 0).starts_with(LEFT_OUT),
+        "without it nothing changed"
+    );
+}

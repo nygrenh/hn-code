@@ -133,7 +133,7 @@ impl ContextBudget {
         })
     }
 
-    pub(super) const fn window_tokens(&self) -> Option<u64> {
+    pub(crate) const fn window_tokens(&self) -> Option<u64> {
         match self.window {
             Some((tokens, _)) => Some(tokens),
             None => None,
@@ -148,7 +148,7 @@ impl ContextBudget {
         self.sample
     }
 
-    pub(super) const fn reply_limit(&self) -> Option<u32> {
+    pub(crate) const fn reply_limit(&self) -> Option<u32> {
         self.reply_limit
     }
 }

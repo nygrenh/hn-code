@@ -11,8 +11,8 @@ use work_queue::{
 
 use crate::{
     ActiveBranchSet, AllowRule, AllowRuleAdded, ApprovalDecision, ApprovalResolution,
-    ApprovalResolved, IdSource, IdempotencyRecord, PlannedCommit, Session, StopRequested, TitleSet,
-    TitleSource,
+    ApprovalResolved, ContextRootSelected, IdSource, IdempotencyRecord, PlannedCommit, Session,
+    StopRequested, TitleSet, TitleSource,
     convert::{queue_error, record_error, state_to_record},
 };
 
@@ -74,6 +74,42 @@ impl Session {
                 cause: BranchCause::Explicit,
             },
         )?;
+        builder.queue_all(
+            self.queue
+                .claim_and_finish(item, FinishOutcome::Succeeded, master(at))
+                .map_err(queue_error)?,
+        );
+        builder.finish()
+    }
+
+    /// Plans a `select_context_root` item: `ContextRootSelected` and the item to succeeded.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::InvalidValue`] for another item kind, [`ErrorKind::Validation`] with
+    /// `NotIdleLeaf`, `UnknownRoot`, `RootOffBranch` or `RootAlreadySelected`, and the errors
+    /// of the queue, builder and `ids`.
+    pub fn apply_select_context_root(
+        &self,
+        item: ItemId,
+        at: Timestamp,
+        ids: &mut dyn IdSource,
+    ) -> Result<PlannedCommit, Error> {
+        let row = self.live_item(item)?;
+        let ItemPayload::Turn(TurnPayload::SelectContextRoot(select)) = row.payload() else {
+            return Err(wrong_kind());
+        };
+        let tree = self.state.tree();
+        let turn = tree
+            .turn(select.turn)
+            .ok_or_else(|| crate::failure::violated(ValidationRule::NotIdleLeaf))?;
+        let event = ContextRootSelected {
+            turn_id: select.turn,
+            start: tree.selected_start(turn, select.root)?.exit,
+            item_id: item,
+        };
+        let mut builder = self.begin(at);
+        builder.event(ids.event_id()?, row.submitted().by, event)?;
         builder.queue_all(
             self.queue
                 .claim_and_finish(item, FinishOutcome::Succeeded, master(at))

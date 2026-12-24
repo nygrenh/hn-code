@@ -624,6 +624,7 @@ fn runtime_entity(entity: RuntimeEntity) -> NotFoundEntity {
         RuntimeEntity::Blob => NotFoundEntity::BLOB,
         RuntimeEntity::Approval => NotFoundEntity::APPROVAL,
         RuntimeEntity::Plan => NotFoundEntity::PLAN,
+        RuntimeEntity::ContextRoot => NotFoundEntity::CONTEXT_ROOT,
     }
 }
 

@@ -7,7 +7,8 @@
 //! [`TurnPort::await_approval`], and ephemeral deltas through [`TurnPort::delta`].
 //! [`assemble`] is the pure context selection over a `ContextView`, and it
 //! measures how full the model's window is. [`measure_next`] does that alone, over
-//! [`ContextReads`], so also between turns.
+//! [`ContextReads`], so also between turns. [`plan_summary`] and [`SummaryDraft::write`] have the
+//! model write the summary that a later request starts from.
 //!
 //! Error kinds: `InvalidConfig` (a rejected [`TurnConfigParts`] value), `Port` (the
 //! actor could not commit or read), `WorkspaceBusy` and `ResourceBusy` (a resource
@@ -48,6 +49,7 @@ pub use port::{
     ApprovalCancel, ApprovalVerdict, ContextReads, EnvironmentAnswer, MAX_DELTA_BYTES,
     ScriptResources, ScriptSeal, TurnDelta, TurnFact, TurnPhase, TurnPort,
 };
+pub use summary::{SummaryDraft, SummaryError, SummaryPlan, SummaryText, plan_summary};
 
 mod chunk;
 mod config;
@@ -58,6 +60,7 @@ mod error;
 mod failure;
 mod outcome;
 mod port;
+mod summary;
 
 pub mod prelude;
 pub mod re_exports;

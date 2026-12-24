@@ -1,0 +1,19 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT json_array(hex(summary_id), hex(item_id), hex(at_turn_id), before_round, cause, focus,\n             hex(choice_id), prompt_version, hex(profile_id), provider_kind, model, tokens_before,\n             state, failure, failure_message, method, requests, usage_input, usage_output,\n             usage_reasoning, usage_cache_read, usage_cache_write, usage_cost, usage_upstream_cost,\n             served_model, served_provider, latency_ms, started_seq, ended_seq) AS \"row!: String\"\n           FROM context_summaries ORDER BY started_seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "row!: String",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [null]
+  },
+  "hash": "bf947ab49c2adb681389ab44523ee34f9a6a0971742159bf6f0f25f6d40928a1"
+}

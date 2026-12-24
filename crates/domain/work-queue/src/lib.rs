@@ -73,8 +73,9 @@ pub use payload::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Argv, Attachment, AttachmentName,
     BackgroundPayload, CarryOutPlan, ContentPreview, ControlPayload, Effect, ExecuteCommand,
     ExecuteTimeout, InlineText, ItemFamily, ItemKind, ItemPayload, MessageContent, PlanNote,
-    PlanStart, PolicyRuleChange, ProfileChoice, RulePattern, SetPolicy, StopScope, TimeoutChoice,
-    Title, TurnMessage, TurnPayload, UploadMediaType, WorkingDir,
+    PlanStart, PolicyRuleChange, ProfileChoice, RulePattern, SelectContextRoot, SetPolicy,
+    StopScope, SummaryFocus, TimeoutChoice, Title, TurnMessage, TurnPayload, UploadMediaType,
+    WorkingDir,
 };
 pub use queue::{
     FinishOutcome, QueueChangeKind, QueueConfig, QueueLimitKind, QueueLimits, QueueMutation,

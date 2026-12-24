@@ -16,6 +16,7 @@ impl SessionActor {
             .is_some_and(|running| running.pending_approval().is_some());
         let busy = self.session.queue().items().next().is_some()
             || self.turn.is_some()
+            || self.summary.is_some()
             || self.job.is_some()
             || self.background.is_some()
             || self.admission.is_some()

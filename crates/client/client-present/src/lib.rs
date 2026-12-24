@@ -83,6 +83,7 @@ pub use status::{
     folder_shared, item_state, master_phase, mode, session_badge, session_status, tool_effect,
     tool_status, turn_phase, version_mismatch, work_status, workspace_outcome,
 };
+pub use summary::summary_problem;
 pub use wording::{Case, NextStep, Wording};
 
 mod change;
@@ -105,6 +106,7 @@ mod scratch;
 mod script;
 mod setup;
 mod status;
+mod summary;
 mod wording;
 
 pub mod prelude;

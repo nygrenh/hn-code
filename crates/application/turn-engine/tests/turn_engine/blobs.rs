@@ -47,6 +47,7 @@ fn first_user_text(provider: &FakeProvider) -> String {
             _ => None,
         })
         .expect("a user message");
+    let text = text.strip_prefix(&left_out("")).unwrap_or(&text);
     text.strip_prefix(&opened(""))
         .expect("the mode note")
         .to_owned()

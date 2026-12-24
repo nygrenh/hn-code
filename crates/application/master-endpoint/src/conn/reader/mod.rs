@@ -502,6 +502,8 @@ fn session_of(body: &ClientBody) -> Option<SessionId> {
         ClientBody::EnqueueEditAndResend(body) => Some(body.session_id),
         ClientBody::EnqueueRetry(body) => Some(body.session_id),
         ClientBody::EnqueueSetActiveBranch(body) => Some(body.session_id),
+        ClientBody::EnqueueSummarise(body) => Some(body.session_id),
+        ClientBody::EnqueueSelectContextRoot(body) => Some(body.session_id),
         ClientBody::EnqueueSetPolicy(body) => Some(body.session_id),
         ClientBody::EnqueueGenerateTitle(body) => Some(body.session_id),
         ClientBody::MoveQueueItem(body) => Some(body.session_id),

@@ -9,7 +9,7 @@ use time_base::Timestamp;
 use work_queue::{Actor, ApprovalTimeout, ExecutionAttempt, Mode, Title, WorkItem};
 
 use crate::{
-    AllowRuleRecord, ApprovalRecord, BlockRecord, MessagePlace, ModelCallRecord,
+    AllowRuleRecord, ApprovalRecord, BlockRecord, MessagePlace, ModelCallRecord, OpenSummary,
     PlanDecisionRecord, PlanHead, RootHead, SessionKey, SessionStatus, ToolCallRecord, TurnRecord,
     WorkspaceActionRecord,
 };
@@ -213,6 +213,8 @@ pub struct SessionSnapshot {
     pub turns: Vec<TurnRecord>,
     /// The pointers of every `context_roots` row.
     pub roots: Vec<RootHead>,
+    /// The `context_summaries` row in state `running`.
+    pub open_summary: Option<OpenSummary>,
     /// The place of every `messages` row.
     pub messages: Vec<MessagePlace>,
     /// Every `plans` row without its text.

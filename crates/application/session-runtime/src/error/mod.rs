@@ -35,6 +35,8 @@ pub enum RuntimeEntity {
     Approval,
     /// A plan.
     Plan,
+    /// A context root.
+    ContextRoot,
 }
 
 impl Error {

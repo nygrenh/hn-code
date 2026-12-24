@@ -27,7 +27,7 @@ fn starts(harness: &Harness, turn: TurnId) -> (ContextStart, ContextStart) {
 }
 
 fn refused(harness: &mut Harness, event: ContextRootCreated) -> Rule {
-    rule_of(harness.try_event(event))
+    rule_of(harness.try_summary(event))
 }
 
 fn regenerate(harness: &mut Harness, turn: TurnId) -> TurnId {
@@ -259,7 +259,8 @@ fn kept_messages_are_covered_in_order_and_named_once() {
     let all = kept(&[one, two, user_message(&harness, third), early]);
     event.root.kept = all.clone();
     let id = event.root.head.id;
-    harness.event(event);
+    let plan = harness.try_summary(event).unwrap();
+    harness.commit(plan);
     assert_eq!(harness.rows.roots[&id].root.kept, all);
     assert_consistent(&harness);
 }
@@ -285,7 +286,8 @@ fn a_carried_plan_was_carried_out_in_the_covered_range() {
     harness.run_rounds(second, 2);
     harness.complete(item, CompletionPath::Completed);
     let event = carrying(&mut harness, RootPlace::AfterTurn(second), round(second, 1));
-    harness.event(event);
+    let plan = harness.try_summary(event).unwrap();
+    harness.commit(plan);
     assert_consistent(&harness);
 }
 
@@ -367,6 +369,28 @@ fn an_undone_opening_summary_does_not_come_back_with_a_regenerate() {
     assert_eq!(starts(&harness, second), (none, later));
     let again = regenerate(&mut harness, second);
     assert_eq!(starts(&harness, again), (none, none));
+    assert_consistent(&harness);
+}
+
+#[test]
+fn a_turn_can_go_back_to_the_root_and_hold_it_began_with() {
+    let mut harness = Harness::new();
+    let first = harness.turn_of(2);
+    let older = harness.summarise(RootPlace::AfterTurn(first), round(first, 1));
+    harness.summarise(RootPlace::AfterTurn(first), Anchor::Turn(first));
+    let held = start(Some(older), AutoHold::UntilFull);
+    let plan = harness.select(first, held).unwrap();
+    harness.commit(plan);
+    let second = harness.turn_of(1);
+    let none = start(None, AutoHold::UntilFull);
+    for chosen in [none, held, none] {
+        let plan = harness.select(second, chosen).unwrap();
+        harness.commit(plan);
+        assert_eq!(starts(&harness, second), (held, chosen));
+    }
+    let unheld = start(Some(older), AutoHold::None);
+    let refused = rule_of(harness.select(second, unheld));
+    assert_eq!(refused, Rule::ContextStartMismatch);
     assert_consistent(&harness);
 }
 

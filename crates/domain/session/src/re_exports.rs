@@ -17,8 +17,8 @@ pub use event_records::{
 };
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, ContextRootId, DeviceId, EventId, IdempotencyKey, ItemId,
-    MasterId, MessageId, PlanId, ProfileId, ProjectId, RuleId, SessionId, SummaryId, ToolCallId,
-    TurnId,
+    MasterId, MessageId, PlanId, ProfileId, ProjectId, RuleId, SessionId, SummaryChoiceId,
+    SummaryId, ToolCallId, TurnId,
 };
 pub use integrity_base::{BlobDigest, EnvironmentIdentity};
 pub use time_base::Timestamp;
@@ -26,5 +26,5 @@ pub use work_queue::{
     Actor, AllowMatcher, AllowRuleSpec, AllowRuleTool, ApprovalTimeout, Attribution, CommandDigest,
     CommandKind, Effect, Effects, ExecutionAttempt, FailureClass, FailureMessage, InterruptReason,
     ItemRevision, ItemState, Mode, PlanNote, PlanStart, QueueConfig, QueueLimits, QueueMutation,
-    RulePattern, SetPolicy, StopScope, Title, UploadMediaType, WorkItem, WorkQueue,
+    RulePattern, SetPolicy, StopScope, SummaryFocus, Title, UploadMediaType, WorkItem, WorkQueue,
 };
