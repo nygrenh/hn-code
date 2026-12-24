@@ -85,8 +85,7 @@ const fn subject_fields(kind: ToolKind) -> &'static [&'static str] {
         ToolKind::Search => &["pattern"],
         ToolKind::Find => &["pattern", "path"],
         ToolKind::Read | ToolKind::Edit | ToolKind::Write => &["path"],
-        ToolKind::Script => &["code"],
-        ToolKind::Other => &[],
+        ToolKind::Script | ToolKind::Other => &[],
     }
 }
 
@@ -94,6 +93,10 @@ const fn subject_fields(kind: ToolKind) -> &'static [&'static str] {
 pub fn tool_subject(call: &ToolCallView) -> String {
     let args = match &call.args {
         ContentView::Inline(text) => Some(text.as_str()),
+        // The start of a script names it; other arguments are read whole or not at all.
+        ContentView::Blob { preview, .. } if tool_kind(&call.tool) == ToolKind::Script => {
+            Some(preview.as_str())
+        }
         ContentView::Blob { .. } => None,
     };
     subject(&call.tool, &call.subject, args).unwrap_or_default()
@@ -150,16 +153,16 @@ fn subject(tool: &str, subject: &ToolSubject, args: Option<&str>) -> Option<Stri
     {
         return derived;
     }
+    if kind == ToolKind::Script {
+        return args.map(crate::title_in);
+    }
     let fields = subject_fields(kind);
     if fields.is_empty() {
         return Some(tool.to_owned());
     }
     let named = args.and_then(|args| fields.iter().find_map(|field| json_str_field(args, field)));
-    match kind {
-        ToolKind::Script => named.map(|source| crate::script_title(&source)),
-        // The generic text of an unnamed subject says nothing.
-        _ => named.or(derived.filter(|_| !matches!(subject, ToolSubject::Other(_)))),
-    }
+    // The generic text of an unnamed subject says nothing.
+    named.or(derived.filter(|_| !matches!(subject, ToolSubject::Other(_))))
 }
 
 /// What a call acts on, read from its JSON argument text; empty when unreadable.
@@ -345,10 +348,10 @@ pub const fn thinking() -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn call(tool: &str, args: &str) -> ToolCallView {
+    pub(crate) fn call(tool: &str, args: &str) -> ToolCallView {
         use client_state::view::{ContentView, PolicyDecision, ToolCallState};
         ToolCallView {
             id: client_state::re_exports::ToolCallId::from_bytes([1; 16]),

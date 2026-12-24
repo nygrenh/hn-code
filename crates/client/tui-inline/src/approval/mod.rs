@@ -145,7 +145,11 @@ impl ApprovalRequest {
             }
         }
         if let Some((line, text)) = self.script.as_ref().and_then(|s| s.line.as_ref()) {
-            notes.push(format!("line {line} of the script: {text}"));
+            let mut note = format!("line {line} of the script");
+            if !text.is_empty() {
+                note.push_str(&format!(": {text}"));
+            }
+            notes.push(note);
         }
         if let Some((position, total)) = self.queue {
             notes.push(format!(

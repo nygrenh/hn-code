@@ -277,6 +277,11 @@ pub fn json_str_field(text: &str, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The start of the string field `name` that opens the JSON object `text`, which may be cut.
+pub fn json_str_start(text: &str, name: &str) -> Option<String> {
+    json_base::string_start(text, name)
+}
+
 /// How a workspace action ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceActionResult {

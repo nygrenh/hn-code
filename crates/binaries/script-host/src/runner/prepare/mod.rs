@@ -41,7 +41,7 @@ pub(super) fn prepare(source: &str, catalog: &Catalog) -> Result<(MontyRun, Call
     .map_err(|error| rejected(&error, lead))?;
     let parsed = ruff_python_parser::parse_module(source)
         .map_err(|error| host_err!(Check, format!("invalid python source: {error}")))?;
-    let findings = preflight::check(source, &parsed);
+    let findings = preflight::check(source, &parsed, MAX_FINDINGS);
     if !findings.is_empty() {
         return Err(host_err!(Check, first_findings(&findings)));
     }

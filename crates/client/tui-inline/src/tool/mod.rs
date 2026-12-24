@@ -2,9 +2,9 @@
 use crate::prelude::*;
 
 use client_present::{
-    Case, ToolKind, approval_outcome, duration, effects, failure_class, in_flight, latest_child,
-    plural, script_counts, script_source, script_title, tool_kind, tool_status, tool_verb,
-    waiting_for_approval, workspace_outcome,
+    Case, ToolKind, approval_outcome, call_title, duration, effects, failure_class, in_flight,
+    latest_child, plural, script_counts, tool_kind, tool_status, tool_verb, waiting_for_approval,
+    workspace_outcome,
 };
 use client_state::view::{
     ApprovalCardState, ContentView, DiffSummaryView, FileChange, LiveOutput, OutputTail,
@@ -71,7 +71,7 @@ pub(crate) fn tool_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
 
 /// Rows of a script: what it does, how far its calls are, and its result.
 fn script_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
-    let title = script_source(call).map_or_else(String::new, |source| script_title(&source));
+    let title = call_title(call);
     let result = match &call.state {
         ToolCallState::Completed(result) => Some(result),
         ToolCallState::Requested | ToolCallState::Running { .. } => None,

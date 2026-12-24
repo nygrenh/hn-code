@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::{fmt, time::Duration};
 
 /// Largest script source, in bytes.
-pub const MAX_SCRIPT_SOURCE_BYTES: usize = 12 * 1024;
+pub const MAX_SCRIPT_SOURCE_BYTES: usize = 1024 * 1024;
 /// Longest script-active clock allowance.
 pub const MAX_SCRIPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Largest retained script output.

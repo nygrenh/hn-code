@@ -21,7 +21,9 @@ pub(crate) const TITLE_HEADER: &str = "x-openrouter-title";
 pub(crate) const TITLE: &str = "hn-code";
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 // Equals the largest blob a reply could become.
-const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
+const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
+// Hundreds of bytes may carry one token, and the largest script takes many tokens.
+const MAX_STREAM_BYTES: usize = 512 * 1024 * 1024;
 
 /// A streaming OpenRouter chat-completions provider.
 ///
@@ -139,6 +141,7 @@ struct Round<'a> {
     pending: VecDeque<ModelEvent>,
     failure: Option<Error>,
     received_bytes: usize,
+    reply_bytes: usize,
     done: bool,
 }
 
@@ -159,6 +162,7 @@ impl<'a> Round<'a> {
             pending: VecDeque::new(),
             failure: None,
             received_bytes: 0,
+            reply_bytes: 0,
             done: false,
         }
     }
@@ -173,6 +177,13 @@ impl<'a> Round<'a> {
                 self.pending.clear();
             }
             if let Some(event) = self.pending.pop_front() {
+                self.reply_bytes = self.reply_bytes.saturating_add(event.text_bytes());
+                if self.reply_bytes > MAX_REPLY_BYTES {
+                    self.pending.clear();
+                    self.failure =
+                        Some(agent_openrouter_err!(InvalidResponse, "reply is too large"));
+                    continue;
+                }
                 return Some(Ok(event));
             }
             if let Some(error) = self.failure.take() {

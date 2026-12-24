@@ -1,6 +1,6 @@
-//! Blob user messages: the model sees their full text, up to a fixed limit.
+//! Blob user messages and scripts: the model sees their full text, messages up to a fixed limit.
 
-use agent::ChatMessage;
+use agent::{ChatMessage, ChatRequest, MAX_SCRIPT_SOURCE_BYTES};
 use hn_code_turn_engine::{ContextBudget, Outcome, TurnConfig};
 use runtime_base::CancellationToken;
 use session::re_exports::{BlobDigest, BlobRef, BoundedText, Content, MediaType, Mode, TurnId};
@@ -154,4 +154,106 @@ async fn a_blob_is_read_once_per_turn_across_rounds() {
     run_default(&provider, vec![tool], &port).await;
     assert_eq!(provider.requests().len(), 2);
     assert_eq!(port.state.lock().unwrap().blob_reads.len(), 1);
+}
+
+/// The arguments of every call in `request`.
+fn sent_args(request: &ChatRequest) -> Vec<String> {
+    let mut found = Vec::new();
+    for message in request.messages() {
+        if let ChatMessage::Assistant { tool_calls, .. } = message {
+            found.extend(
+                tool_calls
+                    .iter()
+                    .map(|call| call.arguments().as_str().to_owned()),
+            );
+        }
+    }
+    found
+}
+
+/// The arguments a [`long_script`] round streams.
+fn args_of(steps: &[Step]) -> String {
+    steps
+        .iter()
+        .find_map(|step| match step {
+            Step::Event(agent::ModelEvent::ToolArgsDelta { json, .. }) => Some(json.clone()),
+            _ => None,
+        })
+        .expect("arguments")
+}
+
+fn long_round(bytes: usize) -> Vec<Step> {
+    let mut steps = long_script("c1", bytes);
+    steps.push(finish(agent::FinishReason::ToolUse));
+    steps
+}
+
+#[tokio::test]
+async fn a_script_of_the_largest_size_goes_back_exactly_and_is_read_once() {
+    let round = long_round(MAX_SCRIPT_SOURCE_BYTES);
+    let port = FakePort::new("hi");
+    let rounds = vec![round.clone(), tool_round("c2", "ghost"), text_round("done")];
+    let provider = FakeProvider::new(rounds);
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    let requests = provider.requests();
+    assert!(sent_args(&requests[1]) == [args_of(&round)]);
+    assert!(sent_args(&requests[2])[0] == args_of(&round));
+    assert_eq!(port.state.lock().unwrap().blob_reads.len(), 1);
+}
+
+#[tokio::test]
+async fn a_script_over_the_limit_is_refused_and_left_out_of_later_requests() {
+    let round = long_round(MAX_SCRIPT_SOURCE_BYTES + 1);
+    let port = FakePort::new("hi");
+    let provider = FakeProvider::new(vec![round, text_round("done")]);
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    let request = &provider.requests()[1];
+    assert_eq!(
+        sent_args(request),
+        [r##"{"code":"# refused invocation omitted"}"##]
+    );
+    let result = request.messages().iter().find_map(|message| match message {
+        ChatMessage::ToolResult { content, .. } => Some(content.as_str()),
+        _ => None,
+    });
+    let result = result.expect("a result");
+    assert!(
+        result.contains("the script is 1048577 bytes; the limit is 1048576 bytes. Write a large"),
+        "{result}"
+    );
+    assert!(port.state.lock().unwrap().blob_reads.is_empty());
+}
+
+#[tokio::test]
+async fn a_script_whose_blob_is_gone_is_a_comment_and_the_turn_goes_on() {
+    let port = FakePort::new("hi");
+    let provider = FakeProvider::new(vec![long_round(40_000), text_round("done")]);
+    run_default(&provider, Vec::new(), &port).await;
+    port.edit(|state| {
+        state.blobs.clear();
+        let mut old = state.current.take().expect("the turn");
+        old.turn.turn_id = TurnId::from_bytes([3; 16]);
+        old.turn.state = session::TurnState::Completed;
+        state.older.push(old);
+        state.current = Some(user_turn(TURN, "next"));
+    });
+    let provider = FakeProvider::new(vec![text_round("done")]);
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(
+        sent_args(&provider.requests()[0]),
+        [r##"{"code":"# this script ran, but its stored text could not be read"}"##]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_read_of_a_script_fails_the_turn() {
+    let port = FakePort::new("hi");
+    port.edit(|state| state.fail_blob = true);
+    let provider = FakeProvider::new(vec![long_round(40_000), text_round("done")]);
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Failed { .. }));
+    assert_eq!(provider.requests().len(), 1);
 }

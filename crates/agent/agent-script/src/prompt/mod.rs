@@ -8,7 +8,7 @@ use crate::prelude::*;
 use crate::catalog::ScriptCatalog;
 
 /// The provider description of `run_script`.
-pub(crate) const DESCRIPTION: &str = "Run Python source using the supplied API. Call tools with await and keyword arguments. Only printed output and the last expression come back; filter and summarize data inside the script. Calls are real and effects are retained on failure. Each script starts fresh. Supply code in the code string, without Markdown fences.";
+pub(crate) const DESCRIPTION: &str = "Run Python source using the supplied API. Call tools with await and keyword arguments. Only printed output and the last expression come back; filter and summarize data inside the script. Calls are real and effects are retained on failure. Each script starts fresh. Supply code in the code string, without Markdown fences, at most 1 MiB; write a larger file in parts.";
 
 /// The provider input schema of `run_script`.
 pub(crate) const INPUT_SCHEMA: &str = r##"{"type":"object","properties":{"code":{"type":"string","description":"Python source. An optional first line `# options: {\"timeout_ms\": n, \"max_output_bytes\": n}` bounds computing time (at most 120000) and kept output."}},"required":["code"],"additionalProperties":false}"##;

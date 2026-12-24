@@ -3,12 +3,13 @@ use crate::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
-pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-4");
+pub const BUILD_ID: &str = concat!(env!("CARGO_PKG_VERSION"), ":monty-275ef38d:frame-5");
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 32 * 1024;
 pub const MAX_TEXT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_PRINT_BYTES: u32 = 8 * 1024 * 1024;
-pub const MAX_SOURCE_BYTES: usize = 12 * 1024;
+/// Must equal `agent::MAX_SCRIPT_SOURCE_BYTES`, which the helper cannot link; the adapter checks it.
+pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 /// Levels of a storable value, the innermost scalar included; its stored form nests three times as deep.
 pub const MAX_STORED_LEVELS: usize = 40;
 

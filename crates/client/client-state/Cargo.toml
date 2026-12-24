@@ -21,6 +21,8 @@ integrity-base = { workspace = true }
 postcard = { workspace = true }
 # Reads tool-call arguments for the suggested allow-rule.
 serde_json = { workspace = true }
+# Reads the start of a script from its argument preview.
+json-base = { workspace = true }
 # Hex digits of invite keys and codes.
 serde-base = { workspace = true }
 

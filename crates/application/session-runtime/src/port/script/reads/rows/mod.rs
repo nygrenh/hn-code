@@ -55,7 +55,7 @@ impl Resources {
         Ok(rows)
     }
 
-    /// The first line of a script that is not a comment; empty when it is not stored inline.
+    /// The first line of a script that is not a comment; empty when its stored start has none.
     async fn first_line(&self, head: &CallHead) -> Result<String, agent::Error> {
         let row = timeout(self.deadline, self.db.tool_call(head.tool_call_id))
             .await
@@ -66,13 +66,12 @@ impl Resources {
 }
 
 fn code_line(row: &ToolCallRecord) -> Option<String> {
-    let ArgsContent::Inline(args) = &row.args else {
-        return None;
+    let args = match &row.args {
+        ArgsContent::Inline(args) => args.as_str(),
+        ArgsContent::Blob { preview, .. } => preview.as_str(),
     };
-    let args: serde_json::Value = serde_json::from_str(args.as_str()).ok()?;
-    let line = args
-        .get("code")?
-        .as_str()?
+    let code = json_base::string_start(args, "code")?;
+    let line = code
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with('#'))?;

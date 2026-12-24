@@ -137,6 +137,24 @@ pub enum ModelEvent {
     },
 }
 
+impl ModelEvent {
+    /// Bytes of reply text and tool arguments this event carries.
+    pub const fn text_bytes(&self) -> usize {
+        match self {
+            Self::TextDelta { text, .. } | Self::ThinkingDelta { text, .. } => text.len(),
+            Self::ToolArgsDelta { json, .. } => json.len(),
+            Self::BlockStart { .. }
+            | Self::ToolCallStart { .. }
+            | Self::ToolCallEnd { .. }
+            | Self::ToolCallCut
+            | Self::Served { .. }
+            | Self::ReplayState(_)
+            | Self::Usage(_)
+            | Self::Finish { .. } => 0,
+        }
+    }
+}
+
 /// Whether a provider needs earlier thinking blocks sent back.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ReasoningReplay {

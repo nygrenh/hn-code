@@ -2,8 +2,8 @@
 use crate::prelude::*;
 
 use client_state::view::{
-    AheadView, ChildSummaryView, SessionView, ToolCallState, ToolCallView, ToolStatus,
-    TranscriptEntry, TurnState, json_str_field,
+    AheadView, ChildSummaryView, ContentView, SessionView, ToolCallState, ToolCallView, ToolStatus,
+    TranscriptEntry, TurnState, json_str_field, json_str_start,
 };
 
 pub use pages::ScriptPages;
@@ -18,6 +18,39 @@ pub fn source_in(args: &str) -> Option<String> {
 /// The source of a script call; `None` when its arguments are not at hand.
 pub fn script_source(call: &ToolCallView) -> Option<String> {
     call.arg_str("code")
+}
+
+/// The start of a script's source; all of it when `args` are complete.
+pub fn source_start(args: &str) -> Option<String> {
+    json_str_start(args, "code")
+}
+
+/// The [`script_title`] of the script in `args`, which may be cut; empty when unreadable.
+pub fn title_in(args: &str) -> String {
+    source_start(args).map_or_else(String::new, |source| script_title(&source))
+}
+
+/// The title of a script call, also when only the start of its arguments is at hand.
+pub fn call_title(call: &ToolCallView) -> String {
+    let (ContentView::Inline(args) | ContentView::Blob { preview: args, .. }) = &call.args;
+    title_in(args)
+}
+
+/// The line of `call`'s source that `hint` names, and its text.
+///
+/// The text is empty when the line is past the part of a long script that is at hand.
+pub fn call_line(call: &ToolCallView, hint: u32) -> Option<(u32, String)> {
+    let ContentView::Blob { preview, .. } = &call.args else {
+        let source = script_source(call)?;
+        return script_line(&source, hint).map(|(line, text)| (line, text.to_owned()));
+    };
+    let start = source_start(preview).unwrap_or_default();
+    // The last line may be cut.
+    let known = start.rsplit_once('\n').map_or("", |(known, _)| known);
+    let line = hint.max(1);
+    let at = usize::try_from(line - 1).ok()?;
+    let text = known.lines().nth(at).unwrap_or_default().trim();
+    Some((line, text.to_owned()))
 }
 
 /// The line that says most about a script: its opening comment, else its first statement.
@@ -204,6 +237,29 @@ mod tests {
         assert_eq!(script_line(source, 0), Some((1, "a = 1")));
         assert_eq!(script_line(source, 900), Some((2, "await b()")));
         assert_eq!(script_line("", 1), None);
+    }
+
+    #[test]
+    fn a_cut_script_keeps_its_title_and_the_lines_at_hand() {
+        let mut call = crate::chat::tests::call("run_script", "");
+        call.args = ContentView::Blob {
+            blob: client_state::view::BlobRefView {
+                digest: client_state::re_exports::BlobDigest::of(b""),
+                size: 90_000,
+                media_type: "application/json".into(),
+            },
+            preview: r##"{"code":"# Write the guide\nawait tools.write(\ntext='cut \u00"##.into(),
+        };
+        assert_eq!(call_title(&call), "Write the guide");
+        assert_eq!(crate::tool_subject(&call), "Write the guide");
+        let line = |hint| call_line(&call, hint);
+        assert_eq!(line(2), Some((2, "await tools.write(".to_owned())));
+        // The cut line and the ones after it have no text.
+        assert_eq!(line(3), Some((3, String::new())));
+        assert_eq!(line(4000), Some((4000, String::new())));
+        call.args = ContentView::Inline(r#"{"code":"a = 1\nb = 2"}"#.into());
+        assert_eq!(call_line(&call, 9), Some((2, "b = 2".to_owned())));
+        assert_eq!(title_in("{"), "");
     }
 
     #[test]

@@ -70,11 +70,9 @@ fn running<'a>(l: Ctx, call: &ScriptRowView) -> Element<'a, Message> {
 }
 
 fn script(ahead: &AheadView) -> Option<String> {
-    // A long script's preview holds no readable title.
-    let source = client_present::source_in(&ahead.script.as_ref()?.args_preview);
-    let title = source.map(|source| client_present::script_title(&source));
+    let title = client_present::title_in(&ahead.script.as_ref()?.args_preview);
     let verb = client_present::tool_verb(client_present::ToolKind::Script, false);
-    let text = format!("{verb} {}", title.unwrap_or_default());
+    let text = format!("{verb} {}", title);
     Some(text.trim_end().to_owned())
 }
 

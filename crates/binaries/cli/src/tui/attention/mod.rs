@@ -101,10 +101,7 @@ pub(crate) fn script_origin(turn: &TurnView, call: &ToolCallView) -> Option<Scri
     else {
         return None;
     };
-    let line = line_hint.and_then(|hint| {
-        let source = client_present::script_source(turn.tool_call(*parent)?)?;
-        client_present::script_line(&source, hint).map(|(line, text)| (line, text.to_owned()))
-    });
+    let line = line_hint.and_then(|hint| client_present::call_line(turn.tool_call(*parent)?, hint));
     Some(ScriptOrigin::new(line))
 }
 

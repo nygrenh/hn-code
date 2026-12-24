@@ -22,6 +22,8 @@ exec = { workspace = true }
 futures-util = { workspace = true }
 # Logs a failed blob collection at open, which never fails the open.
 observe-base = { workspace = true }
+# Reads the start of a script from its argument preview.
+json-base = { workspace = true }
 runtime-base = { workspace = true }
 session = { workspace = true }
 # Exact floats: a stored value must re-encode to its own bytes.

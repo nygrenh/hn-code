@@ -127,8 +127,8 @@ Before policy decides, `Tool::prepare` rewrites a call's arguments to one form: 
 
 - **The system prompt does not depend on the mode.** A note tells the model its mode, in the first turn of the request and in each turn whose mode differs from the turn before. It grants nothing; `Policy` decides.
 - **Every turn keeps its notes.** A turn after a failed, stopped or interrupted one says how that one ended, in every later request too. The notes of a turn and the user's message form one user message, because some chat templates refuse two in a row.
-- **Each kind of text has a fixed limit.** How much of a long user message or a script's output is included never depends on the space left. A turn is included whole or not at all.
-- **A step that cannot go back exactly becomes text.** When a step came with a `ReplayState` and one of its calls was refused or omitted, or the state cannot be read, its calls and results are sent as a plain note instead of as tool calls. A step without such state keeps its tool calls; refused arguments are replaced by a placeholder.
+- **Each kind of text has a fixed limit.** How much of a long user message or a script's output is included never depends on the space left. The script itself goes back whole, also when its arguments are stored as a blob. A turn is included whole or not at all.
+- **A step that cannot go back exactly becomes text.** When a step came with a `ReplayState` and one of its calls was refused or omitted, or the state or a script cannot be read, its calls and results are sent as a plain note instead of as tool calls. A step without such state keeps its tool calls; the arguments of a refused call, and those of a script whose blob cannot be read, are replaced by a placeholder.
 
 ### Scripts
 
@@ -146,7 +146,7 @@ The model is offered one tool, `run_script`, which runs Python in the sandboxed 
 - **The host adds a form by itself** after a script that failed on its data, or printed nothing or an empty list, for at most two results it names. The master describes the stored text off its async threads within a fraction of a second, or not at all. This form shows only names, types and counts, never text values or numbers, because the script did not choose to show them; a field name can still come from the data. Its lines are marked, and it is left out after a denial or a stop, or when the summary has no room.
 - **Endings.** Stop, shutdown and the turn's deadline kill the helper, cancel reads and commands, and let a started file change finish. A steer message ends the script at its next call.
 
-`ScriptTool` (`hn-code-agent-script`) starts one helper process per script, found beside the master executable, with no environment, in the empty private `script-host/` directory. Its helper slots are shared by all sessions, first come first served, and separate from the command slots; a script that finds no slot in time reports so without having run anything. Computing time, memory, output and nesting are bounded. A script stuck in native code is killed after its computing time and a short grace.
+`ScriptTool` (`hn-code-agent-script`) starts one helper process per script, found beside the master executable, with no environment, in the empty private `script-host/` directory. Its helper slots are shared by all sessions, first come first served, and separate from the command slots; a script that finds no slot in time reports so without having run anything. Source size (`MAX_SCRIPT_SOURCE_BYTES`, counted without JSON escapes), computing time, memory, output and nesting are bounded. A script stuck in native code is killed after its computing time and a short grace.
 
 Master and helper compare a build identity before a script runs. When the helper is missing, or belongs to another build, the turn fails with an internal error that says to reinstall; no call has run. Once the helper is repaired the next turn works, without a master restart if only the helper was wrong.
 

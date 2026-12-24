@@ -81,6 +81,35 @@ fn transfer_requires_order_exact_length_and_final_marker() {
 }
 
 #[test]
+fn a_source_of_the_largest_size_transfers_in_chunks_and_one_byte_more_is_refused() {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut rx = TransferReceiver::default();
+    let source = vec![b'x'; MAX_SOURCE_BYTES];
+    rx.begin(
+        1,
+        TransferKind::Source,
+        source.len(),
+        source.len(),
+        deadline,
+    )
+    .expect("begin");
+    let chunks: Vec<_> = source.chunks(MAX_CHUNK_BYTES).collect();
+    let mut done = None;
+    for (index, chunk) in chunks.iter().enumerate() {
+        let last = index + 1 == chunks.len();
+        done = rx
+            .push(1, index * MAX_CHUNK_BYTES, chunk, last)
+            .expect("push");
+    }
+    assert!(done == Some((TransferKind::Source, source)));
+    let over = MAX_SOURCE_BYTES + 1;
+    assert!(
+        rx.begin(2, TransferKind::Source, over, over, deadline)
+            .is_err()
+    );
+}
+
+#[test]
 fn invalid_hello_closes_conversation() {
     let mut conversation = Conversation::new(ScriptId([7; 16]), "build".to_owned());
     let hello = frame(

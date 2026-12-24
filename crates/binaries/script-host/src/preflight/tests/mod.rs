@@ -6,7 +6,7 @@ use crate::prelude::*;
 
 fn findings(source: &str) -> String {
     let parsed = ruff_python_parser::parse_module(source).expect("parse");
-    super::check(source, &parsed)
+    super::check(source, &parsed, 2)
 }
 
 #[test]
@@ -17,6 +17,19 @@ fn module_return_is_located_in_characters() {
         "{text}"
     );
     assert_eq!(findings("def f():\n    return 1\n"), "");
+}
+
+#[test]
+fn only_the_first_findings_are_located_and_all_are_counted() {
+    let text = findings(&"return 1\n".repeat(4));
+    let places: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.split_once(": error").map(|(place, _)| place))
+        .collect();
+    assert_eq!(
+        places,
+        ["script.py:1:1", "script.py:2:1", "script.py", "script.py"]
+    );
 }
 
 #[test]

@@ -64,7 +64,7 @@ impl DelegatedTool for Script {
     }
 }
 
-/// Runs, in this order: `put`, `load`, `absent`, `read`, `refused`, `missing`, `list`, `unlisted`, `calls` in gathers of
+/// Runs, in this order: `put`, `load`, `absent`, `read`, `refused`, `missing`, `list`, `subjects`, `unlisted`, `calls` in gathers of
 /// `batch`, all of them `repeat` times, `fail`.
 async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, agent::Error> {
     let key = StoreKey::try_new("fixture")?;
@@ -100,6 +100,19 @@ async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, 
     }
     if code.get("list").is_some() {
         list(context).await?;
+    }
+    if code.get("subjects").is_some() {
+        for script in context
+            .reads()
+            .find_calls(agent::CallQuery {
+                tool: Some("run_script".to_owned()),
+                limit: 1,
+                ..agent::CallQuery::default()
+            })
+            .await?
+        {
+            context.output().print(&script.subject);
+        }
     }
     if let Some(id) = code.get("unlisted").and_then(Value::as_str) {
         let query = agent::CallQuery {

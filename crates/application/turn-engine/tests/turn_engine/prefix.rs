@@ -31,6 +31,10 @@ enum Round {
     Ghost,
     /// A call whose arguments are not JSON.
     Broken,
+    /// A script whose arguments are a blob, then a short one.
+    Long,
+    /// A script over the size limit.
+    Oversized,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -70,10 +74,12 @@ struct Plan {
 fn plan() -> impl Strategy<Value = Plan> {
     let mode = prop_oneof![Just(Mode::Agent), Just(Mode::Plan), Just(Mode::Ask)];
     let round = prop_oneof![
-        Just(Round::Reads),
-        Just(Round::Write),
-        Just(Round::Ghost),
-        Just(Round::Broken),
+        4 => Just(Round::Reads),
+        4 => Just(Round::Write),
+        4 => Just(Round::Ghost),
+        4 => Just(Round::Broken),
+        4 => Just(Round::Long),
+        1 => Just(Round::Oversized),
     ];
     let end = prop_oneof![
         3 => Just(End::Answer),
@@ -139,6 +145,12 @@ fn steps(round: Round, reasons: bool, caps: ProviderCaps) -> Vec<Step> {
         ]
         .concat(),
         Round::Broken => tool_steps("c1", "run_script", "{\"code\":"),
+        Round::Long => [
+            long_script("c1", 40_000),
+            script_steps("c2", &[("read", "{}")]),
+        ]
+        .concat(),
+        Round::Oversized => long_script("c1", agent::MAX_SCRIPT_SOURCE_BYTES + 1),
     };
     let mut steps = Vec::new();
     if reasons {
@@ -297,6 +309,7 @@ impl Session {
                 TurnState::Failed
             }
         };
+        self.blobs = port.state.lock().expect("lock").blobs.clone();
         self.turns.push(ended);
         self.requests.extend(provider.requests());
     }

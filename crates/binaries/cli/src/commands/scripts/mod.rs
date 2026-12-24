@@ -258,9 +258,7 @@ fn one_line(text: &str) -> String {
 }
 
 fn script_text(row: &ScriptRowView, known: bool) -> String {
-    let title = client_present::source_in(&row.args_preview)
-        .map(|source| client_present::script_title(&source))
-        .unwrap_or_default();
+    let title = client_present::title_in(&row.args_preview);
     let mut text = format!("{}  {}  {}", row.call_id, state_text(row), one_line(&title));
     if let Some(digest) = &row.child_digest {
         text.push_str(&format!("  ({})", client_present::call_count(digest.total)));

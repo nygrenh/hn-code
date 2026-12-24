@@ -219,9 +219,9 @@ pub trait TurnPort: Send + Sync {
     }
 
     /// Reads at most `max_bytes` from the start of `blob`, so the context can carry a
-    /// long user message or a round's replay state whole. `Ok(None)` means the blob is
-    /// not readable through this port; a message's preview then stands in and replay
-    /// state is left out. The default reads nothing.
+    /// long user message, a script or a round's replay state whole. `Ok(None)` means the
+    /// blob is not readable through this port; then a message's preview or a comment for the
+    /// script stands in, and replay state is left out. The default reads nothing.
     ///
     /// # Errors
     ///

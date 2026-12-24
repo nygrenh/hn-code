@@ -422,7 +422,7 @@ fn oversized_tool_arguments_are_an_invalid_response() {
     let delta = data_line(&format!(
         r#"{{"choices":[{{"delta":{{"tool_calls":[{{"id":"c","function":{{"name":"t","arguments":"{fragment}"}}}}]}}}}]}}"#
     ));
-    let stream = delta.repeat(5);
+    let stream = delta.repeat(agent::MAX_TOOL_ARGS_BYTES / fragment.len() + 1);
     assert_eq!(parse_str(&stream).1, Some(ErrorKind::InvalidResponse));
 }
 

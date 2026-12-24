@@ -451,3 +451,31 @@ async fn a_blob_replay_ignores_the_budget_and_an_unreadable_one_becomes_text() {
     let last = request.messages().last();
     assert!(matches!(last, Some(ChatMessage::User { text }) if text.contains("\nResult 1: ok")));
 }
+
+/// A provider could reject state that comes back without the exact script it belongs to.
+#[test]
+fn a_replay_state_goes_back_only_with_its_whole_script() {
+    let args = format!(r#"{{"code":"{}"}}"#, "x".repeat(20_000));
+    let digest = BlobDigest::of(args.as_bytes());
+    let mut view = view_with(inline_replay(FORMAT.as_str(), DETAILS));
+    view.turns[0].tool_calls[0].args = session::re_exports::ArgsContent::Blob {
+        blob: BlobRef {
+            digest,
+            size: args.len() as u64,
+            media_type: MediaType::new("application/json").expect("media type"),
+        },
+        preview: BoundedText::truncated(&args),
+    };
+    let mut cut = BlobTexts::new();
+    cut.insert(digest, args.chars().take(100).collect(), false);
+    for texts in [BlobTexts::new(), cut] {
+        // The step is plain text then.
+        assert!(assembled_replays(&view, REPLAY_CAPS, &texts).is_empty());
+    }
+    let mut whole = BlobTexts::new();
+    whole.insert(digest, args, true);
+    assert_eq!(
+        assembled_replays(&view, REPLAY_CAPS, &whole),
+        [Some(state(DETAILS))]
+    );
+}

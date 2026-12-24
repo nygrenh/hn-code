@@ -7,7 +7,7 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
-use agent::Effect;
+use agent::{ChatMessage, Effect};
 use serde_json::json;
 use session::re_exports::{Content, ToolStatus};
 use turn_engine::ContextBudget;
@@ -160,4 +160,45 @@ async fn a_script_finds_the_calls_of_a_turn_that_left_the_context() {
     let recorded = events(&handle).await;
     let listed = parents(&recorded)[1].output_preview.as_str();
     assert_eq!(listed, "script Ended(Ok) false\nread Ended(Ok) true 0\n");
+}
+
+/// The arguments are a blob then, so the next turn reads them from the disk.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_script_is_sent_back_exactly_after_a_restart_and_keeps_its_subject() {
+    let code = json!({"list": true, "text": "\"é\" line\n".repeat(20_000)});
+    let sent = json!({"code": code.to_string()}).to_string();
+    let scripts = vec![script_round("long", code), text_round("first")];
+    let mut harness = Harness::new(scripts, config(|_| {})).await;
+    harness.with_tools(vec![tool("read", Effect::ReadWorkspace, Act::Reply)]);
+    let (handle, _exit) = harness.start().await;
+    let first = enqueue(&handle, "one").await;
+    harness
+        .wait_item(first, |state| state == &ItemState::Succeeded)
+        .await;
+    harness.crash().await;
+
+    let (handle, _exit) = harness.start().await;
+    harness
+        .provider
+        .push(script_round("short", json!({"subjects": true})));
+    harness.provider.push(text_round("second"));
+    let second = enqueue(&handle, "two").await;
+    harness
+        .wait_item(second, |state| state == &ItemState::Succeeded)
+        .await;
+    let requests = harness.provider.requests.lock().expect("lock").clone();
+    assert_eq!(requests.len(), 4);
+    for request in requests.iter().skip(1) {
+        let args = request.messages().iter().find_map(|message| match message {
+            ChatMessage::Assistant { tool_calls, .. } => tool_calls.first(),
+            _ => None,
+        });
+        assert!(args.expect("the script").arguments().as_str() == sent);
+    }
+    let recorded = events(&handle).await;
+    let subject = parents(&recorded)[1].output_preview.as_str();
+    assert!(
+        subject.starts_with(r#"{"list":true,"text":"\"é\" line"#),
+        "{subject}"
+    );
 }

@@ -221,9 +221,7 @@ impl Calls {
     /// The panel as drawn; `None` when the script left the view.
     pub(crate) fn panel(&self, view: &SessionView) -> Option<CallsPanel> {
         let (_, call) = view.tool_call(self.script())?;
-        let title = client_present::script_source(call)
-            .map(|source| client_present::script_title(&source))
-            .unwrap_or_default();
+        let title = client_present::call_title(call);
         let panel = CallsPanel::new(format!("script calls: {title}"));
         let held = self.held();
         let failed = matches!(held.fetch, Fetch::Failed(_));

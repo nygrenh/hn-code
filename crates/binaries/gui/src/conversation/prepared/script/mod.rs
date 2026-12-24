@@ -57,10 +57,11 @@ pub(crate) fn cut(text: &str) -> String {
 impl ScriptFacts {
     pub(crate) fn of(turn: &TurnView, script: &ToolCallView) -> Self {
         let whole = client_present::script_source(script);
-        let source = whole.as_deref().unwrap_or(match &script.args {
-            ContentView::Inline(text) => text,
-            ContentView::Blob { preview, .. } => preview,
-        });
+        let (ContentView::Inline(args) | ContentView::Blob { preview: args, .. }) = &script.args;
+        let source = whole
+            .clone()
+            .or_else(|| client_present::source_start(args))
+            .unwrap_or_else(|| args.clone());
         let line = |origin: &ToolOrigin| {
             let ToolOrigin::Script {
                 line_hint: Some(hint),
@@ -106,10 +107,7 @@ impl ScriptFacts {
             })
             .collect();
         Self {
-            title: whole
-                .as_deref()
-                .map(client_present::script_title)
-                .unwrap_or_default(),
+            title: client_present::call_title(script),
             source: source.into(),
             cut: whole.is_none(),
             waiting,

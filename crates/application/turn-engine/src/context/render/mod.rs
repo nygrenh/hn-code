@@ -21,6 +21,12 @@ mod result;
 /// Most bytes of one user message the context carries; the rest is cut with a note.
 pub(crate) const MAX_USER_TEXT_BYTES: usize = 1024 * 1024;
 
+/// Stands in for a refused script; its result names the reason.
+const REFUSED_ARGS: &str = r##"{"code":"# refused invocation omitted"}"##;
+/// Stands in for a script that ran and whose stored text is gone.
+const UNREADABLE_ARGS: &str =
+    r##"{"code":"# this script ran, but its stored text could not be read"}"##;
+
 /// A rendered turn, or that it is too large.
 pub(super) enum Rendered {
     Messages(Vec<ChatMessage>),
@@ -36,6 +42,31 @@ pub(crate) fn is_exact(turn: &BranchTurn, round: u32) -> bool {
             && call.decision != session::ToolDecision::Delegated
     };
     !omits_calls(turn, round) && !turn.tool_calls.iter().any(|call| refused(&call))
+}
+
+/// The arguments of a call as the model made them; `None` when their blob is not loaded whole.
+fn exact_args<'a>(call: &'a ToolCallRecord, texts: &'a BlobTexts) -> Option<&'a str> {
+    match &call.args {
+        ArgsContent::Inline(text) => Some(text.as_str()),
+        ArgsContent::Blob { blob, .. } => match texts.get(blob.digest) {
+            Some((text, true)) => Some(text),
+            Some((_, false)) | None => None,
+        },
+    }
+}
+
+/// Whether the model sees the arguments of `call` again. Those of a refused call are left out,
+/// because its result says what was wrong.
+pub(crate) fn carries_args(call: &ToolCallRecord) -> bool {
+    call.origin.parent().is_none() && call.decision == session::ToolDecision::Delegated
+}
+
+/// Whether the arguments of every call that ran in `round` are at hand.
+pub(crate) fn has_args(turn: &BranchTurn, round: u32, texts: &BlobTexts) -> bool {
+    turn.tool_calls
+        .iter()
+        .filter(|call| call.round == round && carries_args(call))
+        .all(|call| exact_args(call, texts).is_some())
 }
 
 /// Whether calls the model made in `round` were never admitted.
@@ -99,7 +130,7 @@ pub(super) fn render_turn(
             }
             continue;
         }
-        let exact = is_exact(turn, round);
+        let exact = is_exact(turn, round) && has_args(turn, round, texts);
         let replay = if exact {
             round_replay(turn, round, caps.replay_format, texts)?
         } else {
@@ -114,7 +145,7 @@ pub(super) fn render_turn(
         }
         let requests = calls
             .iter()
-            .map(|call| tool_call(call))
+            .map(|call| tool_call(call, texts))
             .collect::<Result<Vec<_>, Error>>()?;
         let results: Vec<ChatMessage> = requests
             .iter()
@@ -286,7 +317,7 @@ fn round_replay(
         })
 }
 
-fn tool_call(call: &ToolCallRecord) -> Result<ToolCallRequest, Error> {
+fn tool_call(call: &ToolCallRecord, texts: &BlobTexts) -> Result<ToolCallRequest, Error> {
     let corrupt = |field| {
         move |source: agent::Error| {
             turn_engine_err!(
@@ -305,9 +336,10 @@ fn tool_call(call: &ToolCallRecord) -> Result<ToolCallRequest, Error> {
             "child in model replay"
         ));
     };
-    let args = match (&call.args, call.decision) {
-        (ArgsContent::Inline(text), session::ToolDecision::Delegated) => text.as_str(),
-        _ => r##"{"code":"# refused invocation omitted"}"##,
+    let args = if carries_args(call) {
+        exact_args(call, texts).unwrap_or(UNREADABLE_ARGS)
+    } else {
+        REFUSED_ARGS
     };
     Ok(ToolCallRequest::new(
         ProviderCallId::try_new(provider_call_id.as_str()).map_err(corrupt("provider_call_id"))?,

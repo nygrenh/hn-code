@@ -16,6 +16,9 @@ mod reader;
 /// Absolute bound of one body transfer in either direction.
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
 
+// Every source the engine accepts must fit its transfer to the helper.
+const _: () = assert!(frame::MAX_SOURCE_BYTES == agent::MAX_SCRIPT_SOURCE_BYTES);
+
 /// Speaks to one helper over a pair of pipes.
 #[derive(Debug)]
 pub(crate) struct Wire<R, W> {

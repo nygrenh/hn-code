@@ -35,12 +35,13 @@ const RESERVED: [&str; 9] = [
     "recent_calls",
 ];
 
-/// Returns located findings, one per line; empty when there are none.
-pub(crate) fn check(source: &str, parsed: &Parsed<ModModule>) -> String {
+/// Returns findings, one per line; empty when there are none. The first `located` say where.
+pub(crate) fn check(source: &str, parsed: &Parsed<ModModule>, located: usize) -> String {
     let names = Names::scan(source, parsed);
     let mut scan = Scan {
         source,
         names: &names,
+        located,
         depth: 0,
         findings: Vec::new(),
     };
@@ -65,6 +66,8 @@ fn position(source: &str, offset: TextSize) -> String {
 struct Scan<'a> {
     source: &'a str,
     names: &'a Names,
+    /// How many findings get a position; each one takes a scan of the source.
+    located: usize,
     /// Enclosing functions and classes; reserved names matter only at module level.
     depth: usize,
     findings: Vec<String>,
@@ -72,7 +75,11 @@ struct Scan<'a> {
 
 impl Scan<'_> {
     fn report(&mut self, range: TextRange, message: &str) {
-        let place = position(self.source, range.start());
+        let place = if self.findings.len() < self.located {
+            position(self.source, range.start())
+        } else {
+            SCRIPT.to_owned()
+        };
         self.findings.push(format!("{place}: error: {message}"));
     }
 

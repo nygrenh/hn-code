@@ -1,4 +1,4 @@
-//! Loaded texts of blob user messages, which the context carries instead of previews.
+//! Loaded texts of blobs, which the context carries instead of previews.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -16,7 +16,7 @@ struct Loaded {
     complete: bool,
 }
 
-/// Texts of blob user messages by digest. A missing digest renders as its preview.
+/// Blob texts by digest: messages, scripts, their outputs and replay states.
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct BlobTexts {
     texts: BTreeMap<BlobDigest, Loaded>,

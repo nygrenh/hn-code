@@ -40,11 +40,11 @@ pub use queue::{
     outbox_state, queue_phase, queue_preview, queue_row_text,
 };
 pub use script::{
-    ScriptPages, ahead_limits, args_unavailable, call_count, children_finished, deny_all,
-    fetching_args, fetching_source, in_flight, incomplete_args, incomplete_source, latest_child,
-    next_approval, running_ahead, runs_script, script_counts, script_line, script_source,
-    script_title, source_in, source_unavailable, steer_pending, waiting_ahead,
-    waiting_for_approval,
+    ScriptPages, ahead_limits, args_unavailable, call_count, call_line, call_title,
+    children_finished, deny_all, fetching_args, fetching_source, in_flight, incomplete_args,
+    incomplete_source, latest_child, next_approval, running_ahead, runs_script, script_counts,
+    script_line, script_source, script_title, source_in, source_start, source_unavailable,
+    steer_pending, title_in, waiting_ahead, waiting_for_approval,
 };
 pub use setup::{
     LaunchStep, StartBlock, address_label, change_model, checking_key, choose_another_folder,

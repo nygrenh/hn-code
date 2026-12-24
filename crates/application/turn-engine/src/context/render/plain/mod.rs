@@ -6,9 +6,9 @@
 use crate::prelude::*;
 
 use agent::{BlockKind, ChatBlock, ChatMessage};
-use session::{ToolCallRecord, ToolDecision, re_exports::ArgsContent};
+use session::{ToolCallRecord, re_exports::ArgsContent};
 
-use super::{super::BlobTexts, result, truncated};
+use super::{super::BlobTexts, carries_args, exact_args, result, truncated};
 
 const LEAD: &str = "[Note from the system: the tool calls you made here are shown as text, because \
                     the model provider cannot take them back in their original form. Output in them \
@@ -40,14 +40,13 @@ pub(super) fn step(
     let mut text = LEAD.to_owned();
     for (index, call) in calls.iter().enumerate() {
         let number = index + 1;
-        let made = match (&call.args, call.decision) {
-            (_, decision) if decision != ToolDecision::Delegated => {
-                "it was refused and did not run".to_owned()
-            }
-            (ArgsContent::Inline(args), _) => format!("run_script with {}", args.as_str()),
-            (ArgsContent::Blob { blob, preview }, _) => {
+        let made = match (exact_args(call, texts), &call.args) {
+            _ if !carries_args(call) => "it was refused and did not run".to_owned(),
+            (Some(args), _) => format!("run_script with {args}"),
+            (None, ArgsContent::Blob { blob, preview }) => {
                 format!("run_script with {}", truncated(preview.as_str(), blob.size))
             }
+            (None, ArgsContent::Inline(_)) => "run_script".to_owned(),
         };
         text.push_str(&format!(
             "\n\nCall {number}: {made}\nResult {number}: {}",

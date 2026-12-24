@@ -21,12 +21,13 @@ use hn_code_turn_engine::{
     run_turn,
 };
 use session::{
-    BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, MessageOrigin, MessageRecord,
-    Policy, RoundRecord, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord, TurnState,
+    BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, ContentPlacement, MessageOrigin,
+    MessageRecord, Policy, RoundRecord, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord,
+    TurnState, place_args,
     re_exports::{
         ApprovalId, ArgsContent, BlobDigest, BlobRef, BoundedText, Content, EventSeq, ItemId,
-        MessageId, Mode, ReplayBody, ReplayContent, SessionId, Timestamp, ToolCallId, ToolStatus,
-        TurnId, Usage,
+        MediaType, MessageId, Mode, ReplayBody, ReplayContent, SessionId, Timestamp, ToolCallId,
+        ToolStatus, TurnId, Usage,
     },
 };
 
@@ -247,6 +248,18 @@ pub fn script_steps(id: &str, calls: &[(&str, &str)]) -> Vec<Step> {
     let source = serde_json::to_string(calls).expect("source");
     let args = serde_json::json!({"code": source}).to_string();
     tool_steps(id, "run_script", &args)
+}
+
+/// A script of exactly `bytes` bytes that calls nothing.
+pub fn long_script(id: &str, bytes: usize) -> Vec<Step> {
+    let line = "# \"é\" \\ line\n";
+    let text = line.repeat(bytes / line.len());
+    let code = format!("{text}{}", "#".repeat(bytes - text.len()));
+    tool_steps(
+        id,
+        "run_script",
+        &serde_json::json!({"code": code}).to_string(),
+    )
 }
 
 pub fn tool_round(id: &str, name: &str) -> Vec<Step> {
@@ -637,6 +650,19 @@ impl FakePort {
                 decision,
                 environment,
             } => {
+                let stored = match place_args(args.as_str()) {
+                    ContentPlacement::Inline(stored) => stored,
+                    ContentPlacement::NeedsBlob { preview } => {
+                        let bytes = args.as_str().as_bytes().to_vec();
+                        let blob = BlobRef {
+                            digest: BlobDigest::of(&bytes),
+                            size: bytes.len() as u64,
+                            media_type: MediaType::new("text/plain").expect("media type"),
+                        };
+                        state.blobs.push((blob.digest, bytes));
+                        ArgsContent::Blob { blob, preview }
+                    }
+                };
                 current.tool_calls.push(ToolCallRecord {
                     tool_call_id: *tool_call,
                     turn_id: TURN,
@@ -644,7 +670,7 @@ impl FakePort {
                     origin: origin.clone(),
                     tool_name: BoundedText::new(tool_name.as_str()).expect("fits"),
                     effects: *effects,
-                    args: ArgsContent::Inline(BoundedText::truncated(args.as_str())),
+                    args: stored,
                     subject: subject.clone(),
                     args_digest: BlobDigest::of(args.as_str().as_bytes()),
                     args_size: args.as_str().len() as u64,

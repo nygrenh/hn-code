@@ -1,7 +1,7 @@
 //! Hostile computing: deep recursion and native work the interpreter cannot interrupt.
 use std::time::{Duration, Instant};
 
-use agent::{ScriptOptions, ToolStatus};
+use agent::{MAX_SCRIPT_SOURCE_BYTES, ScriptOptions, ToolStatus};
 
 use crate::support::{Engine, Plan, ok, run, run_with};
 
@@ -105,5 +105,38 @@ async fn cancelling_the_task_of_a_started_call_does_not_stop_the_call() {
         assert_eq!(outcome.status(), &ToolStatus::Ok, "{}", outcome.summary());
         assert!(engine.printed().contains("kept"), "{tool}");
         assert_eq!(engine.started().len(), 2, "{tool}: started once");
+    }
+}
+
+/// Models put whole files into a script, so the largest source is mostly one literal.
+#[tokio::test]
+async fn a_script_of_the_largest_size_hands_its_literal_over_whole() {
+    let start = "await tools.write(path='a', content='''";
+    let end = "''')\nprint('sent')\nraise ValueError('late')";
+    for line in ["one line of a document\n", "é漢\u{1f600} \\\" text\n"] {
+        let room = MAX_SCRIPT_SOURCE_BYTES - start.len() - end.len();
+        let text = line.repeat(room / line.len());
+        let pad = "-".repeat(room - text.len());
+        let code = format!("{start}{text}{pad}{end}");
+        assert_eq!(code.len(), MAX_SCRIPT_SOURCE_BYTES);
+        let engine = Engine::new(|_, _| ok(""));
+        let outcome = run(&engine, &code).await;
+        assert_eq!(engine.printed(), "sent\n");
+        let started = engine.started();
+        let args = started[0].strip_prefix("write ").expect("a write");
+        let args: serde_json::Value = serde_json::from_str(args).unwrap();
+        let sent = args["content"].as_str().unwrap();
+        assert!(sent == format!("{}{pad}", text.replace("\\\"", "\"")));
+        // The error behind the literal still names its line and shows it.
+        let line = code.lines().count();
+        let summary = outcome.summary();
+        assert!(
+            summary.contains(&format!("script.py:{line}:7: ValueError: late")),
+            "{summary}"
+        );
+        assert!(
+            summary.contains(&format!("{line} | raise ValueError('late')")),
+            "{summary}"
+        );
     }
 }

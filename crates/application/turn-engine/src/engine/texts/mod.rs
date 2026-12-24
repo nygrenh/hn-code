@@ -1,4 +1,4 @@
-//! Loads the text of blob user messages, script outputs and replay states for the context.
+//! Loads the blobs the context shows: user messages, scripts, their outputs and replay states.
 //! A fixed limit per kind bounds each text, so its rendering never depends on the space left.
 #![expect(
     unused_imports,
@@ -8,15 +8,18 @@ use crate::prelude::*;
 
 use session::{
     BranchTurn, BranchView,
-    re_exports::{BlobDigest, BlobRef, Content, ReplayBody},
+    re_exports::{ArgsContent, BlobDigest, BlobRef, Content, ReplayBody},
 };
 
-use agent::{MAX_CHAT_REQUEST_BYTES, MAX_REPLAY_STATE_BYTES, MAX_TOOL_PREVIEW_BYTES, ReplayFormat};
+use agent::{
+    MAX_CHAT_REQUEST_BYTES, MAX_REPLAY_STATE_BYTES, MAX_TOOL_ARGS_BYTES, MAX_TOOL_PREVIEW_BYTES,
+    ReplayFormat,
+};
 
 use super::{Halt, Run};
 use crate::{
     BlobTexts,
-    context::{MAX_USER_TEXT_BYTES, decode_prefix, is_exact, too_large},
+    context::{MAX_USER_TEXT_BYTES, carries_args, decode_prefix, has_args, is_exact, too_large},
 };
 
 /// A blob text read earlier in this turn: the longest prefix read, and whether it is all.
@@ -33,8 +36,12 @@ struct Wanted {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Kind {
-    /// Loads whole or not at all.
-    Replay,
+    /// The arguments of a script. Loads whole or not at all.
+    Args,
+    /// Loads whole or not at all, and only with every script of its round.
+    Replay {
+        round: u32,
+    },
     Message,
     Output,
 }
@@ -42,7 +49,8 @@ enum Kind {
 impl Kind {
     const fn limit(self) -> usize {
         match self {
-            Self::Replay => MAX_REPLAY_STATE_BYTES,
+            Self::Args => MAX_TOOL_ARGS_BYTES,
+            Self::Replay { .. } => MAX_REPLAY_STATE_BYTES,
             Self::Message => MAX_USER_TEXT_BYTES,
             Self::Output => MAX_TOOL_PREVIEW_BYTES,
         }
@@ -73,6 +81,11 @@ impl Run<'_> {
                     cut = index + 1;
                     break 'turns;
                 }
+                if let Kind::Replay { round } = wanted.kind
+                    && !has_args(turn, round, &texts)
+                {
+                    continue;
+                }
                 shown = shown.saturating_add(self.add(&mut texts, &wanted).await?);
                 if current && shown > MAX_CHAT_REQUEST_BYTES {
                     return Err(Halt::from_error(too_large(), &self.cancel));
@@ -88,7 +101,7 @@ impl Run<'_> {
     async fn add(&mut self, texts: &mut BlobTexts, wanted: &Wanted) -> Result<usize, Halt> {
         let Wanted { blob, kind } = wanted;
         let size = usize::try_from(blob.size).unwrap_or(usize::MAX);
-        let whole = *kind == Kind::Replay;
+        let whole = matches!(kind, Kind::Args | Kind::Replay { .. });
         if whole && size > kind.limit() {
             return Ok(0);
         }
@@ -142,7 +155,8 @@ impl Run<'_> {
     }
 }
 
-/// A turn's blobs to load, newest first. A replay state goes only with an exact round.
+/// A turn's blobs to load, each kind newest first. Scripts come before the replay states,
+/// which go only with an exact round.
 fn turn_blobs(
     turn: &BranchTurn,
     replay: Option<ReplayFormat>,
@@ -154,11 +168,23 @@ fn turn_blobs(
         match &state.body {
             ReplayBody::Blob(blob) if wanted => Some(Wanted {
                 blob: blob.clone(),
-                kind: Kind::Replay,
+                kind: Kind::Replay { round: round.round },
             }),
             ReplayBody::Blob(_) | ReplayBody::Inline(_) => None,
         }
     });
+    let scripts = turn
+        .tool_calls
+        .iter()
+        .rev()
+        .filter(|call| carries_args(call))
+        .filter_map(|call| match &call.args {
+            ArgsContent::Blob { blob, .. } => Some(Wanted {
+                blob: blob.clone(),
+                kind: Kind::Args,
+            }),
+            ArgsContent::Inline(_) => None,
+        });
     let messages = turn
         .messages
         .iter()
@@ -181,7 +207,7 @@ fn turn_blobs(
                 kind: Kind::Output,
             })
         });
-    replays.chain(messages).chain(script_outputs)
+    scripts.chain(replays).chain(messages).chain(script_outputs)
 }
 
 /// The longest prefix of `text` within `max` bytes, cut at a character boundary.

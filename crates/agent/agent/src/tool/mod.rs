@@ -40,7 +40,10 @@ mod subject;
 const MAX_TOOL_NAME_BYTES: usize = 64;
 
 /// Largest accepted argument text of one tool call, in bytes.
-pub const MAX_TOOL_ARGS_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_TOOL_ARGS_BYTES: usize = 8 * 1024 * 1024;
+
+// The largest script fits however a provider escapes it: one byte takes at most six.
+const _: () = assert!(MAX_TOOL_ARGS_BYTES > 6 * crate::MAX_SCRIPT_SOURCE_BYTES + 1024);
 
 /// A validated tool name.
 #[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]

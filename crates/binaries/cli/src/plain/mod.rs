@@ -76,8 +76,7 @@ fn script_line(turn: &TurnView, call: &ToolCallView) -> Option<u32> {
     else {
         return None;
     };
-    let source = client_present::script_source(turn.tool_call(*parent)?)?;
-    client_present::script_line(&source, *hint).map(|(line, _)| line)
+    client_present::call_line(turn.tool_call(*parent)?, *hint).map(|(line, _)| line)
 }
 
 fn prompt_line(

@@ -76,6 +76,7 @@ pub use tool::{
     ApprovalCardState, ApprovalResolution, ApprovalView, ChildSummaryView, DiffFileView,
     DiffSummaryView, LiveOutput, OutputTail, ToolCallState, ToolCallView, ToolResultView,
     WorkspaceActionResult, WorkspaceActionState, WorkspaceActionView, json_str_field,
+    json_str_start,
 };
 
 pub use work::{AttentionSummary, WorkStatus};

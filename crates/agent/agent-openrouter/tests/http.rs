@@ -465,3 +465,26 @@ async fn model_provider_reports_replay_capabilities() {
         Some(ReplayFormat::OpenRouterReasoningDetailsV1)
     );
 }
+
+/// A long script arrives in many small events, so the wire may carry far more than the reply.
+#[tokio::test]
+async fn wire_overhead_is_allowed_where_as_much_reply_text_is_not() {
+    const PART: usize = 7 * 1024 * 1024;
+    let end = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    let filler = "x".repeat(PART);
+    let overhead = format!(": {filler}\n\n").repeat(10) + end;
+    let server = serve(200, None, &overhead).await;
+    let router = provider(&server.base_url());
+    let items = collect(router.stream(request(), CancellationToken::new())).await;
+    assert!(matches!(items.last(), Some(Ok(ModelEvent::Finish { .. }))));
+
+    let text = format!(
+        "data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{filler}\"}}}}]}}\n\n"
+    );
+    let server = serve(200, None, &(text.repeat(10) + end)).await;
+    let router = provider(&server.base_url());
+    let items = collect(router.stream(request(), CancellationToken::new())).await;
+    let error = items.last().unwrap().as_ref().unwrap_err();
+    assert_eq!(error.kind(), agent::ErrorKind::InvalidResponse);
+    assert_eq!(error.message(), "reply is too large");
+}

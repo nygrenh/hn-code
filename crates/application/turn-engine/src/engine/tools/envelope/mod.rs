@@ -41,15 +41,14 @@ fn present<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(
 
 /// Validates the exact argument text. The error text teaches the model what to fix.
 pub(super) fn parse(args: &ToolArgs) -> Result<(ScriptSource, ScriptOptions), String> {
-    let json = args.as_str();
-    if json.len() > MAX_SCRIPT_SOURCE_BYTES {
+    let code = code(args.as_str())?;
+    if code.len() > MAX_SCRIPT_SOURCE_BYTES {
         return Err(format!(
-            "run_script arguments are {} bytes; the limit is {MAX_SCRIPT_SOURCE_BYTES} bytes \
-             including JSON escapes. Split the work into smaller scripts",
-            json.len()
+            "the script is {} bytes; the limit is {MAX_SCRIPT_SOURCE_BYTES} bytes. \
+             Write a large file in parts, one script per part",
+            code.len()
         ));
     }
-    let code = code(json)?;
     if let Some(index) = code.lines().position(|line| line.contains('\0')) {
         return Err(format!("line {}: remove the NUL character", index + 1));
     }
@@ -249,13 +248,42 @@ mod tests {
             let text = parse(&args).expect_err(json);
             assert!(text.contains(want), "{json}: {text}");
         }
-        // The bound covers the received text, escapes included.
-        let escaped = format!(
-            "{{\"code\":\"{}\"}}",
-            "\\n".repeat(MAX_SCRIPT_SOURCE_BYTES / 2)
+    }
+
+    /// A source of exactly `bytes` bytes that repeats `unit`, sent as `escaped`.
+    fn filled(unit: &str, escaped: &str, bytes: usize) -> ToolArgs {
+        const START: &str = "x = 1\n#";
+        let rest = bytes - START.len();
+        let (count, pad) = (rest / unit.len(), rest % unit.len());
+        let json = format!(
+            "{{\"code\":\"x = 1\\n#{}{}\"}}",
+            escaped.repeat(count),
+            "-".repeat(pad)
         );
-        let text = parse(&ToolArgs::try_new(escaped).expect("args fit")).expect_err("too large");
-        assert!(text.contains("12288 bytes"), "{text}");
+        ToolArgs::try_new(json).expect("args fit")
+    }
+
+    #[test]
+    fn the_limit_counts_the_decoded_source_however_it_is_escaped() {
+        for (unit, escaped) in [
+            ("a", "a"),
+            ("\\", "\\\\"),
+            ("a", "\\u0061"),
+            ("é", "é"),
+            ("é", "\\u00e9"),
+            ("\u{1f600}", "\\ud83d\\ude00"),
+        ] {
+            let fits = filled(unit, escaped, MAX_SCRIPT_SOURCE_BYTES);
+            let (source, _) = parse(&fits).expect(escaped);
+            assert_eq!(source.as_str().len(), MAX_SCRIPT_SOURCE_BYTES);
+            assert!(source.as_str().contains(unit));
+            let over = filled(unit, escaped, MAX_SCRIPT_SOURCE_BYTES + 1);
+            assert_eq!(
+                parse(&over).expect_err(escaped),
+                "the script is 1048577 bytes; the limit is 1048576 bytes. \
+                 Write a large file in parts, one script per part"
+            );
+        }
     }
 
     #[test]

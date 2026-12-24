@@ -12,7 +12,7 @@ use session::{BranchView, re_exports::TurnId};
 use render::{Rendered, message_bytes, render_turn};
 
 pub use parent::{CutOff, ParentEnd};
-pub(crate) use render::{MAX_USER_TEXT_BYTES, is_exact};
+pub(crate) use render::{MAX_USER_TEXT_BYTES, carries_args, has_args, is_exact};
 pub use texts::BlobTexts;
 pub(crate) use texts::decode_prefix;
 
@@ -99,7 +99,7 @@ pub struct ContextInput<'a> {
     pub caps: ProviderCaps,
     /// The budget.
     pub budget: ContextBudget,
-    /// Loaded texts of blob user messages; others render as their preview.
+    /// Loaded texts of blobs. A message without one renders as its preview, a script as a comment.
     pub blob_texts: &'a BlobTexts,
     /// How the parent of a turn ended, by that turn. One missing here is read from `view`.
     pub parents: &'a BTreeMap<TurnId, ParentEnd>,
