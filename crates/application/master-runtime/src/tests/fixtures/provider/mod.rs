@@ -16,6 +16,7 @@ use agent::{
 };
 use catalog::{ModelProfile, ProviderKind};
 use key_store::ProviderSecret;
+use tokio::sync::Semaphore;
 
 use crate::ModelProviderFactory;
 
@@ -23,6 +24,8 @@ use crate::ModelProviderFactory;
 #[derive(Clone, Debug)]
 pub(crate) enum Step {
     Event(ModelEvent),
+    /// Pauses the stream until the gate has a permit.
+    Hold(Arc<Semaphore>),
     Hang,
 }
 
@@ -45,6 +48,14 @@ pub(crate) fn text_round(body: &str) -> Vec<Step> {
             reason: FinishReason::EndTurn,
         }),
     ]
+}
+
+/// A [`text_round`] that keeps its block open after the text until `release` has a permit.
+pub(crate) fn held_text_round(body: &str, release: &Arc<Semaphore>) -> Vec<Step> {
+    let mut steps = text_round(body);
+    // After the block start and its text.
+    steps.insert(2, Step::Hold(Arc::clone(release)));
+    steps
 }
 
 pub(crate) fn hanging_round() -> Vec<Step> {
@@ -80,9 +91,12 @@ impl ModelProvider for FakeProvider {
         Box::pin(futures_util::stream::unfold(
             steps.into_iter(),
             |mut steps| async move {
-                match steps.next()? {
-                    Step::Event(event) => Some((Ok(event), steps)),
-                    Step::Hang => std::future::pending().await,
+                loop {
+                    match steps.next()? {
+                        Step::Event(event) => return Some((Ok(event), steps)),
+                        Step::Hold(gate) => drop(gate.acquire().await.expect("gate")),
+                        Step::Hang => std::future::pending().await,
+                    }
                 }
             },
         ))

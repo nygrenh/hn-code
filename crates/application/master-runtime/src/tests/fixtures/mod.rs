@@ -33,7 +33,7 @@ use crate::{
 };
 
 pub(crate) use environment::{FakeStore, environment_id, source_id};
-pub(crate) use provider::{FakeFactory, Step, hanging_round, text_round};
+pub(crate) use provider::{FakeFactory, Step, hanging_round, held_text_round, text_round};
 pub(crate) use tool::{LingeringTool, ProcessTool, script_round, tool_round};
 pub(crate) use workspace::{FakeExecutor, FakeTracker, FsSpoolsFactory};
 

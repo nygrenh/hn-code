@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::{
     fs,
     io::{Seek, SeekFrom, Write},
-    sync::atomic::Ordering,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -15,12 +15,15 @@ use catalog::{
 use id_base::SessionId;
 use session::SessionEvent;
 use session_runtime::{DeltaMode, EventCursor, SubscribeRequest, SubscriptionItem};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::{
+    sync::Semaphore,
+    time::{Instant, sleep, timeout},
+};
 use work_queue::{Effects, InterruptReason, ItemState};
 
 use super::fixtures::{
-    Env, WAIT, add_profile, config, create, enqueue, hanging_round, register, shutdown, text_round,
-    wait_for,
+    Env, WAIT, add_profile, config, create, enqueue, hanging_round, held_text_round, register,
+    shutdown, text_round, wait_for,
 };
 use crate::{MasterRuntime, SessionSubscription};
 
@@ -43,7 +46,9 @@ async fn next(subscription: &mut SessionSubscription) -> SubscriptionItem {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_runs_through_the_runtime_and_streams_to_a_subscriber() {
-    let env = Env::new(vec![text_round("hello from the fake")]);
+    // A completed block drops unread deltas, so the round stays open until they arrive.
+    let release = Arc::new(Semaphore::new(0));
+    let env = Env::new(vec![held_text_round("hello from the fake", &release)]);
     let runtime = env.start().await;
     let project = register(&runtime, &env).await;
     let profile = add_profile(&runtime, "fake", None).await;
@@ -67,7 +72,12 @@ async fn a_turn_runs_through_the_runtime_and_streams_to_a_subscriber() {
     let (mut streamed, mut finished) = (String::new(), false);
     while !finished {
         match next(&mut subscription).await {
-            SubscriptionItem::BlockDelta { text, .. } => streamed.push_str(&text),
+            SubscriptionItem::BlockDelta { text, .. } => {
+                streamed.push_str(&text);
+                if streamed == "hello from the fake" {
+                    release.add_permits(1);
+                }
+            }
             SubscriptionItem::Events(records) => {
                 for record in records {
                     let body = record.record().decode_body().expect("known kind");
