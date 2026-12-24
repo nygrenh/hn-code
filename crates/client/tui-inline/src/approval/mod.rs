@@ -158,6 +158,12 @@ impl ApprovalRequest {
             .filter(|proposal| proposal.is_shown())
     }
 
+    /// Whether the change is still being read; nobody approves what they have not seen.
+    fn unseen(&self) -> bool {
+        self.shown_proposal()
+            .is_some_and(|proposal| proposal.diff().is_none())
+    }
+
     /// Why a call that changes a file shows its new text and not a diff.
     fn no_diff(&self) -> Option<&'static str> {
         match &self.proposal {
@@ -169,8 +175,9 @@ impl ApprovalRequest {
     /// Rows under the question: whether it is complete, where it comes from, how many wait.
     fn notes(&self, wrap: WrapWidth) -> Vec<Row> {
         let change = match self.shown_proposal() {
+            // First, since it is why the prompt cannot approve yet.
             Some(proposal) if proposal.diff().is_none() => {
-                Some(format!("{}. {}", proposal.headline(), reading_change()))
+                Some(format!("{}\n{}", reading_change(), proposal.headline()))
             }
             Some(proposal) => Some(proposal.headline().to_owned()),
             // A cut preview is not the new text; its own note follows.
@@ -278,11 +285,11 @@ enum Stage {
 /// An approval prompt with its own reason editor.
 ///
 /// Choosing: `a`/`y` approves, `r` approves and remembers (when offered),
-/// `d`/`n` asks for a deny reason, Tab shows the next waiting request and `x`
-/// refuses every waiting call of the same script (when offered). Up, Down, Space, Home
-/// and End move a diff that does not fit. In the reason editor Enter denies and Esc
-/// goes back. After an answer the prompt shows it was sent until the view
-/// resolves the approval.
+/// neither while the proposed change is still being read. `d`/`n` asks for a deny
+/// reason, Tab shows the next waiting request and `x` refuses every waiting call of
+/// the same script (when offered). Up, Down, Space, Home and End move a diff that does
+/// not fit. In the reason editor Enter denies and Esc goes back. After an answer the
+/// prompt shows it was sent until the view resolves the approval.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApprovalPrompt {
     request: ApprovalRequest,
@@ -354,6 +361,7 @@ impl ApprovalPrompt {
             }
             (Stage::Choosing, PromptKey::Key(ComposerKey::Char(ch))) => {
                 match ch.to_ascii_lowercase() {
+                    'a' | 'y' | 'r' if self.request.unseen() => PromptAction::Edited,
                     'a' | 'y' => self.answer(PromptAction::Approve { remember: false }),
                     'r' if self.request.remember.is_some() => {
                         self.answer(PromptAction::Approve { remember: true })
@@ -438,8 +446,13 @@ impl ApprovalPrompt {
         let request = &self.request;
         let hint = match &self.stage {
             Stage::Choosing => {
-                let mut hint = String::from("a approve   d deny");
-                if let Some(rule) = &request.remember {
+                let approves = !request.unseen();
+                let mut hint = String::from(if approves {
+                    "a approve   d deny"
+                } else {
+                    "d deny"
+                });
+                if let Some(rule) = request.remember.as_ref().filter(|_| approves) {
                     hint.push_str(&format!("   r approve and remember {rule}"));
                 }
                 if request.queue.is_some() {
@@ -472,6 +485,10 @@ impl ApprovalPrompt {
     pub(crate) fn layout(&self, width: u16, max_rows: usize) -> (Vec<Row>, Option<(usize, usize)>) {
         let wrap = WrapWidth::Columns(width);
         let request = &self.request;
+        if max_rows == 1 && matches!(self.stage, Stage::Choosing) && request.unseen() {
+            let text = format!("? {}", reading_change());
+            return (vec![Row::truncated(&text, RowStyle::Bold, wrap)], None);
+        }
         let mut rows = self.head(wrap, max_rows);
         let mut cursor = None;
         if let Stage::Reason(editor) = &self.stage {

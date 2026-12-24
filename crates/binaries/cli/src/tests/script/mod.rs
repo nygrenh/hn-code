@@ -6,11 +6,11 @@ use std::sync::Arc;
 use client_state::re_exports::{ApprovalId, BlobDigest, Timestamp, ToolCallId, ToolOrigin};
 use client_state::view::{
     AheadApproval, AheadView, BlobChunkView, BlobRefView, ContentView, DiffFileView,
-    DiffSummaryView, FileChange, IntentId, IntentReply, ReadRequest, SessionView, ToolArgsOf,
-    ToolArgsView, ToolCallState, ToolCallView, ToolStatus,
+    DiffSummaryView, FileChange, IntentFailure, IntentId, IntentReply, IntentStatus, ReadRequest,
+    SessionView, ToolArgsOf, ToolArgsView, ToolCallState, ToolCallView, ToolStatus,
 };
 
-use tui_inline::ChangeState;
+use tui_inline::{ApprovalPrompt, ChangeState, ComposerKey, PromptAction, PromptKey};
 
 use super::transcript::{running, tool_call, view, with_tool};
 use crate::plain::{JsonSink, PlainSink};
@@ -306,6 +306,50 @@ fn an_unreadable_diff_makes_way_for_the_arguments() {
     assert!(read.failed(), "so that a reconnect tries the diff again");
     let (offline, next) = ArgsRead::start(session, &inline, None).unwrap();
     assert!(next.is_none() && offline.failed());
+}
+
+#[test]
+fn a_change_whose_read_is_lost_can_be_approved_again() {
+    let session = waiting().session;
+    let shown = |call: &ToolCallView, read: &ArgsRead| {
+        let view = with_tool(view(&[], running()), call.clone());
+        let request = pending_approval(&view, None, Some(read)).unwrap().request;
+        let mut prompt = ApprovalPrompt::new(request);
+        let action = prompt.apply(PromptKey::Key(ComposerKey::Char('a')));
+        action == PromptAction::Approve { remember: false }
+    };
+    let failed = |failure| Some(IntentStatus::Failed(failure));
+    for lost in [
+        failed(IntentFailure::ConnectionLost),
+        failed(IntentFailure::Timeout),
+        failed(IntentFailure::NotConnected),
+        Some(IntentStatus::Completed(IntentReply::Done)),
+        // The event with the answer was missed.
+        None,
+    ] {
+        for call in [tool_call(false), long_call(r#"{"path":"a.txt"}"#)] {
+            let call = proposing(call);
+            let (mut read, _) = ArgsRead::start(session, &call, Some(30)).unwrap();
+            assert!(read.settle(&IntentStatus::Queued).is_none());
+            assert!(!shown(&call, &read), "nobody has seen the change");
+            let _args = match &lost {
+                Some(status) => read.settle(status),
+                None => read.missed(),
+            };
+            assert_eq!(read.change(), Some(&ChangeState::Unreadable), "{lost:?}");
+            assert!(shown(&call, &read), "{lost:?}");
+        }
+    }
+}
+
+#[test]
+fn missed_events_leave_a_finished_read_alone() {
+    let session = waiting().session;
+    let call = proposing(child(2, None));
+    let (mut read, _) = ArgsRead::start(session, &call, Some(4_096)).unwrap();
+    assert!(read.push(&chunk(0, DIFF)).is_none());
+    assert!(read.missed().is_none());
+    assert!(matches!(read.change(), Some(ChangeState::Ready(_))));
 }
 
 #[test]

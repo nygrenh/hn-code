@@ -459,6 +459,30 @@ fn a_wrong_or_failed_source_keeps_the_preview_and_can_be_read_again() {
 }
 
 #[test]
+fn a_source_whose_reply_was_missed_can_be_read_again() {
+    let (mut app, recorder, session, script) = gathering(false);
+    let key = (session, script);
+    let args = long_script(&mut app, script);
+    let (id, ..) = source_reads(&recorder)[0];
+    drop(app.update(Message::EventsMissed));
+    let late = BlobChunkView {
+        digest: BlobDigest::of(args.as_bytes()),
+        offset: 0,
+        total_size: args.len() as u64,
+        data: args.clone().into_bytes(),
+        last: true,
+    };
+    answer(
+        &mut app,
+        id,
+        IntentStatus::Completed(IntentReply::BlobChunk(late)),
+    );
+    assert!(matches!(app.scripts.source(key), Some(Source::Failed)));
+    drop(app.update(Message::Script(ScriptMsg::ReadSource(key))));
+    assert_eq!(source_reads(&recorder).len(), 1);
+}
+
+#[test]
 fn an_approval_ahead_of_replay_can_only_be_refused() {
     let (mut app, recorder, session, _) = gathering(false);
     let ahead = AheadApproval {

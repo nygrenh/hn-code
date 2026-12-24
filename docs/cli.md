@@ -469,7 +469,7 @@ hn-code approve <session> <approval> [--remember TOOL:EFFECT[:MATCHER]]
 hn-code deny <session> <approval> [--reason <text>]
 ```
 
-`hn-code approvals` lists pending approvals of every session, or of one session with `--session`; `--recent` adds recently resolved ones, and `--before` continues a long listing. Large arguments are listed as a preview; `--full` reads them completely. `--remember` approves and adds a session allow-rule:
+`hn-code approvals` lists pending approvals of every session, or of one session with `--session`; `--recent` adds recently resolved ones, and `--before` continues a long listing. Large arguments are listed as a preview; `--full` reads them completely and also prints the diff of each proposed change. With `--json`, `proposed_diff` holds the changed files and line counts, and with `--full` its `text`; it is `null` when the call has no stored diff. `--remember` approves and adds a session allow-rule:
 
 - `TOOL`: a tool name or `*`.
 - `EFFECT`: `write_workspace` or `run_process`.
@@ -563,10 +563,11 @@ The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|def
 
 While an approval waits, a prompt takes the composer's place:
 
-- `a` or `y`: approve.
+- `a` or `y`: approve. Neither these nor `r` work while the proposed change is still being read.
 - `r`: approve and remember the suggested allow-rule shown in the hint (only when one is offered).
 - `x`: deny every waiting call of the same script (only when a script asks).
 - Tab: show the next waiting approval.
+- `↑`, `↓`, Space, Home and End: move through a diff that does not fit.
 - `d` or `n`: deny; type a reason for the model, then Enter to deny or Esc to go back.
 - Esc outside the reason editor stops the running turn.
 

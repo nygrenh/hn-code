@@ -52,6 +52,7 @@ impl App {
                     | Message::CloseShutdownFinished { .. }
                     | Message::CloseConsent { .. }
                     | Message::Snapshot(_)
+                    | Message::EventsMissed
                     | Message::RuntimeStopped
                     | Message::Started(_)
                     | Message::UiStateSaved(_)
@@ -94,6 +95,7 @@ impl App {
                 self.exact_observe(*id, status),
                 self.source_observe(*id, status),
             ]),
+            Message::EventsMissed => self.reads_missed(),
             _ => Task::none(),
         };
         let task = self.update_inner(message);
@@ -264,6 +266,7 @@ impl App {
                 }
                 return self.connection_producers_settled();
             }
+            Message::EventsMissed => self.approvals_sync(),
             Message::Snapshot(model) => {
                 crate::perf::count(|c| c.snapshots_applied += 1);
                 let previous = std::sync::Arc::clone(&self.model);

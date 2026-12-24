@@ -11,8 +11,8 @@ use std::sync::Arc;
 use client_present::ProposedChange;
 use client_state::re_exports::{ApprovalId, SessionId};
 use client_state::view::{
-    BlobText, BlobTextStep, ContentView, DiffSummaryView, IntentId, IntentReply, Q, ReadRequest,
-    ToolArgsOf, ToolArgsText, ToolCallView,
+    BlobText, BlobTextStep, ContentView, DiffSummaryView, IntentId, IntentReply, IntentStatus, Q,
+    ReadRequest, ToolArgsOf, ToolArgsText, ToolCallView,
 };
 use tui_inline::ChangeState;
 
@@ -155,6 +155,24 @@ impl ArgsRead {
         );
         self.state = ReadState::Failed;
         if diff { self.without_diff() } else { None }
+    }
+
+    /// Takes what became of the read in flight; returns the next one.
+    pub(crate) fn settle(&mut self, status: &IntentStatus) -> Option<ReadRequest> {
+        match status {
+            IntentStatus::Completed(reply) => self.push(reply),
+            IntentStatus::Failed(_) | IntentStatus::Conflict(_) => self.fail(),
+            IntentStatus::Queued | IntentStatus::Uncertain => None,
+        }
+    }
+
+    /// Ends a read whose answer may be among missed events, so that it never waits forever.
+    pub(crate) fn missed(&mut self) -> Option<ReadRequest> {
+        if matches!(self.state, ReadState::Reading { .. }) {
+            self.fail()
+        } else {
+            None
+        }
     }
 
     /// Whether something could not be read.

@@ -114,6 +114,8 @@ pub(crate) enum Message {
     Started(Result<Live, Arc<Error>>),
     /// A newer merged snapshot; replaces the model.
     Snapshot(Arc<Model>),
+    /// Events were dropped before they reached the UI; replies may be among them.
+    EventsMissed,
     /// An event of the client core.
     Client(ClientEvent),
     /// A runtime problem worth showing.

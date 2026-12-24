@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use client_present::ProposedChange;
 use client_state::view::{
-    BlobTextStep, DiffSummaryView, Intent, IntentId, IntentStatus, json_str_field,
+    BlobTextStep, DiffSummaryView, Intent, IntentFailure, IntentId, IntentStatus, json_str_field,
 };
 use iced::Task;
 
@@ -233,6 +233,31 @@ impl App {
             // Neither a diff nor arguments are ever empty.
             BlobTextStep::Done(_) => Err(gui_err!(Runtime, "nothing to read")),
         }
+    }
+
+    /// Ends the reads whose replies may be among missed events, as if the connection was lost.
+    pub(crate) fn reads_missed(&mut self) -> Task<Message> {
+        let lost = IntentStatus::Failed(IntentFailure::ConnectionLost);
+        let cards = self.approvals.exact.values().filter_map(|exact| {
+            let Exact::Reading { intent, .. } = exact else {
+                return None;
+            };
+            Some(*intent)
+        });
+        // Collected first: a card may start another read in place of the lost one.
+        let cards: Vec<_> = cards.collect();
+        let sources: Vec<_> = self.scripts.reading().collect();
+        let mut tasks: Vec<_> = Vec::new();
+        for id in cards {
+            tasks.push(self.exact_observe(id, &lost));
+        }
+        for id in sources {
+            tasks.push(self.source_observe(id, &lost));
+        }
+        if let Some(id) = self.layers.queue_edit().and_then(|edit| edit.waiting()) {
+            self.edit_observe(id, &lost);
+        }
+        Task::batch(tasks)
     }
 
     /// Takes the range a read returned, then asks for the next or parses the whole.

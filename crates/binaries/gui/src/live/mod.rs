@@ -17,7 +17,7 @@ use key_store::FileKeyStore;
 
 pub(crate) use feed::feed;
 
-mod feed;
+pub(crate) mod feed;
 mod pace;
 pub(crate) mod prepare;
 mod snapshot;

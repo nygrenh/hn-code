@@ -76,7 +76,7 @@ impl Editing {
         self.loaded && self.saving.is_none()
     }
 
-    #[cfg(test)]
+    /// The read of the message in flight.
     pub(crate) fn waiting(&self) -> Option<IntentId> {
         self.blob.as_ref().map(|(id, _)| *id)
     }
@@ -227,7 +227,7 @@ impl App {
         self.edit_result(result);
     }
 
-    pub(super) fn edit_observe(&mut self, id: IntentId, status: &IntentStatus) {
+    pub(crate) fn edit_observe(&mut self, id: IntentId, status: &IntentStatus) {
         let Some(editing) = self.layers.queue_edit_mut() else {
             return;
         };

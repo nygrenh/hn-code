@@ -167,6 +167,31 @@ fn a_blob_message_is_read_in_chunks_and_saved_whole() {
 }
 
 #[test]
+fn a_missed_reply_ends_the_read_of_a_message() {
+    let (mut app, recorder) = with_queue(three);
+    let t = target(&app, 2);
+    act(&mut app, QueueMsg::Edit(t));
+    recorder.take();
+    let blob = BlobRefView {
+        digest: BlobDigest::of(b"text"),
+        size: 4,
+        media_type: "text/markdown".into(),
+    };
+    let preview = String::from("te");
+    let status = detail(&app, 5, ContentView::Blob { blob, preview });
+    answer(&mut app, status);
+    assert!(app.layers.queue_edit().unwrap().waiting().is_some());
+    drop(app.update(Message::EventsMissed));
+    let editing = app.layers.queue_edit().unwrap();
+    assert!(!editing.ready() && editing.waiting().is_none());
+    let issue = editing.issue.as_ref().unwrap().text();
+    assert!(
+        issue.starts_with("The message could not be read"),
+        "{issue}"
+    );
+}
+
+#[test]
 fn a_failed_read_is_shown_and_nothing_can_be_saved() {
     let (mut app, recorder) = with_queue(three);
     let t = target(&app, 2);

@@ -11,8 +11,12 @@ use client_state::view::{
     ToolArgsOf, ToolArgsView, ToolCallView, TranscriptEntry,
 };
 
+use client_runtime::RuntimeEvent;
+
 use crate::app::{App, CommandId, Message};
 use crate::approvals::{ApprovalMsg, Exact, ExactArgs, Key, allow_id};
+
+use crate::live::feed::tests::relayed;
 
 use super::super::{Recorder, connected, pending_approval};
 use super::{respond, send};
@@ -206,4 +210,66 @@ fn a_diff_that_does_not_add_up_falls_back_to_reading_the_arguments() {
         respond(&recorder.take()).is_empty(),
         "neither could be read"
     );
+}
+
+/// Applies what the feed makes of a gap and a late `reply` to `id`.
+async fn miss_then_answer(app: &mut App, id: IntentId, reply: IntentReply) {
+    let late = ClientEvent::Intent {
+        id,
+        status: IntentStatus::Completed(reply),
+        action: None,
+    };
+    let events = [
+        RuntimeEvent::Resync { missed: 1 },
+        RuntimeEvent::Client(late),
+    ];
+    for message in relayed(events).await {
+        // The scripted runtime knows no sessions; the app keeps its own.
+        if !matches!(message, Message::Snapshot(_)) {
+            drop(app.update(message));
+        }
+    }
+}
+
+/// The complete diff as one reply.
+fn whole_diff() -> IntentReply {
+    IntentReply::BlobChunk(BlobChunkView {
+        digest: BlobDigest::of(DIFF.as_bytes()),
+        offset: 0,
+        total_size: DIFF.len() as u64,
+        data: DIFF.as_bytes().to_vec(),
+        last: true,
+    })
+}
+
+#[tokio::test]
+async fn a_missed_diff_leaves_the_new_text_and_another_try() {
+    let (mut app, recorder, key) = proposing(false);
+    let (id, ..) = diff_reads(&recorder)[0];
+    miss_then_answer(&mut app, id, whole_diff()).await;
+    assert!(
+        matches!(app.approvals.exact(key), Some(Exact::Failed)),
+        "the late reply changes nothing"
+    );
+    drop(app.view());
+    send(&mut app, ApprovalMsg::ReadExact(key));
+    let (again, ..) = diff_reads(&recorder)[0];
+    assert_ne!(again, id);
+    miss_then_answer(&mut app, id, whole_diff()).await;
+    send(&mut app, ApprovalMsg::Approve(key));
+    assert_eq!(respond(&recorder.take()).len(), 1);
+}
+
+#[tokio::test]
+async fn missed_long_arguments_end_the_wait_as_well() {
+    let (mut app, recorder, key) = proposing(true);
+    let (id, ..) = diff_reads(&recorder)[0];
+    miss_then_answer(&mut app, id, whole_diff()).await;
+    // The arguments are read in place of the diff; that read can be missed too.
+    let id = args_reads(&recorder)[0];
+    miss_then_answer(&mut app, id, IntentReply::Done).await;
+    assert!(matches!(app.approvals.exact(key), Some(Exact::Failed)));
+    drop(app.view());
+    send(&mut app, ApprovalMsg::ReadExact(key));
+    assert_eq!(diff_reads(&recorder).len(), 1, "it can be tried again");
 }

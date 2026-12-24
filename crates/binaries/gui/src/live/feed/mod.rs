@@ -116,25 +116,46 @@ fn event_message(
 pub(crate) fn feed(live: &Live) -> impl Stream<Item = Message> + use<> {
     let handle = live.handle().clone();
     let events = live.take_first_events();
-    iced::stream::channel(BUFFER, async move |mut out: mpsc::Sender<Message>| {
+    iced::stream::channel(BUFFER, async move |out: mpsc::Sender<Message>| {
         let latest = handle.clone();
-        let mut pacer = Pacer::new(handle, events, only_announces);
-        let mut preparer = Preparer::default();
-        loop {
-            let message = match pacer.next().await {
-                Step::State(snapshot) => snapshot_message(&mut preparer, snapshot),
-                Step::Event(event) => {
-                    match event_message(&mut preparer, event, latest.snapshot()) {
-                        Some(message) => message,
-                        None => continue,
-                    }
-                }
-                Step::Stopped => Message::RuntimeStopped,
-            };
-            let stopped = matches!(message, Message::RuntimeStopped);
-            if out.send(message).await.is_err() || stopped {
-                return;
-            }
-        }
+        let pacer = Pacer::new(handle, events, only_announces);
+        forward(pacer, move || latest.snapshot(), out).await;
     })
 }
+
+/// Sends what `pacer` yields as messages until the runtime or the reader stops.
+async fn forward<P, E>(
+    mut pacer: Pacer<P, E>,
+    latest: impl Fn() -> Arc<ClientSnapshot>,
+    mut out: mpsc::Sender<Message>,
+) where
+    P: Published<State = Arc<ClientSnapshot>>,
+    E: Events<Event = RuntimeEvent>,
+{
+    let mut preparer = Preparer::default();
+    loop {
+        let mut missed = false;
+        let message = match pacer.next().await {
+            Step::State(snapshot) => snapshot_message(&mut preparer, snapshot),
+            Step::Event(event) => {
+                missed = matches!(event, RuntimeEvent::Resync { .. });
+                match event_message(&mut preparer, event, latest()) {
+                    Some(message) => message,
+                    None => continue,
+                }
+            }
+            Step::Stopped => Message::RuntimeStopped,
+        };
+        let stopped = matches!(message, Message::RuntimeStopped);
+        if out.send(message).await.is_err() || stopped {
+            return;
+        }
+        // The snapshot has no replies to reads, so whoever waits for one has to know.
+        if missed && out.send(Message::EventsMissed).await.is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

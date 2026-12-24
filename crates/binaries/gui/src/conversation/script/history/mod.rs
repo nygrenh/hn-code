@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use client_present::ScriptPages;
-use client_state::view::{Intent, IntentReply};
+use client_state::view::{Intent, IntentId, IntentReply};
 
 use crate::app::App;
 use crate::approvals::CallKey;
@@ -48,6 +48,14 @@ impl ScriptsUi {
 
     pub(super) fn open(&self) -> impl Iterator<Item = &CallKey> {
         self.open.keys()
+    }
+
+    /// The source reads in flight.
+    pub(crate) fn reading(&self) -> impl Iterator<Item = IntentId> {
+        self.sources.values().filter_map(|source| match source {
+            Source::Reading { intent, .. } => Some(*intent),
+            Source::Parsing | Source::Ready(_) | Source::Failed => None,
+        })
     }
 
     pub(crate) fn source(&self, script: CallKey) -> Option<&Source> {

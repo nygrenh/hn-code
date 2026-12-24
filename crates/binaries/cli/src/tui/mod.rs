@@ -278,6 +278,7 @@ impl Ui<'_> {
                     if let Update::Event(event) = update? {
                         match *event {
                             RuntimeEvent::Client(event) => self.on_client(&event).await?,
+                            RuntimeEvent::Resync { .. } => self.missed_args(),
                             RuntimeEvent::LocalStoreFailed { master, operation, message } => {
                                 let label = master.and_then(|master| self.client.label(master));
                                 let text = local_store_warning(label.as_deref(), operation, &message);

@@ -295,11 +295,13 @@ impl Ui<'_> {
         let Some(read) = self.args.as_mut().filter(|read| read.waits_for(id)) else {
             return;
         };
-        let next = match status {
-            IntentStatus::Completed(reply) => read.push(reply),
-            IntentStatus::Failed(_) | IntentStatus::Conflict(_) => read.fail(),
-            IntentStatus::Queued | IntentStatus::Uncertain => return,
-        };
+        let next = read.settle(status);
+        self.send_args_read(next);
+    }
+
+    /// Gives up on an approval read whose answer may have been missed.
+    pub(super) fn missed_args(&mut self) {
+        let next = self.args.as_mut().and_then(ArgsRead::missed);
         self.send_args_read(next);
     }
 

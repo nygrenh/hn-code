@@ -6,7 +6,7 @@ use client_state::re_exports::ChildDigest;
 use client_state::view::{ApprovalView, FileChange, ToolCallState, TurnOutcome};
 use hn_code_tui_inline::{
     ApprovalPrompt, ApprovalRequest, ArgsState, ChangeState, ComposerKey, InlineTerminal,
-    PromptAction, PromptKey,
+    PromptAction, PromptKey, ScriptOrigin,
 };
 
 use crate::common::{Vt, approval, completed_tool, diff, terminal, tool, turn, user, view};
@@ -117,7 +117,7 @@ fn new_and_emptied_files_say_so() {
 fn a_diff_on_its_way_an_unreadable_one_and_a_missing_one_differ() {
     let card = write(FileChange::Modified, (2, 1));
     let (vt, _ui) = shown(16, 80, ApprovalRequest::new(&card));
-    expect(&vt, &["Adds 2 lines, removes 1. Reading the change…"]);
+    expect(&vt, &["  Reading the change…", "  Adds 2 lines, removes 1"]);
     expect_none(&vt, "content");
 
     let request = ApprovalRequest::new(&card).with_change(ChangeState::Unreadable);
@@ -151,6 +151,55 @@ fn a_diff_on_its_way_an_unreadable_one_and_a_missing_one_differ() {
     );
     expect_none(&vt, "This is the new text");
     expect_none(&vt, "leaves the file empty");
+}
+
+#[test]
+fn nobody_approves_a_change_that_is_still_being_read() {
+    let card = write(FileChange::Modified, (2, 1));
+    let request = || {
+        ApprovalRequest::new(&card)
+            .with_remember("write:write_workspace".to_owned())
+            .with_queue(1, 2)
+            .with_script(ScriptOrigin::new(None))
+    };
+    let key = |ch| PromptKey::Key(ComposerKey::Char(ch));
+    let (vt, mut ui) = shown(16, 100, request());
+    for ch in ['a', 'y', 'r', 'A'] {
+        assert!(ui.prompt_key(key(ch)) == PromptAction::Edited, "{ch}");
+        ui.draw(None).unwrap();
+        assert!(!ui.prompt().unwrap().sent(), "{ch}");
+    }
+    expect(&vt, &["Reading the change…", "  d deny   Tab "]);
+    expect_none(&vt, "approve");
+    assert!(ui.prompt_key(key('\t')) == PromptAction::Next);
+    for (ch, wanted) in [('d', PromptAction::Edited), ('x', PromptAction::DenyScript)] {
+        let mut prompt = ApprovalPrompt::new(request());
+        assert!(prompt.apply(key(ch)) == wanted, "{ch}");
+        assert!(prompt.editing_reason() || prompt.sent(), "{ch}");
+    }
+
+    let summary = card.proposed_diff.as_ref().unwrap();
+    let change = ProposedChange::read(EDITED, summary, 100).unwrap();
+    for state in [
+        ChangeState::Ready(Arc::new(change)),
+        ChangeState::Unreadable,
+    ] {
+        ui.set_approval(Some(request().with_change(state)));
+        ui.draw(None).unwrap();
+        expect(&vt, &["a approve   d deny   r approve and remember"]);
+        expect_none(&vt, "Reading the change…");
+        let mut prompt = ui.prompt().unwrap().clone();
+        assert!(prompt.apply(key('r')) == PromptAction::Approve { remember: true });
+    }
+}
+
+#[test]
+fn the_smallest_terminals_still_say_that_the_change_is_being_read() {
+    let card = write(FileChange::Modified, (2, 1));
+    for rows in 2..8 {
+        let (vt, _ui) = shown(rows, 40, ApprovalRequest::new(&card));
+        expect(&vt, &["Reading the change…"]);
+    }
 }
 
 #[test]
