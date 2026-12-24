@@ -2,50 +2,50 @@
 
 use event_records::{BoundedText, ReplyCut};
 use hn_code_session::{
-    AutoHold, CompletionPath, ContextStart, ErrorKind, ModelCallStarted, PlannedCommit, Session,
-    TurnLineage, TurnRecord, TurnStarted, ValidationRule as Rule,
+    Anchor, AutoHold, CompletionPath, ContextStart, ErrorKind, ModelCallStarted, PlannedCommit,
+    RootPlace, TurnLineage, TurnStarted, ValidationRule as Rule,
     re_exports::{Actor, ContextRootId, ItemId, Mode, PlanId, TurnId},
 };
 use work_queue::{
-    FailureClass, ItemPayload, MessageContent, QueueLimits, RetryCommand, TurnMessage, TurnPayload,
-    WorkItem,
+    FailureClass, ItemPayload, MessageContent, RetryCommand, TurnMessage, TurnPayload, WorkItem,
 };
 
 use crate::{
     fixtures::{Harness, profile, rule_of, turn_payload},
+    roots::{before, round, start},
     validation::terminal_parts,
 };
 
-const ENTRY: ContextStart = ContextStart {
-    root: Some(ContextRootId::from_bytes([0xa1; 16])),
-    hold: AutoHold::None,
-};
-const EXIT: ContextStart = ContextStart {
-    root: Some(ContextRootId::from_bytes([0xa2; 16])),
-    hold: AutoHold::UntilFull,
-};
 const PLAN: PlanId = PlanId::from_bytes([0xb1; 16]);
 
-/// Reopens the session with one stored turn changed.
-fn change_turn(harness: &mut Harness, turn: TurnId, change: impl FnOnce(&mut TurnRecord)) {
-    change(harness.rows.turns.get_mut(&turn).unwrap());
-    let snapshot = harness.rows.snapshot(&harness.session);
-    let queue = harness.session.queue();
-    assert!(queue.items().next().is_none(), "nothing is queued");
-    harness.session = Session::restore(snapshot, QueueLimits::default()).unwrap();
+/// A turn that began with a plan and ended with an undone summary, and the one before it.
+struct Summarised {
+    harness: Harness,
+    first: TurnId,
+    second: TurnId,
+    entry: ContextStart,
+    exit: ContextStart,
 }
 
-/// Two turns; the second began at `ENTRY` with a plan and ended at `EXIT`.
-fn summarised() -> (Harness, ItemId, TurnId, TurnId) {
+fn summarised() -> Summarised {
     let mut harness = Harness::new();
-    let (_, first) = harness.finished_turn();
-    let (item, second) = harness.finished_turn();
-    change_turn(&mut harness, second, |turn| {
-        turn.entry = ENTRY;
-        turn.exit = EXIT;
-        turn.plan_id = Some(PLAN);
-    });
-    (harness, item, first, second)
+    let first = harness.turn_of(1);
+    let (item, second, fresh) = harness.start_fresh(PLAN);
+    harness.run_rounds(second, 2);
+    harness.complete(item, CompletionPath::Completed);
+    let place = RootPlace::AfterTurn(second);
+    let kept = harness.summarise(place, round(second, 1));
+    harness.summarise(place, round(second, 2));
+    let exit = start(Some(kept), AutoHold::UntilFull);
+    let undo = harness.select(second, exit).unwrap();
+    harness.commit(undo);
+    Summarised {
+        harness,
+        first,
+        second,
+        entry: start(Some(fresh), AutoHold::None),
+        exit,
+    }
 }
 
 fn row(harness: &Harness, turn: TurnId) -> (ContextStart, ContextStart, Option<PlanId>) {
@@ -93,25 +93,33 @@ fn the_first_turn_reads_the_whole_branch() {
 
 #[test]
 fn a_follow_up_starts_from_its_parents_exit_and_keeps_the_hold() {
-    let (mut harness, _, _, _) = summarised();
+    let Summarised {
+        mut harness, exit, ..
+    } = summarised();
     let (_, turn) = harness.start_turn();
     assert_eq!(
         row(&harness, turn),
-        (EXIT, EXIT, None),
+        (exit, exit, None),
         "a follow-up carries out no plan"
     );
     harness.complete(harness.rows.turns[&turn].item_id, CompletionPath::Completed);
     let (_, next) = harness.start_turn();
-    assert_eq!(row(&harness, next), (EXIT, EXIT, None));
+    assert_eq!(row(&harness, next), (exit, exit, None));
 }
 
 #[test]
 fn a_regenerated_or_edited_turn_starts_like_the_one_it_replaces() {
-    let (mut harness, _, first, second) = summarised();
+    let Summarised {
+        mut harness,
+        first,
+        second,
+        entry,
+        exit,
+    } = summarised();
     let again = claim_payload(&mut harness, TurnPayload::Regenerate { turn: second });
-    assert_eq!(row(&harness, again), (ENTRY, ENTRY, Some(PLAN)));
+    assert_eq!(row(&harness, again), (entry, entry, Some(PLAN)));
     assert_eq!(harness.rows.turns[&again].parent_turn_id, Some(first));
-    assert_eq!(row(&harness, second), (ENTRY, EXIT, Some(PLAN)));
+    assert_eq!(row(&harness, second), (entry, exit, Some(PLAN)));
     harness.complete(
         harness.rows.turns[&again].item_id,
         CompletionPath::Completed,
@@ -125,12 +133,14 @@ fn a_regenerated_or_edited_turn_starts_like_the_one_it_replaces() {
             message: TurnMessage::new(content, Vec::new()).unwrap(),
         },
     );
-    assert_eq!(row(&harness, edited), (ENTRY, ENTRY, Some(PLAN)));
+    assert_eq!(row(&harness, edited), (entry, entry, Some(PLAN)));
 }
 
 #[test]
 fn a_sibling_branch_is_not_affected_by_the_other_ones_exit() {
-    let (mut harness, _, first, _) = summarised();
+    let Summarised {
+        mut harness, first, ..
+    } = summarised();
     let whole = ContextStart::default();
     let sibling = claim_payload(&mut harness, TurnPayload::Regenerate { turn: first });
     assert_eq!(row(&harness, sibling), (whole, whole, None));
@@ -146,8 +156,9 @@ fn a_sibling_branch_is_not_affected_by_the_other_ones_exit() {
 #[test]
 fn a_retry_starts_like_the_failed_turn() {
     let mut harness = Harness::new();
-    harness.finished_turn();
-    let (item, failed) = harness.start_turn();
+    harness.turn_of(1);
+    let (item, _, fresh) = harness.start_fresh(PLAN);
+    let entry = start(Some(fresh), AutoHold::None);
     harness.complete(
         item,
         CompletionPath::Failed {
@@ -156,11 +167,6 @@ fn a_retry_starts_like_the_failed_turn() {
             detail: None,
         },
     );
-    change_turn(&mut harness, failed, |turn| {
-        turn.entry = ENTRY;
-        turn.exit = EXIT;
-        turn.plan_id = Some(PLAN);
-    });
     let failed_row = WorkItem::try_from(terminal_parts(&mut harness, item)).unwrap();
     let command = RetryCommand {
         item,
@@ -181,59 +187,83 @@ fn a_retry_starts_like_the_failed_turn() {
         .unwrap();
     harness.commit(plan);
     let turn = harness.claim(retry_id);
-    assert_eq!(row(&harness, turn), (ENTRY, ENTRY, Some(PLAN)));
+    assert_eq!(row(&harness, turn), (entry, entry, Some(PLAN)));
 }
 
 #[test]
 fn a_cut_off_turn_is_followed_and_replaced_like_any_ended_turn() {
     let mut harness = Harness::new();
+    let first = harness.turn_of(1);
     let (item, cut) = harness.start_turn();
+    let opening = harness.summarise(before(cut, 1), Anchor::Turn(first));
+    harness.run_rounds(cut, 1);
+    let middle = harness.summarise(before(cut, 2), round(cut, 1));
+    let entry = start(Some(opening), AutoHold::None);
+    let exit = start(Some(middle), AutoHold::None);
     harness.complete(
         item,
         CompletionPath::CutOff {
             cut: ReplyCut::ContentFilter,
         },
     );
-    change_turn(&mut harness, cut, |turn| {
-        turn.entry = ENTRY;
-        turn.exit = EXIT;
-    });
     let (item, next) = harness.start_turn();
-    assert_eq!(row(&harness, next), (EXIT, EXIT, None));
+    assert_eq!(row(&harness, next), (exit, exit, None));
     harness.complete(item, CompletionPath::Completed);
     let again = claim_payload(&mut harness, TurnPayload::Regenerate { turn: cut });
-    assert_eq!(row(&harness, again), (ENTRY, ENTRY, None));
+    assert_eq!(row(&harness, again), (entry, entry, None));
 }
 
 #[test]
 fn a_turn_with_another_start_or_plan_is_refused() {
-    let (mut harness, _, _, second) = summarised();
+    let Summarised {
+        mut harness,
+        second,
+        entry,
+        exit,
+        ..
+    } = summarised();
     let item = harness.enqueue(turn_payload());
     let good = start_event(&harness, item, Some(second));
-    assert_eq!((good.lineage, good.start), (TurnLineage::New, EXIT));
-    for start in [
+    assert_eq!((good.lineage, good.start), (TurnLineage::New, exit));
+    for changed in [
         ContextStart::default(),
-        ENTRY,
+        entry,
         ContextStart {
             hold: AutoHold::None,
-            ..EXIT
+            ..exit
         },
         ContextStart {
             root: Some(ContextRootId::from_bytes([9; 16])),
-            ..EXIT
+            ..exit
         },
     ] {
         let event = TurnStarted {
-            start,
+            start: changed,
             ..good.clone()
         };
         assert_eq!(refused(&mut harness, event), Rule::ContextStartMismatch);
     }
     let event = TurnStarted {
         plan_id: Some(PLAN),
-        ..good
+        ..good.clone()
     };
     assert_eq!(refused(&mut harness, event), Rule::PlanMismatch);
+    // An unknown root with a plan is a fresh start, which needs a parent and no hold.
+    let unknown = Some(ContextRootId::from_bytes([9; 16]));
+    let held = TurnStarted {
+        plan_id: Some(PLAN),
+        start: start(unknown, AutoHold::UntilFull),
+        ..good.clone()
+    };
+    let rootless = TurnStarted {
+        plan_id: Some(PLAN),
+        start: start(unknown, AutoHold::None),
+        parent_turn_id: None,
+        ..good
+    };
+    for event in [held, rootless] {
+        assert_eq!(refused(&mut harness, event), Rule::ContextStartMismatch);
+    }
 
     let item = harness.enqueue(ItemPayload::Turn(TurnPayload::Regenerate { turn: second }));
     let parent = harness.rows.turns[&second].parent_turn_id;
@@ -246,7 +276,12 @@ fn a_turn_with_another_start_or_plan_is_refused() {
 
 #[test]
 fn a_request_from_another_root_than_the_turns_is_refused() {
-    let (mut harness, _, _, _) = summarised();
+    let Summarised {
+        mut harness,
+        entry,
+        exit,
+        ..
+    } = summarised();
     let (_, turn) = harness.start_turn();
     let call = |context_root_id| ModelCallStarted {
         turn_id: turn,
@@ -257,21 +292,21 @@ fn a_request_from_another_root_than_the_turns_is_refused() {
         context_bytes: 1,
         context_turns: 1,
     };
-    for root in [None, ENTRY.root] {
+    for root in [None, entry.root] {
         assert_eq!(refused(&mut harness, call(root)), Rule::ContextRootMismatch);
     }
     let plan = harness
         .build(|builder, ids| {
             let id = hn_code_session::IdSource::event_id(ids)?;
             builder
-                .event(id, Actor::Master, call(EXIT.root))
+                .event(id, Actor::Master, call(exit.root))
                 .map(|_| ())
         })
         .unwrap();
     harness.commit(plan);
     assert_eq!(
         harness.rows.model_calls[&(turn, 1)].context_root_id,
-        EXIT.root
+        exit.root
     );
 }
 

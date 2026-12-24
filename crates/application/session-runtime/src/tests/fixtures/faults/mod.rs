@@ -13,9 +13,10 @@ use agent::re_exports::BoxFuture;
 use event_records::EventBody;
 use runtime_base::CancellationToken;
 use session::{
-    ActorInstance, ApprovalRecord, BranchLimits, BranchView, CommitReceipt, EventPage,
-    IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenMode, QueueRead, QueueSnapshot,
-    SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary,
+    ActorInstance, ApprovalRecord, BranchTurn, CommitReceipt, ContextLimits, ContextRead,
+    EventPage, IdempotencyRecord, IdempotencyRef, Lease, MessageRecord, OpenMode, QueueRead,
+    QueueSnapshot, SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
+    SessionSummary,
     re_exports::{
         ApprovalId, BlobDigest, BlobRef, ChainHead, EventSeq, ItemId, StopTarget, Timestamp, TurnId,
     },
@@ -307,12 +308,16 @@ impl SessionDb for FaultyDb {
         self.inner.item_history(item, limit)
     }
 
-    fn branch_view(
+    fn read_context(
         &self,
         leaf: TurnId,
-        limits: BranchLimits,
-    ) -> BoxFuture<'_, Result<BranchView, session::Error>> {
-        self.inner.branch_view(leaf, limits)
+        limits: ContextLimits,
+    ) -> BoxFuture<'_, Result<ContextRead, session::Error>> {
+        self.inner.read_context(leaf, limits)
+    }
+
+    fn read_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<BranchTurn, session::Error>> {
+        self.inner.read_turn(turn)
     }
 
     fn read_children(

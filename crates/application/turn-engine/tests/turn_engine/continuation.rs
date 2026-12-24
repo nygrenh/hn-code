@@ -3,16 +3,14 @@
 use std::collections::BTreeMap;
 
 use agent::{
-    CallIdPrefix, ChatMessage, FinishReason, KeptCall, ModelCallRef, ModelEvent, ProviderCaps,
-    ReasoningReplay,
+    CallIdPrefix, ChatMessage, FinishReason, KeptCall, ModelEvent, ProviderCaps, ReasoningReplay,
 };
 use event_records::{ChildDigest, ChildGroup, NotableChild, RoundAdmission, RoundCutoff};
 use hn_code_turn_engine::{
-    AssembledContext, BlobTexts, ContextBudget, ContextInput, CutOff, Error, ErrorKind, Outcome,
-    ParentEnd, TurnFact, assemble,
+    AssembledContext, BlobTexts, CutOff, Error, ErrorKind, Outcome, ParentEnd, TurnFact,
 };
 use session::{
-    BranchTurn, BranchView, RoundRecord, TurnState,
+    BranchTurn, RoundRecord, TurnState,
     re_exports::{
         ArgsContent, BlobDigest, BlobRef, BoundedText, BoundedVec, Content, Effects, FailureClass,
         MediaType, ToolCallId, ToolStatus, TurnId,
@@ -37,19 +35,14 @@ fn try_assemble(
     texts: &BlobTexts,
     parents: &BTreeMap<TurnId, ParentEnd>,
 ) -> Result<AssembledContext, Error> {
-    assemble(ContextInput {
-        call: ModelCallRef::new(TURN, 1),
-        view: &BranchView {
-            turns,
-            truncated: false,
-        },
-        system: None,
-        tools: composition(Vec::new()).advertised(),
+    let assembly = Assembly {
+        tools: composition(Vec::new()).advertised().to_vec(),
         caps,
-        budget: ContextBudget::default(),
-        blob_texts: texts,
-        parents,
-    })
+        texts: texts.clone(),
+        parents: parents.clone(),
+        ..Assembly::of(turns)
+    };
+    assembly.assemble(1)
 }
 
 fn users(context: &AssembledContext) -> Vec<String> {
@@ -142,6 +135,7 @@ fn an_unfinished_parent_adds_one_note_before_the_message() {
         Some(FailureClass::ProviderTimeout),
     );
     parent.rounds.push(RoundRecord {
+        measured: measured(0, 0),
         finish_reason: None,
         round: 1,
         intent_count: 3,
@@ -449,6 +443,7 @@ fn later_requests_say_that_a_reply_was_cut() {
             ));
         }
         parent.rounds.push(RoundRecord {
+            measured: measured(0, 0),
             round: 1,
             finish_reason: Some(finish),
             intent_count: 0,

@@ -5,18 +5,21 @@ use event_records::{
     EventKind, EventRecord, FinishReason, RecordMeta, ToolStatus,
 };
 use hn_code_session::{
-    BlockAborted, BlockCompleted, CompletionPath, ErrorKind, ProjectionChange, SessionState,
-    ToolDecision, project,
-    re_exports::{ChainHead, EventId, FailureClass, ItemId, Timestamp, TurnId},
+    BlockAborted, BlockCompleted, CompletionPath, ErrorKind, ProjectionChange, RootPlace,
+    SessionState, ToolDecision, project,
+    re_exports::{ChainHead, EventId, FailureClass, ItemId, PlanId, Timestamp, TurnId},
     rebuild,
 };
 use proptest::prelude::*;
 use work_queue::{ItemPayload, MessageContent, TurnMessage, TurnPayload};
 
-use crate::fixtures::{Harness, key, read_effects, turn_payload};
+use crate::{
+    fixtures::{Harness, key, read_effects, turn_payload},
+    roots::before,
+};
 
 /// Asserts all three ways of reaching the state agree with the live one.
-fn assert_consistent(harness: &Harness) {
+pub fn assert_consistent(harness: &Harness) {
     let live = harness.session.state();
     let (rebuilt, head) = rebuild(key(), harness.log.iter()).unwrap();
     assert_eq!(&rebuilt, live, "rebuild == incremental");
@@ -78,6 +81,10 @@ enum Step {
     Approval(bool),
     SteerlessStop,
     Title,
+    Summary(usize),
+    MidSummary(u8, usize),
+    Select(usize),
+    Fresh,
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -91,6 +98,10 @@ fn step() -> impl Strategy<Value = Step> {
         1 => any::<bool>().prop_map(Step::Approval),
         1 => Just(Step::SteerlessStop),
         1 => Just(Step::Title),
+        3 => any::<usize>().prop_map(Step::Summary),
+        2 => (0u8..3, any::<usize>()).prop_map(|(rounds, at)| Step::MidSummary(rounds, at)),
+        2 => any::<usize>().prop_map(Step::Select),
+        1 => Just(Step::Fresh),
     ]
 }
 
@@ -254,6 +265,29 @@ fn apply_step(harness: &mut Harness, step: Step) {
                 .complete_turn(completion, &mut harness.ids)
                 .unwrap();
             harness.commit(plan);
+        }
+        Step::Summary(choice) => {
+            if let Some(leaf) = harness.session.state().tree().active_leaf() {
+                harness.any_summary(RootPlace::AfterTurn(leaf), choice);
+            }
+        }
+        Step::MidSummary(rounds, choice) => {
+            let (item, turn) = harness.start_turn();
+            harness.run_rounds(turn, rounds.into());
+            harness.any_summary(before(turn, u32::from(rounds) + 1), choice);
+            assert!(rounds == 0 || harness.rows.turns[&turn].exit.root.is_some());
+            assert_consistent(harness);
+            harness.run_rounds(turn, 1);
+            harness.complete(item, CompletionPath::Completed);
+        }
+        Step::Select(choice) => harness.any_selection(choice),
+        Step::Fresh => {
+            if harness.session.state().tree().active_leaf().is_some() {
+                let plan = PlanId::from_bytes(*harness.item_id().as_bytes());
+                let (item, turn, _) = harness.start_fresh(plan);
+                harness.run_rounds(turn, 1);
+                harness.complete(item, CompletionPath::Completed);
+            }
         }
         Step::Title => {
             let by = harness.by();

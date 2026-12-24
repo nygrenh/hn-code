@@ -1,10 +1,10 @@
-//! Model-call cost, served route and replay state through the projection and branch view.
+//! Model-call cost, served route and replay state through the projection and turn reads.
 use event_records::{
     BlobRef, BoundedText, FinishReason, MediaType, ModelCallStatus, REPLAY_MEDIA_TYPE, ReplayBody,
     ReplayContent, Usage,
 };
 use session::{
-    BranchLimits, CompletionPath, ErrorKind, ModelCallCompleted, SessionDb, SessionEntity,
+    CompletionPath, ErrorKind, ModelCallCompleted, SessionDb, SessionEntity,
     re_exports::{BlobDigest, PicoUsd, TurnId},
 };
 
@@ -51,15 +51,6 @@ fn replay_blob() -> BlobRef {
     }
 }
 
-fn limits() -> BranchLimits {
-    BranchLimits {
-        max_turns: 8,
-        max_bytes: 1 << 20,
-        include_thinking: false,
-        current: None,
-    }
-}
-
 /// A completed turn whose rounds carry inline, blob and no replay state.
 async fn costed_turn(fixture: &mut Fixture) -> (TurnId, Vec<ModelCallCompleted>) {
     let (item, turn) = fixture.start_turn().await;
@@ -94,13 +85,12 @@ async fn costed_turn(fixture: &mut Fixture) -> (TurnId, Vec<ModelCallCompleted>)
 }
 
 #[tokio::test]
-async fn cost_served_route_and_replay_round_trip_through_the_branch_view() {
+async fn cost_served_route_and_replay_round_trip_through_a_turn_read() {
     let mut fixture = Fixture::new().await;
     let (turn, calls) = costed_turn(&mut fixture).await;
     fixture.assert_reloads().await;
 
-    let view = fixture.db.branch_view(turn, limits()).await.unwrap();
-    let stored = &view.turns[0];
+    let stored = fixture.db.read_turn(turn).await.unwrap();
     let replays: Vec<_> = stored
         .rounds
         .iter()
@@ -155,8 +145,8 @@ async fn an_open_round_has_no_round_record_and_its_row_reloads() {
         })
         .await;
     fixture.open_round(turn).await;
-    let view = fixture.db.branch_view(turn, limits()).await.unwrap();
-    assert_eq!(view.turns[0].rounds.len(), 1);
+    let stored = fixture.db.read_turn(turn).await.unwrap();
+    assert_eq!(stored.rounds.len(), 1);
 
     let snapshot = fixture.db.load().await.unwrap();
     let calls = &snapshot.running.unwrap().model_calls;
@@ -217,10 +207,7 @@ async fn tampered_replay_columns_read_as_corrupt() {
         .execute(raw.pool())
         .await
         .expect("tamper");
-    assert_corrupt(
-        fixture.db.branch_view(turn, limits()).await,
-        SessionEntity::Turn,
-    );
+    assert_corrupt(fixture.db.read_turn(turn).await, SessionEntity::Turn);
 
     sqlx::query!("UPDATE model_calls SET replay_format = 'ok' WHERE round = 1")
         .execute(raw.pool())
@@ -232,10 +219,7 @@ async fn tampered_replay_columns_read_as_corrupt() {
     .execute(raw.pool())
     .await
     .expect("tamper");
-    assert_corrupt(
-        fixture.db.branch_view(turn, limits()).await,
-        SessionEntity::Turn,
-    );
+    assert_corrupt(fixture.db.read_turn(turn).await, SessionEntity::Turn);
 }
 
 #[tokio::test]
@@ -273,9 +257,9 @@ async fn permission_cutoff_survives_reload_and_rebuild() {
     fixture.event(end).await;
     fixture.complete(item, CompletionPath::Completed).await;
     fixture.assert_reloads().await;
-    let view = fixture.db.branch_view(turn, limits()).await.unwrap();
+    let stored = fixture.db.read_turn(turn).await.unwrap();
     assert_eq!(
-        view.turns[0].rounds[0].admission,
+        stored.rounds[0].admission,
         Some(RoundAdmission {
             admitted: 1,
             cutoff: Some(RoundCutoff::PermissionDenied),

@@ -9,10 +9,10 @@ use event_records::{BlobRef, EventSeq, StopTarget};
 use id_base::{ApprovalId, ItemId, ToolCallId, TurnId};
 use integrity_base::BlobDigest;
 use session::{
-    ActorInstance, ApprovalRecord, BranchLimits, BranchView, CallFilter, CallHead, ChildCursor,
-    ChildPage, CommitReceipt, Error, EventPage, IdempotencyRecord, IdempotencyRef, Lease,
-    MessageRecord, OpenChildren, OpenMode, ParentTurn, QueueRead, QueueSnapshot, ScriptCursor,
-    ScriptPage, SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
+    ActorInstance, ApprovalRecord, BranchTurn, CallFilter, CallHead, ChildCursor, ChildPage,
+    CommitReceipt, ContextLimits, ContextRead, Error, EventPage, IdempotencyRecord, IdempotencyRef,
+    Lease, MessageRecord, OpenChildren, OpenMode, ParentTurn, QueueRead, QueueSnapshot,
+    ScriptCursor, ScriptPage, SessionCommit, SessionDb, SessionMeta, SessionSnapshot, SessionStore,
     SessionSummary,
 };
 use work_queue::{ItemHistory, WorkItem};
@@ -104,12 +104,16 @@ impl SessionDb for SqliteSessionDb {
         Box::pin(self.read_item_history(item, limit))
     }
 
-    fn branch_view(
+    fn read_context(
         &self,
         leaf: TurnId,
-        limits: BranchLimits,
-    ) -> BoxFuture<'_, Result<BranchView, Error>> {
-        Box::pin(self.read_branch(leaf, limits))
+        limits: ContextLimits,
+    ) -> BoxFuture<'_, Result<ContextRead, Error>> {
+        Box::pin(self.read_context_of(leaf, limits))
+    }
+
+    fn read_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<BranchTurn, Error>> {
+        Box::pin(self.read_one_turn(turn))
     }
 
     fn branch_calls(

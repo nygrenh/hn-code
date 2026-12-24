@@ -1,18 +1,19 @@
-//! While nothing is trimmed, each request starts with the whole of the one before it.
+//! While nothing is trimmed, each request starts with the whole of the one before it, as long as
+//! both start from the same context root.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Duration};
 
 use agent::{
-    ChatRequest, FinishReason, KeptCall, ModelEvent, ProviderCaps, ReasoningReplay, ReplayFormat,
-    ReplayState, Tool, re_exports::CancellationToken,
+    ChatMessage, ChatRequest, FinishReason, KeptCall, ModelEvent, ProviderCaps, ReasoningReplay,
+    ReplayFormat, ReplayState, Tool, re_exports::CancellationToken,
 };
 use hn_code_turn_engine::{ContextBudget, CutOff, Outcome, ParentEnd, TurnConfig};
 use proptest::prelude::*;
 use session::{
-    BranchTurn, TurnState,
+    Anchor, BranchTurn, KeptText, PlanText, RootText, RootView, TurnState,
     re_exports::{
-        BlobDigest, BlobRef, BoundedText, Content, Effects, ItemId, MediaType, Mode, ToolCallId,
-        TurnId,
+        BlobDigest, BlobRef, BoundedText, Content, ContextRootId, Effects, ItemId, MediaType, Mode,
+        PlanId, ToolCallId, TurnId,
     },
 };
 
@@ -69,6 +70,24 @@ struct Plan {
     blob: Option<bool>,
     /// Whether the model sends reasoning and its state.
     reasons: bool,
+    /// The root made after the turn.
+    root: Rooted,
+    /// Whether a summary runs inside the turn, before its third round.
+    split: bool,
+}
+
+/// A context root made after a turn.
+#[derive(Clone, Copy, Debug)]
+enum Rooted {
+    No,
+    /// A summary up to one of the last places, counted back from the newest round.
+    Summary {
+        back: usize,
+        keeps: bool,
+        carries: bool,
+    },
+    /// The next turn starts fresh from a plan.
+    Fresh,
 }
 
 fn plan() -> impl Strategy<Value = Plan> {
@@ -105,15 +124,31 @@ fn plan() -> impl Strategy<Value = Plan> {
         steered,
         blob,
         any::<bool>(),
+        rooted(),
+        prop::bool::weighted(0.2),
     )
-        .prop_map(|(mode, rounds, end, steered, blob, reasons)| Plan {
-            mode,
-            rounds,
-            end,
-            steered,
-            blob,
-            reasons,
-        })
+        .prop_map(
+            |(mode, rounds, end, steered, blob, reasons, root, split)| Plan {
+                mode,
+                rounds,
+                end,
+                steered,
+                blob,
+                reasons,
+                root,
+                split,
+            },
+        )
+}
+
+fn rooted() -> impl Strategy<Value = Rooted> {
+    prop_oneof![
+        4 => Just(Rooted::No),
+        2 => (0_usize..6, any::<bool>(), any::<bool>()).prop_map(|(back, keeps, carries)| {
+            Rooted::Summary { back, keeps, carries }
+        }),
+        1 => Just(Rooted::Fresh),
+    ]
 }
 
 fn caps() -> impl Strategy<Value = ProviderCaps> {
@@ -230,6 +265,11 @@ struct Session {
     blobs: Vec<(BlobDigest, Vec<u8>)>,
     parent_ends: HashMap<TurnId, ParentEnd>,
     requests: Vec<ChatRequest>,
+    /// The root each request started from.
+    roots: Vec<Option<ContextRootId>>,
+    /// The root in effect.
+    root: Option<RootView>,
+    made: u8,
 }
 
 impl Session {
@@ -256,12 +296,21 @@ impl Session {
         if let Some(parent) = parent.filter(|parent| parent.turn.state == TurnState::Stopped) {
             self.parent_ends.insert(turn_id, stopped(parent));
         }
+        let split = plan.split.then(|| {
+            let anchor = Anchor::Round {
+                turn: turn_id,
+                round: NonZeroU32::MIN,
+            };
+            self.summary(anchor, plan.reasons, false)
+        });
         let port = FakePort::with_mode("", plan.mode);
         port.edit(|state| {
             state.current = Some(turn);
             state.older.clone_from(&self.turns);
             state.blobs.clone_from(&self.blobs);
             state.parent_ends.clone_from(&self.parent_ends);
+            state.root.clone_from(&self.root);
+            state.root_before = split.map(|root| (3, root));
             let steer = Steer {
                 item: ItemId::from_bytes([200; 16]),
                 from_round: 2,
@@ -310,13 +359,83 @@ impl Session {
                 TurnState::Failed
             }
         };
-        self.blobs = port.state.lock().expect("lock").blobs.clone();
+        {
+            let mut state = port.state.lock().expect("lock");
+            self.blobs.clone_from(&state.blobs);
+            self.roots.append(&mut state.roots_read);
+            self.root = state.root.take();
+        }
         self.turns.push(ended);
         self.requests.extend(provider.requests());
+        match plan.root {
+            Rooted::No => {}
+            Rooted::Summary {
+                back,
+                keeps,
+                carries,
+            } => {
+                let places = self.places();
+                let anchor = places[places.len() - 1 - back.min(places.len() - 1)];
+                self.root = Some(self.summary(anchor, keeps, carries));
+            }
+            Rooted::Fresh => {
+                let id = self.root_id();
+                self.root = Some(RootView {
+                    id,
+                    anchor: Anchor::Turn(turn_id),
+                    text: RootText::Plan(plan_text()),
+                    kept: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// Everywhere a summary may end, oldest first.
+    fn places(&self) -> Vec<Anchor> {
+        let turns = self.turns.iter().flat_map(|turn| {
+            let id = turn.turn.turn_id;
+            let rounds = turn.rounds.iter().map(move |round| Anchor::Round {
+                turn: id,
+                round: NonZeroU32::new(round.round).expect("rounds count from one"),
+            });
+            rounds.chain([Anchor::Turn(id)])
+        });
+        turns.collect()
+    }
+
+    fn root_id(&mut self) -> ContextRootId {
+        self.made += 1;
+        ContextRootId::from_bytes([self.made; 16])
+    }
+
+    /// A summary up to `anchor` that may keep the first message, cut, and carry a plan.
+    fn summary(&mut self, anchor: Anchor, keeps: bool, carries: bool) -> RootView {
+        let first = self.turns.first().and_then(|turn| turn.messages.first());
+        let kept = first.filter(|_| keeps).map(|message| KeptText {
+            message: message.clone(),
+            kept_bytes: NonZeroU32::new(5),
+        });
+        RootView {
+            id: self.root_id(),
+            anchor,
+            text: RootText::Summary {
+                text: text("what happened"),
+                carried_plan: carries.then(plan_text),
+            },
+            kept: kept.into_iter().collect(),
+        }
     }
 }
 
-/// What the store says about a stopped turn, beyond the branch view.
+fn plan_text() -> PlanText {
+    PlanText {
+        plan_id: PlanId::from_bytes([1; 16]),
+        title: "Tidy up".to_owned(),
+        body: "Do it.".to_owned(),
+    }
+}
+
+/// What the store says about a stopped turn, beyond the context view.
 fn stopped(turn: &BranchTurn) -> ParentEnd {
     let call_id = ToolCallId::from_bytes(turn.turn.turn_id.into_bytes());
     ParentEnd {
@@ -352,10 +471,19 @@ proptest! {
             runtime.block_on(session.play(number, plan, caps));
         }
         prop_assert!(session.requests.len() >= plans.len());
-        for pair in session.requests.windows(2) {
+        prop_assert_eq!(session.requests.len(), session.roots.len());
+        for (pair, roots) in session.requests.windows(2).zip(session.roots.windows(2)) {
             prop_assert_eq!(pair[0].system(), pair[1].system());
             prop_assert_eq!(pair[0].tools(), pair[1].tools());
             let (before, after) = (pair[0].messages(), pair[1].messages());
+            if roots[0] != roots[1] {
+                let id = roots[1].expect("no root is undone").to_string();
+                let summary = format!("<summary {id}>");
+                let opens = matches!(&after[0], ChatMessage::User { text }
+                    if text.contains(&summary) || text.contains("accepted the plan below"));
+                prop_assert!(opens, "the new root opens the request");
+                continue;
+            }
             prop_assert!(after.len() > before.len());
             for (index, message) in before.iter().enumerate() {
                 prop_assert!(*message == after[index], "message {} changed", index);

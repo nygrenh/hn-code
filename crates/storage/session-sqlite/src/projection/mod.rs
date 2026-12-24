@@ -9,7 +9,8 @@ pub(crate) use approval::{
     list_approvals, read_active_approvals, seen_approval_ids, select_approval,
 };
 pub(crate) use block::read_blocks;
-pub(crate) use message::{read_messages, select_user_message};
+pub(crate) use context_root::{read_root_heads, read_root_view};
+pub(crate) use message::{read_message_places, read_messages, select_user_message};
 pub(crate) use model_call::read_model_calls;
 pub(crate) use rule::{matcher_columns, read_rules};
 pub(crate) use tool::progress;
@@ -19,6 +20,7 @@ pub(crate) use workspace::read_open_actions;
 
 mod approval;
 mod block;
+mod context_root;
 mod message;
 mod model_call;
 mod rule;
@@ -45,6 +47,12 @@ pub(crate) async fn apply_change(conn: &mut SqliteConnection, change: &Change) -
             rounds,
             usage,
         } => turn::set_usage(conn, *turn_id, *rounds, *usage).await,
+        Change::TurnStartsChanged {
+            turn_id,
+            entry,
+            exit,
+        } => turn::set_starts(conn, *turn_id, *entry, *exit).await,
+        Change::ContextRootInserted(record) => context_root::insert(conn, record).await,
         Change::TurnEnded(ended) => turn::end(conn, ended).await,
         Change::MessageInserted(message) => message::insert(conn, message).await,
         Change::BlockInserted(block) => block::insert(conn, block).await,

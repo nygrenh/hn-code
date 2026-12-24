@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT title, body FROM plans WHERE plan_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "title",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plans",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "body",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plans",
+            "name": "body"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, false]
+  },
+  "hash": "0c5343aeac420fda7b68c2df4d351bb98a6ba1da374d40b19502d081155dbb4b"
+}

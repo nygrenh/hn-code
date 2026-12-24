@@ -11,7 +11,7 @@ use agent::{ChatMessage, ChatRequest, ChatRequestParts, ModelCallRef, ModelEvent
 use futures_util::StreamExt;
 use runtime_base::CancellationToken;
 use session::{
-    BranchLimits, SessionDb,
+    SessionDb,
     re_exports::{BlockKind, Content, ProfileId, TurnId},
 };
 use tokio::time::{Instant, timeout, timeout_at};
@@ -129,23 +129,10 @@ impl TitleJob {
 
     /// The turn's user message and its text blocks, as inline text or previews.
     async fn turn_text(&self) -> Option<String> {
-        let limits = BranchLimits {
-            max_turns: 1,
-            max_bytes: u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX),
-            include_thinking: false,
-            current: Some(self.from_turn),
-        };
-        let view = timeout(
-            self.store_deadline,
-            self.db.branch_view(self.from_turn, limits),
-        )
-        .await
-        .ok()?
-        .ok()?;
-        let turn = view
-            .turns
-            .into_iter()
-            .find(|turn| turn.turn.turn_id == self.from_turn)?;
+        let turn = timeout(self.store_deadline, self.db.read_turn(self.from_turn))
+            .await
+            .ok()?
+            .ok()?;
         let mut text = String::new();
         for message in &turn.messages {
             push_bounded(&mut text, content_text(&message.content));

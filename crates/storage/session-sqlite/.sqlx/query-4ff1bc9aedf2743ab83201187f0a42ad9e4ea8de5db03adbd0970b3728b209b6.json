@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE turns SET exit_root_id = (SELECT root_id FROM context_roots)\n                 WHERE exit_root_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "4ff1bc9aedf2743ab83201187f0a42ad9e4ea8de5db03adbd0970b3728b209b6"
+}

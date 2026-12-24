@@ -20,9 +20,9 @@ error_base::define_error!(
 pub use store::{SqliteSessionDb, SqliteSessionStore};
 
 mod blob;
-mod branch;
 mod columns;
 mod commit;
+mod context;
 mod error;
 mod history;
 mod idempotency;

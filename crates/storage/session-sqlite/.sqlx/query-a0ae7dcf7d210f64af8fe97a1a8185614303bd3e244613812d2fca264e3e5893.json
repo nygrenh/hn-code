@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_root_messages (root_id, ordinal, message_id)\n         SELECT zeroblob(16), 0, message_id FROM messages",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "a0ae7dcf7d210f64af8fe97a1a8185614303bd3e244613812d2fca264e3e5893"
+}

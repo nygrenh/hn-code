@@ -15,6 +15,8 @@ text_enum!(
         Projection = "projection",
         /// `turns`.
         Turn = "turn",
+        /// `context_roots`.
+        ContextRoot = "context_root",
         /// `messages`.
         Message = "message",
         /// `blocks`.
@@ -90,8 +92,33 @@ text_enum!(
         SupersedesDifferentParent = "supersedes_different_parent",
         /// `TurnStarted` names another context start than its place in the tree gives.
         ContextStartMismatch = "context_start_mismatch",
-        /// `TurnStarted` names another plan than the turn it replaces, or one of its own.
+        /// `TurnStarted` names another plan than the turn it replaces, a plan of its
+        /// own, or a summary carries a plan no covered turn carried out.
         PlanMismatch = "plan_mismatch",
+        /// A turn starts fresh from a plan without that plan's root in its transaction.
+        MissingPlanRoot = "missing_plan_root",
+        /// A plan root outside the start of a turn that names it.
+        MisplacedPlanRoot = "misplaced_plan_root",
+        /// A context root id was used before.
+        DuplicateRoot = "duplicate_root",
+        /// A context root is made in a running round, or in a turn that is not the leaf.
+        InvalidRootPlace = "invalid_root_place",
+        /// A context root's anchor is off its branch, or not before its place.
+        InvalidRootAnchor = "invalid_root_anchor",
+        /// A context root names another previous root than the one in effect.
+        PreviousRootMismatch = "previous_root_mismatch",
+        /// A summary covers no round more than the root before it.
+        RootCoversNothingNew = "root_covers_nothing_new",
+        /// A kept message is not covered, out of order or repeated.
+        InvalidKeptMessage = "invalid_kept_message",
+        /// `ContextRootSelected` names a turn that is not the idle active leaf.
+        NotIdleLeaf = "not_idle_leaf",
+        /// The selected root does not exist.
+        UnknownRoot = "unknown_root",
+        /// The selected root belongs to another branch.
+        RootOffBranch = "root_off_branch",
+        /// The selected root is already in effect.
+        RootAlreadySelected = "root_already_selected",
         /// A turn branched off without `ActiveBranchSet` in its transaction.
         BranchStartWithoutActiveBranchSet = "branch_start_without_active_branch_set",
         /// `ActiveBranchSet` leaf names no turn.

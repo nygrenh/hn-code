@@ -52,3 +52,7 @@
 0x0401 StopApplied noncritical record-hash = 0efb9e23d4c1ea20711974889ad92f1b7aaa8fb57750e1cf63879a2a1ed7fd7c
 0x0402 Recovered noncritical body = 02 ff*9 0140 ff*1024 00
 0x0402 Recovered noncritical record-hash = 84699104bf481e708d382eecffd3410cb1d799144dcfc1cb40e5e18aac8cd12b
+0x0502 ContextRootCreated critical body = ff*16 01 ff*32 01 ff*4 0f ff*16 01 ff*4 0f01 ff*16 0080c001 78*24576 03ffff03 (ff*9 01)*5 01 ff*9 0101 ff*9 01018001 78*128 0140 78*64 ff*9 0101 ff*16 8001 (ff*16 01 ff*4 0f)*128 00
+0x0502 ContextRootCreated critical record-hash = 1353c8dfe572775d0b98c1c8f44ba74cc3e02c7da04bbb3f1224408c9684f411
+0x0503 ContextRootSelected critical body = ff*16 01 ff*16 02 ff*16 00
+0x0503 ContextRootSelected critical record-hash = c03814844adf9e82ce67fe2955631cb9f33d10ee24faef5f5fc08dcf83c375b8

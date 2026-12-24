@@ -17,7 +17,8 @@ pub use event_records::{
 };
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, ContextRootId, DeviceId, EventId, IdempotencyKey, ItemId,
-    MasterId, MessageId, PlanId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
+    MasterId, MessageId, PlanId, ProfileId, ProjectId, RuleId, SessionId, SummaryId, ToolCallId,
+    TurnId,
 };
 pub use integrity_base::{BlobDigest, EnvironmentIdentity};
 pub use time_base::Timestamp;

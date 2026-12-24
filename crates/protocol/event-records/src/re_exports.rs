@@ -6,7 +6,7 @@
 
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, ContextRootId, DeviceId, EventId, ItemId, MasterId, MessageId,
-    PlanId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
+    PlanId, ProfileId, ProjectId, RuleId, SessionId, SummaryId, ToolCallId, TurnId,
 };
 pub use integrity_base::{BlobDigest, EnvironmentIdentity, EventHash};
 pub use money_base::PicoUsd;

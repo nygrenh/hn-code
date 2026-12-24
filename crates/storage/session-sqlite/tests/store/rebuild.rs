@@ -1,12 +1,14 @@
 //! `rebuild_projections`: the head mismatch path of an opening actor.
 use event_records::{EventSeq, FinishReason};
 use session::{
-    BranchLimits, CompletionPath, ErrorReason, SessionDb, SessionEntity, SessionSnapshot,
-    SessionStatus,
+    CompletionPath, ErrorReason, SessionDb, SessionEntity, SessionSnapshot, SessionStatus,
 };
 use work_queue::FailureClass;
 
-use crate::support::{Fixture, assert_corrupt};
+use crate::{
+    roots::WHOLE,
+    support::{Fixture, assert_corrupt},
+};
 
 /// A snapshot with the one field a rebuild is meant to move.
 pub fn comparable(mut snapshot: SessionSnapshot) -> SessionSnapshot {
@@ -18,15 +20,9 @@ pub fn comparable(mut snapshot: SessionSnapshot) -> SessionSnapshot {
 pub async fn assert_rebuild_matches(fixture: &Fixture) {
     let before = fixture.db.load().await.expect("load");
     let turns: Vec<_> = before.turns.iter().map(|turn| turn.turn_id).collect();
-    let limits = BranchLimits {
-        max_turns: 4096,
-        max_bytes: u64::MAX,
-        include_thinking: true,
-        current: None,
-    };
     let mut views = Vec::new();
     for turn in &turns {
-        views.push(fixture.db.branch_view(*turn, limits).await.expect("view"));
+        views.push(fixture.db.read_context(*turn, WHOLE).await.expect("view"));
     }
     let summary = fixture
         .db
@@ -39,7 +35,7 @@ pub async fn assert_rebuild_matches(fixture: &Fixture) {
     assert_eq!(comparable(after), comparable(before));
     for (turn, view) in turns.iter().zip(&views) {
         assert_eq!(
-            &fixture.db.branch_view(*turn, limits).await.expect("view"),
+            &fixture.db.read_context(*turn, WHOLE).await.expect("view"),
             view
         );
     }

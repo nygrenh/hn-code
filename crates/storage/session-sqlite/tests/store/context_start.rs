@@ -1,78 +1,26 @@
-//! Context starts of turns and requests through the store: read, write and rebuild.
-use event_records::BoundedText;
+//! Context roots through the store: write, read, select, reload and rebuild.
+use event_records::{BlobRef, BoundedText, BoundedVec, Content, MediaType};
 use session::{
-    AutoHold, CompletionPath, ContextStart, ModelCallStarted, Session, SessionDb,
-    re_exports::{ContextRootId, TurnId},
+    Anchor, AutoHold, CompletionPath, ContextRead, ContextStart, ErrorKind, KeptMessage, PlanText,
+    RootPlace, RootSeed, RootText, SessionDb, SessionEntity, ThinkingRead,
+    re_exports::{BlobDigest, PlanId, TurnId},
 };
-use work_queue::{ItemPayload, QueueLimits, TurnPayload};
+use sqlx::sqlite::SqliteConnection;
+use work_queue::{ItemPayload, TurnPayload};
 
 use crate::{
     rebuild::{assert_rebuild_matches, comparable},
+    roots::{WHOLE, before, round, start, whole},
     schema_log::begin_deferred,
-    support::{Fixture, profile},
+    support::{Fixture, assert_corrupt, kind_of},
 };
 
-const ENTRY: ContextStart = ContextStart {
-    root: Some(ContextRootId::from_bytes([0xa1; 16])),
-    hold: AutoHold::None,
-};
-const EXIT: ContextStart = ContextStart {
-    root: Some(ContextRootId::from_bytes([0xa2; 16])),
-    hold: AutoHold::UntilFull,
-};
+const PLAN: PlanId = PlanId::from_bytes([0xb1; 16]);
 
-/// Gives a finished turn two roots, written by hand, and reopens the session from its rows.
-async fn summarised(fixture: &mut Fixture) -> TurnId {
-    let (item, turn) = fixture.start_turn().await;
-    fixture.complete(item, CompletionPath::Completed).await;
-    let raw = fixture.raw().await;
-    let mut tx = begin_deferred(&raw).await;
-    let id = turn.as_bytes().to_vec();
-    for (root, started) in [(ENTRY.root, 1_i64), (EXIT.root, 2)] {
-        let root = root.expect("a root").as_bytes().to_vec();
-        sqlx::query!(
-            "INSERT INTO context_summaries (summary_id, item_id, at_turn_id, cause, prompt_version, profile_id,
-               provider_kind, model, tokens_before, state, method, requests, usage_input, usage_output,
-               usage_reasoning, usage_cache_read, usage_cache_write, latency_ms, started_seq, ended_seq)
-             SELECT ?1, item_id, turn_id, 'command', 1, zeroblob(16), 'x', 'm', 9, 'completed', 'whole', 1, 1, 1,
-               0, 0, 0, 1, ?3, ?3 FROM turns WHERE turn_id = ?2",
-            root,
-            id,
-            started
-        )
-        .execute(&mut *tx)
-        .await
-        .expect("run");
-        sqlx::query!(
-            "INSERT INTO context_roots (root_id, at_turn_id, anchor_turn_id, seed, summary_id, content_inline,
-               content_len, created_seq, created_at) VALUES (?1, ?2, ?2, 'summary', ?1, 's', 1, ?3, 0)",
-            root,
-            id,
-            started
-        )
-        .execute(&mut *tx)
-        .await
-        .expect("root");
-    }
-    let (entry, exit) = (ENTRY.root.map(bytes), EXIT.root.map(bytes));
-    sqlx::query!(
-        "UPDATE turns SET entry_root_id = ?1, exit_root_id = ?2, exit_hold = 1 WHERE turn_id = ?3",
-        entry,
-        exit,
-        id
-    )
-    .execute(&mut *tx)
-    .await
-    .expect("turn");
-    tx.commit().await.expect("commit");
-    raw.close().await;
-    let snapshot = fixture.db.load().await.expect("load");
-    fixture.session = Session::restore(snapshot, QueueLimits::default()).expect("restore");
-    turn
-}
-
-fn bytes(root: ContextRootId) -> Vec<u8> {
-    root.as_bytes().to_vec()
+async fn fixture() -> Fixture {
+    let fixture = Fixture::new().await;
+    fixture.root_parents().await;
+    fixture
 }
 
 async fn starts(fixture: &Fixture, turn: TurnId) -> (ContextStart, ContextStart) {
@@ -85,53 +33,309 @@ async fn starts(fixture: &Fixture, turn: TurnId) -> (ContextStart, ContextStart)
     (row.entry, row.exit)
 }
 
-#[tokio::test]
-async fn roots_and_holds_are_stored_and_read_back() {
-    let mut fixture = Fixture::new().await;
-    let first = summarised(&mut fixture).await;
-    assert_eq!(starts(&fixture, first).await, (ENTRY, EXIT));
-
-    let (item, next) = fixture.start_turn().await;
-    assert_eq!(starts(&fixture, next).await, (EXIT, EXIT));
-    fixture
-        .event(ModelCallStarted {
-            turn_id: next,
-            round: 1,
-            profile_id: profile(),
-            model: BoundedText::new("gpt").unwrap(),
-            context_root_id: EXIT.root,
-            context_bytes: 10,
-            context_turns: 1,
-        })
-        .await;
+/// Checks reloads, rebuilds and reads of everything written so far.
+async fn assert_stored(fixture: &Fixture) {
     fixture.assert_reloads().await;
-    let calls = fixture.db.load().await.expect("load").running;
-    let calls = calls.expect("the running turn").model_calls;
-    assert_eq!(calls[0].context_root_id, EXIT.root);
-    fixture.complete(item, CompletionPath::Completed).await;
+    fixture.assert_reads_match_a_full_walk().await;
+    assert_rebuild_matches(fixture).await;
+}
 
-    let again = ItemPayload::Turn(TurnPayload::Regenerate { turn: first });
+#[tokio::test]
+async fn a_summary_is_read_instead_of_what_it_covers() {
+    let mut fixture = fixture().await;
+    let first = fixture.turn_of(1).await;
+    let second = fixture.turn_of(3).await;
+    let message = fixture.branch(second).await[0].messages[0].clone();
+    let mut event = fixture.summary(RootPlace::AfterTurn(second), round(second, 2));
+    event.root.kept = BoundedVec::new(vec![KeptMessage {
+        message: message.message_id,
+        kept_bytes: std::num::NonZeroU32::new(3),
+    }])
+    .unwrap();
+    let id = event.root.head.id;
+    fixture.event(event).await;
+    let after = start(Some(id), AutoHold::None);
+    let none = ContextStart::default();
+    assert_eq!(starts(&fixture, second).await, (none, after));
+
+    let view = whole(fixture.db.read_context(second, WHOLE).await.unwrap());
+    let root = view.root.expect("the root");
+    assert_eq!((root.id, root.anchor), (id, round(second, 2)));
+    let RootText::Summary { text, carried_plan } = root.text else {
+        panic!("a summary");
+    };
+    assert_eq!(
+        text,
+        Content::Inline(BoundedText::new("a summary").unwrap())
+    );
+    assert_eq!(carried_plan, None);
+    assert_eq!(root.kept.len(), 1);
+    assert_eq!(root.kept[0].message, message);
+    assert_eq!(root.kept[0].kept_bytes.map(|it| it.get()), Some(3));
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].covered_rounds, 2);
+    assert!(view.turns[0].messages.is_empty());
+    assert_eq!(view.turns[0].rounds[0].round, 3);
+
+    let earlier = whole(fixture.db.read_context(first, WHOLE).await.unwrap());
+    assert_eq!(earlier.root, None);
+    assert_stored(&fixture).await;
+}
+
+#[tokio::test]
+async fn requests_measure_the_root_they_used() {
+    let mut fixture = fixture().await;
+    let first = fixture.turn_of(1).await;
+    let root = fixture
+        .summarise(RootPlace::AfterTurn(first), Anchor::Turn(first))
+        .await;
+    let second = fixture.turn_of(1).await;
+    let view = whole(fixture.db.read_context(second, WHOLE).await.unwrap());
+    let measured = &view.turns[0].rounds[0].measured;
+    assert_eq!(measured.root, Some(root));
+    assert_eq!((measured.context_bytes, measured.usage.input), (10, 3));
+    let before = fixture.db.read_turn(first).await.unwrap();
+    assert_eq!(before.rounds[0].measured.root, None);
+}
+
+#[tokio::test]
+async fn an_undo_reads_everything_again_and_survives_a_rebuild() {
+    let mut fixture = fixture().await;
+    let first = fixture.turn_of(2).await;
+    let place = RootPlace::AfterTurn(first);
+    let one = fixture.summarise(place, round(first, 1)).await;
+    let two = fixture.summarise(place, round(first, 2)).await;
+    for (root, hold, left) in [
+        (Some(one), AutoHold::UntilFull, 1),
+        (None, AutoHold::UntilFull, 2),
+        (Some(two), AutoHold::None, 0),
+    ] {
+        let chosen = start(root, hold);
+        let plan = fixture.select(first, chosen).unwrap();
+        fixture.commit(plan).await;
+        assert_eq!(starts(&fixture, first).await.1, chosen);
+        let view = whole(fixture.db.read_context(first, WHOLE).await.unwrap());
+        let rounds: usize = view.turns.iter().map(|turn| turn.rounds.len()).sum();
+        assert_eq!(rounds, left);
+        assert_stored(&fixture).await;
+    }
+}
+
+#[tokio::test]
+async fn a_regenerate_starts_where_the_replaced_turn_did() {
+    let mut fixture = fixture().await;
+    let first = fixture.turn_of(1).await;
+    let (item, second) = fixture.start_turn().await;
+    let opening = fixture
+        .summarise(before(second, 1), Anchor::Turn(first))
+        .await;
+    fixture.run_rounds(second, 1).await;
+    let middle = fixture.summarise(before(second, 2), round(second, 1)).await;
+    fixture.assert_reloads().await;
+    fixture.run_rounds(second, 1).await;
+    fixture.complete(item, CompletionPath::Completed).await;
+    let (opening, middle) = (
+        start(Some(opening), AutoHold::None),
+        start(Some(middle), AutoHold::None),
+    );
+    assert_eq!(starts(&fixture, second).await, (opening, middle));
+
+    let again = ItemPayload::Turn(TurnPayload::Regenerate { turn: second });
     let item = fixture.enqueue(again).await;
     let again = fixture.claim(item).await;
-    assert_eq!(starts(&fixture, again).await, (ENTRY, ENTRY));
+    fixture.complete(item, CompletionPath::Completed).await;
+    assert_eq!(starts(&fixture, again).await, (opening, opening));
+    assert_stored(&fixture).await;
+}
+
+#[tokio::test]
+async fn a_fresh_start_reads_its_plan_and_its_turns() {
+    let mut fixture = fixture().await;
+    let planning = fixture.planning_turn().await;
+    let talk = fixture.turn_of(1).await;
+    let (item, turn, root) = fixture.start_fresh(planning, PLAN).await;
     fixture.assert_reloads().await;
+    fixture.run_rounds(turn, 2).await;
+    fixture.complete(item, CompletionPath::Completed).await;
+    let view = whole(fixture.db.read_context(turn, WHOLE).await.unwrap());
+    let read = view.root.as_ref().expect("the root");
+    assert_eq!((read.id, read.anchor), (root, Anchor::Turn(planning)));
+    let plan = PlanText {
+        plan_id: PLAN,
+        title: "title".to_owned(),
+        body: "body".to_owned(),
+    };
+    assert_eq!(read.text, RootText::Plan(plan.clone()));
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].turn.plan_id, Some(PLAN));
+
+    // A summary of the plan's own turn carries the plan on.
+    let mut event = fixture.summary(RootPlace::AfterTurn(turn), round(turn, 1));
+    if let RootSeed::Summary { carried_plan, .. } = &mut event.root.seed {
+        *carried_plan = Some(PLAN);
+    }
+    fixture.event(event).await;
+    let view = whole(fixture.db.read_context(turn, WHOLE).await.unwrap());
+    let RootText::Summary { carried_plan, .. } = view.root.unwrap().text else {
+        panic!("a summary");
+    };
+    assert_eq!(carried_plan, Some(plan));
+
+    let aside = whole(fixture.db.read_context(talk, WHOLE).await.unwrap());
+    assert_eq!((aside.root, aside.turns.len()), (None, 2));
+    assert_stored(&fixture).await;
+}
+
+#[tokio::test]
+async fn a_long_summary_is_a_blob_held_by_its_event() {
+    let mut fixture = fixture().await;
+    let first = fixture.turn_of(1).await;
+    let blob = BlobRef {
+        digest: BlobDigest::from_bytes([9; 32]),
+        size: 100,
+        media_type: MediaType::new("text/plain").unwrap(),
+    };
+    let mut event = fixture.summary(RootPlace::AfterTurn(first), Anchor::Turn(first));
+    let content = Content::Blob {
+        blob: blob.clone(),
+        preview: BoundedText::new("pre").unwrap(),
+    };
+    if let RootSeed::Summary { text, .. } = &mut event.root.seed {
+        *text = content.clone();
+    }
+    fixture.event(event).await;
+    assert!(fixture.db.blob_authorised(blob.digest).await.unwrap());
+    let view = whole(fixture.db.read_context(first, WHOLE).await.unwrap());
+    assert!(
+        matches!(view.root.unwrap().text, RootText::Summary { text, .. } if text == content),
+        "the blob comes back"
+    );
+    assert_stored(&fixture).await;
+}
+
+#[tokio::test]
+async fn a_read_over_its_limit_returns_the_newest_turns_and_the_root() {
+    let mut fixture = fixture().await;
+    let first = fixture.turn_of(1).await;
+    let root = fixture
+        .summarise(RootPlace::AfterTurn(first), Anchor::Turn(first))
+        .await;
+    fixture.turn_of(1).await;
+    let leaf = fixture.turn_of(1).await;
+    let limits = session::ContextLimits {
+        max_bytes: 1,
+        thinking: ThinkingRead::Skip,
+    };
+    let read = fixture.db.read_context(leaf, limits).await.unwrap();
+    let ContextRead::DoesNotFit { bytes, newest } = read else {
+        panic!("two turns are over one byte");
+    };
+    assert!(bytes > 1);
+    assert_eq!(newest.root.map(|it| it.id), Some(root));
+    assert_eq!(newest.turns.len(), 1);
+    assert_eq!(newest.turns[0].turn.turn_id, leaf);
+}
+
+#[tokio::test]
+async fn an_unknown_turn_has_no_context() {
+    let fixture = fixture().await;
+    let unknown = TurnId::from_bytes([200; 16]);
+    let expected = ErrorKind::NotFound {
+        entity: SessionEntity::Turn,
+    };
+    let read = fixture.db.read_context(unknown, WHOLE).await;
+    assert_eq!(kind_of(read), expected);
+    assert_eq!(kind_of(fixture.db.read_turn(unknown).await), expected);
+}
+
+/// Runs one tampering statement without the checks a commit would meet.
+async fn tamper(conn: &mut SqliteConnection, statement: Tamper) {
+    let result = match statement {
+        Tamper::Anchor => {
+            sqlx::query!(
+                "UPDATE context_roots SET anchor_turn_id =
+                   (SELECT turn_id FROM turns ORDER BY started_seq DESC LIMIT 1)"
+            )
+            .execute(conn)
+            .await
+        }
+        Tamper::Start => {
+            sqlx::query!(
+                "UPDATE turns SET exit_root_id = (SELECT root_id FROM context_roots)
+                 WHERE exit_root_id IS NULL"
+            )
+            .execute(conn)
+            .await
+        }
+    };
+    result.expect("tamper");
+}
+
+#[derive(Clone, Copy)]
+enum Tamper {
+    Anchor,
+    Start,
+}
+
+#[tokio::test]
+async fn a_root_off_its_branch_is_corrupt() {
+    for statement in [Tamper::Anchor, Tamper::Start] {
+        let mut fixture = fixture().await;
+        let first = fixture.turn_of(1).await;
+        let second = fixture.turn_of(1).await;
+        fixture
+            .summarise(RootPlace::AfterTurn(second), Anchor::Turn(second))
+            .await;
+        let again = ItemPayload::Turn(TurnPayload::Regenerate { turn: second });
+        let item = fixture.enqueue(again).await;
+        let other = fixture.claim(item).await;
+        fixture.complete(item, CompletionPath::Completed).await;
+        let raw = fixture.raw().await;
+        let mut tx = begin_deferred(&raw).await;
+        tamper(&mut tx, statement).await;
+        tx.commit().await.expect("commit");
+        let leaf = match statement {
+            Tamper::Anchor => second,
+            Tamper::Start => other,
+        };
+        assert_ne!(leaf, first);
+        assert_corrupt(
+            fixture.db.read_context(leaf, WHOLE).await,
+            SessionEntity::ContextRoot,
+        );
+        let snapshot = fixture.db.load().await.expect("load");
+        assert_corrupt(
+            session::Session::restore(snapshot, work_queue::QueueLimits::default()),
+            SessionEntity::ContextRoot,
+        );
+    }
 }
 
 #[tokio::test]
 async fn a_rebuild_drops_context_rows_no_event_made() {
-    let mut fixture = Fixture::new().await;
-    let (item, _) = fixture.start_turn().await;
-    fixture.complete(item, CompletionPath::Completed).await;
-    summarised(&mut fixture).await;
+    let mut fixture = fixture().await;
+    fixture.turn_of(1).await;
     let raw = fixture.raw().await;
     let mut tx = begin_deferred(&raw).await;
     sqlx::query!(
+        "INSERT INTO context_roots (root_id, at_turn_id, anchor_turn_id, seed, summary_id,
+           content_inline, content_len, created_seq, created_at)
+         SELECT zeroblob(16), turn_id, turn_id, 'summary', zeroblob(16), 's', 1, 1, 0 FROM turns"
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("root");
+    sqlx::query!(
         "INSERT INTO context_root_messages (root_id, ordinal, message_id)
-         SELECT r.root_id, 0, m.message_id FROM context_roots r JOIN messages m ON m.turn_id = r.at_turn_id"
+         SELECT zeroblob(16), 0, message_id FROM messages"
     )
     .execute(&mut *tx)
     .await
     .expect("kept message");
+    sqlx::query!("UPDATE turns SET exit_root_id = zeroblob(16), exit_hold = 1")
+        .execute(&mut *tx)
+        .await
+        .expect("turn");
     sqlx::query!(
         "INSERT INTO summary_choices (choice_id, item_id, leaf_turn_id, old_profile_id, old_provider_kind,
            old_model, new_profile_id, new_provider_kind, new_model, conversation_tokens, limit_tokens, evidence,

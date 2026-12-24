@@ -100,6 +100,7 @@ impl SessionModel {
                 self.workspace_action_finished(record, *body, changes)?;
             }
             // Allow-rule, model-call start, stop and recovery records are audit only.
+            // Context roots change only what the model reads.
             _ => {}
         }
         Ok(())

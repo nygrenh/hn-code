@@ -8,11 +8,11 @@ use time_base::Timestamp;
 use work_queue::{Actor, ApprovalTimeout, Effects, FailureClass, Mode, Title};
 
 use crate::{
-    AllowRuleRecord, ApprovalRecord, ApprovalResolved, BlockRecord, BlockState, MessageRecord,
-    ModelCallCompleted, ModelCallRecord, SessionCreated, SessionKey, SessionState, TitleSource,
-    ToolCallCompleted, ToolCallRecord, TurnEnd, TurnFinished, TurnRecord, TurnState,
-    WorkspaceActionFinished, WorkspaceActionRecord, convert::actor_from_record, failure::violated,
-    state::turn_end_state,
+    AllowRuleRecord, ApprovalRecord, ApprovalResolved, BlockRecord, BlockState, ContextRootRecord,
+    ContextStart, MessageRecord, ModelCallCompleted, ModelCallRecord, SessionCreated, SessionKey,
+    SessionState, TitleSource, ToolCallCompleted, ToolCallRecord, TurnEnd, TurnFinished,
+    TurnRecord, TurnState, WorkspaceActionFinished, WorkspaceActionRecord,
+    convert::actor_from_record, failure::violated, state::turn_end_state,
 };
 
 mod changes;
@@ -68,6 +68,17 @@ pub enum ProjectionChange {
         /// Accumulated usage.
         usage: Usage,
     },
+    /// Sets the entry and exit start of `turns`.
+    TurnStartsChanged {
+        /// The turn.
+        turn_id: TurnId,
+        /// What regenerating it starts from.
+        entry: ContextStart,
+        /// What its next request or a follow-up starts from.
+        exit: ContextStart,
+    },
+    /// Inserts `context_roots` and `context_root_messages`.
+    ContextRootInserted(Box<ContextRootRecord>),
     /// Finishes `turns`.
     TurnEnded(Box<TurnEnded>),
     /// Inserts `messages` and `message_attachments`.

@@ -4,6 +4,7 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::expect_used,
+    clippy::unwrap_in_result,
     reason = "test fixtures assert their setup invariants by panicking"
 )]
 
@@ -27,6 +28,7 @@ mod open;
 mod props;
 mod queue;
 mod rebuild;
+mod roots;
 mod schema_context;
 mod schema_log;
 mod schema_projections;

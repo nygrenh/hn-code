@@ -27,11 +27,11 @@ impl ContextBudget {
     /// `None` when the window is unknown or nearly full. Without a usage sample the
     /// room is at least what history selection kept free for the reply.
     pub fn output_room(&self, request: &ChatRequest) -> Option<OutputRoom> {
-        let window = self.window?;
+        let window = self.window_tokens()?;
         let bytes = u64::try_from(request.input_bytes()).unwrap_or(u64::MAX);
         let margin = window / MARGIN_SHARE;
         let free = |prompt: u64| window.saturating_sub(prompt).saturating_sub(margin);
-        let room = match self.sample {
+        let room = match self.sample() {
             Some(UsageSample {
                 context_bytes,
                 input_tokens,
@@ -45,8 +45,8 @@ impl ContextBudget {
                     .div_ceil(DENSE_BYTES_PER_TOKEN)
                     .saturating_add(messages.saturating_mul(MESSAGE_TOKENS));
                 let kept = self
-                    .max_input_tokens
-                    .filter(|_| bytes <= self.max_bytes)
+                    .max_input_tokens()
+                    .filter(|_| bytes <= self.max_bytes())
                     .map_or(0, |input| window.saturating_sub(input));
                 free(prompt).max(kept)
             }
@@ -62,13 +62,13 @@ impl ContextBudget {
         }
         let reached =
             |limit: u64, used: u64| used.saturating_add(limit / LIMIT_TOLERANCE_SHARE) >= limit;
-        if let Some(tokens) = self.reply_limit
+        if let Some(tokens) = self.reply_limit()
             && reached(u64::from(tokens), usage.output)
         {
             return OutputLimit::Profile { tokens };
         }
-        if let Some(tokens) = self.window {
-            let offered = room.filter(|_| self.reply_limit.is_none());
+        if let Some(tokens) = self.window_tokens() {
+            let offered = room.filter(|_| self.reply_limit().is_none());
             let filled = offered.is_some_and(|room| reached(u64::from(room.get()), usage.output));
             if filled || reached(tokens, usage.input.saturating_add(usage.output)) {
                 return OutputLimit::ContextWindow { tokens };

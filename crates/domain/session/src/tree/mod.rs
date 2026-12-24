@@ -6,9 +6,13 @@ use std::{
     sync::Arc,
 };
 
-use id_base::{ItemId, PlanId, TurnId};
+use id_base::{ItemId, TurnId};
 
-use crate::{ContextStart, TurnLineage, TurnRecord, TurnState};
+use crate::{TurnRecord, TurnState};
+
+pub(crate) use roots::FreshStart;
+
+mod roots;
 
 text_enum!(
     /// `turns.origin`.
@@ -32,6 +36,7 @@ pub struct TurnTree {
     turns: Arc<BTreeMap<TurnId, TurnRecord>>,
     by_item: Arc<BTreeMap<ItemId, TurnId>>,
     active_leaf: Option<TurnId>,
+    roots: roots::Roots,
 }
 
 impl TurnTree {
@@ -49,14 +54,17 @@ impl TurnTree {
 
     /// Whether `ancestor` lies on the actual ancestry path from `leaf`, inclusive.
     pub fn is_ancestor(&self, ancestor: TurnId, leaf: TurnId) -> bool {
+        self.ancestry(leaf).any(|turn| turn.turn_id == ancestor)
+    }
+
+    /// `leaf` and its ancestors, newest first.
+    fn ancestry(&self, leaf: TurnId) -> impl Iterator<Item = &TurnRecord> {
         let mut next = Some(leaf);
-        while let Some(turn) = next.and_then(|id| self.turns.get(&id)) {
-            if turn.turn_id == ancestor {
-                return true;
-            }
+        std::iter::from_fn(move || {
+            let turn = self.turns.get(&next?)?;
             next = turn.parent_turn_id;
-        }
-        false
+            Some(turn)
+        })
     }
 
     /// Returns every turn by id.
@@ -73,16 +81,10 @@ impl TurnTree {
     ///
     /// Only `parent_turn_id` decides the path; `supersedes` is display metadata.
     pub fn path_from(&self, leaf: TurnId, max_turns: usize) -> Vec<TurnId> {
-        let mut path = Vec::new();
-        let mut next = Some(leaf);
-        while let Some(turn) = next.and_then(|turn| self.turns.get(&turn)) {
-            if path.len() >= max_turns {
-                break;
-            }
-            path.push(turn.turn_id);
-            next = turn.parent_turn_id;
-        }
-        path
+        self.ancestry(leaf)
+            .take(max_turns)
+            .map(|turn| turn.turn_id)
+            .collect()
     }
 
     /// Returns the active branch from its root to the active leaf.
@@ -108,24 +110,6 @@ impl TurnTree {
         siblings.iter().map(|node| node.turn_id).collect()
     }
 
-    /// What a turn placed at `parent` starts from, with the plan it carries out.
-    ///
-    /// A replacement starts like the turn it replaces, however that ended. Any other turn
-    /// continues from its parent's exit and carries out no plan.
-    pub(crate) fn inherited_start(
-        &self,
-        parent: Option<TurnId>,
-        lineage: TurnLineage,
-    ) -> (ContextStart, Option<PlanId>) {
-        if let Some(replaced) = lineage.supersedes().and_then(|turn| self.turn(turn)) {
-            return (replaced.entry, replaced.plan_id);
-        }
-        let start = parent
-            .and_then(|parent| self.turn(parent))
-            .map_or_else(ContextStart::default, |parent| parent.exit);
-        (start, None)
-    }
-
     pub(crate) fn insert(&mut self, turn: TurnRecord) {
         Arc::make_mut(&mut self.by_item).insert(turn.item_id, turn.turn_id);
         Arc::make_mut(&mut self.turns).insert(turn.turn_id, turn);
@@ -139,7 +123,8 @@ impl TurnTree {
         self.active_leaf = leaf;
     }
 
-    /// Checks what a stored tree must satisfy: parents exist and depths follow them.
+    /// Checks what a stored tree must satisfy: parents exist, depths follow
+    /// them, and context roots lie on their branch.
     pub(crate) fn check_links(&self) -> Result<(), Error> {
         let corrupt = |detail| {
             session_err!(
@@ -197,6 +182,6 @@ impl TurnTree {
         if running > 1 {
             return Err(corrupt("state"));
         }
-        Ok(())
+        self.check_roots()
     }
 }

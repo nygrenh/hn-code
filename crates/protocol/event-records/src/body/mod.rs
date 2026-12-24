@@ -11,6 +11,7 @@ use crate::{
     kind::{Criticality, KindInfo},
 };
 
+pub use context::{ContextRootCreated, ContextRootSelected};
 pub use control::{Recovered, StopApplied, StopRequested};
 pub use session::{ActiveBranchSet, AllowRuleAdded, PolicySet, SessionCreated, TitleSet};
 pub use tool::{
@@ -145,6 +146,7 @@ macro_rules! event_registry {
     };
 }
 
+mod context;
 mod control;
 mod session;
 mod tool;
@@ -177,6 +179,8 @@ event_registry! {
     StopRequested = STOP_REQUESTED, 0x0400, NonCritical;
     StopApplied = STOP_APPLIED, 0x0401, NonCritical;
     Recovered = RECOVERED, 0x0402, NonCritical;
+    ContextRootCreated = CONTEXT_ROOT_CREATED, 0x0502, Critical;
+    ContextRootSelected = CONTEXT_ROOT_SELECTED, 0x0503, Critical;
 }
 
 /// A body type of one registered kind. Sealed: only this crate defines kinds.

@@ -123,7 +123,7 @@ impl Session {
                 ));
             }
         };
-        let (start, plan_id) = tree.inherited_start(parent, lineage);
+        let (start, plan_id) = tree.inherited_start(parent, lineage, None)?;
         Ok(TurnPlacement {
             parent,
             lineage,

@@ -12,10 +12,10 @@ use protocol::{
     WireCodec,
 };
 use session::{
-    ActorInstance, ApprovalListFilter, ApprovalRecord, BranchLimits, BranchView, ChildCursor,
-    ChildPage, CommitReceipt, EventPage, IdempotencyRecord, IdempotencyRef, Lease, MessageRecord,
-    OpenMode, QueueRead, QueueSnapshot, ScriptCursor, ScriptPage, SessionCommit, SessionDb,
-    SessionMeta, SessionSnapshot, SessionStore, SessionSummary, ToolCallRecord,
+    ActorInstance, ApprovalListFilter, ApprovalRecord, BranchTurn, ChildCursor, ChildPage,
+    CommitReceipt, ContextLimits, ContextRead, EventPage, IdempotencyRecord, IdempotencyRef, Lease,
+    MessageRecord, OpenMode, QueueRead, QueueSnapshot, ScriptCursor, ScriptPage, SessionCommit,
+    SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary, ToolCallRecord,
     re_exports::{ChainHead, WorkItem},
 };
 use time_base::Timestamp;
@@ -187,8 +187,16 @@ impl SessionDb for GatedDb {
         self.inner.item_history(item, limit)
     }
 
-    fn branch_view(&self, leaf: TurnId, limits: BranchLimits) -> BoxFuture<'_, Result<BranchView>> {
-        self.inner.branch_view(leaf, limits)
+    fn read_context(
+        &self,
+        leaf: TurnId,
+        limits: ContextLimits,
+    ) -> BoxFuture<'_, Result<ContextRead>> {
+        self.inner.read_context(leaf, limits)
+    }
+
+    fn read_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<BranchTurn>> {
+        self.inner.read_turn(turn)
     }
 
     fn user_message(&self, turn: TurnId) -> BoxFuture<'_, Result<Option<MessageRecord>>> {

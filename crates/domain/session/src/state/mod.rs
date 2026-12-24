@@ -3,12 +3,14 @@ use crate::prelude::*;
 
 use std::collections::{BTreeMap, VecDeque};
 
-use id_base::{ApprovalId, AttemptId, ItemId, ProjectId, ToolCallId, TurnId};
+use id_base::{
+    ApprovalId, AttemptId, ContextRootId, ItemId, PlanId, ProjectId, ToolCallId, TurnId,
+};
 use work_queue::{Mode, Title};
 
 use crate::{
-    ApprovalEntry, ApprovalState, Policy, ProjectionChange, ProjectionDelta, SessionKey,
-    TitleOrigin, TitleSource, TurnEnd, TurnTree,
+    ApprovalEntry, ApprovalState, MessagePlace, Policy, ProjectionChange, ProjectionDelta,
+    RootSeed, SessionKey, TitleOrigin, TitleSource, TurnEnd, TurnTree,
 };
 
 pub(crate) use running::args_identity;
@@ -23,6 +25,12 @@ mod running;
 pub(crate) enum FollowUp {
     UserMessage(TurnId),
     BranchSet(TurnId),
+    /// The root of a plan the turn starts fresh from.
+    PlanRoot {
+        turn: TurnId,
+        root: ContextRootId,
+        plan: PlanId,
+    },
     NoProfileFailure(TurnId),
 }
 
@@ -207,6 +215,15 @@ impl SessionState {
                 if turn.parent_turn_id != self.tree.active_leaf() {
                     self.follow_ups.push_back(FollowUp::BranchSet(turn.turn_id));
                 }
+                if let (Some(root), Some(plan)) = (turn.entry.root, turn.plan_id)
+                    && self.tree.root(root).is_none()
+                {
+                    self.follow_ups.push_back(FollowUp::PlanRoot {
+                        turn: turn.turn_id,
+                        root,
+                        plan,
+                    });
+                }
                 if turn.profile_id.is_none() {
                     self.follow_ups
                         .push_back(FollowUp::NoProfileFailure(turn.turn_id));
@@ -224,6 +241,26 @@ impl SessionState {
                     turn.usage = *usage;
                 }
             }
+            ProjectionChange::TurnStartsChanged {
+                turn_id,
+                entry,
+                exit,
+            } => {
+                if let Some(turn) = self.tree.turn_mut(*turn_id) {
+                    turn.entry = *entry;
+                    turn.exit = *exit;
+                }
+            }
+            ProjectionChange::ContextRootInserted(record) => {
+                self.tree.insert_root(record.root.head);
+                if let RootSeed::Plan(plan) = record.root.seed {
+                    self.settle(FollowUp::PlanRoot {
+                        turn: record.root.head.place.turn(),
+                        root: record.root.head.id,
+                        plan,
+                    });
+                }
+            }
             ProjectionChange::TurnEnded(ended) => {
                 if let Some(turn) = self.tree.turn_mut(ended.event.turn_id) {
                     ended.write_to(turn);
@@ -232,6 +269,12 @@ impl SessionState {
                 self.settle(FollowUp::NoProfileFailure(ended.event.turn_id));
             }
             ProjectionChange::MessageInserted(message) => {
+                self.tree.insert_message(MessagePlace {
+                    message_id: message.message_id,
+                    turn_id: message.turn_id,
+                    before_round: message.before_round,
+                    seq: message.seq,
+                });
                 self.settle(FollowUp::UserMessage(message.turn_id));
             }
             ProjectionChange::ApprovalInserted(approval) => {
@@ -317,6 +360,7 @@ impl FollowUp {
         match self {
             Self::UserMessage(_) => ValidationRule::MisplacedUserMessage,
             Self::BranchSet(_) => ValidationRule::BranchStartWithoutActiveBranchSet,
+            Self::PlanRoot { .. } => ValidationRule::MissingPlanRoot,
             Self::NoProfileFailure(_) => ValidationRule::NoProfileNotFailed,
         }
     }

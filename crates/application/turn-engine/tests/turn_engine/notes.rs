@@ -1,11 +1,9 @@
 //! The notes that open a turn, and the plain-text form of a step without its replay.
 
-use std::collections::BTreeMap;
-
-use agent::{ChatMessage, ModelCallRef, ProviderCaps, ReasoningReplay, ReplayFormat};
-use hn_code_turn_engine::{BlobTexts, ContextBudget, ContextInput, assemble};
+use agent::{ChatMessage, ProviderCaps, ReasoningReplay, ReplayFormat};
+use hn_code_turn_engine::ContextBudget;
 use session::{
-    BranchTurn, BranchView, RoundRecord, ToolDecision, TurnState,
+    BranchTurn, RoundRecord, ToolDecision, TurnState,
     re_exports::{
         ArgsContent, BoundedText, Effects, FailureClass, Mode, ReplayBody, ReplayContent,
         ToolStatus, TurnId,
@@ -61,21 +59,12 @@ fn path(modes: &[Mode]) -> Vec<BranchTurn> {
 }
 
 fn messages(turns: Vec<BranchTurn>, caps: ProviderCaps, budget: ContextBudget) -> Vec<ChatMessage> {
-    let call = ModelCallRef::new(turns.last().expect("a turn").turn.turn_id, 1);
-    let context = assemble(ContextInput {
-        call,
-        view: &BranchView {
-            turns,
-            truncated: false,
-        },
-        system: None,
-        tools: &[],
+    let assembly = Assembly {
         caps,
         budget,
-        blob_texts: &BlobTexts::new(),
-        parents: &BTreeMap::new(),
-    });
-    context.expect("assembles").request.messages().to_vec()
+        ..Assembly::of(turns)
+    };
+    assembly.messages()
 }
 
 fn users(messages: &[ChatMessage]) -> Vec<&str> {
@@ -183,6 +172,7 @@ fn refused(state: bool) -> BranchTurn {
     call.args = ArgsContent::Inline(BoundedText::new("{\"broken").expect("fits"));
     turn.tool_calls.extend([ran, call]);
     turn.rounds.push(RoundRecord {
+        measured: measured(0, 0),
         round: 1,
         finish_reason: None,
         intent_count: 2,

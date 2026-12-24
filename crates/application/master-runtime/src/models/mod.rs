@@ -13,7 +13,10 @@ use catalog::{ModelProfile, ProfileParams, Revision, SecretState};
 use id_base::ProfileId;
 use key_store::{KeyAlias, ProviderSecret};
 use session::{ModelChoice, re_exports::BoundedText};
-use session_runtime::{ModelResolver, ResolvedModel, re_exports::ContextBudget};
+use session_runtime::{
+    ModelResolver, ResolvedModel,
+    re_exports::{ASSUMED_BYTES_PER_TOKEN, ContextBudget, WindowSource},
+};
 
 use crate::shared::Shared;
 
@@ -23,9 +26,6 @@ mod local;
 
 #[cfg(test)]
 mod tests;
-
-/// Bytes of context per token of the profile's window: a coarse estimate.
-const BYTES_PER_TOKEN: u64 = 3;
 
 /// The share of the window kept free for a reply without a configured limit.
 const REPLY_SHARE: u64 = 8;
@@ -200,19 +200,28 @@ fn context_budget(params: ProfileParams) -> ContextBudget {
     let limit = params.max_output_tokens.map(|tokens| tokens.get());
     let budget = match params.context_window {
         Some(window) => {
+            let source = window_source(window.source);
             let window = u64::from(window.tokens.get());
             let reserve =
                 limit.map_or_else(|| (window / REPLY_SHARE).min(MAX_REPLY_RESERVE), u64::from);
             let input = window.saturating_sub(reserve);
-            ContextBudget::new(input.saturating_mul(BYTES_PER_TOKEN))
+            ContextBudget::new(input.saturating_mul(ASSUMED_BYTES_PER_TOKEN))
                 .with_max_input_tokens(input)
-                .with_window(window)
+                .with_window(window, source)
         }
         None => ContextBudget::default(),
     };
     match limit {
         Some(limit) => budget.with_reply_limit(limit),
         None => budget,
+    }
+}
+
+const fn window_source(source: catalog::WindowSource) -> WindowSource {
+    match source {
+        catalog::WindowSource::User => WindowSource::User,
+        catalog::WindowSource::Catalogue => WindowSource::Catalogue,
+        catalog::WindowSource::Server => WindowSource::Server,
     }
 }
 

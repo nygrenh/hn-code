@@ -4,8 +4,8 @@ use event_records::{
     MediaType, ToolStatus,
 };
 use session::{
-    BlockCompleted, BranchLimits, ResolvedMessage, SessionDb, SessionEntity, ToolDecision,
-    TurnClaim, re_exports::BlobDigest,
+    BlockCompleted, ResolvedMessage, SessionDb, SessionEntity, ToolDecision, TurnClaim,
+    re_exports::BlobDigest,
 };
 use work_queue::{
     Attachment, Delivery, EditCommand, EnqueueCommand, ItemPayload, Lane, MessageContent,
@@ -210,7 +210,7 @@ async fn a_payload_naming_an_unregistered_blob_fails_at_commit() {
 }
 
 #[tokio::test]
-async fn transcript_rows_read_their_blobs_back_through_branch_view() {
+async fn transcript_rows_read_their_blobs_back_through_a_turn_read() {
     let mut fixture = Fixture::new().await;
     let item = enqueue_blobs(&mut fixture, 10).await;
     let message = ResolvedMessage::new(
@@ -275,21 +275,7 @@ async fn transcript_rows_read_their_blobs_back_through_branch_view() {
     fixture.finish_parent(turn).await;
     fixture.assert_reloads().await;
 
-    let view = fixture
-        .db
-        .branch_view(
-            turn,
-            BranchLimits {
-                max_turns: 8,
-                max_bytes: 1 << 20,
-                include_thinking: false,
-                current: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(!view.truncated);
-    let stored = &view.turns[0];
+    let stored = fixture.db.read_turn(turn).await.unwrap();
     let Content::Blob { blob, .. } = &stored.messages[0].content else {
         panic!("message content is a blob");
     };
@@ -329,33 +315,6 @@ async fn transcript_rows_read_their_blobs_back_through_branch_view() {
     assert_eq!(user.message_id, stored.messages[0].message_id);
 
     assert!(fixture.db.blob_authorised(output.digest).await.unwrap());
-}
-
-#[tokio::test]
-async fn branch_view_walks_parents_newest_first_within_its_limits() {
-    let mut fixture = Fixture::new().await;
-    let mut turns = Vec::new();
-    for _ in 0..3 {
-        let (item, turn) = fixture.start_turn().await;
-        fixture
-            .complete(item, session::CompletionPath::Completed)
-            .await;
-        turns.push(turn);
-    }
-    let limits = |max_turns| BranchLimits {
-        max_turns,
-        max_bytes: 1 << 20,
-        include_thinking: false,
-        current: None,
-    };
-    let view = fixture.db.branch_view(turns[2], limits(8)).await.unwrap();
-    let ids: Vec<_> = view.turns.iter().map(|t| t.turn.turn_id).collect();
-    assert_eq!(ids, turns, "root first");
-    assert!(!view.truncated);
-    let view = fixture.db.branch_view(turns[2], limits(2)).await.unwrap();
-    let ids: Vec<_> = view.turns.iter().map(|t| t.turn.turn_id).collect();
-    assert_eq!(ids, turns[1..], "older turns are cut");
-    assert!(view.truncated);
 }
 
 #[tokio::test]

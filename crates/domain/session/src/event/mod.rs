@@ -4,6 +4,7 @@ use crate::prelude::*;
 use event_records::{self as records, EventBody, EventKind, ExtList};
 use id_base::{ItemId, TurnId};
 
+pub use context::{ContextRootCreated, ContextRootSelected, SummaryRun};
 pub use control::{Recovered, StopApplied, StopRequested};
 pub use session::{
     ActiveBranchSet, AllowRuleAdded, PolicySet, SessionCreated, TitleSet, TitleSource,
@@ -57,6 +58,7 @@ macro_rules! mirror_event {
     };
 }
 
+mod context;
 mod control;
 mod session;
 mod tool;
@@ -159,6 +161,8 @@ session_events!(
     StopRequested,
     StopApplied,
     Recovered,
+    ContextRootCreated,
+    ContextRootSelected,
 );
 
 impl SessionEvent {
@@ -180,6 +184,8 @@ impl SessionEvent {
             Self::ToolCallCompleted(event) => Some(event.turn_id),
             Self::ApprovalRequested(event) => Some(event.turn_id),
             Self::ApprovalResolved(event) => Some(event.turn_id),
+            Self::ContextRootCreated(event) => Some(event.root.head.place.turn()),
+            Self::ContextRootSelected(event) => Some(event.turn_id),
             _ => None,
         }
     }
@@ -196,6 +202,7 @@ impl SessionEvent {
             Self::WorkspaceActionFinished(event) => Some(event.item_id),
             Self::StopRequested(event) => Some(event.stop_item_id),
             Self::StopApplied(event) => Some(event.item_id),
+            Self::ContextRootSelected(event) => Some(event.item_id),
             _ => None,
         }
     }

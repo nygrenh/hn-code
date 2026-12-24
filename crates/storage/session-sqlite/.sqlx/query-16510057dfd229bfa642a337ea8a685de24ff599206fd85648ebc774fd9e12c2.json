@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_roots (root_id, at_turn_id, anchor_turn_id, seed, summary_id,\n           content_inline, content_len, created_seq, created_at)\n         SELECT zeroblob(16), turn_id, turn_id, 'summary', zeroblob(16), 's', 1, 1, 0 FROM turns",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "16510057dfd229bfa642a337ea8a685de24ff599206fd85648ebc774fd9e12c2"
+}

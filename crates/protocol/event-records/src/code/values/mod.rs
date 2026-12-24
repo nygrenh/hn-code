@@ -10,6 +10,10 @@ open_code!(
     AutoHold { None = 1, UntilFull = 2 }
 );
 open_code!(
+    /// How much of the conversation the writer of a summary was given.
+    SummaryMethod { Whole = 1, ToAnchor = 2, Transcript = 3 }
+);
+open_code!(
     /// Who set a session title.
     TitleSource { Auto = 1, User = 2 }
 );

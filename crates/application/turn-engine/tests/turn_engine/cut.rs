@@ -4,7 +4,9 @@ use agent::{
     ChatMessage, ChatRequest, ChatRequestParts, FinishReason, ModelCallRef, ModelEvent, OutputRoom,
     TokenUsage,
 };
-use hn_code_turn_engine::{ContextBudget, Outcome, TurnConfig, TurnFact, TurnReport, UsageSample};
+use hn_code_turn_engine::{
+    ContextBudget, Outcome, TurnConfig, TurnFact, TurnReport, UsageSample, WindowSource,
+};
 use runtime_base::CancellationToken;
 use session::re_exports::{Mode, OutputLimit, ReplyCut};
 
@@ -42,7 +44,7 @@ fn windowed() -> ContextBudget {
     let input = WINDOW - 32_768;
     ContextBudget::new(input * 3)
         .with_max_input_tokens(input)
-        .with_window(WINDOW)
+        .with_window(WINDOW, WindowSource::User)
 }
 
 async fn run_with(

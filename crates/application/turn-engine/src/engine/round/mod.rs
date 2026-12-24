@@ -12,7 +12,7 @@ use session::re_exports::{FailureClass, FinishReason, ModelCallStatus, ToolCallI
 use tokio::time::{Instant, sleep_until};
 
 use crate::{
-    MAX_DELTA_BYTES, TurnDelta, TurnFact, TurnPhase, UsageSample,
+    MAX_DELTA_BYTES, TurnDelta, TurnFact, TurnPhase,
     chunk::text_pieces,
     convert::{finish_to_record, usage_to_record},
 };
@@ -46,7 +46,6 @@ pub(super) struct RoundEnd {
     pub(super) finish: FinishReason,
     pub(super) calls: Vec<ModelCall>,
     pub(super) usage: Usage,
-    pub(super) sample: Option<UsageSample>,
 }
 
 /// Progress of one stream.
@@ -90,7 +89,6 @@ enum Poll {
 impl Run<'_> {
     pub(super) async fn run_round(&mut self, request: ChatRequest) -> Result<RoundEnd, Halt> {
         let round = request.call().round();
-        let context_bytes = u64::try_from(request.input_bytes()).unwrap_or(u64::MAX);
         let parts = *self.spec.config.parts();
         let provider = self.ports.provider;
         let started = Instant::now();
@@ -189,10 +187,6 @@ impl Run<'_> {
             finish: reason,
             calls,
             usage: state.usage,
-            sample: (state.usage.input > 0).then_some(UsageSample {
-                context_bytes,
-                input_tokens: state.usage.input,
-            }),
         })
     }
 

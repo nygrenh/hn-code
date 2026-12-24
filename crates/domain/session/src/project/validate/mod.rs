@@ -8,11 +8,14 @@ use id_base::TurnId;
 use work_queue::FailureClass;
 
 use crate::{
-    ApprovalResolution, ApprovalState, Policy, SessionEvent as Event, SessionState, ToolDecision,
-    ToolPhase, TurnEnd, TurnLineage, TurnStarted,
+    ApprovalResolution, ApprovalState, Policy, RootSeed, SessionEvent as Event, SessionState,
+    ToolDecision, ToolPhase, TurnEnd, TurnLineage, TurnStarted,
     failure::violated,
     state::{FollowUp, RunningTurn},
+    tree::FreshStart,
 };
+
+mod context;
 
 /// Most blocks open at once in one turn.
 const MAX_OPEN_BLOCKS: usize = 4;
@@ -67,11 +70,7 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         Event::TurnStarted(event) => check_turn_started(state, event),
         Event::SteerDelivered(event) => {
             let running = running(state, event.turn_id)?;
-            if running.open_round.is_some()
-                || !running.admission_closed
-                || !running.tools.is_empty()
-                || Some(event.before_round) != running.rounds.checked_add(1)
-            {
+            if !running.may_open(event.before_round) {
                 return Err(violated(ValidationRule::InvalidSteerRound));
             }
             Ok(())
@@ -105,11 +104,7 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         }
         Event::ModelCallStarted(event) => {
             let running = running(state, event.turn_id)?;
-            if running.open_round.is_some()
-                || !running.admission_closed
-                || !running.tools.is_empty()
-                || Some(event.round) != running.rounds.checked_add(1)
-            {
+            if !running.may_open(event.round) {
                 return Err(violated(ValidationRule::InvalidRound));
             }
             let in_effect = state
@@ -121,6 +116,8 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             }
             Ok(())
         }
+        Event::ContextRootCreated(event) => context::check_created(state, &event.root),
+        Event::ContextRootSelected(event) => context::check_selected(state, event),
         Event::ModelCallCompleted(event) => {
             if running(state, event.turn_id)?.open_round != Some(event.round) {
                 return Err(violated(ValidationRule::NoOpenModelCall));
@@ -482,6 +479,13 @@ fn check_follow_up(state: &SessionState, event: &Event) -> Result<(), Error> {
         {
             Ok(())
         }
+        (Some(FollowUp::PlanRoot { turn, root, plan }), Event::ContextRootCreated(event))
+            if event.root.head.place.turn() == turn
+                && event.root.head.id == root
+                && event.root.seed == RootSeed::Plan(plan) =>
+        {
+            Ok(())
+        }
         (Some(FollowUp::NoProfileFailure(turn)), Event::TurnFinished(event))
             if event.turn_id == turn
                 && matches!(
@@ -498,6 +502,11 @@ fn check_follow_up(state: &SessionState, event: &Event) -> Result<(), Error> {
         (None, Event::UserMessage(_)) => Err(violated(ValidationRule::MisplacedUserMessage)),
         (None, Event::ActiveBranchSet(event)) if event.cause == BranchCause::BranchStarted => {
             Err(violated(ValidationRule::UnexpectedBranchCause))
+        }
+        (None, Event::ContextRootCreated(event))
+            if matches!(event.root.seed, RootSeed::Plan(_)) =>
+        {
+            Err(violated(ValidationRule::MisplacedPlanRoot))
         }
         (None, _) => Ok(()),
     }
@@ -533,7 +542,14 @@ fn check_turn_started(state: &SessionState, event: &TurnStarted) -> Result<(), E
             return Err(violated(ValidationRule::SupersedesDifferentParent));
         }
     }
-    let (start, plan_id) = tree.inherited_start(event.parent_turn_id, event.lineage);
+    // A plan and a root nobody has made yet: the turn starts fresh from that plan.
+    let fresh = match (event.lineage, event.plan_id, event.start.root) {
+        (TurnLineage::New, Some(plan), Some(root)) if tree.root(root).is_none() => {
+            Some(FreshStart { plan, root })
+        }
+        _ => None,
+    };
+    let (start, plan_id) = tree.inherited_start(event.parent_turn_id, event.lineage, fresh)?;
     if event.start != start {
         return Err(violated(ValidationRule::ContextStartMismatch));
     }

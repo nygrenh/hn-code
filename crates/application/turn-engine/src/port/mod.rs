@@ -5,7 +5,7 @@ use std::fmt;
 
 use agent::re_exports::{BoxFuture, CommandEnvironment, OutputSpool};
 use session::{
-    BranchLimits, BranchView, Policy,
+    ContextLimits, ContextRead, Policy,
     re_exports::{ApprovalId, BlobRef, ItemId, ToolCallId, TurnId},
 };
 
@@ -160,12 +160,13 @@ pub trait TurnPort: Send + Sync {
     /// [`ErrorKind::Port`] when the read failed.
     fn pending_steer(&self) -> BoxFuture<'_, Result<Vec<ItemId>, Error>>;
 
-    /// Reads the active path with the current turn so far, in one read transaction.
+    /// Reads the context root of the current turn and everything after it, in one read
+    /// transaction.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Port`] when the read failed.
-    fn read_branch(&self, limits: BranchLimits) -> BoxFuture<'_, Result<BranchView, Error>>;
+    fn read_context(&self, limits: ContextLimits) -> BoxFuture<'_, Result<ContextRead, Error>>;
 
     /// Returns the session's current policy, read before each tool call is decided,
     /// so a rule remembered for one call applies to the next.
@@ -205,11 +206,11 @@ pub trait TurnPort: Send + Sync {
         tool_call: ToolCallId,
     ) -> BoxFuture<'_, Result<Box<dyn OutputSpool>, Error>>;
 
-    /// Reads how the parent of `turn` ended, whatever a branch read leaves out. `turn` is
+    /// Reads how the parent of `turn` ended, whatever a context read leaves out. `turn` is
     /// on the current branch, and the answer depends only on stored rows of its parent.
     ///
     /// `Ok(None)` means there is no parent or this port cannot tell; the engine then
-    /// looks in the branch view. The default returns that.
+    /// looks in the context view. The default returns that.
     ///
     /// # Errors
     ///

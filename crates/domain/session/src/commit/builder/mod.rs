@@ -17,7 +17,7 @@ use work_queue::{
 
 use crate::{
     AttemptChange, BlobHold, BlobHolder, BlobRegistration, IdempotencyRecord, NewEvent,
-    PlannedCommit, ProjectionDelta, QueueWrite, Session, SessionLimit, StopTargetRecord,
+    PlannedCommit, ProjectionDelta, QueueWrite, RootSeed, Session, SessionLimit, StopTargetRecord,
     convert::{actor_to_record, record_error},
     project,
     status::next_error_mark,
@@ -243,6 +243,10 @@ impl<'s> CommitBuilder<'s> {
                 claim = event.item_id;
                 terminal = event.item_id;
             }
+            SessionEvent::ContextRootSelected(event) => {
+                claim = Some(event.item_id);
+                terminal = Some(event.item_id);
+            }
             SessionEvent::TitleSet(event) => terminal = event.item_id,
             SessionEvent::StopRequested(event) => terminal = Some(event.stop_item_id),
             SessionEvent::ToolCallStarted(event) => {
@@ -373,6 +377,11 @@ fn event_blobs(event: &SessionEvent) -> Vec<&BlobRef> {
         SessionEvent::SteerDelivered(event) => {
             push_content(&event.content, &mut blobs);
             blobs.extend(event.attachments.iter().map(|attachment| &attachment.blob));
+        }
+        SessionEvent::ContextRootCreated(event) => {
+            if let RootSeed::Summary { text, .. } = &event.root.seed {
+                push_content(text, &mut blobs);
+            }
         }
         SessionEvent::BlockCompleted(event) => push_content(&event.content, &mut blobs),
         SessionEvent::ToolCallRequested(event) => {

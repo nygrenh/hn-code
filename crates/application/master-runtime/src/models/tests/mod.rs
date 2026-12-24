@@ -5,9 +5,9 @@
 use crate::prelude::*;
 
 use catalog::{ContextWindow, ContextWindowTokens, MaxOutputTokens, ProfileParams, WindowSource};
-use session_runtime::re_exports::ContextBudget;
+use session_runtime::re_exports::{ASSUMED_BYTES_PER_TOKEN, ContextBudget};
 
-use super::{BYTES_PER_TOKEN, MAX_REPLY_RESERVE, context_budget};
+use super::{MAX_REPLY_RESERVE, context_budget};
 
 fn window(tokens: u32) -> ContextWindow {
     ContextWindow {
@@ -24,7 +24,7 @@ fn configured_output_reserves_space_from_the_context_window() {
         ..ProfileParams::default()
     });
 
-    assert_eq!(budget.effective_bytes(), 3072 * BYTES_PER_TOKEN);
+    assert_eq!(budget.effective_bytes(), 3072 * ASSUMED_BYTES_PER_TOKEN);
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn no_output_cap_keeps_a_share_of_the_window_for_the_reply() {
         ..ProfileParams::default()
     });
 
-    assert_eq!(budget.effective_bytes(), 3584 * BYTES_PER_TOKEN);
+    assert_eq!(budget.effective_bytes(), 3584 * ASSUMED_BYTES_PER_TOKEN);
 
     let large = context_budget(ProfileParams {
         context_window: Some(window(1_000_000)),
@@ -42,7 +42,7 @@ fn no_output_cap_keeps_a_share_of_the_window_for_the_reply() {
     });
     assert_eq!(
         large.effective_bytes(),
-        (1_000_000 - MAX_REPLY_RESERVE) * BYTES_PER_TOKEN
+        (1_000_000 - MAX_REPLY_RESERVE) * ASSUMED_BYTES_PER_TOKEN
     );
 }
 

@@ -10,10 +10,10 @@ use time_base::Timestamp;
 use work_queue::Actor;
 
 use crate::{
-    AllowRule, AllowRuleRecord, ApprovalRecord, BlockRecord, BlockState, MessageOrigin,
-    MessageRecord, ModelCallRecord, ProjectionChange as Change, SessionEvent as Event,
-    SessionState, ToolCallRecord, ToolCallState, TurnLineage, TurnOrigin, TurnRecord, TurnState,
-    WorkspaceActionRecord,
+    AllowRule, AllowRuleRecord, ApprovalRecord, AutoHold, BlockRecord, BlockState,
+    ContextRootRecord, ContextStart, MessageOrigin, MessageRecord, ModelCallRecord,
+    ProjectionChange as Change, SessionEvent as Event, SessionState, ToolCallRecord, ToolCallState,
+    TurnLineage, TurnOrigin, TurnRecord, TurnState, WorkspaceActionRecord,
 };
 
 use super::TurnEnded;
@@ -329,6 +329,40 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
             event,
             finished_seq: seq,
         }],
+        Event::ContextRootCreated(event) => {
+            let head = event.root.head;
+            let turn_id = head.place.turn();
+            let exit = ContextStart {
+                root: Some(head.id),
+                hold: AutoHold::None,
+            };
+            let mut changes = vec![Change::ContextRootInserted(Box::new(ContextRootRecord {
+                root: event.root,
+                created_seq: seq,
+                created_at: at,
+            }))];
+            changes.extend(state.tree().turn(turn_id).map(|turn| {
+                let opens = head.place.opens(turn_id);
+                Change::TurnStartsChanged {
+                    turn_id,
+                    entry: if opens { exit } else { turn.entry },
+                    exit,
+                }
+            }));
+            changes
+        }
+        Event::ContextRootSelected(event) => {
+            let tree = state.tree();
+            tree.turn(event.turn_id)
+                .and_then(|turn| tree.selected_start(turn, event.start.root).ok())
+                .map(|starts| Change::TurnStartsChanged {
+                    turn_id: event.turn_id,
+                    entry: starts.entry,
+                    exit: starts.exit,
+                })
+                .into_iter()
+                .collect()
+        }
         Event::StopRequested(_) | Event::StopApplied(_) | Event::Recovered(_) => Vec::new(),
     }
 }

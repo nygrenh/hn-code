@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE context_roots SET anchor_turn_id =\n                   (SELECT turn_id FROM turns ORDER BY started_seq DESC LIMIT 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "c00e3d98856c0f14deb9dd3fecca79727671ecad1ea61e3a78447ec2f41a1aeb"
+}

@@ -5,11 +5,12 @@ use time_base::Timestamp;
 
 use crate::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, ArgsContent, BlobRef,
-    BlockAborted, BlockCompleted, BlockStarted, BoundedText, Content, Criticality, MAX_EVENT_BYTES,
-    Mode, ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, ReplayBody, ResultContent,
-    RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet,
-    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UserMessage,
-    WorkspaceActionFinished, WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
+    BlockAborted, BlockCompleted, BlockStarted, BoundedText, Content, ContextRootCreated,
+    ContextRootSelected, Criticality, MAX_EVENT_BYTES, Mode, ModelCallCompleted, ModelCallStarted,
+    PolicySet, Recovered, ReplayBody, ResultContent, RoundAdmissionClosed, SessionCreated,
+    SteerDelivered, StopApplied, StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested,
+    ToolCallStarted, TurnFinished, TurnStarted, UserMessage, WorkspaceActionFinished,
+    WorkspaceActionStarted, body::REGISTRY, record::RecordWire,
 };
 
 pub(crate) use max::MaxInstance;
@@ -99,6 +100,8 @@ fn max_bodies() -> Vec<EventBody> {
         StopRequested::max_instance().into(),
         StopApplied::max_instance().into(),
         Recovered::max_instance().into(),
+        ContextRootCreated::max_instance().into(),
+        ContextRootSelected::max_instance().into(),
     ]
 }
 
@@ -198,6 +201,8 @@ fn registry_marks_exactly_the_spec_critical_kinds() {
             EventKind::ACTIVE_BRANCH_SET,
             EventKind::TURN_STARTED,
             EventKind::TURN_FINISHED,
+            EventKind::CONTEXT_ROOT_CREATED,
+            EventKind::CONTEXT_ROOT_SELECTED,
         ]
     );
 }

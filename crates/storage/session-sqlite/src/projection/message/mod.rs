@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use event_records::{AttachmentName, AttachmentRef};
 use id_base::TurnId;
-use session::{MessageOrigin, MessageRecord};
+use session::{MessageOrigin, MessagePlace, MessageRecord};
 
 use crate::{
     columns::{
@@ -166,6 +166,53 @@ pub(crate) async fn read_messages(
         messages.push(record_from(row, attachments)?);
     }
     Ok(messages)
+}
+
+/// Reads one message with its attachments.
+pub(super) async fn select_message(
+    conn: &mut SqliteConnection,
+    message: &[u8],
+) -> StoreResult<Option<MessageRecord>> {
+    let row = sqlx::query_as!(
+        MessageRow,
+        r#"SELECT m.message_id, m.turn_id, m.item_id, m.origin, m.before_round, m.content_inline,
+                  m.content_blob, m.content_preview, m.seq,
+                  b.size AS "blob_size?", m.content_media_type AS "blob_media_type?"
+           FROM messages m LEFT JOIN blobs b ON b.digest = m.content_blob
+           WHERE m.message_id = ?1"#,
+        message,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .sql(ENTITY)?;
+    match row {
+        None => Ok(None),
+        Some(row) => {
+            let attachments = read_attachments(conn, message).await?;
+            record_from(row, attachments).map(Some)
+        }
+    }
+}
+
+/// Reads where every message stands, without its text.
+pub(crate) async fn read_message_places(
+    conn: &mut SqliteConnection,
+) -> StoreResult<Vec<MessagePlace>> {
+    let rows =
+        sqlx::query!("SELECT message_id, turn_id, before_round, seq FROM messages ORDER BY seq")
+            .fetch_all(&mut *conn)
+            .await
+            .sql(ENTITY)?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(MessagePlace {
+                message_id: bytes_from(&row.message_id, ENTITY, "message_id")?,
+                turn_id: bytes_from(&row.turn_id, ENTITY, "turn_id")?,
+                before_round: int_from(row.before_round, ENTITY, "before_round")?,
+                seq: seq_from(row.seq, ENTITY, "seq")?,
+            })
+        })
+        .collect()
 }
 
 /// Reads a turn's user message.

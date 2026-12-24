@@ -1,0 +1,112 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT r.anchor_turn_id, r.anchor_round, r.seed, r.plan_id, r.content_inline,\n                  r.content_blob, r.content_preview, r.content_media_type,\n                  b.size AS \"blob_size?\"\n           FROM context_roots r LEFT JOIN blobs b ON b.digest = r.content_blob\n           WHERE r.root_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "anchor_turn_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "anchor_turn_id"
+          }
+        }
+      },
+      {
+        "name": "anchor_round",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "anchor_round"
+          }
+        }
+      },
+      {
+        "name": "seed",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "seed"
+          }
+        }
+      },
+      {
+        "name": "plan_id",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "plan_id"
+          }
+        }
+      },
+      {
+        "name": "content_inline",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "content_inline"
+          }
+        }
+      },
+      {
+        "name": "content_blob",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "content_blob"
+          }
+        }
+      },
+      {
+        "name": "content_preview",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "content_preview"
+          }
+        }
+      },
+      {
+        "name": "content_media_type",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "content_media_type"
+          }
+        }
+      },
+      {
+        "name": "blob_size?",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "blobs",
+            "name": "size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true, false, true, true, true, true, true, true]
+  },
+  "hash": "77c990f7f23d1b2aac29fea06d15af9cd8965deb1dff97f363f3ebe5ace96793"
+}

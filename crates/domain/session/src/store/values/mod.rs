@@ -9,8 +9,8 @@ use time_base::Timestamp;
 use work_queue::{Actor, ApprovalTimeout, ExecutionAttempt, Mode, Title, WorkItem};
 
 use crate::{
-    AllowRuleRecord, ApprovalRecord, BlockRecord, ModelCallRecord, SessionKey, SessionStatus,
-    ToolCallRecord, TurnRecord, WorkspaceActionRecord,
+    AllowRuleRecord, ApprovalRecord, BlockRecord, MessagePlace, ModelCallRecord, RootHead,
+    SessionKey, SessionStatus, ToolCallRecord, TurnRecord, WorkspaceActionRecord,
 };
 
 text_enum!(
@@ -210,6 +210,10 @@ pub struct SessionSnapshot {
     pub rules: Vec<AllowRuleRecord>,
     /// Every `turns` row.
     pub turns: Vec<TurnRecord>,
+    /// The pointers of every `context_roots` row.
+    pub roots: Vec<RootHead>,
+    /// The place of every `messages` row.
+    pub messages: Vec<MessagePlace>,
     /// The rows of the running turn, if a turn is `running`.
     pub running: Option<RunningRows>,
     /// Approval rows associated with active calls.

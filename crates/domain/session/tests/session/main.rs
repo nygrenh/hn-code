@@ -13,12 +13,15 @@
 mod approvals;
 mod completion;
 mod concurrent;
+mod context_root;
 mod context_start;
+mod context_view;
 mod contracts;
 mod conversions;
 mod fixtures;
 mod policy;
 mod projection;
+mod roots;
 mod rows;
 mod status;
 mod validation;

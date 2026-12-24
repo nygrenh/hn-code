@@ -5,9 +5,9 @@ use hn_code_session_sqlite::SqliteSessionStore;
 use proptest::prelude::*;
 use session::{
     ActorInstance, ApprovalDecision, BlockAborted, BlockCompleted, Completion, CompletionPath,
-    RecoveryInput, ResolvedMessage, Session, SessionDb, SessionStore, StopOrigin, ToolDecision,
-    WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd,
-    re_exports::{ApprovalId, AttemptId, ItemId, ToolCallId, TurnId},
+    RecoveryInput, ResolvedMessage, RootPlace, Session, SessionDb, SessionStore, StopOrigin,
+    ToolDecision, WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceEnd,
+    re_exports::{ApprovalId, AttemptId, ItemId, PlanId, ToolCallId, TurnId},
 };
 use work_queue::{
     AllowMatcher, AllowRuleSpec, AllowRuleTool, Delivery, EditCommand, Effect, EnqueueCommand,
@@ -18,6 +18,7 @@ use work_queue::{
 
 use crate::{
     rebuild::assert_rebuild_matches,
+    roots::before,
     support::{Fixture, at, message, read_effects, turn_payload},
 };
 
@@ -38,6 +39,10 @@ enum Step {
     Workspace(u8),
     Children(u8),
     Crash(u8, u8),
+    Summary(usize),
+    MidSummary(u8, usize),
+    Select(usize),
+    Fresh(u8),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -57,6 +62,10 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (0u8..3).prop_map(Step::Workspace),
         2 => any::<u8>().prop_map(Step::Children),
         2 => (any::<u8>(), 0u8..9).prop_map(|(mask, cut)| Step::Crash(mask, cut)),
+        2 => any::<usize>().prop_map(Step::Summary),
+        2 => (0u8..3, any::<usize>()).prop_map(|(rounds, at)| Step::MidSummary(rounds, at)),
+        2 => any::<usize>().prop_map(Step::Select),
+        1 => any::<u8>().prop_map(Step::Fresh),
     ]
 }
 
@@ -482,6 +491,30 @@ async fn apply_step(fixture: &mut Fixture, step: Step) {
         Step::Workspace(choice) => run_workspace(fixture, choice).await,
         Step::Children(mask) => run_children(fixture, mask).await,
         Step::Crash(mask, cut) => run_crash(fixture, mask, cut).await,
+        Step::Summary(choice) => {
+            if let Some(leaf) = fixture.session.state().tree().active_leaf() {
+                fixture
+                    .any_summary(RootPlace::AfterTurn(leaf), choice)
+                    .await;
+            }
+        }
+        Step::MidSummary(rounds, choice) => {
+            let (item, turn) = fixture.start_turn().await;
+            fixture.run_rounds(turn, rounds.into()).await;
+            let place = before(turn, u32::from(rounds) + 1);
+            fixture.any_summary(place, choice).await;
+            fixture.assert_reloads().await;
+            fixture.run_rounds(turn, 1).await;
+            fixture.complete(item, CompletionPath::Completed).await;
+        }
+        Step::Select(choice) => fixture.any_selection(choice).await,
+        Step::Fresh(plan) => {
+            let parent = fixture.planning_turn().await;
+            let plan = PlanId::from_bytes([plan; 16]);
+            let (item, turn, _) = fixture.start_fresh(parent, plan).await;
+            fixture.run_rounds(turn, 1).await;
+            fixture.complete(item, CompletionPath::Completed).await;
+        }
     }
 }
 
@@ -499,11 +532,13 @@ proptest! {
             .unwrap();
         runtime.block_on(async {
             let mut fixture = Fixture::new().await;
+            fixture.root_parents().await;
             for step in steps {
                 apply_step(&mut fixture, step).await;
                 fixture.assert_reloads().await;
             }
             fixture.db.verify_chain().await.unwrap();
+            fixture.assert_reads_match_a_full_walk().await;
             assert_rebuild_matches(&fixture).await;
         });
     }

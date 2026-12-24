@@ -1,22 +1,16 @@
-//! Port object safety, auto traits, content limits, branch views and idempotency.
+//! Port object safety, auto traits, content limits and idempotency.
 
 use std::path::Path;
 
-use event_records::{
-    ArgsContent, BlobRef, BlockKind, BoundedText, Content, MediaType, REPLAY_MEDIA_TYPE,
-    ReplayBody, ReplayContent,
-};
+use event_records::{ArgsContent, Content};
 use hn_code_session::{
-    ActorInstance, ActorKey, BlockRecord, BlockState, BranchLimits, BranchTurn, BranchViewBuilder,
-    BudgetStep, CommandKindText, CommitReceipt, ContentPlacement, ErrorKind, EventPage, Fence,
-    IdempotencyOutcome, IdempotencyRecord, IdempotencyRef, IdempotencyStatus, Lease,
-    MAX_ARGS_INLINE_BYTES, MAX_CONTENT_PREVIEW_BYTES, MAX_INLINE_TEXT_BYTES, MessageOrigin,
-    MessageRecord, OpenMode, PlannedCommit, QueueRead, ResolvedMessage, RoundRecord, Session,
-    SessionCommit, SessionDb, SessionSnapshot, SessionStore, SessionSummary, TurnRecord,
+    ActorInstance, ActorKey, CommandKindText, CommitReceipt, ContentPlacement, ContextLimits,
+    ErrorKind, EventPage, Fence, IdempotencyOutcome, IdempotencyRecord, IdempotencyRef,
+    IdempotencyStatus, Lease, MAX_ARGS_INLINE_BYTES, MAX_CONTENT_PREVIEW_BYTES,
+    MAX_INLINE_TEXT_BYTES, OpenMode, PlannedCommit, QueueRead, ResolvedMessage, Session,
+    SessionCommit, SessionDb, SessionSnapshot, SessionStore, SessionSummary, ThinkingRead,
     check_idempotency, content_preview, place_args, place_text,
-    re_exports::{
-        Actor, BlobDigest, BlockId, CommandKind, EventSeq, IdempotencyKey, ItemId, MessageId,
-    },
+    re_exports::{Actor, BlobDigest, CommandKind, EventSeq, IdempotencyKey, ItemId},
 };
 use work_queue::{
     Attachment, AttachmentName, CommandDigestBuilder, ContentPreview, MessageContent, TurnMessage,
@@ -37,7 +31,7 @@ fn values_and_ports_have_the_intended_auto_traits() {
     assert_send_sync::<SessionSnapshot>();
     assert_send_sync::<SessionSummary>();
     assert_send_sync::<Lease>();
-    assert_send_sync::<hn_code_session::BranchView>();
+    assert_send_sync::<hn_code_session::ContextRead>();
     assert_send_sync::<hn_code_session::Error>();
     assert_send_sync::<EventPage>();
     assert_send_sync::<QueueRead>();
@@ -58,11 +52,9 @@ fn ports_are_object_safe_and_futures_are_send(
     genesis: SessionCommit,
 ) {
     fn send<F: std::future::Future + Send>(_: F) {}
-    let limits = BranchLimits {
-        max_turns: 1,
+    let limits = ContextLimits {
         max_bytes: 1,
-        include_thinking: false,
-        current: None,
+        thinking: ThinkingRead::Skip,
     };
     let turn = hn_code_session::re_exports::TurnId::from_bytes([0; 16]);
     let item = ItemId::from_bytes([0; 16]);
@@ -81,7 +73,8 @@ fn ports_are_object_safe_and_futures_are_send(
     send(db.read_queue_since(0));
     send(db.queue_snapshot(64));
     send(db.work_item(item));
-    send(db.branch_view(turn, limits));
+    send(db.read_context(turn, limits));
+    send(db.read_turn(turn));
     send(db.read_children(
         hn_code_session::re_exports::ToolCallId::from_bytes([1; 16]),
         None,
@@ -243,189 +236,6 @@ fn resolving_a_message_fills_in_blob_metadata() {
     let wrong_size = |digest: &BlobDigest| Some(blob_ref(*digest, 5));
     let error = ResolvedMessage::resolve(&message, &wrong_size).unwrap_err();
     assert!(matches!(error.kind(), ErrorKind::Corrupt { .. }));
-}
-
-fn turn_record(harness: &mut Harness) -> TurnRecord {
-    let (_, turn) = harness.finished_turn();
-    harness.rows.turns[&turn].clone()
-}
-
-fn message_record(turn: &TurnRecord, text: &str) -> MessageRecord {
-    MessageRecord {
-        message_id: MessageId::from_bytes([1; 16]),
-        turn_id: turn.turn_id,
-        item_id: turn.item_id,
-        origin: MessageOrigin::User,
-        before_round: 0,
-        content: Content::Inline(BoundedText::new(text).unwrap()),
-        attachments: Vec::new(),
-        seq: EventSeq::FIRST,
-    }
-}
-
-fn block_record(turn: &TurnRecord, kind: BlockKind, state: BlockState, text: &str) -> BlockRecord {
-    BlockRecord {
-        block_id: BlockId::from_bytes([1; 16]),
-        turn_id: turn.turn_id,
-        round: 1,
-        ordinal: 0,
-        kind,
-        state,
-        partial: false,
-        content: Some(Content::Inline(BoundedText::new(text).unwrap())),
-        started_seq: EventSeq::FIRST,
-        ended_seq: None,
-    }
-}
-
-#[test]
-fn a_branch_view_reads_newest_first_and_stops_at_the_budget() {
-    let mut harness = Harness::new();
-    let oldest = turn_record(&mut harness);
-    let middle = turn_record(&mut harness);
-    let newest = turn_record(&mut harness);
-    let branch_turn = |turn: &TurnRecord, text: &str| BranchTurn {
-        turn: turn.clone(),
-        messages: vec![message_record(turn, text)],
-        blocks: Vec::new(),
-        tool_calls: Vec::new(),
-        rounds: Vec::new(),
-    };
-    let mut builder = BranchViewBuilder::new(BranchLimits {
-        max_turns: 512,
-        max_bytes: 10,
-        include_thinking: false,
-        current: None,
-    });
-    assert_eq!(
-        builder.push(branch_turn(&newest, "12345")),
-        BudgetStep::Continue
-    );
-    assert_eq!(
-        builder.push(branch_turn(&middle, "12345")),
-        BudgetStep::Continue
-    );
-    assert_eq!(
-        builder.push(branch_turn(&oldest, "1")),
-        BudgetStep::Exhausted
-    );
-    let view = builder.finish();
-    assert!(view.truncated);
-    let order: Vec<_> = view.turns.iter().map(|turn| turn.turn.turn_id).collect();
-    assert_eq!(order, [middle.turn_id, newest.turn_id], "root first");
-}
-
-#[test]
-fn the_current_turn_stays_complete_over_budget() {
-    let mut harness = Harness::new();
-    let current = turn_record(&mut harness);
-    let mut builder = BranchViewBuilder::new(BranchLimits {
-        max_turns: 0,
-        max_bytes: 1,
-        include_thinking: false,
-        current: Some(current.turn_id),
-    });
-    let turn = BranchTurn {
-        turn: current.clone(),
-        messages: vec![message_record(&current, "much longer than the budget")],
-        blocks: Vec::new(),
-        tool_calls: Vec::new(),
-        rounds: Vec::new(),
-    };
-    assert_eq!(builder.push(turn), BudgetStep::Continue);
-    assert_eq!(builder.finish().turns.len(), 1);
-}
-
-#[test]
-fn inline_replay_state_counts_toward_the_branch_budget() {
-    let mut harness = Harness::new();
-    let older = turn_record(&mut harness);
-    let newer = turn_record(&mut harness);
-    let mut builder = BranchViewBuilder::new(BranchLimits {
-        max_turns: 512,
-        max_bytes: 10,
-        include_thinking: false,
-        current: None,
-    });
-    let replay = |body| RoundRecord {
-        finish_reason: None,
-        round: 1,
-        intent_count: 0,
-        admission: None,
-        replay: Some(ReplayContent {
-            format: BoundedText::new("openrouter.reasoning_details.v1").unwrap(),
-            body,
-        }),
-    };
-    let blob = BlobRef {
-        digest: BlobDigest::of(b"[]"),
-        size: 1_000,
-        media_type: MediaType::new(REPLAY_MEDIA_TYPE).unwrap(),
-    };
-    let newest = BranchTurn {
-        turn: newer.clone(),
-        messages: Vec::new(),
-        blocks: Vec::new(),
-        tool_calls: Vec::new(),
-        rounds: vec![
-            replay(ReplayBody::Blob(blob)),
-            RoundRecord {
-                finish_reason: None,
-                round: 2,
-                intent_count: 0,
-                admission: None,
-                replay: None,
-            },
-        ],
-    };
-    assert_eq!(
-        builder.push(newest),
-        BudgetStep::Continue,
-        "a blob is not inline"
-    );
-    let inline = BranchTurn {
-        turn: older.clone(),
-        messages: Vec::new(),
-        blocks: Vec::new(),
-        tool_calls: Vec::new(),
-        rounds: vec![replay(ReplayBody::Inline(
-            BoundedText::new("[\"eleven b\"]").unwrap(),
-        ))],
-    };
-    assert_eq!(builder.push(inline), BudgetStep::Exhausted);
-    let view = builder.finish();
-    assert!(view.truncated);
-    assert_eq!(view.turns.len(), 1);
-    assert_eq!(view.turns[0].rounds.len(), 2);
-}
-
-#[test]
-fn a_branch_view_keeps_completed_blocks_and_thinking_only_on_request() {
-    let mut harness = Harness::new();
-    let turn = turn_record(&mut harness);
-    let blocks = vec![
-        block_record(&turn, BlockKind::Text, BlockState::Completed, "text"),
-        block_record(&turn, BlockKind::Thinking, BlockState::Completed, "thought"),
-        block_record(&turn, BlockKind::Text, BlockState::Aborted, "aborted"),
-    ];
-    let view = |include_thinking| {
-        let mut builder = BranchViewBuilder::new(BranchLimits {
-            max_turns: 512,
-            max_bytes: 1000,
-            include_thinking,
-            current: None,
-        });
-        builder.push(BranchTurn {
-            turn: turn.clone(),
-            messages: Vec::new(),
-            blocks: blocks.clone(),
-            tool_calls: Vec::new(),
-            rounds: Vec::new(),
-        });
-        builder.finish()
-    };
-    assert_eq!(view(false).turns[0].blocks.len(), 1);
-    assert_eq!(view(true).turns[0].blocks.len(), 2);
 }
 
 fn digest_of(text: &str) -> hn_code_session::re_exports::CommandDigest {

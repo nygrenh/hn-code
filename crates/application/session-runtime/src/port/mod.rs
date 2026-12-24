@@ -21,7 +21,7 @@ use agent::re_exports::{BoxFuture, CommandEnvironment, OutputSpool};
 use event_records::Effect;
 use runtime_base::CancellationToken;
 use session::{
-    BranchLimits, BranchView, Policy, SessionDb,
+    ContextLimits, ContextRead, Policy, SessionDb,
     re_exports::{ApprovalId, BlobRef, EffectSet, ItemId, ProfileId, ToolCallId, TurnId},
 };
 use tokio::{sync::mpsc, sync::oneshot, time::timeout};
@@ -348,15 +348,15 @@ impl TurnPort for ActorTurnPort {
         Box::pin(self.ask(ChildRequest::PendingSteer))
     }
 
-    fn read_branch(
+    fn read_context(
         &self,
-        limits: BranchLimits,
-    ) -> BoxFuture<'_, Result<BranchView, turn_engine::Error>> {
+        limits: ContextLimits,
+    ) -> BoxFuture<'_, Result<ContextRead, turn_engine::Error>> {
         Box::pin(async move {
-            timeout(self.store_deadline, self.db.branch_view(self.turn, limits))
+            timeout(self.store_deadline, self.db.read_context(self.turn, limits))
                 .await
-                .map_err(|_elapsed| port_error("branch read timed out"))?
-                .map_err(|source| turn_engine::Error::port("branch read failed", source))
+                .map_err(|_elapsed| port_error("context read timed out"))?
+                .map_err(|source| turn_engine::Error::port("context read failed", source))
         })
     }
 

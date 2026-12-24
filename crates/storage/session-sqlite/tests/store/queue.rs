@@ -368,20 +368,7 @@ async fn an_unknown_item_id_reads_as_none_and_an_unknown_write_is_corrupt() {
     let turn = TurnId::from_bytes([200; 16]);
     assert_eq!(fixture.db.user_message(turn).await.expect("read"), None);
     assert!(matches!(
-        kind_of(
-            fixture
-                .db
-                .branch_view(
-                    turn,
-                    session::BranchLimits {
-                        max_turns: 8,
-                        max_bytes: 1024,
-                        include_thinking: false,
-                        current: None,
-                    }
-                )
-                .await
-        ),
+        kind_of(fixture.db.read_turn(turn).await),
         ErrorKind::NotFound {
             entity: SessionEntity::Turn
         }

@@ -68,16 +68,17 @@ error_base::define_error!(
 pub use actor::Actor;
 pub use body::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolved, BlockAborted,
-    BlockCompleted, BlockStarted, EventBody, KindBody, ModelCallCompleted, ModelCallStarted,
-    PolicySet, Recovered, RoundAdmissionClosed, SessionCreated, SteerDelivered, StopApplied,
-    StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished,
-    TurnStarted, UnknownBody, UserMessage, WorkspaceActionFinished, WorkspaceActionStarted,
+    BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected, EventBody, KindBody,
+    ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, RoundAdmissionClosed,
+    SessionCreated, SteerDelivered, StopApplied, StopRequested, TitleSet, ToolCallCompleted,
+    ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UnknownBody, UserMessage,
+    WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use code::{
     ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, Effect, EffectSet,
     Effects, FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
-    ModelCallStatus, PolicyDecision, RecoveryReason, StopResult, StopScope, TitleSource,
-    ToolStatus, TurnOrigin, TurnOutcome, WorkspaceOutcome,
+    ModelCallStatus, PolicyDecision, RecoveryReason, StopResult, StopScope, SummaryMethod,
+    TitleSource, ToolStatus, TurnOrigin, TurnOutcome, WorkspaceOutcome,
 };
 pub use encoded::EncodedRecord;
 pub use ext::{Ext, ExtList, MAX_EXT_ENTRIES, MAX_EXT_VALUE_BYTES};
@@ -88,12 +89,12 @@ pub use record::{ChainLink, EventRecord, RecordMeta};
 pub use seq::EventSeq;
 pub use shared::{
     AllowRule, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef, BlobRef, CaptureLoss,
-    CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile, DiffSummary,
-    FileCounts, GitRev, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, MAX_RESULT_BYTES, MediaType,
-    NotableChild, OutputLimit, REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE, ReplayBody, ReplayContent,
-    ReplyCut, ResultContent, ResultField, ResultFields, ResultRecords, ResultScalar, ResultValue,
-    RoundAdmission, RoundCutoff, StopTarget, ToolCapture, ToolDeadline, ToolOrigin, ToolResult,
-    ToolSubject, Usage,
+    CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, ContextSeed, DiffFile,
+    DiffSummary, FileCounts, GitRev, KeptMessage, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES,
+    MAX_RESULT_BYTES, MediaType, NotableChild, OutputLimit, REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE,
+    ReplayBody, ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields, ResultRecords,
+    ResultScalar, ResultValue, RoundAdmission, RoundCutoff, StopTarget, SummarySeed, ToolCapture,
+    ToolDeadline, ToolOrigin, ToolResult, ToolSubject, Usage,
 };
 pub use text::{BoundedBytes, BoundedText};
 pub use vec::BoundedVec;

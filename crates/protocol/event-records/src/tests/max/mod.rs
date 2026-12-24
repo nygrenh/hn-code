@@ -7,7 +7,7 @@ use crate::prelude::*;
 
 use id_base::{
     ApprovalId, AttemptId, BlockId, ContextRootId, ItemId, MasterId, MessageId, PlanId, ProfileId,
-    ProjectId, RuleId, ToolCallId, TurnId,
+    ProjectId, RuleId, SummaryId, ToolCallId, TurnId,
 };
 use integrity_base::{BlobDigest, EnvironmentIdentity};
 use money_base::PicoUsd;
@@ -16,14 +16,15 @@ use time_base::Timestamp;
 use crate::{
     AllowRule, ApprovalOutcome, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef,
     AutoHold, BlobRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause,
-    CaptureLoss, CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile,
-    DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FileCounts, FinishReason,
-    GitRev, InterruptReason, ItemState, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, Matcher,
-    MediaType, Mode, ModelCallStatus, NotableChild, OutputLimit, PolicyDecision, RecoveryReason,
-    ReplayBody, ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields, ResultScalar,
-    ResultValue, RoundAdmission, RoundCutoff, StopResult, StopScope, StopTarget, TitleSource,
-    ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin,
-    TurnOutcome, Usage, WorkspaceOutcome,
+    CaptureLoss, CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, ContextSeed,
+    DiffFile, DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FileCounts,
+    FinishReason, GitRev, InterruptReason, ItemState, KeptMessage, MAX_BLOB_BYTES,
+    MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode, ModelCallStatus, NotableChild, OutputLimit,
+    PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ReplyCut, ResultContent,
+    ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission, RoundCutoff, StopResult,
+    StopScope, StopTarget, SummaryMethod, SummarySeed, TitleSource, ToolCapture, ToolDeadline,
+    ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage,
+    WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -58,6 +59,7 @@ macro_rules! max_code {
 
 max_value!(
     bool => true,
+    u16 => u16::MAX,
     u32 => u32::MAX,
     u64 => u64::MAX,
     i32 => i32::MIN,
@@ -126,6 +128,21 @@ max_value!(
         insertions: u32::MAX,
         deletions: u32::MAX,
     },
+    ContextSeed => ContextSeed::Summary(Box::new(MaxInstance::max_instance())),
+    SummarySeed => SummarySeed {
+        summary_id: MaxInstance::max_instance(),
+        content: MaxInstance::max_instance(),
+        method: MaxInstance::max_instance(),
+        requests: MaxInstance::max_instance(),
+        usage: MaxInstance::max_instance(),
+        served_model: MaxInstance::max_instance(),
+        served_provider: MaxInstance::max_instance(),
+        latency_ms: MaxInstance::max_instance(),
+    },
+    KeptMessage => KeptMessage {
+        message_id: MaxInstance::max_instance(),
+        kept_bytes: MaxInstance::max_instance(),
+    },
     StopTarget => StopTarget {
         item_id: MaxInstance::max_instance(),
         prior: MaxInstance::max_instance(),
@@ -144,6 +161,7 @@ max_id!(
     ProfileId,
     ProjectId,
     RuleId,
+    SummaryId,
     ToolCallId,
     TurnId,
 );
@@ -168,6 +186,7 @@ max_code!(
     RecoveryReason,
     StopResult,
     StopScope,
+    SummaryMethod,
     TitleSource,
     ToolStatus,
     TurnOrigin,

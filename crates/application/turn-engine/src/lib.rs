@@ -5,7 +5,8 @@
 //! It writes nothing itself: durable facts go through [`TurnPort::commit`], which
 //! acks only after the actor committed them, approvals through
 //! [`TurnPort::await_approval`], and ephemeral deltas through [`TurnPort::delta`].
-//! [`assemble`] is the pure context selection over a `BranchView`.
+//! [`assemble`] is the pure context selection over a `ContextView`, and it
+//! measures how full the model's window is.
 //!
 //! Error kinds: `InvalidConfig` (a rejected [`TurnConfigParts`] value), `Port` (the
 //! actor could not commit or read), `WorkspaceBusy` and `ResourceBusy` (a resource
@@ -31,8 +32,10 @@ error_base::define_error!(
 
 pub use config::{TurnConfig, TurnConfigParts};
 pub use context::{
-    AssembledContext, BlobTexts, ContextBudget, ContextInput, CutOff, DEFAULT_CONTEXT_BYTES,
-    ParentEnd, UsageSample, assemble,
+    ASSUMED_BYTES_PER_TOKEN, AssembledContext, BlobTexts, ContextBudget, ContextInput,
+    ContextUsage, ContextWindow, CutOff, DEFAULT_CONTEXT_BYTES, ParentEnd, RequestModel,
+    SummaryHold, TokenBasis, TokenEstimate, TrimmedView, UsageLevel, UsageParts, UsageSample,
+    WindowSource, assemble, measure,
 };
 pub use convert::{
     effect_from_agent, effect_set_to_record, effect_to_agent, sub_call_status, usage_to_record,

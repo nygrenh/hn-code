@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 
 use event_records::EncodedRecord;
 use hn_code_session::{
-    AllowRuleRecord, ApprovalRecord, AttemptChange, BlockRecord, MessageRecord, ModelCallRecord,
-    ProjectionChange as Change, ProjectionDelta, QueueMeta, RunningRows, Session, SessionCommit,
-    SessionMeta, SessionSnapshot, TitleSource, ToolCallRecord, ToolCallState, TurnRecord,
-    TurnState, WorkspaceActionRecord,
+    AllowRuleRecord, ApprovalRecord, AttemptChange, BlockRecord, ContextRootRecord, MessagePlace,
+    MessageRecord, ModelCallRecord, ProjectionChange as Change, ProjectionDelta, QueueMeta,
+    RunningRows, Session, SessionCommit, SessionMeta, SessionSnapshot, TitleSource, ToolCallRecord,
+    ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
     re_exports::{
-        ApprovalId, AttemptId, BlockId, ExecutionAttempt, ItemId, MessageId, RuleId, ToolCallId,
-        TurnId,
+        ApprovalId, AttemptId, BlockId, ContextRootId, ExecutionAttempt, ItemId, MessageId, RuleId,
+        ToolCallId, TurnId,
     },
 };
 use work_queue::AttemptState;
@@ -29,6 +29,7 @@ pub struct Rows {
     pub attempts: BTreeMap<AttemptId, ExecutionAttempt>,
     pub title: Option<(String, TitleSource)>,
     pub active_leaf: Option<TurnId>,
+    pub roots: BTreeMap<ContextRootId, ContextRootRecord>,
     pub policy_revision: u64,
 }
 
@@ -48,6 +49,7 @@ impl Rows {
             attempts: BTreeMap::new(),
             title: None,
             active_leaf: None,
+            roots: BTreeMap::new(),
             policy_revision: 1,
         }
     }
@@ -100,6 +102,18 @@ impl Rows {
                 let turn = self.turns.get_mut(turn_id).unwrap();
                 turn.rounds = *rounds;
                 turn.usage = *usage;
+            }
+            Change::TurnStartsChanged {
+                turn_id,
+                entry,
+                exit,
+            } => {
+                let turn = self.turns.get_mut(turn_id).unwrap();
+                turn.entry = *entry;
+                turn.exit = *exit;
+            }
+            Change::ContextRootInserted(record) => {
+                self.roots.insert(record.root.head.id, (**record).clone());
             }
             Change::TurnEnded(ended) => {
                 let turn = self.turns.get_mut(&ended.event.turn_id).unwrap();
@@ -271,6 +285,17 @@ impl Rows {
             summary: session.summary().unwrap().clone(),
             rules: self.rules.values().cloned().collect(),
             turns: self.turns.values().cloned().collect(),
+            roots: self.roots.values().map(|row| row.root.head).collect(),
+            messages: self
+                .messages
+                .values()
+                .map(|row| MessagePlace {
+                    message_id: row.message_id,
+                    turn_id: row.turn_id,
+                    before_round: row.before_round,
+                    seq: row.seq,
+                })
+                .collect(),
             running,
             approvals: self
                 .approvals

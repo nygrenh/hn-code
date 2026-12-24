@@ -43,10 +43,6 @@ error_base::define_error!(
 );
 
 pub use approval::{ApprovalDecision, ApprovalEntry, ApprovalState, DenyReason};
-pub use branch::{
-    BranchLimits, BranchTurn, BranchView, BranchViewBuilder, BudgetStep, DEFAULT_MAX_BRANCH_TURNS,
-    RoundRecord,
-};
 pub use commit::{
     AttemptChange, BlobHold, BlobHolder, BlobRegistration, CommitBuilder, CommitReceipt, NewEvent,
     PlannedCommit, QueueWrite, SessionCommit, StopTargetRecord,
@@ -55,14 +51,22 @@ pub use content::{
     ContentPlacement, MAX_ARGS_INLINE_BYTES, MAX_CONTENT_PREVIEW_BYTES, MAX_INLINE_TEXT_BYTES,
     MAX_OUTPUT_PREVIEW_BYTES, ResolvedMessage, content_preview, place_args, place_text,
 };
-pub use context_root::{AutoHold, ContextStart};
+pub use context_root::{
+    Anchor, AutoHold, ContextRoot, ContextRootRecord, ContextStart, KeptMessage, MAX_KEPT_MESSAGES,
+    MessagePlace, RootHead, RootPlace, RootSeed, SummaryMethod,
+};
+pub use context_view::{
+    BranchTurn, ContextLimits, ContextRead, ContextReader, ContextView, KeptText, PlanText,
+    ReadStep, RootText, RootView, RoundRecord, RoundUsage, ThinkingRead,
+};
 pub use event::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolution, ApprovalResolved,
-    BlockAborted, BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted, PolicySet,
-    Recovered, RoundAdmissionClosed, SessionCreated, SessionEvent, SteerDelivered, StopApplied,
-    StopRequested, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
-    TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd,
-    WorkspaceActionFinished, WorkspaceActionStarted,
+    BlockAborted, BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected,
+    ModelCallCompleted, ModelCallStarted, PolicySet, Recovered, RoundAdmissionClosed,
+    SessionCreated, SessionEvent, SteerDelivered, StopApplied, StopRequested, SummaryRun, TitleSet,
+    TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnEnd, TurnFinished,
+    TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished,
+    WorkspaceActionStarted,
 };
 pub use failure::{ConflictCurrent, SessionEntity, SessionLimit, ValidationRule};
 pub use idempotency::{
@@ -97,10 +101,10 @@ pub use tree::{TurnOrigin, TurnTree};
 mod macros;
 
 mod approval;
-mod branch;
 mod commit;
 mod content;
 mod context_root;
+mod context_view;
 mod convert;
 mod event;
 mod failure;

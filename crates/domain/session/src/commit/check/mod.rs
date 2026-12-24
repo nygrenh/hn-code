@@ -31,6 +31,7 @@ impl CommitBuilder<'_> {
                 SessionEvent::TitleSet(_)
                 | SessionEvent::PolicySet(_)
                 | SessionEvent::ActiveBranchSet(_)
+                | SessionEvent::ContextRootSelected(_)
                 | SessionEvent::TurnStarted(_) => {
                     if event.item_id().is_some_and(|item| !self.item_known(item)) {
                         return Err(violated(ValidationRule::UnknownItem));

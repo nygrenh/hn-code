@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_root_messages (root_id, ordinal, message_id, kept_bytes)\n             VALUES (?1, ?2, ?3, ?4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "c378ba7470ebf50db13f01bfc5183204e219352a359e134a7604b2c28bc89112"
+}

@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use id_base::{
     ApprovalId, AttemptId, BlockId, ContextRootId, ItemId, MasterId, MessageId, PlanId, ProfileId,
-    ProjectId, RuleId, ToolCallId, TurnId,
+    ProjectId, RuleId, SummaryId, ToolCallId, TurnId,
 };
 use integrity_base::{BlobDigest, EnvironmentIdentity};
 use time_base::Timestamp;
@@ -37,6 +37,7 @@ macro_rules! always_valid {
 
 always_valid!(
     bool,
+    u16,
     u32,
     u64,
     i32,
@@ -53,6 +54,7 @@ always_valid!(
     ProfileId,
     ProjectId,
     RuleId,
+    SummaryId,
     Timestamp,
     ToolCallId,
     TurnId,

@@ -1,39 +1,42 @@
 //! Fake provider, tools and actor port, plus a turn runner.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use agent::{
-    BlockIndex, BlockKind, ChatRequest, EffectSet, FinishReason, ModelEvent, ModelProvider,
-    OutputKind, PolicySubject, ProviderCallId, ProviderCaps, ReasoningReplay, StaticToolRegistry,
-    TokenUsage, Tool, ToolArgs, ToolContext, ToolDeadlines, ToolDescriptor, ToolName, ToolOutcome,
-    ToolStatus as AgentToolStatus,
+    BlockIndex, BlockKind, ChatMessage, ChatRequest, EffectSet, FinishReason, ModelCallRef,
+    ModelEvent, ModelProvider, OutputKind, PolicySubject, ProviderCallId, ProviderCaps,
+    ReasoningReplay, StaticToolRegistry, TokenUsage, Tool, ToolArgs, ToolContext, ToolDeadlines,
+    ToolDescriptor, ToolName, ToolOutcome, ToolStatus as AgentToolStatus,
     re_exports::{
         BoxFuture, BoxStream, CancellationToken, CommandEnvironment, OutputSpool, OutputStream,
     },
 };
 use hn_code_turn_engine::{
-    ApprovalCancel, ApprovalVerdict, ContextBudget, EnvironmentAnswer, Error, ErrorKind,
+    ApprovalCancel, ApprovalVerdict, AssembledContext, BlobTexts, ContextBudget, ContextInput,
+    EnvironmentAnswer, Error, ErrorKind, ParentEnd, RequestModel, SummaryHold, TrimmedView,
     TurnConfig, TurnConfigParts, TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport, TurnSpec,
-    run_turn,
+    assemble, run_turn,
 };
 use session::{
-    BlockRecord, BlockState, BranchLimits, BranchTurn, BranchView, ContentPlacement, MessageOrigin,
-    MessageRecord, Policy, RoundRecord, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord,
-    TurnState, place_args,
+    BlockRecord, BlockState, BranchTurn, ContentPlacement, ContextLimits, ContextRead,
+    ContextReader, ContextView, MessageOrigin, MessageRecord, Policy, ReadStep, RootView,
+    RoundRecord, RoundUsage, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord, TurnState,
+    place_args,
     re_exports::{
-        ApprovalId, ArgsContent, BlobDigest, BlobRef, BoundedText, Content, EventSeq, ItemId,
-        MediaType, MessageId, Mode, ReplayBody, ReplayContent, SessionId, Timestamp, ToolCallId,
-        ToolStatus, TurnId, Usage,
+        ApprovalId, ArgsContent, BlobDigest, BlobRef, BoundedText, Content, ContextRootId,
+        EventSeq, ItemId, MediaType, MessageId, Mode, ProfileId, ReplayBody, ReplayContent,
+        SessionId, Timestamp, ToolCallId, ToolStatus, TurnId, Usage,
     },
 };
 
 use crate::stubs::{MemorySpool, Ports};
 
 pub const TURN: TurnId = TurnId::from_bytes([7; 16]);
+pub const PROFILE: ProfileId = ProfileId::from_bytes([5; 16]);
 pub const SESSION: SessionId = SessionId::from_bytes([1; 16]);
 
 pub fn seq() -> EventSeq {
@@ -53,7 +56,7 @@ pub fn turn_record(turn_id: TurnId) -> TurnRecord {
         origin: TurnOrigin::New,
         depth: 0,
         state: TurnState::Running,
-        profile_id: None,
+        profile_id: Some(PROFILE),
         provider_kind: BoundedText::new("fake").expect("fits"),
         model: BoundedText::new("fake-model").expect("fits"),
         mode: Mode::Agent,
@@ -103,6 +106,7 @@ pub fn opened(body: &str) -> String {
 /// A turn with only its user message.
 pub fn user_turn(turn_id: TurnId, body: &str) -> BranchTurn {
     BranchTurn {
+        covered_rounds: 0,
         turn: turn_record(turn_id),
         messages: vec![message(turn_id, MessageOrigin::User, 0, body)],
         blocks: Vec::new(),
@@ -570,6 +574,12 @@ pub struct PortState {
     pub approvals: Vec<ApprovalId>,
     /// Replaces the policy once an approval is answered, as `remember` would.
     pub remember: Option<Policy>,
+    /// The context root in effect.
+    pub root: Option<RootView>,
+    /// A root made before this round of the turn.
+    pub root_before: Option<(u32, RootView)>,
+    /// The root of every context read.
+    pub roots_read: Vec<Option<ContextRootId>>,
     pub fail_commit: Option<fn(&TurnFact) -> bool>,
     pub busy: Option<ErrorKind>,
     /// Spools opened, by call, with what each received.
@@ -738,9 +748,24 @@ impl FakePort {
                 replay,
                 intent_count,
                 finish_reason,
+                usage,
                 ..
             } => {
+                let mut sizes = state.facts.iter().filter_map(|fact| match fact {
+                    TurnFact::RoundStarted {
+                        round: started,
+                        context_bytes,
+                        ..
+                    } if started == round => Some(*context_bytes),
+                    _ => None,
+                });
                 current.rounds.push(RoundRecord {
+                    measured: RoundUsage {
+                        root: state.root.as_ref().map(|root| root.id),
+                        context_bytes: sizes.next_back().unwrap_or_default(),
+                        usage: *usage,
+                        ..measured(0, 0)
+                    },
                     finish_reason: *finish_reason,
                     round: *round,
                     intent_count: *intent_count,
@@ -940,6 +965,12 @@ impl TurnPort for FakePort {
             let mut guard = self.state.lock().expect("lock");
             let state = &mut *guard;
             state.boundaries.push(before_round);
+            if let Some((_, root)) = state
+                .root_before
+                .take_if(|(round, _)| *round == before_round)
+            {
+                state.root = Some(root);
+            }
             let (ready, later): (Vec<Steer>, Vec<Steer>) = std::mem::take(&mut state.steer)
                 .into_iter()
                 .partition(|s| s.from_round <= before_round);
@@ -979,15 +1010,14 @@ impl TurnPort for FakePort {
         })
     }
 
-    fn read_branch(&self, _limits: BranchLimits) -> BoxFuture<'_, Result<BranchView, Error>> {
+    fn read_context(&self, limits: ContextLimits) -> BoxFuture<'_, Result<ContextRead, Error>> {
         Box::pin(async move {
-            let state = self.state.lock().expect("lock");
+            let mut state = self.state.lock().expect("lock");
+            let root = state.root.as_ref().map(|root| root.id);
+            state.roots_read.push(root);
             let mut turns = state.older.clone();
             turns.extend(state.current.clone());
-            Ok(BranchView {
-                turns,
-                truncated: false,
-            })
+            Ok(read_line(limits, state.root.clone(), &turns))
         })
     }
 
@@ -1062,6 +1092,105 @@ impl TurnPort for FakePort {
                 .find(|(digest, _)| *digest == blob.digest)
                 .map(|(_, bytes)| bytes[..bytes.len().min(max_bytes)].to_vec()))
         })
+    }
+}
+
+/// Plays the store: reads `turns`, whose last one is the leaf, down to the root's anchor.
+pub fn read_line(
+    limits: ContextLimits,
+    root: Option<RootView>,
+    turns: &[BranchTurn],
+) -> ContextRead {
+    let mut reader = ContextReader::new(limits, root);
+    let leaf = turns.last().expect("a leaf").turn.turn_id;
+    let mut step = reader.start(leaf);
+    while let ReadStep::Turn(id) = step {
+        // Some tests leave out the oldest turns.
+        let Some(index) = turns.iter().position(|turn| turn.turn.turn_id == id) else {
+            break;
+        };
+        let mut turn = turns[index].clone();
+        let parent = index.checked_sub(1).map(|index| turns[index].turn.turn_id);
+        turn.turn.parent_turn_id = parent.or(turn.turn.parent_turn_id);
+        step = reader.push(turn).expect("the branch holds the anchor");
+    }
+    reader.finish()
+}
+
+/// What a request of `context_bytes` with this input measured.
+pub fn measured(context_bytes: u64, input: u64) -> RoundUsage {
+    RoundUsage {
+        root: None,
+        profile_id: PROFILE,
+        model: BoundedText::new("fake-model").expect("fits"),
+        context_bytes,
+        usage: Usage {
+            input,
+            ..Usage::default()
+        },
+    }
+}
+
+/// Everything a request is assembled from, with plain defaults.
+#[derive(Clone)]
+pub struct Assembly {
+    pub view: TrimmedView,
+    pub system: Option<String>,
+    pub tools: Vec<ToolDescriptor>,
+    pub caps: ProviderCaps,
+    pub budget: ContextBudget,
+    pub texts: BlobTexts,
+    pub parents: BTreeMap<TurnId, ParentEnd>,
+    pub hold: SummaryHold,
+    pub model: RequestModel,
+}
+
+impl Assembly {
+    pub fn of(turns: Vec<BranchTurn>) -> Self {
+        Self {
+            view: TrimmedView {
+                view: ContextView { root: None, turns },
+                trimmed: false,
+            },
+            system: None,
+            tools: Vec::new(),
+            caps: ProviderCaps {
+                tool_calls: true,
+                thinking: true,
+                reasoning_replay: agent::ReasoningReplay::NotRequired,
+                replay_format: None,
+            },
+            budget: ContextBudget::default(),
+            texts: BlobTexts::new(),
+            parents: BTreeMap::new(),
+            hold: SummaryHold::None,
+            model: RequestModel::from(&turn_record(TURN)),
+        }
+    }
+
+    pub fn input(&self) -> ContextInput<'_> {
+        ContextInput {
+            view: &self.view,
+            system: self.system.as_deref(),
+            tools: &self.tools,
+            caps: self.caps,
+            budget: self.budget,
+            blob_texts: &self.texts,
+            parents: &self.parents,
+            model: &self.model,
+            hold: self.hold,
+        }
+    }
+
+    /// Assembles the request of `round` in the newest turn.
+    pub fn assemble(&self, round: u32) -> Result<AssembledContext, Error> {
+        let turn = self.view.view.turns.last().expect("a turn").turn.turn_id;
+        assemble(ModelCallRef::new(turn, round), &self.input())
+    }
+
+    pub fn messages(&self) -> Vec<ChatMessage> {
+        let context = self.assemble(1).expect("assembles");
+        context.request.messages().to_vec()
     }
 }
 

@@ -12,8 +12,8 @@ use time_base::Timestamp;
 use work_queue::{ItemHistory, WorkItem};
 
 use crate::{
-    ApprovalRecord, BranchLimits, BranchView, CommitReceipt, IdempotencyRecord, IdempotencyRef,
-    MessageRecord, SessionCommit,
+    ApprovalRecord, BranchTurn, CommitReceipt, ContextLimits, ContextRead, IdempotencyRecord,
+    IdempotencyRef, MessageRecord, SessionCommit,
 };
 
 pub use values::{
@@ -201,17 +201,26 @@ pub trait SessionDb: Send + Sync {
     /// Only the common errors.
     fn item_history(&self, item: ItemId, limit: u16) -> BoxFuture<'_, Result<ItemHistory, Error>>;
 
-    /// Reads a branch in one read transaction, turns newest first through
-    /// [`BranchViewBuilder`](crate::BranchViewBuilder).
+    /// Reads what a request on the branch of `leaf` starts from: the root in effect after
+    /// `leaf`, and the turns since its anchor. One read transaction, turns newest first
+    /// through [`ContextReader`](crate::ContextReader). Nothing older than the anchor is read.
     ///
     /// # Errors
     ///
-    /// `NotFound` when `leaf` names no turn.
-    fn branch_view(
+    /// `NotFound` when `leaf` names no turn, and `Corrupt` when the branch ends without
+    /// meeting the anchor.
+    fn read_context(
         &self,
         leaf: TurnId,
-        limits: BranchLimits,
-    ) -> BoxFuture<'_, Result<BranchView, Error>>;
+        limits: ContextLimits,
+    ) -> BoxFuture<'_, Result<ContextRead, Error>>;
+
+    /// Reads one whole turn without thinking blocks or script children.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for an unknown turn.
+    fn read_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<BranchTurn, Error>>;
 
     /// Reads whole child rows ordered by parent-relative ordinal.
     ///

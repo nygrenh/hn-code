@@ -135,6 +135,14 @@ impl RunningTurn {
         self.open_round
     }
 
+    /// Whether `round` may start now: it is the next one and everything before it closed.
+    pub(crate) fn may_open(&self, round: u32) -> bool {
+        self.open_round.is_none()
+            && self.admission_closed
+            && self.tools.is_empty()
+            && self.rounds.checked_add(1) == Some(round)
+    }
+
     /// Returns the open blocks.
     pub const fn open_blocks(&self) -> &BTreeSet<BlockId> {
         &self.open_blocks

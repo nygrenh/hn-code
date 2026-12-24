@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE turns SET exit_root_id = zeroblob(16), exit_hold = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "82df69266e850ae138c30e0aa539f966f593bde829c1ff6519a14e2bb1007412"
+}

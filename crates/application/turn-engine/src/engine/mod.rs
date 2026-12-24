@@ -9,7 +9,7 @@ use agent::{
 };
 use runtime_base::CancellationToken;
 use session::{
-    BranchLimits, BranchView, DEFAULT_MAX_BRANCH_TURNS, TurnState,
+    ContextLimits, ContextView, ThinkingRead, TurnState,
     re_exports::{
         BlobDigest, BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, ReplyCut,
         SessionId, TurnId,
@@ -18,8 +18,9 @@ use session::{
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::{
-    ContextBudget, ContextInput, Outcome, ParentEnd, PartialBlock, TurnConfig, TurnFact,
-    TurnFailure, TurnPort, TurnReport, UsageSample, assemble,
+    ContextBudget, ContextInput, Outcome, ParentEnd, PartialBlock, RequestModel, TrimmedView,
+    TurnConfig, TurnFact, TurnFailure, TurnPort, TurnReport, assemble,
+    context::{latest_sample, no_current_turn},
 };
 
 use halt::Halt;
@@ -43,7 +44,7 @@ pub struct TurnSpec {
     pub mode: Mode,
     /// The system prompt, the same in every mode.
     pub system: Option<String>,
-    /// The context budget, with the latest usage sample if any.
+    /// The context budget.
     pub budget: ContextBudget,
     /// Deadlines and bounds.
     pub config: TurnConfig,
@@ -88,12 +89,12 @@ impl fmt::Debug for TurnPorts<'_> {
 /// Runs one claimed turn to its [`Outcome`]; the actor then commits the completion.
 ///
 /// Every failure is an outcome, so this cannot fail. Order per round: the steer
-/// boundary, the branch read, `RoundStarted` acked, the provider stream, then each
+/// boundary, the context read, `RoundStarted` acked, the provider stream, then each
 /// model parent in order. Each script admits concurrent governed native children.
 /// Per child: registry and callable check, policy decision,
 /// `ToolCallRequested`, an approval wait if needed, `ToolCallStarted` acked before the
 /// tool executes, then `ToolCallCompleted`. Results reach the next round through the
-/// branch read. Rounds are bounded only by the turn budget and Stop.
+/// context read. Rounds are bounded only by the turn budget and Stop.
 ///
 /// # Deadlines
 ///
@@ -158,9 +159,8 @@ struct Run<'a> {
     open: Option<OpenBlock>,
     delivered: Vec<ItemId>,
     drain_timed_out: bool,
-    sample: Option<UsageSample>,
     offered: Vec<ToolName>,
-    /// How the parent of each turn ended, read once; `None` leaves it to the branch view.
+    /// How the parent of each turn ended, read once; `None` leaves it to the context view.
     parents: BTreeMap<TurnId, Option<ParentEnd>>,
     /// Blob user message texts read this turn.
     blob_cache: BTreeMap<BlobDigest, texts::Cached>,
@@ -183,7 +183,6 @@ impl<'a> Run<'a> {
             open: None,
             delivered: Vec::new(),
             drain_timed_out: false,
-            sample: None,
             offered: Vec::new(),
             parents: BTreeMap::new(),
             blob_cache: BTreeMap::new(),
@@ -199,7 +198,6 @@ impl<'a> Run<'a> {
             let room = request.output_room();
             let ended = self.run_round(request).await?;
             self.rounds = round;
-            self.sample = ended.sample.or(self.sample);
             match ended.finish {
                 FinishReason::ToolUse => {}
                 FinishReason::MaxTokens => {
@@ -218,24 +216,29 @@ impl<'a> Run<'a> {
 
     async fn next_request(&mut self, round: u32) -> Result<ChatRequest, Halt> {
         let caps = self.ports.provider.capabilities();
-        let budget = self.sample.map_or(self.spec.budget, |sample| {
+        let limits = ContextLimits {
+            max_bytes: self.spec.budget.max_bytes(),
+            thinking: match caps.reasoning_replay {
+                ReasoningReplay::Required => ThinkingRead::Keep,
+                ReasoningReplay::NotRequired => ThinkingRead::Skip,
+            },
+        };
+        let read = self.guard(self.ports.port.read_context(limits)).await?;
+        let mut view = TrimmedView::from(read);
+        let (model, hold) = match view.view.turns.last() {
+            Some(turn) => (RequestModel::from(&turn.turn), turn.turn.exit.into()),
+            None => return Err(Halt::from_error(no_current_turn(), &self.cancel)),
+        };
+        let budget = latest_sample(&view.view, &model).map_or(self.spec.budget, |sample| {
             self.spec.budget.with_sample(sample)
         });
-        let limits = BranchLimits {
-            max_turns: DEFAULT_MAX_BRANCH_TURNS,
-            max_bytes: budget.effective_bytes(),
-            include_thinking: caps.reasoning_replay == ReasoningReplay::Required,
-            current: Some(self.spec.turn_id),
-        };
-        let mut view = self.guard(self.ports.port.read_branch(limits)).await?;
         let blob_texts = self
             .blob_texts(&mut view, budget.effective_bytes(), caps.replay_format)
             .await?;
-        let parents = self.parent_ends(&view).await?;
+        let parents = self.parent_ends(&view.view).await?;
         let tools = self.offered_tools(caps);
         self.offered = tools.iter().map(|tool| tool.name().clone()).collect();
-        let assembled = assemble(ContextInput {
-            call: ModelCallRef::new(self.spec.turn_id, round),
+        let input = ContextInput {
             view: &view,
             system: self.spec.system.as_deref(),
             tools: &tools,
@@ -243,8 +246,12 @@ impl<'a> Run<'a> {
             budget,
             blob_texts: &blob_texts,
             parents: &parents,
-        })
-        .map_err(|error| Halt::from_error(error, &self.cancel))?;
+            model: &model,
+            hold,
+        };
+        let call = ModelCallRef::new(self.spec.turn_id, round);
+        let assembled =
+            assemble(call, &input).map_err(|error| Halt::from_error(error, &self.cancel))?;
         let fact = TurnFact::RoundStarted {
             round,
             context_bytes: u64::try_from(assembled.request.input_bytes()).unwrap_or(u64::MAX),
@@ -258,11 +265,12 @@ impl<'a> Run<'a> {
     /// How the parents of the view's turns ended, where that can matter to a turn.
     async fn parent_ends(
         &mut self,
-        view: &BranchView,
+        view: &ContextView,
     ) -> Result<BTreeMap<TurnId, ParentEnd>, Halt> {
         let mut ends = BTreeMap::new();
         let mut before: Option<TurnState> = None;
-        for turn in view.turns.iter().map(|turn| &turn.turn) {
+        let opened = view.turns.iter().filter(|turn| turn.covered_rounds == 0);
+        for turn in opened.map(|turn| &turn.turn) {
             let completed = before.replace(turn.state) == Some(TurnState::Completed);
             if completed || turn.parent_turn_id.is_none() {
                 continue;

@@ -238,6 +238,31 @@ pub(super) async fn set_usage(
     one_row(changed, ENTITY, "unknown turn")
 }
 
+pub(super) async fn set_starts(
+    conn: &mut SqliteConnection,
+    turn: TurnId,
+    entry: ContextStart,
+    exit: ContextStart,
+) -> StoreResult<()> {
+    let id = blob(&turn);
+    let (entry_root, entry_hold) = (optional_blob(entry.root.as_ref()), hold_column(entry.hold));
+    let (exit_root, exit_hold) = (optional_blob(exit.root.as_ref()), hold_column(exit.hold));
+    let changed = sqlx::query!(
+        "UPDATE turns SET entry_root_id = ?1, entry_hold = ?2, exit_root_id = ?3, exit_hold = ?4
+         WHERE turn_id = ?5",
+        entry_root,
+        entry_hold,
+        exit_root,
+        exit_hold,
+        id,
+    )
+    .execute(&mut *conn)
+    .await
+    .sql(ENTITY)?
+    .rows_affected();
+    one_row(changed, ENTITY, "unknown turn")
+}
+
 pub(super) async fn end(conn: &mut SqliteConnection, ended: &TurnEnded) -> StoreResult<()> {
     let id = blob(&ended.event.turn_id);
     let state = ended.state().as_str();

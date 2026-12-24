@@ -8,15 +8,21 @@ use agent::{
     ReplayState, ToolArgs, ToolCallRequest, ToolName,
 };
 use session::{
-    BlockRecord, BlockState, BranchTurn, MessageRecord, ToolCallRecord,
+    BlockRecord, BlockState, BranchTurn, ToolCallRecord,
     re_exports::{ArgsContent, Content, FinishReason, ReplayBody, ReplayContent, ToolOrigin},
 };
 
 use super::BlobTexts;
 use crate::convert::block_kind_from_record;
 
+use size::step_bytes;
+pub(super) use size::{StepBytes, message_bytes};
+pub(super) use user::{message_text, user_text};
+
 mod plain;
 mod result;
+mod size;
+mod user;
 
 /// Most bytes of one user message the context carries; the rest is cut with a note.
 pub(crate) const MAX_USER_TEXT_BYTES: usize = 1024 * 1024;
@@ -29,9 +35,15 @@ const UNREADABLE_ARGS: &str =
 
 /// A rendered turn, or that it is too large.
 pub(super) enum Rendered {
-    Messages(Vec<ChatMessage>),
+    Turn(RenderedTurn),
     /// Larger than the room given; rendering stopped there.
     TooLarge,
+}
+
+/// A turn's messages and the size of each of its steps.
+pub(super) struct RenderedTurn {
+    pub(super) messages: Vec<ChatMessage>,
+    pub(super) steps: Vec<StepBytes>,
 }
 
 /// Whether the tool calls of `round` can go back exactly as the model made them.
@@ -79,7 +91,6 @@ fn omits_calls(turn: &BranchTurn, round: u32) -> bool {
 }
 
 /// Per round: its user or steer messages, the assistant message, then the results.
-/// A round that owes the provider a replay it cannot give exactly becomes plain text.
 /// Stops at the round that passes `room` bytes.
 pub(super) fn render_turn(
     turn: &BranchTurn,
@@ -95,81 +106,112 @@ pub(super) fn render_turn(
         .chain(turn.tool_calls.iter().map(|call| call.round))
         .chain(turn.rounds.iter().map(|record| record.round))
         .collect();
-    let mut messages = Vec::new();
+    let mut rendered = RenderedTurn {
+        messages: Vec::new(),
+        steps: Vec::new(),
+    };
     let mut used = 0_u64;
-    let mut counted = 0;
     for round in rounds {
-        let added = messages.get(counted..).map_or(0, super::rendered_bytes);
-        used = used.saturating_add(added);
-        counted = messages.len();
+        let user = turn.messages.iter().filter(|m| m.before_round == round);
+        let mut messages: Vec<ChatMessage> = user
+            .map(|message| message_text(message, texts, None))
+            .filter(|text| !text.is_empty())
+            .map(|text| ChatMessage::User { text })
+            .collect();
+        let users = messages.len();
+        let exact = is_exact(turn, round) && has_args(turn, round, texts);
+        messages.extend(render_reply(turn, round, caps, texts, exact)?);
+        let step = step_bytes(
+            turn,
+            round,
+            &messages,
+            users,
+            exact && completed(turn, round),
+        );
+        used = used.saturating_add(step.total);
         if used > room {
             return Ok(Rendered::TooLarge);
         }
-        let user = turn.messages.iter().filter(|m| m.before_round == round);
-        messages.extend(user.filter_map(|message| user_message(message, texts)));
-        let mut blocks: Vec<&BlockRecord> = turn
-            .blocks
-            .iter()
-            .filter(|block| block.round == round)
-            .collect();
-        blocks.sort_by_key(|block| block.ordinal);
-        let blocks: Vec<ChatBlock> = blocks
-            .into_iter()
-            .filter_map(|block| chat_block(block, caps))
-            .collect();
-        let mut calls: Vec<&ToolCallRecord> = turn
-            .tool_calls
-            .iter()
-            .filter(|call| call.round == round && call.origin.parent().is_none())
-            .collect();
-        calls.sort_by_key(|call| call.origin.ordinal());
-        let omitted = omits_calls(turn, round);
-        if blocks.is_empty() && calls.is_empty() {
-            if omitted {
-                messages.push(omitted_calls(false));
-            }
-            continue;
-        }
-        let exact = is_exact(turn, round) && has_args(turn, round, texts);
-        let replay = if exact {
-            round_replay(turn, round, caps.replay_format, texts)?
-        } else {
-            None
-        };
-        if replay.is_none() && owes_replay(turn, round, caps) {
-            messages.extend(plain::step(blocks, &calls, texts));
-            if omitted {
-                messages.push(omitted_calls(!calls.is_empty()));
-            }
-            continue;
-        }
-        let requests = calls
-            .iter()
-            .map(|call| tool_call(call, texts))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let results: Vec<ChatMessage> = requests
-            .iter()
-            .zip(&calls)
-            .map(|(request, call)| ChatMessage::ToolResult {
-                call_id: request.id().clone(),
-                content: result::tool_result(call, texts),
-            })
-            .collect();
-        messages.push(ChatMessage::Assistant {
-            blocks,
-            tool_calls: requests,
-            replay,
-        });
-        messages.extend(results);
+        rendered.messages.extend(messages);
+        rendered.steps.push(step);
+    }
+    Ok(Rendered::Turn(rendered))
+}
+
+/// Whether the model ended the reply of `round` itself.
+fn completed(turn: &BranchTurn, round: u32) -> bool {
+    turn.rounds
+        .iter()
+        .any(|record| record.round == round && record.finish_reason.is_some())
+}
+
+/// The assistant message of a round and the results of its calls. A round that owes the
+/// provider a replay it cannot give exactly becomes plain text.
+fn render_reply(
+    turn: &BranchTurn,
+    round: u32,
+    caps: ProviderCaps,
+    texts: &BlobTexts,
+    exact: bool,
+) -> Result<Vec<ChatMessage>, Error> {
+    let mut messages = Vec::new();
+    let mut blocks: Vec<&BlockRecord> = turn
+        .blocks
+        .iter()
+        .filter(|block| block.round == round)
+        .collect();
+    blocks.sort_by_key(|block| block.ordinal);
+    let blocks: Vec<ChatBlock> = blocks
+        .into_iter()
+        .filter_map(|block| chat_block(block, caps))
+        .collect();
+    let mut calls: Vec<&ToolCallRecord> = turn
+        .tool_calls
+        .iter()
+        .filter(|call| call.round == round && call.origin.parent().is_none())
+        .collect();
+    calls.sort_by_key(|call| call.origin.ordinal());
+    let omitted = omits_calls(turn, round);
+    if blocks.is_empty() && calls.is_empty() {
         if omitted {
-            messages.push(omitted_calls(true));
+            messages.push(omitted_calls(false));
         }
+        return Ok(messages);
     }
-    let last = messages.get(counted..).map_or(0, super::rendered_bytes);
-    if used.saturating_add(last) > room {
-        return Ok(Rendered::TooLarge);
+    let replay = if exact {
+        round_replay(turn, round, caps.replay_format, texts)?
+    } else {
+        None
+    };
+    if replay.is_none() && owes_replay(turn, round, caps) {
+        messages.extend(plain::step(blocks, &calls, texts));
+        if omitted {
+            messages.push(omitted_calls(!calls.is_empty()));
+        }
+        return Ok(messages);
     }
-    Ok(Rendered::Messages(messages))
+    let requests = calls
+        .iter()
+        .map(|call| tool_call(call, texts))
+        .collect::<Result<Vec<_>, Error>>()?;
+    let results: Vec<ChatMessage> = requests
+        .iter()
+        .zip(&calls)
+        .map(|(request, call)| ChatMessage::ToolResult {
+            call_id: request.id().clone(),
+            content: result::tool_result(call, texts),
+        })
+        .collect();
+    messages.push(ChatMessage::Assistant {
+        blocks,
+        tool_calls: requests,
+        replay,
+    });
+    messages.extend(results);
+    if omitted {
+        messages.push(omitted_calls(true));
+    }
+    Ok(messages)
 }
 
 /// Says that calls were left out: the later ones of the step, or all of them.
@@ -197,31 +239,6 @@ pub(super) fn cut_note(turn: &BranchTurn) -> Option<String> {
     ))
 }
 
-/// The same measure `ChatRequest::input_bytes` uses.
-pub(super) fn message_bytes(message: &ChatMessage) -> usize {
-    match message {
-        ChatMessage::User { text } => text.len(),
-        ChatMessage::Assistant {
-            blocks,
-            tool_calls,
-            replay,
-        } => {
-            let blocks: usize = blocks.iter().map(|block| block.text.len()).sum();
-            let replay = replay.as_ref().map_or(0, |state| state.json().len());
-            let calls: usize = tool_calls
-                .iter()
-                .map(|call| {
-                    call.id().as_str().len()
-                        + call.name().as_str().len()
-                        + call.arguments().as_str().len()
-                })
-                .sum();
-            blocks + calls + replay
-        }
-        ChatMessage::ToolResult { call_id, content } => call_id.as_str().len() + content.len(),
-    }
-}
-
 // A blob without loaded text renders as its preview and a note.
 fn content_text(content: &Content) -> String {
     match content {
@@ -232,39 +249,6 @@ fn content_text(content: &Content) -> String {
 
 fn truncated(prefix: &str, size: u64) -> String {
     format!("{prefix}\n[truncated: the full content is {size} bytes]")
-}
-
-/// A user message carries its loaded blob text up to [`MAX_USER_TEXT_BYTES`].
-fn user_text(content: &Content, texts: &BlobTexts) -> String {
-    match content {
-        Content::Blob { blob, .. } => match texts.get(blob.digest) {
-            Some((text, complete)) => {
-                let end = text.floor_char_boundary(text.len().min(MAX_USER_TEXT_BYTES));
-                if complete && end == text.len() {
-                    text.to_owned()
-                } else {
-                    truncated(text.get(..end).unwrap_or_default(), blob.size)
-                }
-            }
-            None => content_text(content),
-        },
-        Content::Inline(_) => content_text(content),
-    }
-}
-
-fn user_message(message: &MessageRecord, texts: &BlobTexts) -> Option<ChatMessage> {
-    let mut text = user_text(&message.content, texts);
-    for attachment in &message.attachments {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(&format!(
-            "[attachment: {}, {} bytes]",
-            attachment.name.as_str(),
-            attachment.blob.size
-        ));
-    }
-    (!text.is_empty()).then_some(ChatMessage::User { text })
 }
 
 fn chat_block(block: &BlockRecord, caps: ProviderCaps) -> Option<ChatBlock> {

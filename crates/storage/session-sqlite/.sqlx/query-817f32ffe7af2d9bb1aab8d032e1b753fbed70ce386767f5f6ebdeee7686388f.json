@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT message_id, turn_id, before_round, seq FROM messages ORDER BY seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "turn_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "name": "before_round",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "before_round"
+          }
+        }
+      },
+      {
+        "name": "seq",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, false, false, false]
+  },
+  "hash": "817f32ffe7af2d9bb1aab8d032e1b753fbed70ce386767f5f6ebdeee7686388f"
+}

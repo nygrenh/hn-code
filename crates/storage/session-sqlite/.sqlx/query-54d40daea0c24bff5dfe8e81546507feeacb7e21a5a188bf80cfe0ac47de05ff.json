@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT message_id, kept_bytes FROM context_root_messages\n         WHERE root_id = ?1 ORDER BY ordinal",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "context_root_messages",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "name": "kept_bytes",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "context_root_messages",
+            "name": "kept_bytes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true]
+  },
+  "hash": "54d40daea0c24bff5dfe8e81546507feeacb7e21a5a188bf80cfe0ac47de05ff"
+}

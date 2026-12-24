@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE turns SET entry_root_id = ?1, entry_hold = ?2, exit_root_id = ?3, exit_hold = ?4\n         WHERE turn_id = ?5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d006bef50fcd4ac9fc4857c08d2cbbed180ad3673cd39d642521c86525b1cac5"
+}

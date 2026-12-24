@@ -8,16 +8,18 @@ use event_records::{
     re_exports::PicoUsd,
 };
 use hn_code_session::{
-    ActiveBranchSet, AllowRule, AllowRuleAdded, ApprovalRequested, ApprovalResolution,
-    ApprovalResolved, BlockAborted, BlockCompleted, BlockStarted, ErrorKind, ModelCallCompleted,
-    ModelCallStarted, PolicySet, Recovered, SessionCreated, SessionEvent, SteerDelivered,
-    StopApplied, StopRequested, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested,
-    ToolCallStarted, ToolDecision, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage,
-    WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted,
+    ActiveBranchSet, AllowRule, AllowRuleAdded, Anchor, ApprovalRequested, ApprovalResolution,
+    ApprovalResolved, BlockAborted, BlockCompleted, BlockStarted, ContextRoot, ContextRootCreated,
+    ContextRootSelected, ErrorKind, KeptMessage, ModelCallCompleted, ModelCallStarted, PolicySet,
+    Recovered, RootHead, RootPlace, RootSeed, SessionCreated, SessionEvent, SteerDelivered,
+    StopApplied, StopRequested, SummaryMethod, SummaryRun, TitleSet, TitleSource,
+    ToolCallCompleted, ToolCallRequested, ToolCallStarted, ToolDecision, TurnEnd, TurnFinished,
+    TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished,
+    WorkspaceActionStarted,
     re_exports::{
         AllowMatcher, AllowRuleTool, ApprovalId, ApprovalTimeout, AttemptId, BlobDigest, BlockId,
         ContextRootId, Effect, Effects, EventId, FailureClass, InterruptReason, ItemId, MessageId,
-        Mode, PlanId, RuleId, RulePattern, Timestamp, Title, ToolCallId, TurnId,
+        Mode, PlanId, RuleId, RulePattern, SummaryId, Timestamp, Title, ToolCallId, TurnId,
     },
 };
 
@@ -47,6 +49,41 @@ fn blob_content() -> Content {
     Content::Blob {
         blob: blob(),
         preview: text("x"),
+    }
+}
+
+fn context_root(carried_plan: Option<PlanId>) -> ContextRootCreated {
+    let round = std::num::NonZeroU32::new(3).unwrap();
+    ContextRootCreated {
+        root: ContextRoot {
+            head: RootHead {
+                id: ContextRootId::from_bytes([1; 16]),
+                previous: Some(ContextRootId::from_bytes([2; 16])),
+                place: RootPlace::BeforeRound {
+                    turn: turn(1),
+                    round,
+                },
+                anchor: Anchor::Turn(turn(2)),
+            },
+            seed: RootSeed::Summary {
+                summary: SummaryId::from_bytes([3; 16]),
+                text: blob_content(),
+                carried_plan,
+            },
+            kept: BoundedVec::new(vec![KeptMessage {
+                message: MessageId::from_bytes([4; 16]),
+                kept_bytes: Some(round),
+            }])
+            .unwrap(),
+        },
+        run: Some(SummaryRun {
+            method: SummaryMethod::Transcript,
+            requests: 2,
+            usage: Usage::default(),
+            served_model: Some(text("m")),
+            served_provider: None,
+            latency_ms: 4,
+        }),
     }
 }
 
@@ -436,6 +473,25 @@ fn every_event() -> Vec<SessionEvent> {
             cleanup_incomplete: true,
         }
         .into(),
+        context_root(None).into(),
+        context_root(Some(PlanId::from_bytes([5; 16]))).into(),
+        ContextRootCreated {
+            root: ContextRoot {
+                seed: RootSeed::Plan(PlanId::from_bytes([5; 16])),
+                ..context_root(None).root
+            },
+            run: None,
+        }
+        .into(),
+        ContextRootSelected {
+            turn_id: turn(1),
+            start: hn_code_session::ContextStart {
+                root: Some(ContextRootId::from_bytes([1; 16])),
+                hold: hn_code_session::AutoHold::UntilFull,
+            },
+            item_id: item(1),
+        }
+        .into(),
         Recovered {
             reason: RecoveryReason::Crash,
             prior_fence: 3,
@@ -449,7 +505,7 @@ fn every_event() -> Vec<SessionEvent> {
 fn every_kind_round_trips_through_canonical_bytes() {
     let events = every_event();
     let kinds: std::collections::BTreeSet<_> = events.iter().map(|event| event.kind()).collect();
-    assert_eq!(kinds.len(), 25, "every registered kind is covered");
+    assert_eq!(kinds.len(), 27, "every registered kind is covered");
     for event in events {
         let body = EventBody::try_from(event.clone()).unwrap();
         let meta = RecordMeta {

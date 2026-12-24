@@ -1,14 +1,10 @@
 //! Pure context assembly: selection, budget, synthesized results, replay rules.
 
-use std::collections::BTreeMap;
-
 use agent::{ChatMessage, ModelCallRef, ProviderCaps, ReasoningReplay};
-use hn_code_turn_engine::{
-    AssembledContext, BlobTexts, ContextBudget, ContextInput, ErrorKind, UsageSample, assemble,
-};
+use hn_code_turn_engine::{AssembledContext, ContextBudget, ErrorKind, UsageSample, assemble};
 use proptest::prelude::*;
 use session::{
-    BranchTurn, BranchView,
+    BranchTurn,
     re_exports::{ToolStatus, TurnId},
 };
 
@@ -25,18 +21,13 @@ fn turn_id(n: u8) -> TurnId {
     TurnId::from_bytes([n; 16])
 }
 
-fn assemble_view(view: &BranchView, budget: ContextBudget, caps: ProviderCaps) -> AssembledContext {
-    assemble(ContextInput {
-        call: ModelCallRef::new(TURN, 1),
-        view,
-        system: None,
-        tools: &[],
-        caps,
+fn assemble_view(view: &Assembly, budget: ContextBudget, caps: ProviderCaps) -> AssembledContext {
+    let assembly = Assembly {
         budget,
-        blob_texts: &BlobTexts::new(),
-        parents: &BTreeMap::new(),
-    })
-    .expect("assembles")
+        caps,
+        ..view.clone()
+    };
+    assembly.assemble(1).expect("assembles")
 }
 
 fn user_texts(context: &AssembledContext) -> Vec<String> {
@@ -65,15 +56,12 @@ fn older(n: u8, body: &str) -> BranchTurn {
 
 #[test]
 fn byte_budget_trims_oldest_turns_first_and_keeps_the_current_message() {
-    let view = BranchView {
-        turns: vec![
-            older(1, &"a".repeat(100)),
-            older(2, &"b".repeat(100)),
-            older(3, &"c".repeat(100)),
-            user_turn(TURN, "now"),
-        ],
-        truncated: false,
-    };
+    let view = Assembly::of(vec![
+        older(1, &"a".repeat(100)),
+        older(2, &"b".repeat(100)),
+        older(3, &"c".repeat(100)),
+        user_turn(TURN, "now"),
+    ]);
     let context = assemble_view(
         &view,
         ContextBudget::new(opened("now").len() as u64 + 106 + 50),
@@ -89,10 +77,10 @@ fn byte_budget_trims_oldest_turns_first_and_keeps_the_current_message() {
 
 #[test]
 fn current_turn_is_kept_whole_even_over_budget() {
-    let view = BranchView {
-        turns: vec![older(1, "old"), user_turn(TURN, "the current message")],
-        truncated: false,
-    };
+    let view = Assembly::of(vec![
+        older(1, "old"),
+        user_turn(TURN, "the current message"),
+    ]);
     let context = assemble_view(&view, ContextBudget::new(1), CAPS);
     assert_eq!(user_texts(&context), [opened("the current message")]);
     assert_eq!(context.turns, 1);
@@ -114,10 +102,7 @@ fn interrupted_tool_calls_get_synthesized_results() {
     current
         .tool_calls
         .push(tool_record(TURN, 1, 0, "c3", Some(ToolStatus::Cancelled)));
-    let view = BranchView {
-        turns: vec![old, current],
-        truncated: false,
-    };
+    let view = Assembly::of(vec![old, current]);
     let context = assemble_view(&view, ContextBudget::default(), CAPS);
     let results: Vec<&str> = context
         .request
@@ -146,10 +131,7 @@ fn thinking_is_replayed_only_when_the_provider_requires_it() {
     current
         .messages
         .push(message(TURN, session::MessageOrigin::Steer, 2, "more"));
-    let view = BranchView {
-        turns: vec![current],
-        truncated: false,
-    };
+    let view = Assembly::of(vec![current]);
     let count = |caps| {
         let context = assemble_view(&view, ContextBudget::default(), caps);
         match &context.request.messages()[1] {
@@ -169,21 +151,8 @@ fn thinking_is_replayed_only_when_the_provider_requires_it() {
 
 #[test]
 fn view_not_ending_with_the_current_turn_is_corrupt() {
-    let view = BranchView {
-        turns: vec![user_turn(TURN, "now"), older(1, "after")],
-        truncated: false,
-    };
-    let error = assemble(ContextInput {
-        call: ModelCallRef::new(TURN, 1),
-        view: &view,
-        system: None,
-        tools: &[],
-        caps: CAPS,
-        budget: ContextBudget::default(),
-        blob_texts: &BlobTexts::new(),
-        parents: &BTreeMap::new(),
-    })
-    .expect_err("corrupt view");
+    let view = Assembly::of(vec![user_turn(TURN, "now"), older(1, "after")]);
+    let error = assemble(ModelCallRef::new(TURN, 1), &view.input()).expect_err("corrupt view");
     assert_eq!(error.kind(), ErrorKind::CorruptView { field: "turns" });
 }
 
@@ -215,7 +184,7 @@ proptest! {
             .map(|(index, size)| user_turn(turn_id(index as u8 + 10), &"x".repeat(*size)))
             .collect();
         turns.push(user_turn(TURN, "now"));
-        let view = BranchView { turns, truncated: false };
+        let view = Assembly::of(turns);
         let context = assemble_view(&view, ContextBudget::new(limit), CAPS);
         let kept = context.turns as usize - 1;
         let expected: Vec<String> = sizes[sizes.len() - kept..]

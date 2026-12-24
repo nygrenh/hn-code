@@ -269,7 +269,7 @@ impl Harness {
             round,
             profile_id: profile(),
             model: BoundedText::new("gpt").unwrap(),
-            context_root_id: None,
+            context_root_id: self.in_effect(turn),
             context_bytes: 10,
             context_turns: 1,
         });

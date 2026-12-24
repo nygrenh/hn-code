@@ -7,7 +7,7 @@
 use crate::prelude::*;
 
 use session::{
-    BranchTurn, BranchView,
+    BranchTurn, RootText, RootView,
     re_exports::{ArgsContent, BlobDigest, BlobRef, Content, ReplayBody},
 };
 
@@ -18,7 +18,7 @@ use agent::{
 
 use super::{Halt, Run};
 use crate::{
-    BlobTexts,
+    BlobTexts, TrimmedView,
     context::{MAX_USER_TEXT_BYTES, carries_args, decode_prefix, has_args, is_exact, too_large},
 };
 
@@ -58,13 +58,13 @@ impl Kind {
 }
 
 impl Run<'_> {
-    /// Texts of the view's blobs, newest turn first.
+    /// Texts of the view's blobs: the root's, then newest turn first.
     ///
     /// Once the loaded texts pass `limit`, the next older turn cannot fit in the request, so
     /// it leaves `view` with everything before it and nothing of it is read.
     pub(super) async fn blob_texts(
         &mut self,
-        view: &mut BranchView,
+        view: &mut TrimmedView,
         limit: u64,
         replay: Option<ReplayFormat>,
     ) -> Result<BlobTexts, Halt> {
@@ -74,8 +74,11 @@ impl Run<'_> {
             .min(MAX_CHAT_REQUEST_BYTES);
         let mut shown = 0_usize;
         let mut cut = 0;
-        'turns: for (index, turn) in view.turns.iter().enumerate().rev() {
-            let current = index + 1 == view.turns.len();
+        for wanted in view.view.root.iter().flat_map(root_blobs) {
+            shown = shown.saturating_add(self.add(&mut texts, &wanted).await?);
+        }
+        'turns: for (index, turn) in view.view.turns.iter().enumerate().rev() {
+            let current = index + 1 == view.view.turns.len();
             for wanted in turn_blobs(turn, replay) {
                 if !current && shown > limit {
                     cut = index + 1;
@@ -92,8 +95,7 @@ impl Run<'_> {
                 }
             }
         }
-        view.truncated |= cut > 0;
-        view.turns.drain(..cut);
+        view.drop_oldest(cut);
         Ok(texts)
     }
 
@@ -153,6 +155,25 @@ impl Run<'_> {
             },
         );
     }
+}
+
+/// The summary of a root and the messages it keeps. A message cut short is loaded whole.
+fn root_blobs(root: &RootView) -> impl Iterator<Item = Wanted> + '_ {
+    let summary = match &root.text {
+        RootText::Summary { text, .. } => Some(text),
+        RootText::Plan(_) => None,
+    };
+    let kept = root.kept.iter().map(|kept| &kept.message.content);
+    summary
+        .into_iter()
+        .chain(kept)
+        .filter_map(|content| match content {
+            Content::Blob { blob, .. } => Some(Wanted {
+                blob: blob.clone(),
+                kind: Kind::Message,
+            }),
+            Content::Inline(_) => None,
+        })
 }
 
 /// A turn's blobs to load, each kind newest first. Scripts come before the replay states,

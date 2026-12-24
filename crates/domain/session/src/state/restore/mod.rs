@@ -39,6 +39,12 @@ impl SessionState {
         for turn in &snapshot.turns {
             tree.insert(turn.clone());
         }
+        for root in &snapshot.roots {
+            tree.insert_root(*root);
+        }
+        for message in &snapshot.messages {
+            tree.insert_message(*message);
+        }
         tree.set_active_leaf(summary.active_leaf);
         tree.check_links()?;
         let running = restore_running(snapshot, &tree)?;
