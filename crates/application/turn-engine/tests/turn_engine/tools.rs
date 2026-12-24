@@ -621,6 +621,68 @@ async fn approval_wait_longer_than_budget_and_tool_deadline_does_not_expire_eith
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_answered_turn_stands_in_line_for_its_slot_without_spending_budget() {
+    let verdicts = [
+        (ApprovalVerdict::Approved, ToolStatus::Ok),
+        (ApprovalVerdict::Denied { reason: None }, ToolStatus::Denied),
+    ];
+    for (verdict, status) in verdicts {
+        let writer = tool("write", write_effects(), Behavior::Reply("written"));
+        let provider = FakeProvider::new(vec![tool_round("c1", "write"), text_round("ok")]);
+        let port = FakePort::new("hi");
+        let line = Duration::from_secs(2 * 3600);
+        port.edit(|state| {
+            state.approval = Some((Duration::from_secs(1), verdict));
+            state.slot_delay = line;
+        });
+        let config = config(|p| p.turn_active_budget = Duration::from_secs(60));
+        let spec = spec(Mode::Agent, config);
+        let report = run(
+            &provider,
+            vec![writer],
+            &port,
+            spec,
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(
+            matches!(report.outcome, Outcome::Completed { .. }),
+            "{report:?}"
+        );
+        assert_eq!(completed_statuses(&port), [status]);
+        assert_eq!(report.wall, line + Duration::from_secs(1));
+        assert!(report.active < Duration::from_secs(1), "{report:?}");
+        let state = port.state.lock().expect("lock");
+        assert_eq!((state.slot_returns, state.slot_free), (1, false));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_the_turn_stands_in_line_ends_it_at_once() {
+    let writer = tool("write", write_effects(), Behavior::Reply("written"));
+    let provider = FakeProvider::new(vec![tool_round("c1", "write"), text_round("ok")]);
+    let port = FakePort::new("hi");
+    port.edit(|state| {
+        state.approval = Some((Duration::from_secs(1), ApprovalVerdict::Approved));
+        state.slot_delay = Duration::from_secs(3600);
+    });
+    let token = CancellationToken::new();
+    let spec = spec(Mode::Agent, config(|_| {}));
+    let turn = run(&provider, vec![writer.clone()], &port, spec, token.clone());
+    let (report, ()) = tokio::join!(turn, async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        token.cancel();
+    });
+    assert!(
+        matches!(report.outcome, Outcome::Stopped { .. }),
+        "{report:?}"
+    );
+    assert_eq!(report.wall, Duration::from_secs(5));
+    assert_eq!(writer.invocations(), 0);
+    assert_eq!(completed_statuses(&port), [ToolStatus::Cancelled]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn tool_that_honours_its_deadline_reports_timed_out_with_possible_effects() {
     let runner = tool("run_command", process_effects(), Behavior::HonourDeadline);
     let reader = tool("read", read_effects(), Behavior::HonourDeadline);

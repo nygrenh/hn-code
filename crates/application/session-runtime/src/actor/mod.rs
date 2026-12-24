@@ -13,7 +13,8 @@ use tokio::{sync::mpsc, time::timeout};
 use work_queue::Actor;
 
 use crate::{
-    ActorConfig, ApprovalNotice, ResourcePermit, SessionPorts, TurnEndNotice, WaitingPlan,
+    ActorConfig, ApprovalNotice, SessionPorts, TurnEndNotice, WaitingPlan,
+    active_slot::ActiveSlot,
     context_usage::UsageFeed,
     handle::{Control, Work},
     ids::OsIds,
@@ -80,8 +81,8 @@ pub struct SessionActor {
     job: Option<WorkspaceJob>,
     background: Option<BackgroundJob>,
     admission: Option<Admission>,
-    /// `session-active`, held while any item runs or is being admitted.
-    active: Option<ResourcePermit>,
+    /// `session-active`; every running or admitted item holds its own share.
+    active: ActiveSlot,
     approvals: BTreeMap<ApprovalId, Waiter>,
     /// Spools of open blocks whose text outgrew the in-memory buffer.
     block_spools: BTreeMap<session::re_exports::BlockId, spill::BlockSpool>,
@@ -170,18 +171,6 @@ impl SessionActor {
         message: &'static str,
     ) -> Result<T, Error> {
         bounded_store(self.config.parts().store_op_deadline, read, message).await
-    }
-
-    /// Drops `session-active` once nothing runs or waits for admission.
-    fn release_idle(&mut self) {
-        if self.turn.is_none()
-            && self.summary.is_none()
-            && self.job.is_none()
-            && self.background.is_none()
-            && self.admission.is_none()
-        {
-            self.active = None;
-        }
     }
 }
 

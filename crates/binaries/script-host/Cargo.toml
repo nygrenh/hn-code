@@ -29,6 +29,7 @@ serde_json = { workspace = true }
 [dev-dependencies]
 agent = { workspace = true }
 agent-script = { workspace = true }
+futures-util = { workspace = true }
 id-base = { workspace = true }
 monty-typeshed = { git = "https://github.com/pydantic/monty", rev = "275ef38d9a4db29d6f922edc629e25e57f897e95" }
 process-tree-base = { workspace = true }

@@ -11,6 +11,7 @@ use turn_engine::{TurnPorts, TurnSpec, run_turn};
 
 use crate::{
     ResolvedModel,
+    active_slot::{ActiveGuard, TurnActive},
     port::{ActorTurnPort, TurnPortParts},
     project_folder::{ChangeRecorder, LazyHandle, SessionBlobSink},
     prompt::system_prompt,
@@ -25,6 +26,7 @@ impl SessionActor {
         &mut self,
         running: &RunningTurn,
         model: ResolvedModel,
+        share: ActiveGuard,
     ) -> Result<(), Error> {
         let parts = *self.config.parts();
         let changes = Arc::new(ChangeRecorder::new(
@@ -64,7 +66,9 @@ impl SessionActor {
             parts.script_files,
             self.ports.blocking.clone(),
         );
+        let active = Arc::new(TurnActive::new(self.active.clone(), share));
         let port_parts = TurnPortParts {
+            active: Arc::clone(&active),
             requests: self.child_tx.clone(),
             db: Arc::clone(&self.db),
             live: Arc::clone(&self.live),
@@ -138,6 +142,7 @@ impl SessionActor {
             started: Instant::now(),
             drain_deadline: None,
             stop: None,
+            _active: active,
         });
         self.measure_usage()
     }

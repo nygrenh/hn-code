@@ -14,9 +14,9 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 use turn_engine::{SummaryDraft, SummaryError, SummaryPlan, SummaryText};
-use work_queue::{FailureClass, ResourceRequest, WorkItem};
+use work_queue::{FailureClass, WorkItem};
 
-use crate::{ResolvedModel, ResourcePermit};
+use crate::{ResolvedModel, active_slot::ActiveGuard};
 
 use super::{
     SessionActor, millis, now,
@@ -42,6 +42,7 @@ pub(super) struct SummaryChild {
     report: Option<oneshot::Receiver<Report>>,
     started: Instant,
     stop: Option<StopOrigin>,
+    _active: ActiveGuard,
 }
 
 type Report = Result<SummaryText, SummaryError>;
@@ -94,33 +95,29 @@ impl SessionActor {
         item: &WorkItem,
         focus: Option<SummaryFocus>,
     ) -> Result<(), Error> {
-        let resources = Arc::clone(&self.ports.resources);
+        let active = self.active.clone();
         let models = Arc::clone(&self.ports.models);
         let meter = self.usage.meter();
         let state = self.session.state();
         let profile = state.policy().default_profile();
         let leaf = state.tree().active_leaf();
         let deadline = self.config.parts().store_op_deadline;
-        let need_active = self.active.is_none();
         let (sender, result) = oneshot::channel();
         let mut owner = TaskOwner::with_parent("summary-admission", NonZeroUsize::MIN, &self.token);
         owner
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
-                    let permit = match need_active {
-                        true => Some(resources.acquire(ResourceRequest::session_active()).await?),
-                        false => None,
-                    };
+                    let share = active.share().await?;
                     let model = timeout(deadline, models.resolve(profile))
                         .await
                         .map_err(|_elapsed| Error::timeout())??;
                     let Some(model) = model else {
                         let message = "No model is selected.".to_owned();
                         let refused = SummaryStart::Refused(FailureClass::NoProfile, message);
-                        return Ok((permit, refused));
+                        return Ok((share, refused));
                     };
                     let plan = Box::pin(meter.plan_summary(leaf, &model, focus)).await;
-                    Ok((permit, SummaryStart::of(model, plan)))
+                    Ok((share, SummaryStart::of(model, plan)))
                 }
                 .await;
                 // A dropped receiver means the actor gave up; the permit is released here.
@@ -142,12 +139,9 @@ impl SessionActor {
     pub(super) async fn on_summary_admitted(
         &mut self,
         item: ItemId,
-        admitted: Result<(Option<ResourcePermit>, SummaryStart), Error>,
+        admitted: Result<(ActiveGuard, SummaryStart), Error>,
     ) -> Result<(), Error> {
-        let (permit, start) = admitted?;
-        if self.active.is_none() {
-            self.active = permit;
-        }
+        let (share, start) = admitted?;
         if self.session.queue().item(item).is_none() {
             return Ok(());
         }
@@ -169,7 +163,7 @@ impl SessionActor {
             .claim_summary(claim, &mut self.ids)
             .map_err(|source| Error::session(source, "summary claim planning failed"))?;
         self.commit(planned).await?;
-        self.spawn_summary(item, model, *draft)
+        self.spawn_summary(item, model, *draft, share)
     }
 
     fn spawn_summary(
@@ -177,6 +171,7 @@ impl SessionActor {
         item: ItemId,
         model: ResolvedModel,
         draft: SummaryDraft,
+        share: ActiveGuard,
     ) -> Result<(), Error> {
         let parts = self.config.parts();
         let job = Job {
@@ -201,6 +196,7 @@ impl SessionActor {
             report: Some(report_rx),
             started: Instant::now(),
             stop: None,
+            _active: share,
         });
         Ok(())
     }
@@ -214,7 +210,6 @@ impl SessionActor {
         let joined = child.owner.shutdown(deadline.into_std()).await;
         self.finish_summary(&child, report.filter(|_| joined.is_clean()))
             .await?;
-        self.release_idle();
         Ok(())
     }
 

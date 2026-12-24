@@ -7,12 +7,14 @@ use std::{
 };
 
 use agent::{
-    BranchReads, ByteRange, CancelReason, Effect, OutputHandle, OutputKind, OutputWrite, RangeRead,
-    ScriptOptions, ScriptOutput, ScriptPorts, ScriptResult, ScriptSource, ScriptStore, StoreKey,
-    StoreOp, StoreValue, SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket, SubCalls,
-    ToolDeadlines, ToolName, Truncation,
+    BranchReads, ByteRange, CancelReason, Effect, Hold, OutputHandle, OutputKind, OutputWrite,
+    RangeRead, ScriptOptions, ScriptOutput, ScriptPorts, ScriptResult, ScriptSource, ScriptStore,
+    ScriptWork, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest, SubCallStatus,
+    SubCallTicket, SubCalls, ToolDeadlines, ToolName, Truncation,
     re_exports::{BoxFuture, CancellationToken, SessionId, ToolCallId},
 };
+
+use tokio::sync::Semaphore;
 
 #[derive(Default)]
 pub(super) struct Ports {
@@ -23,6 +25,34 @@ pub(super) struct Ports {
     pub(super) token: Arc<CancellationToken>,
     /// The script's file access, if it has any.
     pub(super) files: Option<super::files::Files>,
+    /// What the script said about its work, in order.
+    pub(super) work: Mutex<Vec<Said>>,
+    /// The script may go on only with a permit, when set.
+    pub(super) gate: Option<Semaphore>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Said {
+    Rests,
+    GoesOn,
+}
+
+impl ScriptWork for Ports {
+    fn hold(&self, _slot: Arc<dyn Hold>) {}
+
+    fn rest(&self) {
+        self.work.lock().unwrap().push(Said::Rests);
+    }
+
+    fn resume(&self) -> BoxFuture<'_, Result<(), agent::Error>> {
+        Box::pin(async {
+            if let Some(gate) = &self.gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            self.work.lock().unwrap().push(Said::GoesOn);
+            Ok(())
+        })
+    }
 }
 
 impl SubCalls for Ports {
@@ -134,6 +164,7 @@ pub(super) fn context<'a>(ports: &'a Ports, source: &str) -> agent::ScriptContex
             output: ports,
             proposals: None,
             files: ports.files.as_ref().map(|files| files as _),
+            work: ports,
         },
         CancellationToken::new(),
     )

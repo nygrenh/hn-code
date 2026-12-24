@@ -99,7 +99,6 @@ impl SessionActor {
         // The head, its overrides or its payload may have changed: admit afresh.
         if self.admission.is_some() {
             self.admission = None;
-            self.release_idle();
         }
         Ok(Edited {
             item: self.item_now(item_id).await?,

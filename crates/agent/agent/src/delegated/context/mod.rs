@@ -5,7 +5,9 @@ use id_base::{SessionId, ToolCallId};
 use runtime_base::CancellationToken;
 use std::fmt;
 
-use super::{BranchReads, CallableSet, ScriptOutput, ScriptProposals, ScriptStore, SubCalls};
+use super::{
+    BranchReads, CallableSet, ScriptOutput, ScriptProposals, ScriptStore, ScriptWork, SubCalls,
+};
 use super::{ScriptOptions, ScriptSource};
 
 /// The ports of one script invocation; a passive bundle of handles.
@@ -23,6 +25,8 @@ pub struct ScriptPorts<'a> {
     pub proposals: Option<&'a dyn ScriptProposals>,
     /// The script's files; `None` when scripts have no file access.
     pub files: Option<&'a dyn ScriptFiles>,
+    /// Told when the script works and when it only waits.
+    pub work: &'a dyn ScriptWork,
 }
 
 /// Everything one delegated invocation may use. Built by the engine per call.
@@ -116,6 +120,11 @@ impl<'a> ScriptContext<'a> {
     /// Returns the script's files; `None` when scripts have no file access.
     pub const fn files(&self) -> Option<&'a dyn ScriptFiles> {
         self.ports.files
+    }
+
+    /// Returns the port that is told when the script only waits.
+    pub const fn work(&self) -> &'a dyn ScriptWork {
+        self.ports.work
     }
 
     /// Returns the token that fires on Stop, abort or budget end.

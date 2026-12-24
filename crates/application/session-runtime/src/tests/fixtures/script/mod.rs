@@ -242,7 +242,9 @@ async fn gather(
         );
         tickets.push(context.sub_calls().submit(request).await?.outcome());
     }
+    context.work().rest();
     let outcomes = futures_util::future::join_all(tickets).await;
+    context.work().resume().await?;
     let failed = outcomes
         .iter()
         .find(|result| result.status() != SubCallStatus::Ok);

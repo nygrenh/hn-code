@@ -1,6 +1,8 @@
 //! Drives one script: serial intake, concurrent children, the budget and one drain deadline.
 use crate::prelude::*;
 
+use std::time::Duration;
+
 use agent::{
     CallableSet, DelegatedTool, FORM_HEAD, FORM_LINE, KEPT_PREFIX, ReadLedger, ScriptContext,
     ScriptOptions, ScriptPorts, ScriptProposals, ScriptSource, ToolOutcome, ToolPorts,
@@ -19,6 +21,7 @@ use super::{
     error_outcome,
     intake::{AbortReason, Intake, Latch, invalid},
     native,
+    parking::Parking,
     preview::PreviewOutput,
     proposal::StagedPlan,
 };
@@ -35,7 +38,6 @@ async fn wait_deadline(deadline: Option<Instant>) {
 pub(super) struct ChildService<'a, 'p> {
     pub(super) run: &'a Run<'p>,
     pub(super) intake: &'a Intake,
-    pub(super) clock: &'a Clock,
     pub(super) callables: &'a CallableSet,
     pub(super) parent: ToolCallId,
     pub(super) round: u32,
@@ -86,6 +88,7 @@ pub(super) async fn run(
         parts.max_result_bytes_in_flight,
     );
     let clock = Clock::new(run.budget_deadline);
+    let parking = Parking::new(run.ports.port.turn_slot(), &clock, &intake.token);
     let printed = PreviewOutput::new(resources, parent);
     let staged = StagedPlan::default();
     let grace = parts.stop_drain_deadline;
@@ -93,11 +96,12 @@ pub(super) async fn run(
     // The adapter's return, and the latch it saw.
     let mut terminal: Option<(Result<ToolOutcome, agent::Error>, Option<Latch>)> = None;
     let mut drain = None;
+    // The clock is closed by then, so this wait is credited apart.
+    let mut retaken = Duration::ZERO;
     let resolved = {
         let service = ChildService {
             run,
             intake: &intake,
-            clock: &clock,
             callables: &callables,
             parent,
             round,
@@ -111,6 +115,7 @@ pub(super) async fn run(
         let mut keys = std::collections::HashSet::new();
         let mut open = true;
         let mut helper_deadline = None;
+        let script_work = parking.work();
         let context = ScriptContext::new(
             run.spec.session_id,
             parent,
@@ -124,11 +129,12 @@ pub(super) async fn run(
                 output: &printed,
                 proposals: (run.spec.mode == Mode::Plan).then_some(&staged as &dyn ScriptProposals),
                 files: resources.files(),
+                work: &script_work,
             },
             intake.token.clone(),
         );
         let mut invocation = tool.invoke(context);
-        loop {
+        let resolved = loop {
             if open && intake.token.is_cancelled() {
                 open = false;
                 clock.close();
@@ -161,6 +167,7 @@ pub(super) async fn run(
                 result = &mut invocation, if terminal.is_none() => {
                     let reason = if result.is_ok() { AbortReason::Ended } else { AbortReason::Failed };
                     terminal = Some((result, intake.latch()));
+                    parking.end_script();
                     intake.abort(reason, "");
                 }
                 Some(result) = children.next(), if !children.is_empty() => {
@@ -195,7 +202,12 @@ pub(super) async fn run(
                 }
                 Some(request) = requests.recv(), if open && admission.is_none() => {
                     if keys.insert(request.request.key()) {
-                        admission = Some(Box::pin(admit::admit(&service, ordinal, request)));
+                        admission = Some(Box::pin(admit::admit(
+                            &service,
+                            ordinal,
+                            request,
+                            parking.work(),
+                        )));
                     } else {
                         let text = "duplicate child correlation key";
                         let _gone = request.reply.send(Err(invalid(text)));
@@ -203,9 +215,23 @@ pub(super) async fn run(
                     }
                 }
             }
+        };
+        // A script that ended while it was parked leaves the turn without its slot.
+        if resolved && halt.is_none() {
+            let since = Instant::now();
+            halt = tokio::select! {
+                biased;
+                () = run.cancel.cancelled() => Some(Halt::Stop),
+                taken = script_work.go_on() => taken
+                    .err()
+                    .map(|error| Halt::from_error(Error::from_agent(error), &run.cancel)),
+            };
+            retaken = since.elapsed();
         }
+        resolved
     };
     let (budget, paused) = clock.finish();
+    let (budget, paused) = (budget + retaken, paused + retaken);
     run.budget_deadline = budget;
     run.paused += paused;
     run.drain_deadline = Some(drain.unwrap_or_else(|| Instant::now() + grace));

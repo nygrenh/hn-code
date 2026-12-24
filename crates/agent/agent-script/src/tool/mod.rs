@@ -16,7 +16,6 @@ use agent::{
 };
 use frame_protocol::ScriptId;
 use process_tree_base::{ClosedNotice, TreeReaper, TreeWatch};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{
     catalog::ScriptCatalog,
@@ -25,10 +24,11 @@ use crate::{
     run::{Finished, Limits, Run, Stop},
     wire::Wire,
 };
+use helpers::{HelperHold, HelperSlot, Helpers};
 
-/// How many helpers run at once in one master.
-const HELPERS: usize = 2;
-/// How long a script waits for a free helper.
+mod helpers;
+
+/// How long a new script waits for a helper that may work.
 const QUEUE_WAIT: Duration = Duration::from_secs(60);
 const STARTUP: Duration = Duration::from_secs(60);
 const CHECK: Duration = Duration::from_secs(60);
@@ -76,14 +76,15 @@ impl fmt::Debug for ScriptToolConfig {
 
 /// Runs model-written Python in a fresh helper process per script.
 ///
-/// At most two helpers run at once per value, over all sessions and in arrival
-/// order; the permit of a helper is held until its process tree is gone. To shut
-/// down, end the invocations and then drain the worker of the configured reaper.
+/// At most two helpers work at once per value, over all sessions and in arrival
+/// order. A script that waits for an answer gives its place back, and its helper
+/// stays open; many can be open, and one more is refused before it starts. The slots
+/// of a helper are kept until its process tree is gone. To shut down, end the invocations and then drain the worker of the configured reaper.
 #[derive(Debug)]
 pub struct ScriptTool {
     descriptor: ToolDescriptor,
     config: ScriptToolConfig,
-    helpers: Arc<Semaphore>,
+    helpers: Helpers,
     queue_wait: Duration,
 }
 
@@ -102,7 +103,7 @@ impl ScriptTool {
         Ok(Self {
             descriptor,
             config,
-            helpers: Arc::new(Semaphore::new(HELPERS)),
+            helpers: Helpers::new(),
             queue_wait: QUEUE_WAIT,
         })
     }
@@ -114,32 +115,23 @@ impl ScriptTool {
         self
     }
 
-    /// Returns how many scripts could start now.
-    pub fn available_helpers(&self) -> usize {
-        self.helpers.available_permits()
+    /// Lets at most `max` helpers be open, working or parked, instead of 64.
+    #[must_use]
+    pub fn with_open_helpers(mut self, max: usize) -> Self {
+        self.helpers = Helpers::with_open(max);
+        self
     }
 
-    /// Waits in line for a helper; `Err` is the outcome of a script that never ran.
-    async fn admit(
-        &self,
-        context: &ScriptContext<'_>,
-    ) -> Result<OwnedSemaphorePermit, Box<ToolOutcome>> {
-        let waited = Instant::now();
-        tokio::select! {
-            biased;
-            () = context.cancellation().cancelled() => {
-                Err(Box::new(ToolOutcome::new(ToolStatus::Cancelled, "")))
-            }
-            permit = Arc::clone(&self.helpers).acquire_owned() => permit.map_err(|_closed| Box::new(busy(waited))),
-            () = tokio::time::sleep(self.queue_wait) => Err(Box::new(busy(waited))),
-        }
+    /// Returns how many more helpers could work now.
+    pub fn available_helpers(&self) -> usize {
+        self.helpers.available()
     }
 
     /// Registers the helper with its session and returns the watch that owns it.
     fn watch(
         &self,
         context: &ScriptContext<'_>,
-        permit: OwnedSemaphorePermit,
+        slot: Arc<HelperSlot>,
     ) -> Result<(TreeWatch, ClosedNotice), agent::Error> {
         let supervisor = self
             .config
@@ -165,17 +157,20 @@ impl ScriptTool {
             true
         });
         let mut watch = TreeWatch::new(Some(self.config.reaper.clone()), Some(Arc::clone(&closed)));
-        watch.hold(permit);
+        watch.hold(slot);
         Ok((watch, closed))
     }
 
     async fn run(&self, context: ScriptContext<'_>) -> Result<ToolOutcome, agent::Error> {
         let catalog = ScriptCatalog::new(context.callables());
-        let permit = match self.admit(&context).await {
-            Ok(permit) => permit,
-            Err(outcome) => return Ok(*outcome),
+        let admitted = self.helpers.admit(self.queue_wait, context.cancellation());
+        let slot = match admitted.await {
+            Ok(slot) => slot,
+            Err(refused) => return Ok(refused.outcome()),
         };
-        let (mut watch, closed) = match self.watch(&context, permit) {
+        let hold = HelperHold(Arc::downgrade(&slot));
+        context.work().hold(Arc::new(hold));
+        let (mut watch, closed) = match self.watch(&context, slot) {
             Ok(watch) => watch,
             Err(error) if error.kind() == agent::ErrorKind::Cancelled => {
                 return Ok(ToolOutcome::new(ToolStatus::Cancelled, ""));
@@ -254,19 +249,6 @@ fn limits(context: &ScriptContext<'_>) -> Limits {
             .max_output_bytes()
             .unwrap_or(MAX_SCRIPT_OUTPUT_BYTES),
     }
-}
-
-fn busy(since: Instant) -> ToolOutcome {
-    let text = format!(
-        "all script helpers were busy for {} seconds; no call ran, try again",
-        since.elapsed().as_secs()
-    );
-    ToolOutcome::new(
-        ToolStatus::Error {
-            message: text.clone(),
-        },
-        text,
-    )
 }
 
 fn report(finished: &Finished) -> Result<ScriptReport, agent::Error> {

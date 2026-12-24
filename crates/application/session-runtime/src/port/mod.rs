@@ -33,6 +33,7 @@ use work_queue::ResourceRequest;
 
 use crate::{
     MasterResources, ResourcePermit, SessionBlobs, SessionSpool, SessionSpools, SpoolKey,
+    active_slot::TurnActive,
     context_usage::BranchReader,
     live::Live,
     project_folder::{ChangeRecorder, FolderGuard, FolderLock, LockMode},
@@ -120,8 +121,8 @@ pub(crate) struct ActorTurnPort {
     /// The current round, for the wait phases this port reports.
     round: AtomicU32,
     tool: Mutex<BTreeMap<ToolCallId, ToolSlot>>,
-    /// The call of each requested approval, until its verdict.
-    approvals: Mutex<BTreeMap<ApprovalId, ToolCallId>>,
+    /// `session-active`, given back while the turn is parked.
+    active: Arc<TurnActive>,
 }
 
 /// Builds an [`ActorTurnPort`]; the slots start empty.
@@ -142,6 +143,7 @@ pub(crate) struct TurnPortParts {
     pub(crate) files: ScriptFileAccess,
     pub(crate) store_deadline: Duration,
     pub(crate) resource_wait: Duration,
+    pub(crate) active: Arc<TurnActive>,
 }
 
 impl ActorTurnPort {
@@ -174,7 +176,7 @@ impl ActorTurnPort {
             model_permit: Mutex::new(None),
             round: AtomicU32::new(0),
             tool: Mutex::new(BTreeMap::new()),
-            approvals: Mutex::new(BTreeMap::new()),
+            active: parts.active,
         }
     }
 
@@ -265,7 +267,33 @@ impl ContextReads for ActorTurnPort {
     }
 }
 
+impl agent::Hold for ActorTurnPort {
+    fn give_back(&self) {
+        self.active.give_back();
+    }
+
+    fn take(&self) -> BoxFuture<'_, Result<(), agent::Error>> {
+        Box::pin(async move {
+            let take = self.report_wait(self.active.take(), TurnPhase::WaitingForResource);
+            take.await.map_err(|source| {
+                agent::Error::new_with_source(
+                    agent::ErrorKind::Internal,
+                    "the session cannot go on",
+                    Some(Box::new(source)),
+                )
+            })?;
+            let round = self.round.load(Ordering::Relaxed);
+            self.live.progress(self.turn, round, TurnPhase::RunningTool);
+            Ok(())
+        })
+    }
+}
+
 impl TurnPort for ActorTurnPort {
+    fn turn_slot(&self) -> &dyn agent::Hold {
+        self
+    }
+
     fn open_script(
         &self,
         parent: ToolCallId,
@@ -339,14 +367,6 @@ impl TurnPort for ActorTurnPort {
                     committed
                 }
                 TurnFact::ToolCallRequested { .. } => self.request_tool(fact).await,
-                TurnFact::ApprovalRequested {
-                    approval,
-                    tool_call,
-                    ..
-                } => {
-                    self.approval_calls().insert(approval, tool_call);
-                    self.commit_fact(fact).await
-                }
                 TurnFact::ToolCallStarted { tool_call, .. } => {
                     self.start_tool(tool_call, fact, None, &self.cancel).await
                 }
@@ -393,7 +413,7 @@ impl TurnPort for ActorTurnPort {
         &self,
         approval: ApprovalId,
     ) -> BoxFuture<'_, Result<ApprovalVerdict, turn_engine::Error>> {
-        Box::pin(self.approval_verdict(approval))
+        Box::pin(self.ask(move |reply| ChildRequest::AwaitApproval(approval, reply)))
     }
 
     fn open_spool(

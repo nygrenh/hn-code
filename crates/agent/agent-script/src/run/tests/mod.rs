@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use super::{Finished, Limits, Run, Stop};
 use crate::{catalog::ScriptCatalog, wire::Wire};
 use peer::{Peer, SCRIPT};
-use ports::{Ports, context};
+use ports::{Ports, Said, context};
 
 mod files;
 mod peer;
@@ -313,4 +313,72 @@ async fn a_helper_that_does_not_match_or_answer_is_an_error() {
         .await
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Deadline);
+}
+
+/// Plays a script that waits for one call and then ends, or is cut off.
+async fn waits_for_one_call(mut peer: Peer) -> Peer {
+    peer.reach_compute().await;
+    peer.send(Phase::Compute, call(0, "look", CallSite::Unproven, CHANGE))
+        .await;
+    peer.send(Phase::Compute, blocked(&[0], GATHER)).await;
+    if peer.receive().await.is_some() {
+        peer.receive().await;
+        peer.send(Phase::Compute, terminal()).await;
+    }
+    peer
+}
+
+#[tokio::test]
+async fn a_blocked_script_rests_and_goes_on_only_when_it_may() {
+    let ports = Ports {
+        delay: Duration::from_millis(50),
+        gate: Some(tokio::sync::Semaphore::new(0)),
+        ..Ports::default()
+    };
+    // Standing in line is longer than all the computing time and the bound of an answer.
+    let limits = Limits {
+        startup: Duration::from_millis(300),
+        ..LIMITS
+    };
+    let opened = async {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert_eq!(*ports.work.lock().unwrap(), [Said::Rests]);
+        ports.gate.as_ref().unwrap().add_permits(1);
+    };
+    let (finished, ()) = tokio::join!(against(&ports, limits, waits_for_one_call), opened);
+    let finished = finished.unwrap();
+    assert_eq!(finished.stop, Stop::Complete);
+    assert_eq!(finished.undelivered, 0);
+    assert_eq!(*ports.work.lock().unwrap(), [Said::Rests, Said::GoesOn]);
+}
+
+#[tokio::test]
+async fn a_script_cut_off_in_line_reports_its_result_as_undelivered() {
+    let ports = Ports {
+        gate: Some(tokio::sync::Semaphore::new(0)),
+        ..Ports::default()
+    };
+    let context = context(&ports, SOURCE);
+    let catalog = ScriptCatalog::new(context.callables());
+    let (master, pipe) = tokio::io::duplex(1 << 16);
+    let (read, write) = tokio::io::split(master);
+    let mut run = Run::new(Wire::new(read, write, SCRIPT), &context, &catalog, LIMITS);
+    let driven = async {
+        tokio::select! {
+            stop = run.drive() => stop.unwrap(),
+            _peer = async {
+                waits_for_one_call(Peer::new(pipe)).await;
+                std::future::pending::<()>().await;
+            } => unreachable!("the helper side never ends"),
+        }
+    };
+    let cut = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        context.cancellation().cancel();
+    };
+    let (stop, ()) = timeout(BOUND, async { tokio::join!(driven, cut) })
+        .await
+        .unwrap();
+    assert_eq!(stop, Stop::Cancelled);
+    assert_eq!(run.close(stop).await.undelivered, 1);
 }

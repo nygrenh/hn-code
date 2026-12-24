@@ -27,6 +27,7 @@ use super::super::{
 use super::{allow_writes, children, completed_at, requested, started_at, tool};
 use crate::SessionHandle;
 use crate::{
+    active_slot::{ActiveSlot, TurnActive},
     port::{ActorTurnPort, ChildMessage, ChildRequest, TurnPortParts},
     project_folder::{ChangeRecorder, FolderLock},
 };
@@ -149,8 +150,11 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
         parts.script_files,
         ports.blocking.clone(),
     );
+    let slot = ActiveSlot::new(Arc::clone(&ports.resources));
+    let share = slot.share().await.expect("free");
     let port = ActorTurnPort::new(
         TurnPortParts {
+            active: Arc::new(TurnActive::new(slot, share)),
             requests,
             db: Arc::from(harness.reader().await),
             live: Arc::new(crate::live::Live::new(16)),

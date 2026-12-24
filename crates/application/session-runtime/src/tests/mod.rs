@@ -38,4 +38,5 @@ mod title;
 mod tools;
 mod turn;
 mod usage;
+mod waits;
 mod workspace;

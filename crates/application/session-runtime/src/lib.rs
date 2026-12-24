@@ -85,6 +85,7 @@ pub use subscription::{
     Subscription, SubscriptionItem,
 };
 
+mod active_slot;
 mod actor;
 mod config;
 mod context_usage;

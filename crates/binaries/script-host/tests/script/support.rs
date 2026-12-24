@@ -11,10 +11,11 @@ use std::{
 
 use agent::{
     BranchReads, ByteRange, CallQuery, CallRow, CallState, CallableSet, CancelReason,
-    DelegatedTool, KeptResult, OperationLedger, OperationSupervisor, OutputCapture, OutputHandle,
-    OutputWrite, RangeRead, ScriptContext, ScriptFiles, ScriptOptions, ScriptOutput, ScriptPorts,
-    ScriptProposals, ScriptResult, ScriptSource, ScriptStore, StoreKey, StoreOp, StoreValue,
-    SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket, SubCalls, ToolOutcome,
+    DelegatedTool, Hold, KeptResult, OperationLedger, OperationSupervisor, OutputCapture,
+    OutputHandle, OutputWrite, RangeRead, ScriptContext, ScriptFiles, ScriptOptions, ScriptOutput,
+    ScriptPorts, ScriptProposals, ScriptResult, ScriptSource, ScriptStore, ScriptWork, StoreKey,
+    StoreOp, StoreValue, SubCallOutcome, SubCallRequest, SubCallStatus, SubCallTicket, SubCalls,
+    ToolOutcome,
     re_exports::{BoxFuture, CancellationToken, SessionId, ToolCallId},
 };
 use agent_script::{ScriptTool, ScriptToolConfig, SessionOperations};
@@ -75,6 +76,9 @@ pub struct Engine {
     pub files: Option<World>,
     /// Proposed plans, as title and text.
     pub plans: Mutex<Vec<(String, String)>>,
+    /// Whether every wait of the script is one for a person.
+    parks: bool,
+    slot: Mutex<Option<Arc<dyn Hold>>>,
 }
 
 impl Engine {
@@ -96,7 +100,15 @@ impl Engine {
             plan_mode: false,
             files: None,
             plans: Mutex::default(),
+            parks: false,
+            slot: Mutex::default(),
         }
+    }
+
+    /// Parks the script whenever it only waits for its calls.
+    pub fn parking(mut self) -> Self {
+        self.parks = true;
+        self
     }
 
     /// Gives scripts file access to `files`.
@@ -283,6 +295,31 @@ impl ScriptStore for Engine {
     }
 }
 
+/// Parks the script whenever it only waits for calls, as the engine does for approvals.
+impl ScriptWork for Engine {
+    fn hold(&self, slot: Arc<dyn Hold>) {
+        *self.slot.lock().unwrap() = Some(slot);
+    }
+
+    fn rest(&self) {
+        if self.parks
+            && let Some(slot) = &*self.slot.lock().unwrap()
+        {
+            slot.give_back();
+        }
+    }
+
+    fn resume(&self) -> BoxFuture<'_, Result<(), agent::Error>> {
+        let slot = self.slot.lock().unwrap().clone();
+        Box::pin(async move {
+            match slot {
+                Some(slot) => slot.take().await,
+                None => Ok(()),
+            }
+        })
+    }
+}
+
 impl ScriptProposals for Engine {
     fn max_plan_bytes(&self) -> usize {
         MAX_PLAN
@@ -329,6 +366,10 @@ pub fn fixture_with(helper: PathBuf) -> Fixture {
 }
 
 fn fixture_queued(helper: PathBuf, queue_wait: Duration) -> Fixture {
+    fixture_built(helper, |tool| tool.with_queue_wait(queue_wait))
+}
+
+fn fixture_built(helper: PathBuf, build: impl FnOnce(ScriptTool) -> ScriptTool) -> Fixture {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "script-{}-{}",
@@ -343,8 +384,8 @@ fn fixture_queued(helper: PathBuf, queue_wait: Duration) -> Fixture {
         reaper,
         operations: Arc::new(OneLedger(operations.clone())),
     })
-    .unwrap()
-    .with_queue_wait(queue_wait);
+    .unwrap();
+    let tool = build(tool);
     Fixture {
         tool,
         operations,
@@ -364,6 +405,11 @@ pub fn fixture() -> Fixture {
 /// A tool whose queue gives up after `wait`.
 pub fn impatient(wait: Duration) -> Fixture {
     fixture_queued(helper(), wait)
+}
+
+/// A tool that lets at most `open` helpers exist.
+pub fn crowded(open: usize) -> Fixture {
+    fixture_built(helper(), |tool| tool.with_open_helpers(open))
 }
 
 impl Drop for Fixture {
@@ -418,6 +464,7 @@ fn context_with<'a>(
             output: engine,
             proposals: if engine.plan_mode { Some(engine) } else { None },
             files: engine.files.as_ref().map(|files| files as &dyn ScriptFiles),
+            work: engine,
         },
         cancellation,
     )

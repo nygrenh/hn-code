@@ -2626,6 +2626,7 @@ dependencies = [
 name = "hn-code-script-host"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "hn-code-agent",
  "hn-code-agent-frame-protocol",
  "hn-code-agent-script",

@@ -610,6 +610,11 @@ pub struct PortState {
     pub environment: Option<EnvironmentAnswer>,
     /// How often it was asked.
     pub environments_asked: usize,
+    /// Whether the turn gave its slot back, and how often it did.
+    pub slot_free: bool,
+    pub slot_returns: usize,
+    /// How long the turn stands in line to get its slot again.
+    pub slot_delay: Duration,
 }
 
 /// Plays the actor: commits facts into an in-memory current turn.
@@ -849,7 +854,29 @@ impl ContextReads for FakePort {
     }
 }
 
+impl agent::Hold for FakePort {
+    fn give_back(&self) {
+        self.edit(|state| {
+            state.slot_free = true;
+            state.slot_returns += 1;
+        });
+    }
+
+    fn take(&self) -> BoxFuture<'_, Result<(), agent::Error>> {
+        Box::pin(async move {
+            let delay = self.state.lock().expect("lock").slot_delay;
+            tokio::time::sleep(delay).await;
+            self.edit(|state| state.slot_free = false);
+            Ok(())
+        })
+    }
+}
+
 impl TurnPort for FakePort {
+    fn turn_slot(&self) -> &dyn agent::Hold {
+        self
+    }
+
     fn open_script(
         &self,
         _: ToolCallId,
@@ -1455,10 +1482,12 @@ impl agent::DelegatedTool for FakeScript {
                 return Ok(ToolOutcome::new(AgentToolStatus::Ok, "abandoned"));
             }
             let mut output = String::new();
+            context.work().rest();
             for ticket in tickets {
                 let result = ticket.outcome().await;
                 output.push_str(result.diagnostic());
             }
+            context.work().resume().await?;
             Ok(ToolOutcome::new(AgentToolStatus::Ok, output))
         })
     }
@@ -1515,9 +1544,11 @@ async fn log_script(
             Err(error) => log.push(format!("refused {:?}: {}", error.kind(), error.message())),
         }
     }
+    context.work().rest();
     while let Some((ordinal, outcome)) = tickets.next().await {
         log.push(format!("#{ordinal} {:?}", outcome.status()));
     }
+    context.work().resume().await?;
     Ok(ToolOutcome::new(AgentToolStatus::Ok, log.join("\n")))
 }
 pub fn composition(tools: Vec<Arc<dyn Tool>>) -> agent::ToolComposition {

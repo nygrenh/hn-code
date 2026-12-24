@@ -12,8 +12,10 @@ use session::{
 use tokio::{sync::oneshot, time::Instant};
 use work_queue::{
     Actor, Attribution, BackgroundPayload, EndedBy, FailureClass, FailureMessage, FinishOutcome,
-    ItemPayload, Lane, LaneKey, ResourceRequest, Title, WorkItem, lane_head,
+    ItemPayload, Lane, LaneKey, Title, WorkItem, lane_head,
 };
+
+use crate::active_slot::ActiveGuard;
 
 use super::{
     SessionActor, now,
@@ -36,6 +38,7 @@ pub(super) struct BackgroundJob {
     pub(super) stop: Option<StopOrigin>,
     /// The title when the job started; a rename meanwhile wins over the result.
     title_at_claim: Title,
+    _active: ActiveGuard,
 }
 
 /// Resolves with the job's report; `None` when it ended without one.
@@ -67,22 +70,15 @@ impl SessionActor {
         lane_head(queue.items(), &lane).cloned()
     }
 
-    /// Waits off the loop for `session-active` when it is not held.
+    /// Waits off the loop for a share of `session-active`.
     pub(super) fn admit_background(&mut self, item: &WorkItem) -> Result<(), Error> {
-        let resources = Arc::clone(&self.ports.resources);
-        let need_active = self.active.is_none();
+        let active = self.active.clone();
         let (sender, result) = oneshot::channel();
         let mut owner =
             TaskOwner::with_parent("background-admission", NonZeroUsize::MIN, &self.token);
         owner
             .spawn("admission", move |_cancel| async move {
-                let admitted = match need_active {
-                    true => resources
-                        .acquire(ResourceRequest::session_active())
-                        .await
-                        .map(Some),
-                    false => Ok(None),
-                };
+                let admitted = active.share().await;
                 let _gone = sender.send(Admitted::Background(admitted));
                 Ok::<(), Infallible>(())
             })
@@ -101,12 +97,9 @@ impl SessionActor {
     pub(super) async fn on_background_admitted(
         &mut self,
         item: ItemId,
-        permit: Result<Option<crate::ResourcePermit>, Error>,
+        share: Result<ActiveGuard, Error>,
     ) -> Result<(), Error> {
-        let permit = permit?;
-        if self.active.is_none() {
-            self.active = permit;
-        }
+        let share = share?;
         let Some(row) = self.session.queue().item(item).cloned() else {
             return Ok(());
         };
@@ -127,10 +120,15 @@ impl SessionActor {
             .finish()
             .map_err(|source| Error::session(source, "background claim planning failed"))?;
         self.commit(planned).await?;
-        self.spawn_title(item, from_turn)
+        self.spawn_title(item, from_turn, share)
     }
 
-    fn spawn_title(&mut self, item: ItemId, from_turn: TurnId) -> Result<(), Error> {
+    fn spawn_title(
+        &mut self,
+        item: ItemId,
+        from_turn: TurnId,
+        share: ActiveGuard,
+    ) -> Result<(), Error> {
         let parts = self.config.parts();
         let job = TitleJob {
             db: Arc::clone(&self.db),
@@ -156,6 +154,7 @@ impl SessionActor {
             owner,
             report: Some(report_rx),
             stop: None,
+            _active: share,
             title_at_claim: self.session.state().title().clone(),
         });
         Ok(())
@@ -209,7 +208,6 @@ impl SessionActor {
             ),
         }?;
         self.commit(planned).await?;
-        self.release_idle();
         Ok(())
     }
 

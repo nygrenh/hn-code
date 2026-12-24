@@ -205,7 +205,8 @@ async fn execute(service: &ChildService<'_, '_>, child: &Child<'_>) -> Result<En
     })
 }
 
-/// Waits for the user with the budget paused; returns an end unless approved.
+/// Waits for the user with nothing held; returns an end unless approved. An approved call
+/// goes on once the turn has its slots again.
 async fn approve(service: &ChildService<'_, '_>, child: &Child<'_>) -> Result<Option<End>, Error> {
     let intake = service.intake;
     let port = service.run.ports.port;
@@ -225,7 +226,7 @@ async fn approve(service: &ChildService<'_, '_>, child: &Child<'_>) -> Result<Op
         round: service.round,
         phase: crate::TurnPhase::AwaitingApproval,
     });
-    let pause = service.clock.pause();
+    child.work.wait();
     let verdict = tokio::select! {
         biased;
         () = intake.token.cancelled() => {
@@ -236,7 +237,13 @@ async fn approve(service: &ChildService<'_, '_>, child: &Child<'_>) -> Result<Op
         }
         verdict = port.await_approval(approval) => verdict?,
     };
-    drop(pause);
+    if verdict == ApprovalVerdict::Approved {
+        tokio::select! {
+            biased;
+            () = intake.token.cancelled() => {}
+            taken = child.work.go_on() => taken.map_err(Error::from_agent)?,
+        }
+    }
     let name = &child.name;
     Ok(match verdict {
         ApprovalVerdict::Approved => intake

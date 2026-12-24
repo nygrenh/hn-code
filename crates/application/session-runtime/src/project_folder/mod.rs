@@ -1,7 +1,7 @@
 //! The session's project folder: its RW lock, the tools' handle and change tracking.
 //!
 //! Lock order (S3-1 §2.4 rule 3): the folder lock before the executor's process slots.
-//! `session-active` is per session, held while anything runs, so no cycle can form.
+//! A folder is only waited for by its own session, so no cycle forms with `session-active`.
 use crate::prelude::*;
 
 use std::{

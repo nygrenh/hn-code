@@ -13,10 +13,14 @@ use tokio::{sync::oneshot, time::Instant};
 use turn_engine::TurnReport;
 use work_queue::{
     Actor, Attribution, FailureClass, FailureMessage, FinishOutcome, ItemPayload, Lane, LaneLimits,
-    ResourceCapacity, ResourceRequest, ResourceTable, TurnPayload, WorkItem,
+    ResourceCapacity, ResourceTable, TurnPayload, WorkItem,
 };
 
-use crate::{ResolvedModel, ResourcePermit, project_folder::FolderGuard};
+use crate::{
+    ResolvedModel,
+    active_slot::{ActiveGuard, TurnActive},
+    project_folder::FolderGuard,
+};
 
 use super::{SessionActor, now, summary::SummaryStart};
 
@@ -28,14 +32,14 @@ mod resolve;
 
 /// What an admission task got.
 pub(super) enum Admitted {
-    /// `session-active` when it was not held, and the turn's model.
-    Turn(Result<(Option<ResourcePermit>, Option<ResolvedModel>), Error>),
-    /// The exclusive folder lock, and `session-active` when it was not held.
-    Workspace(Result<(FolderGuard, Option<ResourcePermit>), Error>),
-    /// `session-active` when it was not held, and what a summary can cover.
-    Summary(Result<(Option<ResourcePermit>, SummaryStart), Error>),
-    /// `session-active` when it was not held.
-    Background(Result<Option<ResourcePermit>, Error>),
+    /// A share of `session-active`, and the turn's model.
+    Turn(Result<(ActiveGuard, Option<ResolvedModel>), Error>),
+    /// The exclusive folder lock, and a share of `session-active`.
+    Workspace(Result<(FolderGuard, ActiveGuard), Error>),
+    /// A share of `session-active`, and what a summary can cover.
+    Summary(Result<(ActiveGuard, SummaryStart), Error>),
+    /// A share of `session-active`.
+    Background(Result<ActiveGuard, Error>),
 }
 
 /// A head item waiting for its admission resources in an owned task.
@@ -56,6 +60,8 @@ pub(super) struct TurnChild {
     started: Instant,
     pub(super) drain_deadline: Option<Instant>,
     pub(super) stop: Option<StopOrigin>,
+    // Held until the end is recorded, unless the turn is parked.
+    _active: Arc<TurnActive>,
 }
 
 /// What the turn's child returns.
@@ -214,27 +220,23 @@ impl SessionActor {
 
     /// Waits for `session-active` and the turn's model off the loop.
     fn admit(&mut self, item: &WorkItem) -> Result<(), Error> {
-        let resources = Arc::clone(&self.ports.resources);
+        let active = self.active.clone();
         let models = Arc::clone(&self.ports.models);
         let profile = item
             .overrides()
             .profile
             .or_else(|| self.session.state().policy().default_profile());
         let deadline = self.config.parts().store_op_deadline;
-        let need_active = self.active.is_none();
         let (sender, result) = oneshot::channel();
         let mut owner = TaskOwner::with_parent("session-admission", NonZeroUsize::MIN, &self.token);
         owner
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
-                    let permit = match need_active {
-                        true => Some(resources.acquire(ResourceRequest::session_active()).await?),
-                        false => None,
-                    };
+                    let share = active.share().await?;
                     let model = tokio::time::timeout(deadline, models.resolve(profile))
                         .await
                         .map_err(|_elapsed| Error::timeout())??;
-                    Ok((permit, model))
+                    Ok((share, model))
                 }
                 .await;
                 // A dropped receiver means the actor gave up; the permit is released here.
@@ -262,10 +264,9 @@ impl SessionActor {
             return Ok(());
         };
         if self.physical_admission_fenced() {
-            self.release_idle();
             return Ok(());
         }
-        let result = match admitted? {
+        match admitted? {
             Admitted::Turn(turn) => self.on_turn_admitted(admission.item, turn).await,
             Admitted::Workspace(workspace) => {
                 self.on_workspace_admitted(admission.item, workspace).await
@@ -274,21 +275,16 @@ impl SessionActor {
             Admitted::Background(permit) => {
                 self.on_background_admitted(admission.item, permit).await
             }
-        };
-        self.release_idle();
-        result
+        }
     }
 
     /// Claims the admitted turn in one transaction and starts its child.
     async fn on_turn_admitted(
         &mut self,
         item: ItemId,
-        admitted: Result<(Option<ResourcePermit>, Option<ResolvedModel>), Error>,
+        admitted: Result<(ActiveGuard, Option<ResolvedModel>), Error>,
     ) -> Result<(), Error> {
-        let (permit, model) = admitted?;
-        if self.active.is_none() {
-            self.active = permit;
-        }
+        let (share, model) = admitted?;
         let Some(row) = self.session.queue().item(item).cloned() else {
             return Ok(());
         };
@@ -339,7 +335,7 @@ impl SessionActor {
         self.commit(planned).await?;
         match (model, self.session.state().running().cloned()) {
             (Some(model), Some(running)) if running.item_id() == row.id() => {
-                self.spawn_turn(&running, model)
+                self.spawn_turn(&running, model, share)
             }
             // Failed `no_profile` inside the claim.
             _ => Ok(()),
@@ -354,7 +350,6 @@ impl SessionActor {
             .is_some_and(|admission| admission.item == item)
         {
             self.admission = None;
-            self.release_idle();
         }
     }
 

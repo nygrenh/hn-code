@@ -88,6 +88,19 @@ fn raw(listed: Vec<ToolDescriptor>, implemented: Vec<ToolDescriptor>) -> Arc<dyn
     })
 }
 
+/// A script that nobody parks.
+struct AlwaysWorks;
+
+impl ScriptWork for AlwaysWorks {
+    fn hold(&self, _slot: Arc<dyn Hold>) {}
+
+    fn rest(&self) {}
+
+    fn resume(&self) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// Admits serially like the engine: contiguous ordinals, outcomes resolved by the test.
 #[derive(Default)]
 struct FakeSubCalls {
@@ -250,6 +263,7 @@ fn context<'a>(
             output: printed,
             proposals: None,
             files: None,
+            work: &AlwaysWorks,
         },
         CancellationToken::new(),
     )

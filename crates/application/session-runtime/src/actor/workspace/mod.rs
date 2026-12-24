@@ -11,12 +11,13 @@ use session::{
 };
 use tokio::{sync::oneshot, time::Instant};
 use work_queue::{
-    AttemptAction, AttemptState, ExecuteCommand, FailureClass, ItemPayload, Lane, ResourceRequest,
-    WorkItem, lane_head,
+    AttemptAction, AttemptState, ExecuteCommand, FailureClass, ItemPayload, Lane, WorkItem,
+    lane_head,
 };
 
 use crate::{
-    ResourcePermit, SpoolKey,
+    SpoolKey,
+    active_slot::ActiveGuard,
     project_folder::{FolderGuard, LockMode},
 };
 
@@ -42,6 +43,7 @@ pub(super) struct WorkspaceJob {
     pub(super) stop: Option<StopOrigin>,
     // Held for the whole item; dropping it releases the folder.
     _guard: Arc<FolderGuard>,
+    _active: ActiveGuard,
 }
 
 impl WorkspaceJob {
@@ -87,8 +89,7 @@ impl SessionActor {
     /// Waits off the loop for the exclusive folder lock, then `session-active`.
     pub(super) fn admit_workspace(&mut self, item: &WorkItem) -> Result<(), Error> {
         let folder = self.folder.clone();
-        let resources = Arc::clone(&self.ports.resources);
-        let need_active = self.active.is_none();
+        let active = self.active.clone();
         let (sender, result) = oneshot::channel();
         let mut owner =
             TaskOwner::with_parent("workspace-admission", NonZeroUsize::MIN, &self.token);
@@ -96,11 +97,8 @@ impl SessionActor {
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
                     let guard = folder.acquire(LockMode::Exclusive).await?;
-                    let permit = match need_active {
-                        true => Some(resources.acquire(ResourceRequest::session_active()).await?),
-                        false => None,
-                    };
-                    Ok((guard, permit))
+                    let share = active.share().await?;
+                    Ok((guard, share))
                 }
                 .await;
                 let _gone = sender.send(Admitted::Workspace(admitted));
@@ -121,9 +119,9 @@ impl SessionActor {
     pub(super) async fn on_workspace_admitted(
         &mut self,
         item: ItemId,
-        admitted: Result<(FolderGuard, Option<ResourcePermit>), Error>,
+        admitted: Result<(FolderGuard, ActiveGuard), Error>,
     ) -> Result<(), Error> {
-        let (guard, permit) = match admitted {
+        let (guard, share) = match admitted {
             Ok(admitted) => admitted,
             Err(error) if error.kind() == ErrorKind::WorkspaceBusy => {
                 return self
@@ -136,9 +134,6 @@ impl SessionActor {
             }
             Err(error) => return Err(error),
         };
-        if self.active.is_none() {
-            self.active = permit;
-        }
         let Some(row) = self.session.queue().item(item).cloned() else {
             return Ok(());
         };
@@ -153,7 +148,7 @@ impl SessionActor {
             .map_err(|source| Error::session(source, "workspace claim failed"))?;
         self.commit(planned).await?;
         self.live.open_output(SpoolKey::from(item));
-        self.spawn_job(item, attempt, command, guard)
+        self.spawn_job(item, attempt, command, (guard, share))
     }
 
     fn spawn_job(
@@ -161,7 +156,7 @@ impl SessionActor {
         item: ItemId,
         attempt: AttemptId,
         command: ExecuteCommand,
-        guard: FolderGuard,
+        (guard, share): (FolderGuard, ActiveGuard),
     ) -> Result<(), Error> {
         let guard = Arc::new(guard);
         let job = Job {
@@ -193,6 +188,7 @@ impl SessionActor {
             drain_deadline: None,
             stop: None,
             _guard: guard,
+            _active: share,
         });
         Ok(())
     }
@@ -276,7 +272,6 @@ impl SessionActor {
             .map(super::spools::spool_key)
             .collect();
         self.discard_spools(&keep).await;
-        self.release_idle();
         Ok(())
     }
 

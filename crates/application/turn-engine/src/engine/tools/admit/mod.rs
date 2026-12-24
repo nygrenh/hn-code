@@ -16,6 +16,7 @@ use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use super::{
     effect_set_to_record,
     intake::{AbortReason, Delivery, Request, closed, invalid},
+    parking::Work,
     schema,
     service::ChildService,
 };
@@ -39,6 +40,8 @@ pub(super) struct Child<'a> {
     /// What its commands run with; held until the call ended.
     pub(super) environment: Option<CommandEnvironment>,
     pub(super) outcome: oneshot::Sender<Delivery>,
+    /// Its share in the work of the script.
+    pub(super) work: Work<'a>,
     _reservation: OwnedSemaphorePermit,
 }
 
@@ -97,6 +100,7 @@ pub(super) async fn admit<'a>(
     service: &'a ChildService<'_, '_>,
     ordinal: u32,
     pending: Request,
+    work: Work<'a>,
 ) -> Result<Option<Child<'a>>, Error> {
     let Request {
         request,
@@ -243,6 +247,7 @@ pub(super) async fn admit<'a>(
         deadline,
         environment,
         outcome: send,
+        work,
         _reservation: reservation,
     }))
 }

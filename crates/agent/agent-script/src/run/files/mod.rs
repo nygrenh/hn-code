@@ -128,6 +128,11 @@ where
         Ok(())
     }
 
+    /// Whether the project write that the script waits for is over.
+    pub(super) fn write_ended(&self) -> bool {
+        matches!(&self.filing, Some(Filing::Write(writing)) if self.ready.contains_key(&writing.call_id()))
+    }
+
     /// Takes the pending project write once its child is over.
     pub(super) fn written(&mut self) -> Option<Message> {
         let Some(Filing::Write(writing)) = &self.filing else {

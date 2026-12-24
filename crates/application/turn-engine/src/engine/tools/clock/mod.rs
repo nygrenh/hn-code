@@ -1,4 +1,4 @@
-//! The turn budget while a script runs, paused while any approval is pending.
+//! The turn budget while a script runs, paused while it waits for an answer or for slots.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -21,7 +21,7 @@ struct Budget {
     closed: bool,
 }
 
-/// Credits the union of approval waits: overlapping waits count once.
+/// Credits the union of waits: overlapping waits count once.
 pub(super) struct Clock {
     state: Mutex<Budget>,
     changed: Notify,
@@ -45,7 +45,7 @@ impl Clock {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Counts one approval as pending until the guard drops.
+    /// Counts one wait until the guard drops.
     pub(super) fn pause(&self) -> Pause<'_> {
         let mut state = self.state();
         if state.pending == 0 && !state.closed {
@@ -90,7 +90,7 @@ impl Clock {
     }
 }
 
-/// One pending approval.
+/// One wait that costs no budget.
 pub(super) struct Pause<'a>(&'a Clock);
 
 impl Drop for Pause<'_> {

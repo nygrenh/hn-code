@@ -9,5 +9,6 @@ mod repair;
 mod scratch;
 mod shape;
 mod stop;
+mod waits;
 mod work;
 mod world;

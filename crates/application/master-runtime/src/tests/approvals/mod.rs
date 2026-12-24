@@ -264,3 +264,47 @@ async fn concurrent_approvals_are_paged_and_their_arguments_are_read_exactly() {
     assert_eq!(tool.invoked.load(std::sync::atomic::Ordering::SeqCst), 3);
     shutdown(runtime).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn more_sessions_wait_for_approval_than_may_execute_while_another_works() {
+    let tool = Arc::new(ProcessTool::new());
+    let titles = ["one", "two", "three", "four"];
+    // The last round repeats for every later request.
+    let rounds = titles.into_iter().map(tool_round);
+    let env = Env::new(rounds.chain([text_round("done")]).collect())
+        .with_tool(Arc::clone(&tool) as Arc<dyn agent::Tool>);
+    let runtime = env
+        .try_start(config(|parts| {
+            parts.max_executing_sessions = 2;
+            parts.model_calls_per_profile = 1;
+        }))
+        .await
+        .expect("start runtime");
+    let project = register(&runtime, &env).await;
+    runtime
+        .set_session_defaults(catalog::SessionDefaults {
+            edit: catalog::Permission::Ask,
+            run_commands: catalog::Permission::Ask,
+            ..catalog::SessionDefaults::initial()
+        })
+        .await
+        .expect("defaults ask");
+    let profile = add_profile(&runtime, "fake", None).await;
+    let profile = Some(profile.parts().profile_id);
+    let mut waiting = Vec::new();
+    for title in titles {
+        let session = titled(&runtime, &project, profile, title).await;
+        enqueue(&runtime, session, "run the tests").await;
+        waiting.push((session, awaiting(&runtime, session).await));
+    }
+    let working = titled(&runtime, &project, profile, "five").await;
+    enqueue(&runtime, working, "hello").await;
+    idle_after_turn(&runtime, working).await;
+
+    for (session, approval) in waiting {
+        approve(&runtime, session, approval).await;
+        idle_after_turn(&runtime, session).await;
+    }
+    assert_eq!(tool.invoked.load(std::sync::atomic::Ordering::SeqCst), 4);
+    shutdown(runtime).await;
+}

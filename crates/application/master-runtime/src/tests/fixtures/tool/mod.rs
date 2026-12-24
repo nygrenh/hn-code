@@ -146,6 +146,7 @@ impl agent::DelegatedTool for TestScript {
                 tickets.push(context.sub_calls().submit(request).await?);
             }
             let mut status = ToolStatus::Ok;
+            context.work().rest();
             for ticket in tickets {
                 let outcome = ticket.outcome().await;
                 if outcome.status() != agent::SubCallStatus::Ok {
@@ -154,6 +155,7 @@ impl agent::DelegatedTool for TestScript {
                     };
                 }
             }
+            context.work().resume().await?;
             Ok(ToolOutcome::new(status, "script ended"))
         })
     }

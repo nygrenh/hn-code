@@ -218,7 +218,11 @@ where
     /// Makes one unit of progress; `Err` ends the script.
     async fn step(&mut self) -> Result<(), Stop> {
         if self.blocked && !self.ready.is_empty() {
+            self.go_on().await?;
             return self.answer().await;
+        }
+        if self.write_ended() {
+            self.go_on().await?;
         }
         if let Some(answer) = self.written() {
             return self.reply(answer).await;
@@ -235,6 +239,9 @@ where
             return Err(Stop::Stalled);
         }
         let expiry = self.clock.deadline();
+        if self.only_waits(expiry.is_some()) {
+            self.context.work().rest();
+        }
         tokio::select! {
             biased;
             () = async {
@@ -360,6 +367,23 @@ where
         }
         self.blocked = false;
         self.reply(Message::Results { items }).await
+    }
+
+    /// Whether nothing happens before a call ends: the helper is suspended, and the master
+    /// neither starts a call nor works on a file.
+    fn only_waits(&self, computes: bool) -> bool {
+        !computes
+            && self.submitting.is_none()
+            && !self.open.is_empty()
+            && matches!(self.filing, None | Some(Filing::Write(_)))
+    }
+
+    /// Waits until the script may work again; a result leaves its queue only then.
+    async fn go_on(&mut self) -> Result<(), Stop> {
+        let resumed = self.context.work().resume().await;
+        resumed.map_err(|error| {
+            Stop::Failed(format!("the script could not go on: {}", error.message()))
+        })
     }
 
     /// Answers the suspended helper and lets it compute on.

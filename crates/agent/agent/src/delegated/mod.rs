@@ -30,6 +30,7 @@ pub use subcalls::{
     CancelReason, CorrelationKey, SourceSpan, SubCallOutcome, SubCallRequest, SubCallStatus,
     SubCallTicket, SubCalls,
 };
+pub use work::{Hold, ScriptWork};
 
 mod callable;
 mod calls;
@@ -39,6 +40,7 @@ mod data;
 mod report;
 mod source;
 mod subcalls;
+mod work;
 
 /// An executable capability that runs a script. Open and object-safe.
 ///

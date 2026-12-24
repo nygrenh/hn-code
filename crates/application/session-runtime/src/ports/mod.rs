@@ -59,9 +59,8 @@ impl fmt::Debug for ResourcePermit {
 ///
 /// # Deadlines and cancellation
 ///
-/// `acquire` waits FIFO-fair without its own deadline; the actor bounds it by
-/// `resource_wait_max` and drops it on Stop or shutdown. Dropping the future
-/// before it resolves acquires nothing.
+/// `acquire` waits FIFO-fair without a deadline; the caller drops it on Stop or shutdown.
+/// Dropping the future before it resolves acquires nothing.
 pub trait MasterResources: Send + Sync {
     /// Acquires one resource request.
     ///

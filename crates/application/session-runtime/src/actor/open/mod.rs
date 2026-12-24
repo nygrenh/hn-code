@@ -12,8 +12,8 @@ use tokio::sync::mpsc;
 
 use crate::{
     ActorConfig, ContextMeter, ContextMeterParts, RuntimeEntity, SessionHandle, SessionPorts,
-    WaitingPlan, context_usage::UsageFeed, ids, live::Live, project_folder::FolderLock,
-    publish::Publisher,
+    WaitingPlan, active_slot::ActiveSlot, context_usage::UsageFeed, ids, live::Live,
+    project_folder::FolderLock, publish::Publisher,
 };
 
 use super::{SessionActor, bounded_store, now};
@@ -124,6 +124,7 @@ impl SessionActor {
             deadline,
         });
         let usage = UsageFeed::new(meter, parts.usage_interval, &token);
+        let active = ActiveSlot::new(Arc::clone(&ports.resources));
         let folder = FolderLock::new(parts.resource_wait_max);
         let mut actor = Self {
             key,
@@ -146,7 +147,7 @@ impl SessionActor {
             job: None,
             background: None,
             admission: None,
-            active: None,
+            active,
             approvals: BTreeMap::new(),
             block_spools: BTreeMap::new(),
             accepting: true,

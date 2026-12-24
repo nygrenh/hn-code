@@ -134,6 +134,10 @@ pub trait TurnPort: ContextReads {
         parent: ToolCallId,
     ) -> BoxFuture<'_, Result<Box<dyn ScriptResources>, Error>>;
 
+    /// Returns the slot this turn holds from its start, given back while the turn waits for
+    /// an answer. Every call returns the same slot.
+    fn turn_slot(&self) -> &dyn agent::Hold;
+
     /// Resolves an outstanding approval as `reason` says; an earlier answer stands.
     /// The actor owns the resolution once enqueued.
     /// # Errors
@@ -211,7 +215,8 @@ pub trait TurnPort: ContextReads {
 
     /// Waits for the resolution of `approval`, whose `ApprovalRequested` was committed.
     ///
-    /// No resources are held and the engine pauses the active budget. Only a
+    /// The engine pauses the active budget and, once nothing of the turn works, gives back
+    /// [`Self::turn_slot`] and the script's own slot. Only a
     /// `RespondApproval`, the session's approval timeout or a Stop ends the wait.
     ///
     /// # Cancellation

@@ -15,17 +15,17 @@ use event_records::Effect;
 use runtime_base::CancellationToken;
 use session::{
     ToolDecision,
-    re_exports::{ApprovalId, EffectSet, ToolCallId},
+    re_exports::{EffectSet, ToolCallId},
 };
 use tokio::time::timeout;
-use turn_engine::{ApprovalVerdict, TurnFact, TurnPhase};
+use turn_engine::{TurnFact, TurnPhase};
 
 use crate::{
     SessionSpool,
     project_folder::{FolderGuard, FolderTicket, LockMode},
 };
 
-use super::{ActorTurnPort, ChildRequest, port_error};
+use super::{ActorTurnPort, port_error};
 
 /// What one open tool call holds; dropped with its committed completion.
 #[derive(Default)]
@@ -43,12 +43,6 @@ impl ActorTurnPort {
     // A panic while holding the slot leaves a stale lock or spool that the turn's end drops.
     pub(super) fn slot(&self) -> MutexGuard<'_, BTreeMap<ToolCallId, ToolSlot>> {
         self.tool.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(super) fn approval_calls(&self) -> MutexGuard<'_, BTreeMap<ApprovalId, ToolCallId>> {
-        self.approvals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn has_active_tool_operations(&self) -> bool {
@@ -78,21 +72,6 @@ impl ActorTurnPort {
             self.enqueue_folder(tool_call);
         }
         Ok(())
-    }
-
-    /// Waits for the verdict; an approved call joins the folder queue only now.
-    pub(super) async fn approval_verdict(
-        &self,
-        approval: ApprovalId,
-    ) -> Result<ApprovalVerdict, turn_engine::Error> {
-        let verdict = self
-            .ask(|reply| ChildRequest::AwaitApproval(approval, reply))
-            .await?;
-        let call = self.approval_calls().remove(&approval);
-        if let Some(call) = call.filter(|_| verdict == ApprovalVerdict::Approved) {
-            self.enqueue_folder(call);
-        }
-        Ok(verdict)
     }
 
     fn enqueue_folder(&self, tool_call: ToolCallId) {

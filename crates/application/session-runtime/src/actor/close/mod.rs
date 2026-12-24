@@ -81,7 +81,6 @@ impl SessionActor {
         // Covers an item claimed whose child never started.
         self.interrupt().await?;
         self.job = None;
-        self.active = None;
         let operations = self.ports.operations.clone();
         if timeout_at(deadline, operations.wait_idle()).await.is_ok() {
             bounded_store(

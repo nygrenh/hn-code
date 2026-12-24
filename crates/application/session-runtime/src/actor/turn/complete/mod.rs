@@ -216,7 +216,6 @@ impl SessionActor {
         self.live.clear(keep);
         self.block_spools.clear();
         self.discard_spools(keep.as_slice()).await;
-        self.release_idle();
         if self.accepting {
             self.auto_title(child.turn).await?;
         }
