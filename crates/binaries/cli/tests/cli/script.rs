@@ -5,9 +5,9 @@ use client_state::re_exports::{
     ToolCallId, TurnId,
 };
 use event_records::{
-    Actor, BlockCompleted, BlockKind, BlockStarted, ChainLink, Content, EncodedRecord, EventBody,
-    EventRecord, ExtList, Mode as RecordMode, ModelCallCompleted, ModelCallStatus, RecordMeta,
-    SessionCreated, TurnFinished, TurnOrigin, TurnStarted, Usage, UserMessage,
+    Actor, AutoHold, BlockCompleted, BlockKind, BlockStarted, ChainLink, Content, EncodedRecord,
+    EventBody, EventRecord, ExtList, Mode as RecordMode, ModelCallCompleted, ModelCallStatus,
+    RecordMeta, SessionCreated, TurnFinished, TurnOrigin, TurnStarted, Usage, UserMessage,
     WorkspaceActionFinished, WorkspaceActionStarted, WorkspaceOutcome,
     re_exports::{EventId, PicoUsd, Timestamp},
 };
@@ -510,6 +510,9 @@ fn chain(master: MasterId, outcome: event_records::TurnOutcome) -> Vec<WireEvent
             provider_kind: "openai".try_into().unwrap(),
             model: "gpt".try_into().unwrap(),
             mode: RecordMode::Agent,
+            context_root_id: None,
+            auto_hold: AutoHold::None,
+            plan_id: None,
             ext: ExtList::empty(),
         }
         .into(),

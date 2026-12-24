@@ -121,6 +121,7 @@ async fn a_turn_reads_how_its_parent_ended_with_its_omitted_calls() {
             round: 1,
             profile_id: crate::support::profile(),
             model: BoundedText::new("gpt").unwrap(),
+            context_root_id: None,
             context_bytes: 10,
             context_turns: 1,
         })

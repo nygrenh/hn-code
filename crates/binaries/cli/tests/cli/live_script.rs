@@ -3,9 +3,9 @@
 
 use client_state::re_exports::{AttemptId, BlobDigest, ItemId, MessageId, ToolCallId};
 use event_records::{
-    ArgsContent, Content, EffectSet, EventBody, ExtList, Mode as RecordMode, PolicyDecision,
-    SessionCreated, ToolCallRequested, ToolCallStarted, ToolDeadline, ToolOrigin, ToolSubject,
-    TurnOrigin, TurnStarted, UserMessage, WorkspaceActionStarted,
+    ArgsContent, AutoHold, Content, EffectSet, EventBody, ExtList, Mode as RecordMode,
+    PolicyDecision, SessionCreated, ToolCallRequested, ToolCallStarted, ToolDeadline, ToolOrigin,
+    ToolSubject, TurnOrigin, TurnStarted, UserMessage, WorkspaceActionStarted,
 };
 use protocol::{
     Corr, DeltaGap, DeltaMode, GapTarget, Live, OutputStream, ServerBody, SessionEvents,
@@ -46,6 +46,9 @@ fn bodies(master: client_state::re_exports::MasterId) -> Vec<EventBody> {
             provider_kind: "openai".try_into().unwrap(),
             model: "gpt".try_into().unwrap(),
             mode: RecordMode::Agent,
+            context_root_id: None,
+            auto_hold: AutoHold::None,
+            plan_id: None,
             ext: ExtList::empty(),
         }
         .into(),

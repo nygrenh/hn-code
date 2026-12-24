@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO turns\n           (turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state, profile_id,\n            provider_kind, model, mode, failure_class, ending_effects, rounds, usage_input,\n            usage_output, usage_reasoning, usage_cache_read, usage_cache_write, usage_cost,\n            usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, entry_root_id,\n            entry_hold, exit_root_id, exit_hold, plan_id, store_manifest, manifest_media_type)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,\n                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31,\n                 (SELECT store_manifest FROM turns WHERE turn_id = ?3), (SELECT manifest_media_type FROM turns WHERE turn_id = ?3))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 31
+    },
+    "nullable": []
+  },
+  "hash": "15ed9a3e1c4503be4b6168d55dea8cb5e078190d2af491135efd29b87f09dc60"
+}

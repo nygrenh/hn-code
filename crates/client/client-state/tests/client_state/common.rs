@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use event_records::{
-    Actor, BlockKind as RecordBlockKind, BlockStarted, ChainLink, Content, EncodedRecord,
+    Actor, AutoHold, BlockKind as RecordBlockKind, BlockStarted, ChainLink, Content, EncodedRecord,
     EventBody, EventFlags, EventKind, EventRecord, ExtList, Mode as RecordMode, RecordMeta,
     SessionCreated, TurnOrigin, TurnStarted, UserMessage,
     re_exports::{EventId, Timestamp},
@@ -465,6 +465,9 @@ pub(crate) fn turn_started(
         provider_kind: "openai".try_into().expect("fits"),
         model: "gpt".try_into().expect("fits"),
         mode: RecordMode::Agent,
+        context_root_id: None,
+        auto_hold: AutoHold::None,
+        plan_id: None,
         ext: ExtList::empty(),
     }
     .into()

@@ -16,8 +16,8 @@ pub use event_records::{
     ToolOrigin, ToolResult, ToolStatus, ToolSubject, Usage, re_exports::PicoUsd,
 };
 pub use id_base::{
-    ApprovalId, AttemptId, BlockId, DeviceId, EventId, IdempotencyKey, ItemId, MasterId, MessageId,
-    ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
+    ApprovalId, AttemptId, BlockId, ContextRootId, DeviceId, EventId, IdempotencyKey, ItemId,
+    MasterId, MessageId, PlanId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
 };
 pub use integrity_base::{BlobDigest, EnvironmentIdentity};
 pub use time_base::Timestamp;

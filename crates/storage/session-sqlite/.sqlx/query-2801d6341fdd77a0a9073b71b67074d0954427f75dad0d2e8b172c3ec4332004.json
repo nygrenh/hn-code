@@ -1,0 +1,46 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH RECURSIVE\n            root AS (\n              SELECT r.anchor_turn_id, r.anchor_round FROM turns t\n              JOIN context_roots r ON r.root_id = t.exit_root_id WHERE t.turn_id = ?1),\n            walk(turn_id, parent_turn_id, depth) AS (\n              SELECT turn_id, parent_turn_id, depth FROM turns\n              WHERE turn_id = ?1 AND NOT EXISTS\n                (SELECT 1 FROM root WHERE anchor_turn_id = turns.turn_id AND anchor_round IS NULL)\n              UNION ALL\n              SELECT p.turn_id, p.parent_turn_id, p.depth\n              FROM walk w JOIN turns p ON p.turn_id = w.parent_turn_id\n              WHERE NOT EXISTS (SELECT 1 FROM root WHERE anchor_turn_id = w.turn_id)\n                AND NOT EXISTS (SELECT 1 FROM root\n                                WHERE anchor_turn_id = p.turn_id AND anchor_round IS NULL))\n            SELECT w.turn_id AS \"turn!: Vec<u8>\", w.parent_turn_id AS \"parent?: Vec<u8>\",\n                   (SELECT anchor_round FROM root WHERE anchor_turn_id = w.turn_id) AS \"after?: i64\"\n            FROM walk w ORDER BY w.depth",
+  "describe": {
+    "columns": [
+      {
+        "name": "turn!: Vec<u8>",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "name": "parent?: Vec<u8>",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "turns",
+            "name": "parent_turn_id"
+          }
+        }
+      },
+      {
+        "name": "after?: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "context_roots",
+            "name": "anchor_round"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true, true]
+  },
+  "hash": "2801d6341fdd77a0a9073b71b67074d0954427f75dad0d2e8b172c3ec4332004"
+}

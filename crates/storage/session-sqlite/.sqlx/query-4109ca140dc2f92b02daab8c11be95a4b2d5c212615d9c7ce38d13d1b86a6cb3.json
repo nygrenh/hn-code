@@ -1,0 +1,19 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT count(*) FROM context_roots) + (SELECT count(*) FROM context_summaries)\n           + (SELECT count(*) FROM context_root_messages) + (SELECT count(*) FROM summary_choices)\n           AS \"left!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "left!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "4109ca140dc2f92b02daab8c11be95a4b2d5c212615d9c7ce38d13d1b86a6cb3"
+}

@@ -8,9 +8,9 @@ use work_queue::FailureClass;
 
 use crate::columns::{
     JoinedBlob, ReplayColumns, UsageColumns, blob, bounded, bytes_from, call_status_from,
-    call_status_text, finish_from, finish_text, int, int_from, optional_bounded, optional_int,
-    optional_int_from, optional_seq, optional_seq_from, optional_text_from, replay_from, seq,
-    seq_from,
+    call_status_text, finish_from, finish_text, int, int_from, optional_blob, optional_bounded,
+    optional_bytes_from, optional_int, optional_int_from, optional_seq, optional_seq_from,
+    optional_text_from, replay_from, seq, seq_from,
 };
 
 use super::one_row;
@@ -23,6 +23,7 @@ struct CallRow {
     round: i64,
     profile_id: Vec<u8>,
     model: String,
+    context_root_id: Option<Vec<u8>>,
     status: Option<String>,
     finish_reason: Option<String>,
     error_class: Option<String>,
@@ -113,6 +114,11 @@ impl TryFrom<CallRow> for ModelCallRecord {
             round: int_from(row.round, ENTITY, "round")?,
             profile_id: bytes_from(&row.profile_id, ENTITY, "profile_id")?,
             model: bounded(row.model, ENTITY, "model")?,
+            context_root_id: optional_bytes_from(
+                row.context_root_id.as_deref(),
+                ENTITY,
+                "context_root_id",
+            )?,
             status: row.status.as_deref().map(call_status_from).transpose()?,
             finish_reason: row.finish_reason.as_deref().map(finish_from).transpose()?,
             error_class: optional_text_from::<FailureClass>(
@@ -149,14 +155,16 @@ pub(super) async fn insert(conn: &mut SqliteConnection, call: &ModelCallRecord) 
     let round = i64::from(call.round);
     let profile = blob(&call.profile_id);
     let model = call.model.as_str();
+    let root = optional_blob(call.context_root_id.as_ref());
     let context = int(call.context_bytes, "context_bytes")?;
     let started = seq(call.started_seq)?;
     let completed = optional_seq(call.completed_seq)?;
     let status = call.status.map(call_status_text).transpose()?;
     sqlx::query!(
         "INSERT INTO model_calls
-           (turn_id, round, profile_id, model, status, context_bytes, started_seq, completed_seq)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+           (turn_id, round, profile_id, model, status, context_bytes, started_seq, completed_seq,
+            context_root_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         turn,
         round,
         profile,
@@ -165,6 +173,7 @@ pub(super) async fn insert(conn: &mut SqliteConnection, call: &ModelCallRecord) 
         context,
         started,
         completed,
+        root,
     )
     .execute(&mut *conn)
     .await
@@ -250,7 +259,7 @@ pub(crate) async fn read_model_calls(
     let id = blob(&turn);
     let rows = sqlx::query_as!(
         CallRow,
-        r#"SELECT c.turn_id, c.round, c.profile_id, c.model, c.status, c.finish_reason,
+        r#"SELECT c.turn_id, c.round, c.profile_id, c.model, c.context_root_id, c.status, c.finish_reason,
                   c.error_class, c.usage_input, c.usage_output, c.usage_reasoning,
                   c.usage_cache_read, c.usage_cache_write, c.usage_cost, c.usage_upstream_cost,
                   c.latency_ms, c.first_event_ms, c.served_model, c.served_provider,

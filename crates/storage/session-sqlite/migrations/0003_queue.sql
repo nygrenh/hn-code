@@ -43,12 +43,13 @@ CREATE TABLE work_items (
   CHECK (lane_kind || ':' || kind IN (
     'control:stop','control:set_title',
     'turn:turn','turn:regenerate','turn:edit_and_resend','turn:set_policy','turn:set_active_branch',
+    'turn:summarise','turn:select_context_root','turn:carry_out_plan',
     'workspace:execute',
     'background:generate_title')),
   CHECK (lane_kind <> 'control' OR state = 'succeeded'),
   CHECK (steer = 0 OR kind = 'turn'),
   CHECK (state <> 'delivered' OR steer = 1),
-  CHECK ((profile_override IS NULL AND mode_override IS NULL) OR kind IN ('turn','regenerate','edit_and_resend')),
+  CHECK ((profile_override IS NULL AND mode_override IS NULL) OR kind IN ('turn','regenerate','edit_and_resend','carry_out_plan')),
   CHECK ((submitted_by_kind IS 'device') = (submitted_by_device IS NOT NULL)),
   CHECK ((edited_by_kind IS 'device') = (edited_by_device IS NOT NULL)),
   CHECK ((edited_at IS NULL) = (edited_by_kind IS NULL)),
@@ -136,6 +137,22 @@ CREATE TABLE payload_set_policy_rules (
 CREATE TABLE payload_set_active_branch (
   item_id      BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
   leaf_turn_id BLOB NOT NULL REFERENCES turns(turn_id)
+) STRICT;
+CREATE TABLE payload_summarise (
+  item_id BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
+  focus   TEXT NULL CHECK (length(CAST(focus AS BLOB)) BETWEEN 1 AND 2048)
+) STRICT;
+CREATE TABLE payload_select_context_root (
+  item_id BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
+  turn_id BLOB NOT NULL REFERENCES turns(turn_id),
+  root_id BLOB NULL REFERENCES context_roots(root_id)
+) STRICT;
+CREATE TABLE payload_carry_out_plan (
+  item_id      BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
+  plan_id      BLOB NOT NULL REFERENCES plans(plan_id),
+  leaf_turn_id BLOB NOT NULL REFERENCES turns(turn_id),
+  start        TEXT NOT NULL CHECK (start IN ('continue','fresh')),
+  note         TEXT NULL CHECK (length(CAST(note AS BLOB)) BETWEEN 1 AND 24576)
 ) STRICT;
 CREATE TABLE payload_execute (
   item_id    BLOB PRIMARY KEY NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,

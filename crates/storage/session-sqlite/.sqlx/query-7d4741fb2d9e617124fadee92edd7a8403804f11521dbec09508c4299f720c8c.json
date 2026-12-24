@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM work_items WHERE state = 'queued'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "7d4741fb2d9e617124fadee92edd7a8403804f11521dbec09508c4299f720c8c"
+}

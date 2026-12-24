@@ -54,6 +54,8 @@ impl SqliteSessionDb {
     }
 }
 
+/// Empties every projection table. Some refer to each other in a circle, so this needs a
+/// transaction with deferred foreign keys.
 async fn reset_tables(conn: &mut SqliteConnection) -> StoreResult<()> {
     sqlx::query!("DELETE FROM session_state")
         .execute(&mut *conn)
@@ -64,6 +66,14 @@ async fn reset_tables(conn: &mut SqliteConnection) -> StoreResult<()> {
         .await
         .sql(ENTITY)?;
     sqlx::query!("DELETE FROM running_tool_progress")
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM context_root_messages")
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM plan_decisions")
         .execute(&mut *conn)
         .await
         .sql(ENTITY)?;
@@ -88,6 +98,22 @@ async fn reset_tables(conn: &mut SqliteConnection) -> StoreResult<()> {
         .await
         .sql(ENTITY)?;
     sqlx::query!("DELETE FROM turns")
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM context_roots")
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM context_summaries")
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM summary_choices")
+        .execute(&mut *conn)
+        .await
+        .sql(ENTITY)?;
+    sqlx::query!("DELETE FROM plans")
         .execute(&mut *conn)
         .await
         .sql(ENTITY)?;

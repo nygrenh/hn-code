@@ -6,9 +6,9 @@ use std::{
     sync::Arc,
 };
 
-use id_base::{ItemId, TurnId};
+use id_base::{ItemId, PlanId, TurnId};
 
-use crate::{TurnRecord, TurnState};
+use crate::{ContextStart, TurnLineage, TurnRecord, TurnState};
 
 text_enum!(
     /// `turns.origin`.
@@ -106,6 +106,24 @@ impl TurnTree {
             .collect();
         siblings.sort_by_key(|node| node.started_seq);
         siblings.iter().map(|node| node.turn_id).collect()
+    }
+
+    /// What a turn placed at `parent` starts from, with the plan it carries out.
+    ///
+    /// A replacement starts like the turn it replaces, however that ended. Any other turn
+    /// continues from its parent's exit and carries out no plan.
+    pub(crate) fn inherited_start(
+        &self,
+        parent: Option<TurnId>,
+        lineage: TurnLineage,
+    ) -> (ContextStart, Option<PlanId>) {
+        if let Some(replaced) = lineage.supersedes().and_then(|turn| self.turn(turn)) {
+            return (replaced.entry, replaced.plan_id);
+        }
+        let start = parent
+            .and_then(|parent| self.turn(parent))
+            .map_or_else(ContextStart::default, |parent| parent.exit);
+        (start, None)
     }
 
     pub(crate) fn insert(&mut self, turn: TurnRecord) {

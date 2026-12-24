@@ -134,7 +134,7 @@ fn approval_row(byte: u8) -> ApprovalRow {
 #[tokio::test]
 async fn session_state_checks_refuse_bad_rows() {
     let (db, _dir) = empty_database().await;
-    assert_violations!(&db, StateRow {
+    let base = || StateRow {
         singleton: 1,
         head_seq: 1,
         head_hash: vec![1; 32],
@@ -149,7 +149,8 @@ async fn session_state_checks_refuse_bad_rows() {
         activity: 0,
         version: 1,
         revision: 1,
-    }, [
+    };
+    assert_violations!(&db, base(), [
         "second singleton" => |row| row.singleton = 2,
         "head zero" => |row| row.head_seq = 0,
         "hash length" => |row| row.head_hash = vec![1; 16],
@@ -166,6 +167,9 @@ async fn session_state_checks_refuse_bad_rows() {
         "negative activity" => |row| row.activity = -1,
         "version zero" => |row| row.version = 0,
         "policy revision zero" => |row| row.revision = 0,
+    ]);
+    assert_accepted!(&db, base(), [
+        "waiting for a choice" => |row| row.status = "awaiting_choice".to_owned(),
     ]);
 }
 

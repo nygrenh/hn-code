@@ -38,8 +38,9 @@ error_base::define_error!(
 
 pub use fingerprint::{DeviceId, MasterId, STATIC_PUB_LEN};
 pub use ids::{
-    ApprovalId, AttemptId, BlockId, EventId, IdempotencyKey, InviteId, ItemId, MessageId,
-    ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId, UploadId,
+    ApprovalId, AttemptId, BlockId, ContextRootId, EventId, IdempotencyKey, InviteId, ItemId,
+    MessageId, PlanId, ProfileId, ProjectId, RuleId, SessionId, SummaryChoiceId, SummaryId,
+    ToolCallId, TurnId, UploadId,
 };
 
 // Declared first so `uuid_id!` is in textual scope for `ids`.

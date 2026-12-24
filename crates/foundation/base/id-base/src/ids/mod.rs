@@ -14,6 +14,10 @@ uuid_id!(
     BlockId
 );
 uuid_id!(
+    /// Identifies a context root: where a branch's requests start reading.
+    ContextRootId
+);
+uuid_id!(
     /// Identifies a durable event record.
     EventId
 );
@@ -34,6 +38,10 @@ uuid_id!(
     MessageId
 );
 uuid_id!(
+    /// Identifies a plan the model proposed.
+    PlanId
+);
+uuid_id!(
     /// Identifies a model profile.
     ProfileId
 );
@@ -48,6 +56,14 @@ uuid_id!(
 uuid_id!(
     /// Identifies a session.
     SessionId
+);
+uuid_id!(
+    /// Identifies a question about which model writes a context summary.
+    SummaryChoiceId
+);
+uuid_id!(
+    /// Identifies one run that writes a context summary.
+    SummaryId
 );
 uuid_id!(
     /// Identifies a tool call proposed by the model.

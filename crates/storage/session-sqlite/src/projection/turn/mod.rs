@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use event_records::Usage;
 use id_base::TurnId;
-use session::{ParentTurn, TurnEnded, TurnRecord};
+use session::{AutoHold, ContextStart, ParentTurn, TurnEnded, TurnRecord};
 use work_queue::{Effects, FailureClass};
 
 use crate::columns::{
@@ -30,6 +30,11 @@ struct TurnRow {
     provider_kind: String,
     model: String,
     mode: String,
+    entry_root_id: Option<Vec<u8>>,
+    entry_hold: i64,
+    exit_root_id: Option<Vec<u8>>,
+    exit_hold: i64,
+    plan_id: Option<Vec<u8>>,
     failure_class: Option<String>,
     ending_effects: Option<String>,
     rounds: i64,
@@ -48,6 +53,24 @@ struct TurnRow {
     finished_seq: Option<i64>,
     started_at: i64,
     finished_at: Option<i64>,
+}
+
+fn start_from(root: Option<&[u8]>, hold: i64, detail: &'static str) -> StoreResult<ContextStart> {
+    Ok(ContextStart {
+        root: optional_bytes_from(root, ENTITY, detail)?,
+        hold: match hold {
+            0 => AutoHold::None,
+            1 => AutoHold::UntilFull,
+            _ => return Err(corrupt(ENTITY, detail)),
+        },
+    })
+}
+
+const fn hold_column(hold: AutoHold) -> i64 {
+    match hold {
+        AutoHold::None => 0,
+        AutoHold::UntilFull => 1,
+    }
 }
 
 impl TryFrom<TurnRow> for TurnRecord {
@@ -79,6 +102,9 @@ impl TryFrom<TurnRow> for TurnRecord {
             provider_kind: bounded(row.provider_kind, ENTITY, "provider_kind")?,
             model: bounded(row.model, ENTITY, "model")?,
             mode: text_from(&row.mode, ENTITY, "mode")?,
+            entry: start_from(row.entry_root_id.as_deref(), row.entry_hold, "entry")?,
+            exit: start_from(row.exit_root_id.as_deref(), row.exit_hold, "exit")?,
+            plan_id: optional_bytes_from(row.plan_id.as_deref(), ENTITY, "plan_id")?,
             failure_class: optional_text_from::<FailureClass>(
                 row.failure_class.as_deref(),
                 ENTITY,
@@ -118,6 +144,11 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
     let provider = turn.provider_kind.as_str();
     let model = turn.model.as_str();
     let mode = turn.mode.as_str();
+    let entry_root = optional_blob(turn.entry.root.as_ref());
+    let entry_hold = hold_column(turn.entry.hold);
+    let exit_root = optional_blob(turn.exit.root.as_ref());
+    let exit_hold = hold_column(turn.exit.hold);
+    let plan = optional_blob(turn.plan_id.as_ref());
     let class = turn.failure_class.map(FailureClass::as_str);
     let effects = turn.ending_effects.map(Effects::as_str);
     let rounds = i64::from(turn.rounds);
@@ -132,9 +163,11 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
            (turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state, profile_id,
             provider_kind, model, mode, failure_class, ending_effects, rounds, usage_input,
             usage_output, usage_reasoning, usage_cache_read, usage_cache_write, usage_cost,
-            usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest, manifest_media_type)
+            usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, entry_root_id,
+            entry_hold, exit_root_id, exit_hold, plan_id, store_manifest, manifest_media_type)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, (SELECT store_manifest FROM turns WHERE turn_id = ?3), (SELECT manifest_media_type FROM turns WHERE turn_id = ?3))",
+                 ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
+                 (SELECT store_manifest FROM turns WHERE turn_id = ?3), (SELECT manifest_media_type FROM turns WHERE turn_id = ?3))",
         id,
         item,
         parent,
@@ -161,6 +194,11 @@ pub(super) async fn insert(conn: &mut SqliteConnection, turn: &TurnRecord) -> St
         finished,
         started_at,
         finished_at,
+        entry_root,
+        entry_hold,
+        exit_root,
+        exit_hold,
+        plan,
     )
     .execute(&mut *conn)
     .await
@@ -248,7 +286,8 @@ pub(crate) async fn select_turn(
     let row = sqlx::query_as!(
         TurnRow,
         r#"SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,
-                profile_id, provider_kind, model, mode, failure_class, ending_effects, rounds,
+                profile_id, provider_kind, model, mode, entry_root_id, entry_hold, exit_root_id,
+                exit_hold, plan_id, failure_class, ending_effects, rounds,
                 usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,
                 usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,
                 b.size AS "manifest_size?", turns.manifest_media_type AS "manifest_media_type?"

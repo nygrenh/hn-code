@@ -1,0 +1,19 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT count(*) FROM payload_summarise) + (SELECT count(*) FROM payload_select_context_root)\n           + (SELECT count(*) FROM payload_carry_out_plan) AS \"left!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "left!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "8d1a1c6b7571f9024725d6b9a665a01f686db19d0d6780f1658afe8c326a3f8e"
+}

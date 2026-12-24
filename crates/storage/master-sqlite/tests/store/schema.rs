@@ -130,14 +130,19 @@ struct SessionRow {
     default_profile: Option<Vec<u8>>,
     queued: i64,
     pending_approval: Option<Vec<u8>>,
+    pending_choice: Option<Vec<u8>>,
     attention_kind: String,
     attention_turn: Option<Vec<u8>>,
     attention_at: Option<i64>,
     attention_seq: Option<i64>,
     attention_approval: Option<Vec<u8>>,
+    attention_choice: Option<Vec<u8>>,
+    attention_plan: Option<Vec<u8>>,
     attention_detail: Option<Vec<u8>>,
     resolved_approval: Option<Vec<u8>>,
     resolved_outcome: Option<String>,
+    resolved_choice: Option<Vec<u8>>,
+    resolved_plan: Option<Vec<u8>>,
     pending_approvals: i64,
     last_activity_at: i64,
     indexed: i64,
@@ -424,14 +429,19 @@ impl SessionRow {
             default_profile: None,
             queued: 0,
             pending_approval: None,
+            pending_choice: None,
             attention_kind: "none".to_owned(),
             attention_turn: None,
             attention_at: None,
             attention_seq: None,
             attention_approval: None,
+            attention_choice: None,
+            attention_plan: None,
             attention_detail: None,
             resolved_approval: None,
             resolved_outcome: None,
+            resolved_choice: None,
+            resolved_plan: None,
             pending_approvals: 0,
             last_activity_at: 0,
             indexed: 1,
@@ -459,10 +469,11 @@ impl SessionRow {
                 pending_approvals, last_activity_at, indexed_through_seq, summary_version,
                 created_by_kind, created_by_device, created_at, archived_at, archived_by_kind,
                 archived_by_device, delete_requested_at, deleted_by_kind, deleted_by_device,
-                change_seq)
+                change_seq, pending_choice_id, attention_choice_id, attention_plan_id,
+                last_resolved_choice_id, last_resolved_plan_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33,
-                ?34, ?35)",
+                ?34, ?35, ?36, ?37, ?38, ?39, ?40)",
             self.id,
             self.project,
             self.lifecycle,
@@ -498,6 +509,11 @@ impl SessionRow {
             self.deleted_kind,
             self.deleted_device,
             self.seq,
+            self.pending_choice,
+            self.attention_choice,
+            self.attention_plan,
+            self.resolved_choice,
+            self.resolved_plan,
         )
         .execute(conn)
         .await
@@ -845,6 +861,12 @@ async fn session_summary_checks_refuse_each_violation() {
         },
         "awaiting without approval" => |row| row.status = "awaiting_approval".to_owned(),
         "approval without awaiting" => |row| row.pending_approval = Some(vec![1; 16]),
+        "awaiting without a choice" => |row| row.status = "awaiting_choice".to_owned(),
+        "choice without awaiting" => |row| row.pending_choice = Some(vec![1; 16]),
+        "pending choice length" => |row| {
+            row.status = "awaiting_choice".to_owned();
+            row.pending_choice = Some(vec![1; 15]);
+        },
         "pending approvals below" => |row| row.pending_approvals = -1,
         "pending approvals above" => |row| row.pending_approvals = 4_294_967_296,
         "last_activity_at" => |row| row.last_activity_at = -1,
@@ -871,24 +893,74 @@ async fn session_attention_checks_refuse_each_violation() {
         "resolved approval length" => |row| row.resolved_approval = Some(vec![1; 15]),
         "resolved outcome" => |row| row.resolved_outcome = some_text("shrug"),
         "cleared attention with a seq and no resolution" => |row| row.attention_seq = Some(1),
+        "choice attention without a choice" => |row| {
+            row.attention_kind = "awaiting_choice".to_owned();
+            row.attention_seq = Some(1);
+        },
+        "choice without its attention" => |row| row.attention_choice = Some(vec![1; 16]),
+        "plan attention without a plan" => |row| {
+            row.attention_kind = "plan_ready".to_owned();
+            row.attention_seq = Some(1);
+        },
+        "plan without its attention" => |row| row.attention_plan = Some(vec![1; 16]),
+        "resolved choice length" => |row| row.resolved_choice = Some(vec![1; 15]),
+        "resolved plan length" => |row| row.resolved_plan = Some(vec![1; 15]),
         "kind without a seq" => |row| row.attention_kind = "turn_finished".to_owned(),
     ]);
 }
 
+type SessionChange = fn(&mut SessionRow);
+
+/// Inserts the base session with one change, and removes it again.
+async fn accept_session(fixture: &Fixture, case: &str, change: impl FnOnce(&mut SessionRow)) {
+    let project = fixture.project(1).await;
+    let db = raw(fixture).await;
+    let mut row = SessionRow::base(project.project_id.as_bytes().to_vec());
+    change(&mut row);
+    let mut tx = db.pool().begin().await.expect("begin");
+    row.insert(&mut tx).await.expect(case);
+    tx.rollback().await.expect("rollback");
+}
+
 #[tokio::test]
 async fn cleared_attention_with_a_resolution_is_accepted() {
+    let changes: [(&str, SessionChange); 3] = [
+        ("approval", |row| {
+            row.resolved_approval = Some(vec![1; 16]);
+            row.resolved_outcome = some_text("approved");
+        }),
+        ("choice", |row| row.resolved_choice = Some(vec![1; 16])),
+        ("plan", |row| row.resolved_plan = Some(vec![1; 16])),
+    ];
+    for (case, change) in changes {
+        let fixture = Fixture::new().await;
+        accept_session(&fixture, case, |row| {
+            row.attention_seq = Some(50);
+            row.attention_at = Some(1);
+            change(row);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn an_open_choice_and_a_ready_plan_are_accepted() {
     let fixture = Fixture::new().await;
-    let project = fixture.project(1).await;
-    let db = raw(&fixture).await;
-    let mut row = SessionRow::base(project.project_id.as_bytes().to_vec());
-    row.attention_seq = Some(50);
-    row.attention_at = Some(1);
-    row.resolved_approval = Some(vec![1; 16]);
-    row.resolved_outcome = some_text("approved");
-    let mut conn = db.pool().acquire().await.expect("connection");
-    row.insert(&mut conn)
-        .await
-        .expect("the resolution is visible");
+    accept_session(&fixture, "choice", |row| {
+        row.status = "awaiting_choice".to_owned();
+        row.pending_choice = Some(vec![1; 16]);
+        row.attention_kind = "awaiting_choice".to_owned();
+        row.attention_choice = Some(vec![1; 16]);
+        row.attention_seq = Some(50);
+    })
+    .await;
+    let fixture = Fixture::new().await;
+    accept_session(&fixture, "plan", |row| {
+        row.attention_kind = "plan_ready".to_owned();
+        row.attention_plan = Some(vec![1; 16]);
+        row.attention_seq = Some(50);
+    })
+    .await;
 }
 
 #[tokio::test]

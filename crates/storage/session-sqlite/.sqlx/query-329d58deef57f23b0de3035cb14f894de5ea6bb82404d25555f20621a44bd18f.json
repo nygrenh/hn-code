@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO turns (turn_id, item_id, parent_turn_id, origin, depth, state, provider_kind, model,\n               mode, entry_root_id, exit_root_id, started_seq, finished_seq, started_at, finished_at)\n             VALUES (?1, ?2, ?3, 'new', coalesce((SELECT depth + 1 FROM turns WHERE turn_id = ?3), 0),\n               'completed', 'x', 'm', 'agent', ?4, ?4, ?5, ?6, 0, 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "329d58deef57f23b0de3035cb14f894de5ea6bb82404d25555f20621a44bd18f"
+}

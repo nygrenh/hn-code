@@ -16,8 +16,8 @@ use hn_code_session::{
     WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted,
     re_exports::{
         AllowMatcher, AllowRuleTool, ApprovalId, ApprovalTimeout, AttemptId, BlobDigest, BlockId,
-        Effect, Effects, EventId, FailureClass, InterruptReason, ItemId, MessageId, Mode, RuleId,
-        RulePattern, Timestamp, Title, ToolCallId, TurnId,
+        ContextRootId, Effect, Effects, EventId, FailureClass, InterruptReason, ItemId, MessageId,
+        Mode, PlanId, RuleId, RulePattern, Timestamp, Title, ToolCallId, TurnId,
     },
 };
 
@@ -119,6 +119,11 @@ fn turn_started(lineage: TurnLineage) -> TurnStarted {
         provider_kind: text("openai"),
         model: text("gpt"),
         mode: Mode::Plan,
+        start: hn_code_session::ContextStart {
+            root: Some(ContextRootId::from_bytes([8; 16])),
+            hold: hn_code_session::AutoHold::UntilFull,
+        },
+        plan_id: Some(PlanId::from_bytes([9; 16])),
     }
 }
 
@@ -260,6 +265,7 @@ fn every_event() -> Vec<SessionEvent> {
             round: 1,
             profile_id: profile(),
             model: text("gpt"),
+            context_root_id: Some(ContextRootId::from_bytes([8; 16])),
             context_bytes: 1,
             context_turns: 2,
         }

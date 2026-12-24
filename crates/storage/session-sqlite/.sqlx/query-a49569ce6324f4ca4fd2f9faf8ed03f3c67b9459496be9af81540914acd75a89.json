@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT c.turn_id, c.round, c.profile_id, c.model, c.status, c.finish_reason,\n                  c.error_class, c.usage_input, c.usage_output, c.usage_reasoning,\n                  c.usage_cache_read, c.usage_cache_write, c.usage_cost, c.usage_upstream_cost,\n                  c.latency_ms, c.first_event_ms, c.served_model, c.served_provider,\n                  c.replay_format, c.replay_inline, c.replay_blob,\n                  b.size AS \"replay_blob_size?\", c.replay_media_type AS \"replay_blob_media_type?\",\n                  c.context_bytes, c.started_seq, c.completed_seq, c.intent_count, c.admitted, c.cutoff, c.admission_seq\n           FROM model_calls c LEFT JOIN blobs b ON b.digest = c.replay_blob\n           WHERE c.turn_id = ?1 ORDER BY c.round",
+  "query": "SELECT c.turn_id, c.round, c.profile_id, c.model, c.context_root_id, c.status, c.finish_reason,\n                  c.error_class, c.usage_input, c.usage_output, c.usage_reasoning,\n                  c.usage_cache_read, c.usage_cache_write, c.usage_cost, c.usage_upstream_cost,\n                  c.latency_ms, c.first_event_ms, c.served_model, c.served_provider,\n                  c.replay_format, c.replay_inline, c.replay_blob,\n                  b.size AS \"replay_blob_size?\", c.replay_media_type AS \"replay_blob_media_type?\",\n                  c.context_bytes, c.started_seq, c.completed_seq, c.intent_count, c.admitted, c.cutoff, c.admission_seq\n           FROM model_calls c LEFT JOIN blobs b ON b.digest = c.replay_blob\n           WHERE c.turn_id = ?1 ORDER BY c.round",
   "describe": {
     "columns": [
       {
@@ -48,8 +48,19 @@
         }
       },
       {
-        "name": "status",
+        "name": "context_root_id",
         "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "model_calls",
+            "name": "context_root_id"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "finish_reason",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "error_class",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "usage_input",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "usage_output",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "usage_reasoning",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +126,7 @@
       },
       {
         "name": "usage_cache_read",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -126,7 +137,7 @@
       },
       {
         "name": "usage_cache_write",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +148,7 @@
       },
       {
         "name": "usage_cost",
-        "ordinal": 12,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +159,7 @@
       },
       {
         "name": "usage_upstream_cost",
-        "ordinal": 13,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -159,7 +170,7 @@
       },
       {
         "name": "latency_ms",
-        "ordinal": 14,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -170,7 +181,7 @@
       },
       {
         "name": "first_event_ms",
-        "ordinal": 15,
+        "ordinal": 16,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -181,7 +192,7 @@
       },
       {
         "name": "served_model",
-        "ordinal": 16,
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,7 +203,7 @@
       },
       {
         "name": "served_provider",
-        "ordinal": 17,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -203,7 +214,7 @@
       },
       {
         "name": "replay_format",
-        "ordinal": 18,
+        "ordinal": 19,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -214,7 +225,7 @@
       },
       {
         "name": "replay_inline",
-        "ordinal": 19,
+        "ordinal": 20,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -225,7 +236,7 @@
       },
       {
         "name": "replay_blob",
-        "ordinal": 20,
+        "ordinal": 21,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -236,7 +247,7 @@
       },
       {
         "name": "replay_blob_size?",
-        "ordinal": 21,
+        "ordinal": 22,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -247,7 +258,7 @@
       },
       {
         "name": "replay_blob_media_type?",
-        "ordinal": 22,
+        "ordinal": 23,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -258,7 +269,7 @@
       },
       {
         "name": "context_bytes",
-        "ordinal": 23,
+        "ordinal": 24,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -269,7 +280,7 @@
       },
       {
         "name": "started_seq",
-        "ordinal": 24,
+        "ordinal": 25,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -280,7 +291,7 @@
       },
       {
         "name": "completed_seq",
-        "ordinal": 25,
+        "ordinal": 26,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -291,7 +302,7 @@
       },
       {
         "name": "intent_count",
-        "ordinal": 26,
+        "ordinal": 27,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -302,7 +313,7 @@
       },
       {
         "name": "admitted",
-        "ordinal": 27,
+        "ordinal": 28,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -313,7 +324,7 @@
       },
       {
         "name": "cutoff",
-        "ordinal": 28,
+        "ordinal": 29,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -324,7 +335,7 @@
       },
       {
         "name": "admission_seq",
-        "ordinal": 29,
+        "ordinal": 30,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -361,6 +372,7 @@
       true,
       true,
       true,
+      true,
       false,
       false,
       true,
@@ -370,5 +382,5 @@
       true
     ]
   },
-  "hash": "19c52ad3cd872cbd6094a9c697e5374e4158e435e8ed5af7056c6f948c548e5a"
+  "hash": "a49569ce6324f4ca4fd2f9faf8ed03f3c67b9459496be9af81540914acd75a89"
 }

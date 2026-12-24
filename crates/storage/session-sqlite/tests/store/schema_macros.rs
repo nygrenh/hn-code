@@ -37,3 +37,17 @@ macro_rules! assert_violations {
         tx.rollback().await.expect("rollback");
     }};
 }
+
+/// Checks that each changed row still inserts, on its own.
+macro_rules! assert_accepted {
+    ($db:expr, $base:expr, [ $( $case:literal => |$row:ident| $change:expr ),+ $(,)? ]) => {{
+        let base = $base;
+        $(
+            let mut tx = $crate::schema_log::begin_deferred($db).await;
+            let mut $row = base.clone();
+            $change;
+            $row.insert(&mut tx).await.expect($case);
+            tx.rollback().await.expect("rollback");
+        )+
+    }};
+}

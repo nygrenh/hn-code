@@ -112,6 +112,13 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             {
                 return Err(violated(ValidationRule::InvalidRound));
             }
+            let in_effect = state
+                .tree()
+                .turn(event.turn_id)
+                .and_then(|turn| turn.exit.root);
+            if event.context_root_id != in_effect {
+                return Err(violated(ValidationRule::ContextRootMismatch));
+            }
             Ok(())
         }
         Event::ModelCallCompleted(event) => {
@@ -525,6 +532,13 @@ fn check_turn_started(state: &SessionState, event: &TurnStarted) -> Result<(), E
         if superseded.parent_turn_id != event.parent_turn_id {
             return Err(violated(ValidationRule::SupersedesDifferentParent));
         }
+    }
+    let (start, plan_id) = tree.inherited_start(event.parent_turn_id, event.lineage);
+    if event.start != start {
+        return Err(violated(ValidationRule::ContextStartMismatch));
+    }
+    if event.plan_id != plan_id {
+        return Err(violated(ValidationRule::PlanMismatch));
     }
     Ok(())
 }

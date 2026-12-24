@@ -5,8 +5,8 @@
 //! serde and postcard are intentionally not re-exported.
 
 pub use id_base::{
-    ApprovalId, AttemptId, BlockId, DeviceId, EventId, ItemId, MasterId, MessageId, ProfileId,
-    ProjectId, RuleId, SessionId, ToolCallId, TurnId,
+    ApprovalId, AttemptId, BlockId, ContextRootId, DeviceId, EventId, ItemId, MasterId, MessageId,
+    PlanId, ProfileId, ProjectId, RuleId, SessionId, ToolCallId, TurnId,
 };
 pub use integrity_base::{BlobDigest, EnvironmentIdentity, EventHash};
 pub use money_base::PicoUsd;

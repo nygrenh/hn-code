@@ -8,6 +8,7 @@ use storage_base::SqliteDb;
 use crate::support::empty_database;
 
 pub const CONSTRAINT_CHECK: &str = "275";
+pub const CONSTRAINT_FOREIGN_KEY: &str = "787";
 pub const CONSTRAINT_TRIGGER: &str = "1811";
 pub const CONSTRAINT_UNIQUE: &str = "2067";
 

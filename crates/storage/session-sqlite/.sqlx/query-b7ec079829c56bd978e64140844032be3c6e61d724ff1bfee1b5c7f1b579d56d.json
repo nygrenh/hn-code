@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM summary_choices",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "b7ec079829c56bd978e64140844032be3c6e61d724ff1bfee1b5c7f1b579d56d"
+}

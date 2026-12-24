@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 use event_records::{BoundedText, BranchCause};
-use id_base::{ItemId, ProfileId, TurnId};
+use id_base::{ItemId, PlanId, ProfileId, TurnId};
 use time_base::Timestamp;
 use work_queue::{
     Actor, Attribution, FailureClass, FinishOutcome, ItemPayload, TurnMessage, TurnPayload,
@@ -10,8 +10,9 @@ use work_queue::{
 };
 
 use crate::{
-    ActiveBranchSet, IdSource, PlannedCommit, ResolvedMessage, Session, SteerDelivered, TurnEnd,
-    TurnFinished, TurnLineage, TurnStarted, UserMessage, convert::queue_error,
+    ActiveBranchSet, ContextStart, IdSource, PlannedCommit, ResolvedMessage, Session,
+    SteerDelivered, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage,
+    convert::queue_error,
 };
 
 /// Where a claimed turn goes in the tree.
@@ -23,6 +24,10 @@ pub struct TurnPlacement {
     pub lineage: TurnLineage,
     /// Whether it leaves the active leaf, so the claim also writes `ActiveBranchSet`.
     pub branch_start: bool,
+    /// What its first request starts from.
+    pub start: ContextStart,
+    /// The accepted plan it carries out.
+    pub plan_id: Option<PlanId>,
 }
 
 /// Where a claimed turn's message comes from.
@@ -64,7 +69,8 @@ impl Session {
     /// A plain turn continues the active leaf. Regenerate, edit and retry take the parent
     /// of the turn they replace, and supersede it. A retried item is `Retry` whatever kind
     /// it repeats, naming the turn the retried item ran; when the original ran no turn,
-    /// the retry is placed as its own kind.
+    /// the retry is placed as its own kind. A turn that replaces another also starts from the
+    /// same context and plan; a plain turn continues from the leaf's context.
     ///
     /// # Errors
     ///
@@ -117,10 +123,13 @@ impl Session {
                 ));
             }
         };
+        let (start, plan_id) = tree.inherited_start(parent, lineage);
         Ok(TurnPlacement {
             parent,
             lineage,
             branch_start: parent != leaf,
+            start,
+            plan_id,
         })
     }
 
@@ -189,6 +198,8 @@ impl Session {
                 provider_kind,
                 model: model_name,
                 mode,
+                start: placement.start,
+                plan_id: placement.plan_id,
             },
         )?;
         let (content, attachments) = message.into_parts();

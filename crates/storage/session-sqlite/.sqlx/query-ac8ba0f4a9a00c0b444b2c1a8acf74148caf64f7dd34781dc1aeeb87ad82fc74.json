@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tool_calls (tool_call_id, turn_id, round, origin, ordinal, provider_call_id, tool_name,\n               effects, subject, args_digest, args_size, args_inline, decision, state, status, child_digest,\n               requested_seq, started_seq, completed_seq, deadline_class, deadline_ms)\n             VALUES (?1, ?2, 1, 'model', 0, 'x', 'run_script', 32, x'', zeroblob(32), 0, '', 'delegated',\n               'completed', 'ok', x'', ?3, ?4, ?5, x'', 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "ac8ba0f4a9a00c0b444b2c1a8acf74148caf64f7dd34781dc1aeeb87ad82fc74"
+}

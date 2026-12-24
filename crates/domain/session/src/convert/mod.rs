@@ -1,6 +1,7 @@
 //! Conversions between the closed work-queue codes and the open stored codes.
 use crate::prelude::*;
 
+use crate::AutoHold;
 use event_records as records;
 use work_queue::{Actor, Effect, Effects, FailureClass, InterruptReason, Mode, StateKind};
 
@@ -26,6 +27,7 @@ macro_rules! closed_code {
 }
 
 closed_code!(mode_to_record, mode_from_record, Mode, "mode" { Ask, Plan, Agent });
+closed_code!(hold_to_record, hold_from_record, AutoHold, "auto_hold" { None, UntilFull });
 closed_code!(effect_to_record, effect_from_record, Effect, "effect" {
     ReadWorkspace, WriteWorkspace, RunProcess, Network, External, Delegates,
 });

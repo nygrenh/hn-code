@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO payload_summarise (item_id, focus) VALUES (?1, 'the parser')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ce5bae0105082c9f0d526f0ca61ce00c25c143e552db7d0384df02038a9b4bd8"
+}

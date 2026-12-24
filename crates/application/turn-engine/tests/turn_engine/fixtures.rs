@@ -67,6 +67,9 @@ pub fn turn_record(turn_id: TurnId) -> TurnRecord {
         finished_seq: None,
         started_at: Timestamp::from_unix_millis(0).expect("valid time"),
         finished_at: None,
+        entry: session::ContextStart::default(),
+        exit: session::ContextStart::default(),
+        plan_id: None,
     }
 }
 

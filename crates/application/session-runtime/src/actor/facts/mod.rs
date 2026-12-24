@@ -148,6 +148,7 @@ impl SessionActor {
                     round,
                     profile_id,
                     model: record.model.clone(),
+                    context_root_id: record.exit.root,
                     context_bytes,
                     context_turns,
                 }

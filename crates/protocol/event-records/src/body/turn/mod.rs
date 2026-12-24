@@ -1,12 +1,12 @@
 //! Turn and transcript kinds (0x0100-0x01FF).
 use crate::prelude::*;
 
-use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
+use id_base::{BlockId, ContextRootId, ItemId, MessageId, PlanId, ProfileId, TurnId};
 
 use crate::{
-    AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content, DiffSummary,
-    Effects, FailureClass, FinishReason, InterruptReason, Mode, ModelCallStatus, ReplayContent,
-    ReplyCut, TurnOrigin, TurnOutcome, Usage,
+    AttachmentRef, AutoHold, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content,
+    DiffSummary, Effects, FailureClass, FinishReason, InterruptReason, Mode, ModelCallStatus,
+    ReplayContent, ReplyCut, TurnOrigin, TurnOutcome, Usage,
 };
 
 event_body!(
@@ -22,6 +22,11 @@ event_body!(
         provider_kind: BoundedText<32>,
         model: BoundedText<128>,
         mode: Mode,
+        /// The root its first request starts from; `None` reads the whole branch.
+        context_root_id: Option<ContextRootId>,
+        auto_hold: AutoHold,
+        /// The accepted plan it carries out.
+        plan_id: Option<PlanId>,
     }
 );
 
@@ -78,6 +83,8 @@ event_body!(
         round: u32,
         profile_id: ProfileId,
         model: BoundedText<128>,
+        /// The root the request was built from.
+        context_root_id: Option<ContextRootId>,
         context_bytes: u64,
         context_turns: u32,
     }

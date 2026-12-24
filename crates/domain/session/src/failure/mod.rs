@@ -88,6 +88,10 @@ text_enum!(
         UnknownSupersedes = "unknown_supersedes",
         /// `supersedes_turn_id` has another parent.
         SupersedesDifferentParent = "supersedes_different_parent",
+        /// `TurnStarted` names another context start than its place in the tree gives.
+        ContextStartMismatch = "context_start_mismatch",
+        /// `TurnStarted` names another plan than the turn it replaces, or one of its own.
+        PlanMismatch = "plan_mismatch",
         /// A turn branched off without `ActiveBranchSet` in its transaction.
         BranchStartWithoutActiveBranchSet = "branch_start_without_active_branch_set",
         /// `ActiveBranchSet` leaf names no turn.
@@ -120,6 +124,8 @@ text_enum!(
         RoundsMismatch = "rounds_mismatch",
         /// `ModelCallStarted.round` is not previous + 1, or a call is open.
         InvalidRound = "invalid_round",
+        /// `ModelCallStarted` names another context root than the one in effect.
+        ContextRootMismatch = "context_root_mismatch",
         /// `ModelCallCompleted` matches no open call.
         NoOpenModelCall = "no_open_model_call",
         /// More than the allowed open blocks.

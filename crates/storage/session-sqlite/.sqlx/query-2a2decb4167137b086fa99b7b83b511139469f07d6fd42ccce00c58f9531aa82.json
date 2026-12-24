@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO work_items (item_id, lane_kind, lane_key, kind, state, position, item_revision,\n               payload_bytes, submitted_by_kind, submitted_at, change_seq, finished_at)\n             VALUES (?1, 'turn', '', ?2, ?3, ?4, 1, 0, 'master', 0, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "2a2decb4167137b086fa99b7b83b511139469f07d6fd42ccce00c58f9531aa82"
+}

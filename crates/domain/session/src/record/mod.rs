@@ -11,12 +11,17 @@ use event_records::{
     ArgsContent, AttachmentRef, BlobRef, BlockKind, BoundedText, Content, DiffSummary, EffectSet,
     EventSeq, FinishReason, ModelCallStatus, ReplayContent, ToolStatus, Usage,
 };
-use id_base::{ApprovalId, AttemptId, BlockId, ItemId, MessageId, ProfileId, ToolCallId, TurnId};
+use id_base::{
+    ApprovalId, AttemptId, BlockId, ContextRootId, ItemId, MessageId, PlanId, ProfileId,
+    ToolCallId, TurnId,
+};
 use integrity_base::{BlobDigest, EnvironmentIdentity};
 use time_base::Timestamp;
 use work_queue::{Actor, Effects, FailureClass, Mode};
 
-use crate::{AllowRule, ApprovalResolution, ToolDecision, TurnOrigin, WorkspaceActionEnd};
+use crate::{
+    AllowRule, ApprovalResolution, ContextStart, ToolDecision, TurnOrigin, WorkspaceActionEnd,
+};
 
 text_enum!(
     /// `turns.state`.
@@ -110,6 +115,12 @@ pub struct TurnRecord {
     pub model: BoundedText<128>,
     /// The resolved mode.
     pub mode: Mode,
+    /// What the first request started from; a turn that replaces this one starts there too.
+    pub entry: ContextStart,
+    /// What a follow-up starts from, and the running turn's next request.
+    pub exit: ContextStart,
+    /// The accepted plan it carries out.
+    pub plan_id: Option<PlanId>,
     /// The failure class when failed.
     pub failure_class: Option<FailureClass>,
     /// The effect evidence for an unsuccessful turn.
@@ -191,6 +202,8 @@ pub struct ModelCallRecord {
     pub profile_id: ProfileId,
     /// The model.
     pub model: BoundedText<128>,
+    /// The context root the request was built from.
+    pub context_root_id: Option<ContextRootId>,
     /// The status once completed.
     pub status: Option<ModelCallStatus>,
     /// The finish reason.

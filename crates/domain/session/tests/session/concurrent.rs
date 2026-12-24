@@ -518,6 +518,7 @@ fn parent_completion_and_new_round_refuse_open_children() {
                     round: round + 1,
                     profile_id: crate::fixtures::profile(),
                     model: BoundedText::new("test").unwrap(),
+                    context_root_id: None,
                     context_bytes: 0,
                     context_turns: 0,
                 },

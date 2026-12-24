@@ -6,6 +6,10 @@ open_code!(
     Mode { Ask = 1, Plan = 2, Agent = 3 }
 );
 open_code!(
+    /// What holds automatic context summaries off on a branch.
+    AutoHold { None = 1, UntilFull = 2 }
+);
+open_code!(
     /// Who set a session title.
     TitleSource { Auto = 1, User = 2 }
 );

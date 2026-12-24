@@ -55,6 +55,7 @@ pub use content::{
     ContentPlacement, MAX_ARGS_INLINE_BYTES, MAX_CONTENT_PREVIEW_BYTES, MAX_INLINE_TEXT_BYTES,
     MAX_OUTPUT_PREVIEW_BYTES, ResolvedMessage, content_preview, place_args, place_text,
 };
+pub use context_root::{AutoHold, ContextStart};
 pub use event::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolution, ApprovalResolved,
     BlockAborted, BlockCompleted, BlockStarted, ModelCallCompleted, ModelCallStarted, PolicySet,
@@ -99,6 +100,7 @@ mod approval;
 mod branch;
 mod commit;
 mod content;
+mod context_root;
 mod convert;
 mod event;
 mod failure;

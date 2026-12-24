@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_roots (root_id, at_turn_id, before_round, anchor_turn_id, seed, plan_id,\n               created_seq, created_at) VALUES (?1, ?2, 1, ?3, 'plan', ?4, ?5, 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "88e6fe6522d83913a2bd3afa2af6100bbbdade6bcccfd893513ecc7e9faddf07"
+}

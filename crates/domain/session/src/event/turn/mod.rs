@@ -7,13 +7,15 @@ use event_records::{
     self as records, AttachmentRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, Content,
     DiffSummary, FinishReason, ModelCallStatus, ReplayContent, ReplyCut, Usage,
 };
-use id_base::{BlockId, ItemId, MessageId, ProfileId, TurnId};
+use id_base::{BlockId, ContextRootId, ItemId, MessageId, PlanId, ProfileId, TurnId};
 use work_queue::{Effects, FailureClass, InterruptReason, Mode};
 
 use crate::{
+    ContextStart,
     convert::{
         class_from_record, class_to_record, effects_from_record, effects_to_record,
-        mode_from_record, mode_to_record, reason_from_record, reason_to_record,
+        hold_from_record, hold_to_record, mode_from_record, mode_to_record, reason_from_record,
+        reason_to_record,
     },
     event::empty_ext,
 };
@@ -76,6 +78,10 @@ pub struct TurnStarted {
     pub model: BoundedText<128>,
     /// The resolved mode.
     pub mode: Mode,
+    /// What its first request starts from.
+    pub start: ContextStart,
+    /// The accepted plan it carries out.
+    pub plan_id: Option<PlanId>,
 }
 
 impl TryFrom<records::TurnStarted> for TurnStarted {
@@ -92,6 +98,11 @@ impl TryFrom<records::TurnStarted> for TurnStarted {
             provider_kind: body.provider_kind,
             model: body.model,
             mode: mode_from_record(body.mode)?,
+            start: ContextStart {
+                root: body.context_root_id,
+                hold: hold_from_record(body.auto_hold)?,
+            },
+            plan_id: body.plan_id,
         })
     }
 }
@@ -142,6 +153,9 @@ impl TryFrom<TurnStarted> for records::TurnStarted {
             provider_kind: event.provider_kind,
             model: event.model,
             mode: mode_to_record(event.mode),
+            context_root_id: event.start.root,
+            auto_hold: hold_to_record(event.start.hold),
+            plan_id: event.plan_id,
             ext: empty_ext(),
         })
     }
@@ -434,13 +448,15 @@ mirror_event!(
         profile_id: ProfileId,
         /// The model.
         model: BoundedText<128>,
+        /// The context root the request was built from.
+        context_root_id: Option<ContextRootId>,
         /// The assembled context size.
         context_bytes: u64,
         /// The turns in the context.
         context_turns: u32,
     }
 );
-debug_fields!(ModelCallStarted: turn_id, round, profile_id, context_bytes, context_turns);
+debug_fields!(ModelCallStarted: turn_id, round, profile_id, context_root_id, context_bytes, context_turns);
 
 /// A model call ended.
 #[derive(Clone, Debug, Eq, PartialEq)]

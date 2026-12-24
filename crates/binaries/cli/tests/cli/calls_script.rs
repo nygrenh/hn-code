@@ -3,9 +3,9 @@
 
 use client_state::re_exports::{BlobDigest, MasterId, MessageId, ToolCallId};
 use event_records::{
-    ArgsContent, Content, EffectSet, EventBody, ExtList, Mode as RecordMode, PolicyDecision,
-    SessionCreated, ToolCallRequested, ToolOrigin, ToolSubject, TurnOrigin, TurnStarted,
-    UserMessage,
+    ArgsContent, AutoHold, Content, EffectSet, EventBody, ExtList, Mode as RecordMode,
+    PolicyDecision, SessionCreated, ToolCallRequested, ToolOrigin, ToolSubject, TurnOrigin,
+    TurnStarted, UserMessage,
 };
 use protocol::{
     BlobRefW, ChildCursorW, ChildrenPage, ClientBody, Corr, Effects, Live, ScriptCallW,
@@ -123,6 +123,9 @@ fn events(master: MasterId) -> Vec<EventBody> {
             provider_kind: "openai".try_into().unwrap(),
             model: "gpt".try_into().unwrap(),
             mode: RecordMode::Agent,
+            context_root_id: None,
+            auto_hold: AutoHold::None,
+            plan_id: None,
             ext: ExtList::empty(),
         }
         .into(),

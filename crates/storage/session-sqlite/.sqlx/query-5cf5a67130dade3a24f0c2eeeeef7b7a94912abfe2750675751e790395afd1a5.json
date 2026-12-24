@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM context_root_messages",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "5cf5a67130dade3a24f0c2eeeeef7b7a94912abfe2750675751e790395afd1a5"
+}

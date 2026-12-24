@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO context_summaries (summary_id, item_id, at_turn_id, before_round, cause,\n               prompt_version, profile_id, provider_kind, model, tokens_before, state, method, requests,\n               usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write, latency_ms,\n               started_seq, ended_seq)\n             VALUES (?1, ?2, ?3, ?4, ?5, 1, zeroblob(16), 'x', 'm', 9, 'completed', 'whole', 1, 1, 1, 0, 0, 0,\n               1, ?6, ?7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "5c6432279009b02014a6609fcbd48b9d286b0ecb6354fb2d6c1bb2df8c81a81b"
+}

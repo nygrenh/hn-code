@@ -50,6 +50,8 @@ fn started(
         provider_kind: BoundedText::new("openai").unwrap(),
         model: BoundedText::new("gpt").unwrap(),
         mode: Mode::Agent,
+        start: hn_code_session::ContextStart::default(),
+        plan_id: None,
     }
 }
 
@@ -418,6 +420,7 @@ fn rounds_go_up_by_one_with_one_call_open() {
         round,
         profile_id: profile(),
         model: BoundedText::new("gpt").unwrap(),
+        context_root_id: None,
         context_bytes: 0,
         context_turns: 0,
     };
@@ -460,6 +463,7 @@ fn a_later_round_has_no_count_limit() {
         round: 2,
         profile_id: profile(),
         model: BoundedText::new("gpt").unwrap(),
+        context_root_id: None,
         context_bytes: 0,
         context_turns: 0,
     };
@@ -1068,7 +1072,7 @@ fn placement_of_a_retried_item_supersedes_its_turn_under_the_same_parent() {
     );
 }
 
-fn terminal_parts(harness: &mut Harness, item: ItemId) -> work_queue::WorkItemParts {
+pub fn terminal_parts(harness: &mut Harness, item: ItemId) -> work_queue::WorkItemParts {
     let by = harness.by();
     work_queue::WorkItemParts {
         id: item,

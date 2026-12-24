@@ -74,8 +74,8 @@ pub use body::{
     TurnStarted, UnknownBody, UserMessage, WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use code::{
-    ApprovalOutcome, BlockAbortReason, BlockKind, BranchCause, Effect, EffectSet, Effects,
-    FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
+    ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, Effect, EffectSet,
+    Effects, FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
     ModelCallStatus, PolicyDecision, RecoveryReason, StopResult, StopScope, TitleSource,
     ToolStatus, TurnOrigin, TurnOutcome, WorkspaceOutcome,
 };

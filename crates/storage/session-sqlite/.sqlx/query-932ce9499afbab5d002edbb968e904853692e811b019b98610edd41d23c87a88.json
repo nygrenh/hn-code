@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO turns (turn_id, item_id, origin, depth, state, provider_kind, model, mode,\n               entry_hold, exit_hold, started_seq, started_at)\n             VALUES (zeroblob(16), zeroblob(16), 'new', 0, 'running', 'x', 'm', 'agent', ?1, ?2, 1, 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "932ce9499afbab5d002edbb968e904853692e811b019b98610edd41d23c87a88"
+}

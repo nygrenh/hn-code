@@ -184,6 +184,43 @@ async fn work_items_checks_refuse_bad_rows() {
     ]);
 }
 
+table_row!(SummariseRow, "INSERT INTO payload_summarise (item_id, focus) VALUES (?1, ?2)",
+    { id: Vec<u8>, focus: Option<String> });
+
+table_row!(CarryOutRow,
+    "INSERT INTO payload_carry_out_plan (item_id, plan_id, leaf_turn_id, start, note) VALUES (?1, ?2, ?3, ?4, ?5)",
+    { id: Vec<u8>, plan: Vec<u8>, leaf: Vec<u8>, start: String, note: Option<String> });
+
+#[tokio::test]
+async fn context_kinds_run_in_the_turn_lane() {
+    let (db, _dir) = empty_database().await;
+    assert_accepted!(&db, queued_turn(), [
+        "summarise" => |row| row.kind = "summarise".to_owned(),
+        "undo" => |row| row.kind = "select_context_root".to_owned(),
+        "plan with a mode" => |row| { row.kind = "carry_out_plan".to_owned(); row.mode = Some("agent".to_owned()); },
+    ]);
+    assert_violations!(&db, queued_turn(), [
+        "summarise with a mode" => |row| { row.kind = "summarise".to_owned(); row.mode = Some("agent".to_owned()); },
+        "undo with a profile" => |row| { row.kind = "select_context_root".to_owned(); row.profile = Some(vec![1; 16]); },
+        "summarise in the workspace lane" => |row| { row.lane = "workspace".to_owned(); row.kind = "summarise".to_owned(); },
+    ]);
+    assert_violations!(&db, SummariseRow { id: vec![1; 16], focus: Some("f".to_owned()) }, [
+        "empty focus" => |row| row.focus = Some(String::new()),
+        "focus too long" => |row| row.focus = Some("x".repeat(2049)),
+    ]);
+    assert_violations!(&db, CarryOutRow {
+        id: vec![1; 16],
+        plan: vec![2; 16],
+        leaf: vec![3; 16],
+        start: "continue".to_owned(),
+        note: Some("n".to_owned()),
+    }, [
+        "start" => |row| row.start = "later".to_owned(),
+        "empty note" => |row| row.note = Some(String::new()),
+        "note too long" => |row| row.note = Some("x".repeat(24_577)),
+    ]);
+}
+
 #[tokio::test]
 async fn message_payload_checks_refuse_bad_rows() {
     let (db, _dir) = empty_database().await;

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO summary_choices (choice_id, item_id, leaf_turn_id, old_profile_id, old_provider_kind,\n           old_model, new_profile_id, new_provider_kind, new_model, conversation_tokens, limit_tokens, evidence,\n           state, asked_seq)\n         SELECT zeroblob(16), item_id, turn_id, zeroblob(16), 'x', 'a', zeroblob(16), 'x', 'b', 2, 1,\n           'estimated', 'pending', 1 FROM turns LIMIT 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "cd7fc62bfba84cfb62fa9f25b0ed7fafa79c33eae36562eb95db3e3d2c1c7ffd"
+}

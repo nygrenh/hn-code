@@ -6,23 +6,23 @@
 use crate::prelude::*;
 
 use id_base::{
-    ApprovalId, AttemptId, BlockId, ItemId, MasterId, MessageId, ProfileId, ProjectId, RuleId,
-    ToolCallId, TurnId,
+    ApprovalId, AttemptId, BlockId, ContextRootId, ItemId, MasterId, MessageId, PlanId, ProfileId,
+    ProjectId, RuleId, ToolCallId, TurnId,
 };
 use integrity_base::{BlobDigest, EnvironmentIdentity};
 use money_base::PicoUsd;
 use time_base::Timestamp;
 
 use crate::{
-    AllowRule, ApprovalOutcome, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef, BlobRef,
-    BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause, CaptureLoss, CaptureState,
-    ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile, DiffSummary, Effect, EffectSet,
-    Effects, FailureClass, FileChange, FinishReason, GitRev, InterruptReason, ItemState,
-    MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode, ModelCallStatus,
-    NotableChild, OutputLimit, PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ReplyCut,
-    ResultContent, ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission,
-    RoundCutoff, StopResult, StopScope, StopTarget, TitleSource, ToolCapture, ToolDeadline,
-    ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage,
+    AllowRule, ApprovalOutcome, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef,
+    AutoHold, BlobRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause,
+    CaptureLoss, CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, DiffFile,
+    DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FinishReason, GitRev,
+    InterruptReason, ItemState, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode,
+    ModelCallStatus, NotableChild, OutputLimit, PolicyDecision, RecoveryReason, ReplayBody,
+    ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields, ResultScalar, ResultValue,
+    RoundAdmission, RoundCutoff, StopResult, StopScope, StopTarget, TitleSource, ToolCapture,
+    ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage,
     WorkspaceOutcome,
 };
 
@@ -133,12 +133,23 @@ max_value!(
 );
 
 max_id!(
-    ApprovalId, AttemptId, BlockId, ItemId, MessageId, ProfileId, ProjectId, RuleId, ToolCallId,
+    ApprovalId,
+    AttemptId,
+    BlockId,
+    ContextRootId,
+    ItemId,
+    MessageId,
+    PlanId,
+    ProfileId,
+    ProjectId,
+    RuleId,
+    ToolCallId,
     TurnId,
 );
 
 max_code!(
     ApprovalOutcome,
+    AutoHold,
     BlockAbortReason,
     BlockKind,
     BranchCause,
