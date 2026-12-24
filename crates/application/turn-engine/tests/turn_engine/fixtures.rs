@@ -169,7 +169,9 @@ pub fn tool_record(
         tool_name: BoundedText::new("read").expect("fits"),
         effects: event_records::EffectSet::default(),
         args: ArgsContent::Inline(BoundedText::new("{}").expect("fits")),
-        subject: event_records::ToolSubject::Delegated,
+        subject: event_records::ToolSubject::Delegated {
+            short_description: event_records::BoundedText::default(),
+        },
         args_digest: BlobDigest::of(b"{}"),
         args_size: 2,
         environment: None,

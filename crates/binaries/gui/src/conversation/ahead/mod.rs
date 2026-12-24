@@ -70,7 +70,9 @@ fn running<'a>(l: Ctx, call: &ScriptRowView) -> Element<'a, Message> {
 }
 
 fn script(ahead: &AheadView) -> Option<String> {
-    let title = client_present::title_in(&ahead.script.as_ref()?.args_preview);
+    let script = ahead.script.as_ref()?;
+    let title = client_state::view::subject_text(&script.subject)
+        .unwrap_or_else(|| client_present::title_in(&script.args_preview));
     let verb = client_present::tool_verb(client_present::ToolKind::Script, false);
     let text = format!("{verb} {}", title);
     Some(text.trim_end().to_owned())

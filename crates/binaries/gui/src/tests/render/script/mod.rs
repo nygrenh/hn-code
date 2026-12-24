@@ -320,6 +320,9 @@ fn approvals_ahead_of_replay_show_with_only_a_way_to_refuse() {
         child
     };
     script.args_preview = r##"{"code":"# Deploy every step"}"##.into();
+    script.subject = client_state::re_exports::ToolSubject::Delegated {
+        short_description: client_state::re_exports::BoundedText::new("Deploy every step").unwrap(),
+    };
     let mut model = (*app.model).clone();
     let view = Arc::make_mut(model.transcripts.get_mut(&session).unwrap());
     view.turns.clear();

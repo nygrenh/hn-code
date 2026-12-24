@@ -47,7 +47,7 @@ impl Resources {
         let mut rows = Vec::with_capacity(heads.len());
         for head in heads {
             let mut row = call_row(&head, self.turn, now);
-            if row.tool == RUN_SCRIPT_NAME {
+            if row.tool == RUN_SCRIPT_NAME && row.subject.is_empty() {
                 row.subject = self.first_line(&head).await?;
             }
             rows.push(row);

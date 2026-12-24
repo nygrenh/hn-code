@@ -419,7 +419,9 @@ fn script_parent() -> event_records::EventBody {
     };
     body.tool_name = "run_script".try_into().unwrap();
     body.effects = event_records::EffectSet::from_bits(1 << 5);
-    body.subject = event_records::ToolSubject::Delegated;
+    body.subject = event_records::ToolSubject::Delegated {
+        short_description: event_records::BoundedText::default(),
+    };
     (*body).into()
 }
 

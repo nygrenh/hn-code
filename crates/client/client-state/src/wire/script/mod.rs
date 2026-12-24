@@ -147,7 +147,9 @@ fn row(value: ScriptCallW) -> Result<ScriptRowView, Error> {
     };
     let subject = match value.subject {
         wire::ToolSubjectW::Refusal => records::ToolSubject::Refusal,
-        wire::ToolSubjectW::Delegated => records::ToolSubject::Delegated,
+        wire::ToolSubjectW::Delegated { short_description } => records::ToolSubject::Delegated {
+            short_description: BoundedText::new(short_description).map_err(invalid)?,
+        },
         wire::ToolSubjectW::Paths { paths, omitted } => records::ToolSubject::Paths {
             paths: texts(paths)?,
             omitted,

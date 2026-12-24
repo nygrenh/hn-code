@@ -1,4 +1,5 @@
-//! The `run_script` argument envelope: one JSON object holding the source and its options.
+//! The `run_script` argument envelope: one JSON object holding the source, its
+//! short description and its options.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -13,7 +14,10 @@ use agent::{
 };
 
 const HEADER: &str = "# options:";
-const SHAPE: &str = r#"send one object: {"code": "<Python source>"}"#;
+const SHAPE: &str =
+    r#"send one object: {"code": "<Python source>", "short_description": "<action phrase>"}"#;
+/// Most bytes of the model's short description of the script.
+const MAX_DESCRIPTION_BYTES: usize = 200;
 // Parser text quotes model input; this bounds the quote.
 const MAX_DETAIL_BYTES: usize = 200;
 
@@ -21,6 +25,16 @@ const MAX_DETAIL_BYTES: usize = 200;
 #[serde(deny_unknown_fields)]
 struct Envelope {
     code: String,
+    #[serde(default)]
+    short_description: Option<String>,
+}
+
+/// A validated script call: its source, short description and options.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ScriptCall {
+    pub source: ScriptSource,
+    pub short_description: Option<String>,
+    pub options: ScriptOptions,
 }
 
 #[derive(serde::Deserialize)]
@@ -40,8 +54,9 @@ fn present<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(
 }
 
 /// Validates the exact argument text. The error text teaches the model what to fix.
-pub(super) fn parse(args: &ToolArgs) -> Result<(ScriptSource, ScriptOptions), String> {
-    let code = code(args.as_str())?;
+pub(super) fn parse(args: &ToolArgs) -> Result<ScriptCall, String> {
+    let envelope = envelope(args.as_str())?;
+    let code = envelope.code;
     if code.len() > MAX_SCRIPT_SOURCE_BYTES {
         return Err(format!(
             "the script is {} bytes; the limit is {MAX_SCRIPT_SOURCE_BYTES} bytes. \
@@ -52,10 +67,15 @@ pub(super) fn parse(args: &ToolArgs) -> Result<(ScriptSource, ScriptOptions), St
     if let Some(index) = code.lines().position(|line| line.contains('\0')) {
         return Err(format!("line {}: remove the NUL character", index + 1));
     }
+    let short_description = short_description(envelope.short_description)?;
     let options = options(&code)?;
     check_body(&code)?;
     let source = ScriptSource::try_new(code).map_err(|error| error.message().to_owned())?;
-    Ok((source, options))
+    Ok(ScriptCall {
+        source,
+        short_description,
+        options,
+    })
 }
 
 /// Whether a source that did nothing looks like source text encoded twice.
@@ -66,7 +86,7 @@ pub(super) fn looks_double_encoded(source: &ScriptSource) -> bool {
     )
 }
 
-fn code(json: &str) -> Result<String, String> {
+fn envelope(json: &str) -> Result<Envelope, String> {
     if !json.trim_start().starts_with('{') {
         let twice = matches!(
             serde_json::from_str(json),
@@ -78,16 +98,30 @@ fn code(json: &str) -> Result<String, String> {
             format!("run_script arguments are not a JSON object; {SHAPE}")
         });
     }
-    serde_json::from_str::<Envelope>(json)
-        .map(|envelope| envelope.code)
-        .map_err(|error| {
-            let detail = detail(&error);
-            if error.is_data() {
-                format!("run_script arguments are invalid: {detail}; {SHAPE}")
-            } else {
-                format!("run_script arguments are not valid JSON: {detail}; {SHAPE}")
-            }
-        })
+    serde_json::from_str::<Envelope>(json).map_err(|error| {
+        let detail = detail(&error);
+        if error.is_data() {
+            format!("run_script arguments are invalid: {detail}; {SHAPE}")
+        } else {
+            format!("run_script arguments are not valid JSON: {detail}; {SHAPE}")
+        }
+    })
+}
+
+/// The short description of a script, kept on one line and within the byte bound.
+fn short_description(description: Option<String>) -> Result<Option<String>, String> {
+    let Some(description) = description else {
+        return Ok(None);
+    };
+    let description = description.replace(['\n', '\r'], " ").trim().to_owned();
+    if description.len() > MAX_DESCRIPTION_BYTES {
+        return Err(format!(
+            "the short_description is {} bytes; the limit is {MAX_DESCRIPTION_BYTES} bytes; \
+             shorten it to one line",
+            description.len()
+        ));
+    }
+    Ok((!description.is_empty()).then_some(description))
 }
 
 fn options(code: &str) -> Result<ScriptOptions, String> {
@@ -274,9 +308,9 @@ mod tests {
             ("\u{1f600}", "\\ud83d\\ude00"),
         ] {
             let fits = filled(unit, escaped, MAX_SCRIPT_SOURCE_BYTES);
-            let (source, _) = parse(&fits).expect(escaped);
-            assert_eq!(source.as_str().len(), MAX_SCRIPT_SOURCE_BYTES);
-            assert!(source.as_str().contains(unit));
+            let call = parse(&fits).expect(escaped);
+            assert_eq!(call.source.as_str().len(), MAX_SCRIPT_SOURCE_BYTES);
+            assert!(call.source.as_str().contains(unit));
             let over = filled(unit, escaped, MAX_SCRIPT_SOURCE_BYTES + 1);
             assert_eq!(
                 parse(&over).expect_err(escaped),
@@ -284,6 +318,37 @@ mod tests {
                  Write a large file in parts, one script per part"
             );
         }
+    }
+
+    #[test]
+    fn a_short_description_is_kept_on_one_line_and_within_its_bound() {
+        let args =
+            ToolArgs::try_new(r#"{"code":"print(1)","short_description":"read the config files"}"#)
+                .expect("args fit");
+        let call = parse(&args).expect("valid");
+        assert_eq!(
+            call.short_description.as_deref(),
+            Some("read the config files")
+        );
+        let args =
+            ToolArgs::try_new(r#"{"code":"print(1)","short_description":"  padded\nline  "}"#)
+                .expect("args fit");
+        let call = parse(&args).expect("valid");
+        assert_eq!(call.short_description.as_deref(), Some("padded line"));
+        let args =
+            ToolArgs::try_new(r#"{"code":"print(1)","short_description":""}"#).expect("args fit");
+        let call = parse(&args).expect("valid");
+        assert_eq!(call.short_description, None);
+        let long = "x".repeat(MAX_DESCRIPTION_BYTES + 1);
+        let args = ToolArgs::try_new(format!(
+            r#"{{"code":"print(1)","short_description":"{long}"}}"#
+        ))
+        .expect("args fit");
+        let text = parse(&args).expect_err("too long");
+        assert!(
+            text.contains(&format!("the short_description is {} bytes", long.len())),
+            "{text}"
+        );
     }
 
     #[test]
@@ -295,11 +360,11 @@ mod tests {
             "s = '''\n# options: keep this text\n'''",
         ] {
             let args = serde_json::json!({ "code": code }).to_string();
-            let (source, _) = parse(&ToolArgs::try_new(args).expect("args fit")).expect(code);
-            assert_eq!(source.as_str(), code);
+            let call = parse(&ToolArgs::try_new(args).expect("args fit")).expect(code);
+            assert_eq!(call.source.as_str(), code);
         }
         let args = ToolArgs::try_new(r##"{"code":"# options: {\"timeout_ms\":500}\nx"}"##);
-        let (_, options) = parse(&args.expect("args fit")).expect("valid");
-        assert_eq!(options.timeout(), Some(Duration::from_millis(500)));
+        let call = parse(&args.expect("args fit")).expect("valid");
+        assert_eq!(call.options.timeout(), Some(Duration::from_millis(500)));
     }
 }

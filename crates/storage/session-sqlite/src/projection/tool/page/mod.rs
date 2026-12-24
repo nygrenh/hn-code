@@ -56,7 +56,10 @@ fn row_bytes(row: &ToolCallRecord) -> usize {
         ToolOrigin::Script { .. } => 0,
     };
     let subject = match &row.subject {
-        ToolSubject::Refusal | ToolSubject::Delegated => 0,
+        ToolSubject::Refusal => 0,
+        ToolSubject::Delegated { short_description } => {
+            OMITTED_BYTES + json_text_bytes(short_description.as_str())
+        }
         ToolSubject::Paths { paths, .. } => {
             OMITTED_BYTES + json_list_bytes(paths.iter().map(BoundedText::as_str))
         }

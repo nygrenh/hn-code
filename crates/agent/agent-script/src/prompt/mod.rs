@@ -8,15 +8,16 @@ use crate::prelude::*;
 use crate::catalog::ScriptCatalog;
 
 /// The provider description of `run_script`.
-pub(crate) const DESCRIPTION: &str = "Run Python source using the supplied API. Call tools with await and keyword arguments. Only printed output and the last expression come back; filter and summarize data inside the script. Calls are real and effects are retained on failure. Each script starts fresh. Supply code in the code string, without Markdown fences, at most 1 MiB; write a larger file in parts.";
+pub(crate) const DESCRIPTION: &str = "Run Python source using the supplied API. Call tools with await and keyword arguments. Only printed output and the last expression come back; filter and summarize data inside the script. Calls are real and effects are retained on failure. Each script starts fresh. Supply code in the code string, without Markdown fences, at most 1 MiB; write a larger file in parts. Also send a short_description: a brief action phrase naming what the script does, shown to the user in place of the code; follow its format.";
 
 /// The provider input schema of `run_script`.
-pub(crate) const INPUT_SCHEMA: &str = r##"{"type":"object","properties":{"code":{"type":"string","description":"Python source. An optional first line `# options: {\"timeout_ms\": n, \"max_output_bytes\": n}` bounds computing time (at most 120000) and kept output."}},"required":["code"],"additionalProperties":false}"##;
+pub(crate) const INPUT_SCHEMA: &str = r##"{"type":"object","properties":{"code":{"type":"string","description":"Python source. An optional first line `# options: {\"timeout_ms\": n, \"max_output_bytes\": n}` bounds computing time (at most 120000) and kept output."},"short_description":{"type":"string","description":"A short label for the script, shown as 'Ran script <label>'. Format: a direct action phrase. Start with a verb or name the concrete target (a file, pattern, command or tool). Never open with 'This script', 'The script', 'I', 'Here' or 'Now'. Name the real subject, not 'the code' or 'the files'. A few words, no filler, no trailing punctuation, one line, at most 200 bytes. Examples: 'read the config files', 'find TODOs in src', 'run the test suite', 'rename old_name to new_name in calc.py'."}},"required":["code"],"additionalProperties":false}"##;
 
 /// The rules, before the declarations.
 const RULES: &str = r#"## Scripts
 
 run_script runs Python with these rules:
+- Send `short_description` with every script: a terse action phrase that names what the script does, shown to the user in place of the code. Start with a verb or the concrete target (a file, pattern, command or tool); never open with "This script", "The script", "I", "Here" or "Now", and never say "the code" or "the files". A few words, no filler, no trailing period. Good: "read the config files", "find TODOs in src", "run the test suite". Bad: "This script reads some configuration files for you."
 - Every tool call is `await tools.name(key=value)`. It takes keyword arguments and returns a dict of data, declared below: use its fields and lists directly, never parse printed text.
 - Await a call that changes anything right where you write it, or pass it directly to an awaited `asyncio.gather(...)`. Stored in a variable or a task it never starts.
 - Combine the calls of one step in one script. Independent calls run at the same time in `await asyncio.gather(tools.a(...), tools.b(...))` or `await asyncio.gather(*[tools.a(path=p) for p in paths])`. Generator expressions do not work there. Never gather calls that touch the same path.

@@ -216,7 +216,7 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
                         == event_records::EffectSet::default()
                             .with(event_records::Effect::Delegates)
                     && event.decision == ToolDecision::Delegated
-                    && event.subject == event_records::ToolSubject::Delegated
+                    && matches!(event.subject, event_records::ToolSubject::Delegated { .. })
                 {
                     return Ok(());
                 }
@@ -227,7 +227,7 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
             {
                 return Err(violated(ValidationRule::DecisionMismatch));
             }
-            if event.subject == event_records::ToolSubject::Delegated
+            if matches!(event.subject, event_records::ToolSubject::Delegated { .. })
                 || (event.subject == event_records::ToolSubject::Refusal)
                     != (event.decision == ToolDecision::NotPermitted && event.effects.bits() == 0)
             {

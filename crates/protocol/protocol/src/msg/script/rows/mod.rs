@@ -37,10 +37,22 @@ impl Validate for ToolOriginW {
 #[serde(deny_unknown_fields)]
 pub enum ToolSubjectW {
     Refusal,
-    Delegated,
-    Paths { paths: Vec<String>, omitted: u32 },
-    Argv { words: Vec<String>, omitted: u32 },
-    OpaqueCommand { text: String, omitted_bytes: u64 },
+    /// A delegated script's short description, for display only.
+    Delegated {
+        short_description: String,
+    },
+    Paths {
+        paths: Vec<String>,
+        omitted: u32,
+    },
+    Argv {
+        words: Vec<String>,
+        omitted: u32,
+    },
+    OpaqueCommand {
+        text: String,
+        omitted_bytes: u64,
+    },
     Other(String),
 }
 
@@ -52,7 +64,10 @@ impl Validate for ToolSubjectW {
             Self::OpaqueCommand { text: command, .. } | Self::Other(command) => {
                 text("subject", command, 0, 512)
             }
-            Self::Refusal | Self::Delegated => Ok(()),
+            Self::Delegated { short_description } => {
+                text("subject.short_description", short_description, 0, 200)
+            }
+            Self::Refusal => Ok(()),
         }
     }
 }

@@ -32,8 +32,21 @@ pub fn title_in(args: &str) -> String {
     source_start(args).map_or_else(String::new, |source| script_title(&source))
 }
 
+/// The model's short description of a script call, when it gave one.
+pub fn script_short_description(call: &ToolCallView) -> Option<&str> {
+    let client_state::re_exports::ToolSubject::Delegated { short_description } = &call.subject
+    else {
+        return None;
+    };
+    let text = short_description.as_str();
+    (!text.is_empty()).then_some(text)
+}
+
 /// The title of a script call, also when only the start of its arguments is at hand.
 pub fn call_title(call: &ToolCallView) -> String {
+    if let Some(description) = script_short_description(call) {
+        return description.to_owned();
+    }
     let (ContentView::Inline(args) | ContentView::Blob { preview: args, .. }) = &call.args;
     title_in(args)
 }
@@ -262,6 +275,28 @@ mod tests {
         call.args = ContentView::Inline(r#"{"code":"a = 1\nb = 2"}"#.into());
         assert_eq!(call_line(&call, 9), Some((2, "b = 2".to_owned())));
         assert_eq!(title_in("{"), "");
+    }
+
+    #[test]
+    fn a_short_description_titles_the_script_in_place_of_its_first_line() {
+        let mut call = crate::chat::tests::call(
+            "run_script",
+            r##"{"code":"# Write the guide\nawait tools.write()"}"##,
+        );
+        // Without a description the first line still names it.
+        assert_eq!(call_title(&call), "Write the guide");
+        assert_eq!(script_short_description(&call), None);
+        call.subject = client_state::re_exports::ToolSubject::Delegated {
+            short_description: client_state::re_exports::BoundedText::new("write the guide")
+                .unwrap(),
+        };
+        assert_eq!(call_title(&call), "write the guide");
+        assert_eq!(crate::tool_subject(&call), "write the guide");
+        // An empty description falls back to the source.
+        call.subject = client_state::re_exports::ToolSubject::Delegated {
+            short_description: client_state::re_exports::BoundedText::default(),
+        };
+        assert_eq!(call_title(&call), "Write the guide");
     }
 
     #[test]

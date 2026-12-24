@@ -154,7 +154,11 @@ fn subject(tool: &str, subject: &ToolSubject, args: Option<&str>) -> Option<Stri
         return derived;
     }
     if kind == ToolKind::Script {
-        return args.map(crate::title_in);
+        // A script's short description names it; otherwise its first line does.
+        return match derived {
+            Some(summary) => Some(summary),
+            None => args.map(crate::title_in),
+        };
     }
     let fields = subject_fields(kind);
     if fields.is_empty() {

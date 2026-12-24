@@ -15,7 +15,10 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ToolSubject {
     Refusal,
-    Delegated,
+    /// A delegated script's short description, for display only.
+    Delegated {
+        short_description: BoundedText<200>,
+    },
     Paths {
         paths: BoundedVec<BoundedText<512>, 4>,
         omitted: u32,
@@ -38,7 +41,8 @@ impl Check for ToolSubject {
             Self::Paths { paths, .. } => paths.check(mode),
             Self::Argv { words, .. } => words.check(mode),
             Self::OpaqueCommand { text, .. } | Self::Other(text) => text.check(mode),
-            Self::Refusal | Self::Delegated => Ok(()),
+            Self::Delegated { short_description } => short_description.check(mode),
+            Self::Refusal => Ok(()),
         }
     }
 }

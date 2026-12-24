@@ -1050,6 +1050,29 @@ async fn two_concurrent_children_close_before_the_parent() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_scripts_short_description_is_carried_in_its_subject() {
+    let args = r#"{"code":"print(1)","short_description":"Prints one line"}"#;
+    let mut steps = tool_steps("parent", "run_script", args);
+    steps.push(finish(agent::FinishReason::ToolUse));
+    let provider = FakeProvider::new(vec![steps, text_round("done")]);
+    let port = FakePort::new("hi");
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    let facts = port.facts();
+    let subject = facts
+        .iter()
+        .find_map(|fact| match fact {
+            TurnFact::ToolCallRequested { subject, .. } => Some(subject),
+            _ => None,
+        })
+        .expect("a request");
+    let records::ToolSubject::Delegated { short_description } = subject else {
+        panic!("delegated expected, got {subject:?}");
+    };
+    assert_eq!(short_description.as_str(), "Prints one line");
+}
+
+#[tokio::test(start_paused = true)]
 async fn malformed_script_envelopes_never_start_and_replay_safe_placeholders() {
     for args in [
         r#"{"code":"print(1)","code":"print(2)"}"#,

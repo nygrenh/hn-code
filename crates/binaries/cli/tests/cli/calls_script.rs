@@ -48,7 +48,9 @@ fn row(call_id: ToolCallId, origin: ToolOriginW, tool: &str, args: &str) -> Scri
         round: 1,
         origin,
         tool: tool.to_owned(),
-        subject: ToolSubjectW::Delegated,
+        subject: ToolSubjectW::Delegated {
+            short_description: String::new(),
+        },
         args_digest: digest(args),
         args_size: args.len() as u64,
         args_preview: args.chars().take(protocol::MAX_PREVIEW).collect(),
@@ -177,7 +179,9 @@ fn events(master: MasterId) -> Vec<EventBody> {
                 provider_call_id: format!("call_{n}").as_str().try_into().unwrap(),
                 ordinal: u32::from(n),
             },
-            subject: ToolSubject::Delegated,
+            subject: ToolSubject::Delegated {
+                short_description: event_records::BoundedText::default(),
+            },
             args_digest: BlobDigest::of(args.as_bytes()),
             args_size: args.len() as u64,
             tool_name: "run_script".try_into().unwrap(),

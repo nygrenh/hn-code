@@ -618,7 +618,9 @@ pub fn tool_request(
         args_size: 2,
         environment: None,
         subject: if decision == ToolDecision::Delegated {
-            event_records::ToolSubject::Delegated
+            event_records::ToolSubject::Delegated {
+                short_description: event_records::BoundedText::default(),
+            }
         } else if decision == ToolDecision::NotPermitted && effects.bits() == 0 {
             event_records::ToolSubject::Refusal
         } else {

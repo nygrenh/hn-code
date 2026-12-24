@@ -234,7 +234,9 @@ fn script_row(call: ToolCallId, requested_seq: u64) -> ScriptCallW {
             ordinal: 0,
         },
         tool: "run_script".into(),
-        subject: ToolSubjectW::Delegated,
+        subject: ToolSubjectW::Delegated {
+            short_description: String::new(),
+        },
         args_digest: WireDigest::from_bytes(BlobDigest::of(code.as_bytes()).into_bytes()),
         args_size: code.len() as u64,
         args_preview: code.into(),

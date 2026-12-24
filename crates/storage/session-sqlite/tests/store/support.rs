@@ -528,7 +528,9 @@ impl Fixture {
         );
         request.tool_call_id = parent;
         request.tool_name = BoundedText::new("run_script").unwrap();
-        request.subject = event_records::ToolSubject::Delegated;
+        request.subject = event_records::ToolSubject::Delegated {
+            short_description: event_records::BoundedText::default(),
+        };
         self.event(request).await;
         self.event(ToolCallStarted {
             turn_id: turn,

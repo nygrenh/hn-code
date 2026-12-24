@@ -53,10 +53,11 @@ pub struct CallHead {
     pub changes_since: u64,
 }
 
-/// What a call acts on, as one display text; empty for a script.
+/// What a call acts on, as one display text; a script shows its short description.
 pub fn subject_text(subject: &ToolSubject) -> String {
     match subject {
-        ToolSubject::Refusal | ToolSubject::Delegated => String::new(),
+        ToolSubject::Refusal => String::new(),
+        ToolSubject::Delegated { short_description } => short_description.as_str().to_owned(),
         ToolSubject::Paths { paths, omitted } => {
             let shown = join(paths.iter().map(|path| path.as_str()), ", ");
             with_omitted(shown, u64::from(*omitted), "paths")

@@ -126,7 +126,7 @@ impl Run<'_> {
                 .map_err(|text| (ToolStatus::Error, text)),
             route => Err((ToolStatus::NotPermitted, self.refusal(name, &route))),
         };
-        let delegated = accepted.is_ok();
+        let script = accepted.as_ref().ok().map(|(_, script)| script);
         let id = call.tool_call;
         let origin = ToolOrigin::Model {
             provider_call_id: BoundedText::truncated(call.provider_call_id.as_str()),
@@ -138,17 +138,21 @@ impl Run<'_> {
             origin,
             tool_name: call.tool_name.clone(),
             args: call.args,
-            subject: if delegated {
-                ToolSubject::Delegated
+            subject: if script.is_some() {
+                ToolSubject::Delegated {
+                    short_description: script
+                        .and_then(|script| script.short_description.as_deref())
+                        .map_or_else(BoundedText::default, BoundedText::truncated),
+                }
             } else {
                 ToolSubject::Refusal
             },
-            effects: if delegated {
+            effects: if script.is_some() {
                 EffectSet::default().with(event_records::Effect::Delegates)
             } else {
                 EffectSet::default()
             },
-            decision: if delegated {
+            decision: if script.is_some() {
                 ToolDecision::Delegated
             } else {
                 ToolDecision::NotPermitted
@@ -156,13 +160,18 @@ impl Run<'_> {
             environment: None,
         })
         .await?;
-        let (tool, (source, options)) = match accepted {
+        let (tool, script) = match accepted {
             Ok(accepted) => accepted,
             Err((status, text)) => {
                 self.commit(refused(id, status, &text)).await?;
                 return Ok(false);
             }
         };
+        let envelope::ScriptCall {
+            source,
+            short_description: _,
+            options,
+        } = script;
         let attempt = AttemptId::random().map_err(|error| {
             Halt::from_error(
                 turn_engine_err!(Entropy, "no attempt id", error),

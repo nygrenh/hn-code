@@ -153,6 +153,7 @@ Before policy decides, `Tool::prepare` rewrites a call's arguments to one form: 
 ### Scripts
 
 The model is offered one tool, `run_script`, which runs Python in the sandboxed `hn-code-script-host` helper. The workspace tools exist only as calls inside a script (`await tools.read_file(path=…)`), so many calls cost one round and the model sees only what the script prints. `ToolComposition` joins the native tool registry with this one delegated tool; `MasterInfo` lists both. The system prompt declares every tool as typed Python, whatever the mode.
+The model may also send a `short_description` of the script with its source: a terse action phrase shown to the user in place of the source's first line. It rides in the call's durable `ToolSubject`; a missing description falls back to that line.
 
 - **Every inner call is governed.** It is a durable child call of the script with its own mode check, allow-rules, approval, `folder` lock and record. `run_script` itself grants nothing. A denied approval, or one that times out, ends the script; no exception handler can catch it.
 - **Effects start only when they are awaited.** A call that writes or runs something starts when the source proves the script awaits it: directly, or as an argument of an awaited `asyncio.gather`. Anywhere else it never starts, and a script that waits for such a call fails with an explanation. Reads start at once and run at the same time.

@@ -67,8 +67,8 @@ pub use script::{
     ScriptPages, ahead_limits, args_unavailable, call_count, call_line, call_title,
     children_finished, deny_all, fetching_args, fetching_source, file_counts, in_flight,
     incomplete_args, incomplete_source, latest_child, next_approval, running_ahead, runs_script,
-    script_counts, script_line, script_source, script_title, source_in, source_start,
-    source_unavailable, steer_pending, title_in, waiting_ahead, waiting_for_approval,
+    script_counts, script_line, script_short_description, script_source, script_title, source_in,
+    source_start, source_unavailable, steer_pending, title_in, waiting_ahead, waiting_for_approval,
 };
 pub use server::{first_token_limit, model_server_settings, queue_order, requests_at_once};
 pub use setup::{

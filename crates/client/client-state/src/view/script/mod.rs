@@ -73,7 +73,11 @@ impl ScriptRowView {
 /// A subject stored in part ends with what was left out.
 pub fn subject_text(subject: &ToolSubject) -> Option<String> {
     let (text, omitted, unit) = match subject {
-        ToolSubject::Refusal | ToolSubject::Delegated => return None,
+        ToolSubject::Refusal => return None,
+        ToolSubject::Delegated { short_description } => {
+            let text = short_description.as_str();
+            return (!text.is_empty()).then(|| text.to_owned());
+        }
         ToolSubject::Paths { paths, omitted } => {
             let paths: Vec<&str> = paths.iter().map(|path| path.as_str()).collect();
             (paths.join(", "), u64::from(*omitted), "path")

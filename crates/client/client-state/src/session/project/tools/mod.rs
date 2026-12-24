@@ -77,7 +77,7 @@ impl SessionModel {
         let delegates = body.effects.bits() == 1 << 5
             && body.origin.parent().is_none()
             && body.tool_name.as_str() == "run_script"
-            && matches!(body.subject, event_records::ToolSubject::Delegated);
+            && matches!(body.subject, event_records::ToolSubject::Delegated { .. });
         if !matches_args
             || (body.decision == event_records::PolicyDecision::Delegated) != delegates
             || (body.effects.bits() & (1 << 5) != 0 && !delegates)

@@ -136,7 +136,9 @@ fn origin(origin: &ToolOrigin) -> ToolOriginW {
 fn subject(subject: &ToolSubject) -> ToolSubjectW {
     match subject {
         ToolSubject::Refusal => ToolSubjectW::Refusal,
-        ToolSubject::Delegated => ToolSubjectW::Delegated,
+        ToolSubject::Delegated { short_description } => ToolSubjectW::Delegated {
+            short_description: short_description.as_str().to_owned(),
+        },
         ToolSubject::Paths { paths, omitted } => ToolSubjectW::Paths {
             paths: paths.iter().map(|path| path.as_str().to_owned()).collect(),
             omitted: *omitted,

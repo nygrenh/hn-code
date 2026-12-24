@@ -378,7 +378,7 @@ fn restore_tools(
             }
         } else if delegated {
             if call.tool_name.as_str() != "run_script"
-                || call.subject != event_records::ToolSubject::Delegated
+                || !matches!(call.subject, event_records::ToolSubject::Delegated { .. })
                 || call.effects
                     != event_records::EffectSet::default().with(event_records::Effect::Delegates)
             {
