@@ -23,6 +23,10 @@ pub enum RowStyle {
     Bold,
     /// Accent colour, for user messages.
     Accent,
+    /// Green, for an added line, which also has a sign.
+    Added,
+    /// Red, for a removed line, which also has a sign.
+    Removed,
 }
 
 impl RowStyle {
@@ -33,6 +37,8 @@ impl RowStyle {
             Self::Dim => "\x1b[2m",
             Self::Bold => "\x1b[1m",
             Self::Accent => "\x1b[36m",
+            Self::Added => "\x1b[32m",
+            Self::Removed => "\x1b[31m",
         }
     }
 }

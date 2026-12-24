@@ -6,7 +6,8 @@
 //! quits on empty input, Ctrl-Z suspends. While an approval prompt shows, `a`
 //! approves, `r` approves and remembers the shown rule, `d` opens the deny
 //! reason editor, and Esc leaves that editor before it stops the turn. Tab shows
-//! the next waiting approval and `x` denies all waiting calls of the same script.
+//! the next waiting approval and `x` denies all waiting calls of the same script. The
+//! arrows, Space, Home and End scroll a diff that does not fit.
 //!
 //! Ctrl-O moves the keys to the queue panel and back (see
 //! [`tui_inline::QueuePanel::apply`]); Esc also leaves it. Alt-← and Alt-→

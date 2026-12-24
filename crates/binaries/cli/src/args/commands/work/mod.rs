@@ -16,7 +16,7 @@ pub(crate) struct ApprovalsArgs {
     /// Include recently resolved approvals (needs --session).
     #[arg(long, requires = "session")]
     pub(crate) recent: bool,
-    /// Read the complete arguments of approvals listed with only a preview.
+    /// Print the diff of each proposed change, and complete arguments instead of a preview.
     #[arg(long)]
     pub(crate) full: bool,
     /// Continue one session's listing below this `requested_seq` (needs --session).

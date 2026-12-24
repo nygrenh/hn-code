@@ -37,6 +37,7 @@ fn gathering(fail: bool) -> (App, Arc<Recorder>, Q<SessionId>, ToolCallId) {
     let (mut app, recorder) = live_app(fail);
     app.setup.finished = true;
     drop(app.update(Message::Snapshot(Arc::new(model))));
+    crate::demo::show_sample(&mut app);
     recorder.take();
     let session = app.active.unwrap();
     let script = app
@@ -251,7 +252,10 @@ fn long_arguments_are_read_in_ranges_before_they_can_be_allowed() {
         next = reads(&recorder);
     }
     assert!(ranges > 1);
-    assert!(matches!(app.approvals.exact(key), Some(Exact::Parsing)));
+    assert!(matches!(
+        app.approvals.exact(key),
+        Some(Exact::Parsing { diff: false })
+    ));
     let parsed = Arc::new(ExactArgs::new("run_command", LONG));
     send(&mut app, ApprovalMsg::ExactParsed(key, Some(parsed)));
     drop(app.view());

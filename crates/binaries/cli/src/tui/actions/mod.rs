@@ -259,7 +259,7 @@ impl Ui<'_> {
         Ok(())
     }
 
-    /// Reads the exact arguments of the focused approval when only a preview is held.
+    /// Reads the diff of the focused approval, or its arguments when only a preview is held.
     pub(super) fn follow_args(&mut self, view: &SessionView) {
         let call = attention::focused(view, self.selected).map(|(_, _, call)| call);
         let wanted = call.and_then(|call| call.approval.as_ref()).map(|a| a.id);
@@ -280,29 +280,27 @@ impl Ui<'_> {
         }
     }
 
-    fn send_args_read(&mut self, next: Option<ReadRequest>) {
-        let Some(next) = next else { return };
-        let sent = self.client.handle().intent(Intent::Read(next)).ok();
-        if let Some(read) = &mut self.args {
-            read.sent(sent);
+    /// Sends the next read; one that cannot be sent makes way for the one after it.
+    fn send_args_read(&mut self, mut next: Option<ReadRequest>) {
+        while let (Some(request), Some(read)) = (next.take(), &mut self.args) {
+            match self.client.handle().intent(Intent::Read(request)) {
+                Ok(id) => read.sent(id),
+                Err(_) => next = read.fail(),
+            }
         }
     }
 
-    /// Takes the answer to the argument read in flight, if `id` is it.
+    /// Takes the answer to the approval read in flight, if `id` is it.
     pub(super) fn on_args(&mut self, id: IntentId, status: &IntentStatus) {
         let Some(read) = self.args.as_mut().filter(|read| read.waits_for(id)) else {
             return;
         };
-        match status {
-            IntentStatus::Completed(IntentReply::ToolArgs(range)) => {
-                let next = read.push(range.clone());
-                self.send_args_read(next);
-            }
-            IntentStatus::Completed(_) | IntentStatus::Failed(_) | IntentStatus::Conflict(_) => {
-                read.fail();
-            }
-            IntentStatus::Queued | IntentStatus::Uncertain => {}
-        }
+        let next = match status {
+            IntentStatus::Completed(reply) => read.push(reply),
+            IntentStatus::Failed(_) | IntentStatus::Conflict(_) => read.fail(),
+            IntentStatus::Queued | IntentStatus::Uncertain => return,
+        };
+        self.send_args_read(next);
     }
 
     async fn respond(

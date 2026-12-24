@@ -3,9 +3,9 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
+use client_present::ProposedChange;
 use client_state::view::{
-    BlobTextStep, ContentView, Intent, IntentId, IntentReply, IntentStatus, ToolArgsOf,
-    ToolArgsText, json_str_field,
+    BlobTextStep, DiffSummaryView, Intent, IntentId, IntentStatus, json_str_field,
 };
 use iced::Task;
 
@@ -14,6 +14,10 @@ use crate::diff::{self, DiffLine};
 
 use super::{ApprovalMsg, Key};
 
+pub(crate) use reader::Reader;
+
+mod reader;
+
 /// Lines laid out at most; the rest is offered as a copy.
 pub(crate) const MAX_ROWS: usize = 400;
 /// Characters kept of one shown line.
@@ -21,9 +25,11 @@ const MAX_COLUMNS: usize = 2_000;
 /// Changes larger than this are shown as text, not compared.
 const MAX_DIFF_BYTES: usize = 256 * 1024;
 
-/// Verified arguments, cut to what a card lays out.
+/// A verified diff or verified arguments, cut to what a card lays out.
 #[derive(Debug)]
 pub(crate) struct ExactArgs {
+    /// The stored diff; the fields that hold arguments are then empty.
+    pub(crate) proposed: Option<ProposedChange>,
     /// The command, path or pattern.
     pub(crate) subject: String,
     /// Where a command starts, unless in the project's top folder.
@@ -34,7 +40,7 @@ pub(crate) struct ExactArgs {
     pub(crate) text: Arc<str>,
     /// Lines left out of `change` or `text`.
     pub(crate) hidden: usize,
-    /// The complete arguments.
+    /// All of what is shown, for copying.
     pub(crate) whole: Arc<str>,
 }
 
@@ -46,9 +52,24 @@ fn cut(line: &str) -> String {
 }
 
 impl ExactArgs {
+    /// Reads a stored diff; may take long, so it runs off the UI thread.
+    pub(crate) fn proposed(summary: &DiffSummaryView, whole: &str) -> Option<Self> {
+        let change = ProposedChange::read(whole, summary, MAX_ROWS)?;
+        Some(Self {
+            subject: change.path().to_owned(),
+            folder: None,
+            change: Vec::new(),
+            text: "".into(),
+            hidden: change.hidden(),
+            whole: whole.into(),
+            proposed: Some(change),
+        })
+    }
+
     /// Parses and compares; may take long, so it runs off the UI thread.
     pub(crate) fn new(tool: &str, whole: &str) -> Self {
         let subject = client_present::args_subject(tool, whole);
+        let folder = client_present::args_folder(tool, whole);
         let field = |name| json_str_field(whole, name);
         let change = match client_present::tool_kind(tool) {
             _ if whole.len() > MAX_DIFF_BYTES => None,
@@ -59,7 +80,13 @@ impl ExactArgs {
         let mut change = change
             .map(|(before, after)| diff::between(&before, &after))
             .unwrap_or_default();
-        let run = client_present::tool_kind(tool) == client_present::ToolKind::Run;
+        let kind = client_present::tool_kind(tool);
+        let run = kind == client_present::ToolKind::Run;
+        // The text of a file too large to compare reads better than its JSON.
+        let content = (kind == client_present::ToolKind::Write && change.is_empty())
+            .then(|| field("content"))
+            .flatten();
+        let whole = content.as_deref().unwrap_or(whole);
         let short = subject.len() <= MAX_COLUMNS && !subject.contains('\n');
         let (subject, source) = match (run, short) {
             _ if !change.is_empty() => (cut(&subject), None),
@@ -84,26 +111,47 @@ impl ExactArgs {
         };
         Self {
             subject,
-            folder: client_present::args_folder(tool, whole),
+            folder,
             change,
             text: text.into(),
             hidden,
             whole: whole.into(),
+            proposed: None,
         }
     }
 }
 
-/// How far reading one approval's arguments is.
+/// How far reading one approval's diff or arguments is.
 #[derive(Debug)]
 pub(crate) enum Exact {
     Reading {
         intent: IntentId,
-        reader: Box<ToolArgsText>,
+        reader: Reader,
     },
     /// Read and verified; being parsed.
-    Parsing,
+    Parsing {
+        diff: bool,
+    },
     Ready(Arc<ExactArgs>),
     Failed,
+}
+
+impl Exact {
+    /// Whether the stored diff is still on its way.
+    pub(crate) const fn awaits_diff(&self) -> bool {
+        matches!(
+            self,
+            Self::Parsing { diff: true }
+                | Self::Reading {
+                    reader: Reader::Diff(..),
+                    ..
+                }
+        )
+    }
+
+    const fn is_reading(&self) -> bool {
+        matches!(self, Self::Reading { .. })
+    }
 }
 
 impl App {
@@ -113,7 +161,7 @@ impl App {
         self.scripts_sync(std::time::Instant::now());
     }
 
-    /// Reads the arguments of the first card on screen that lacks them; one at a time.
+    /// Reads the diff or arguments of the first card on screen that lacks them; one at a time.
     pub(super) fn exact_sync(&mut self) {
         let Some(session) = self.active.filter(|_| self.sink.is_some()) else {
             return;
@@ -121,8 +169,7 @@ impl App {
         let shown = self.shown_approvals(session);
         // Answered and paged-away cards free their text.
         self.approvals.exact.retain(|key, _| shown.contains(key));
-        let busy = |exact: &Exact| matches!(exact, Exact::Reading { .. });
-        if self.approvals.exact.values().any(busy) {
+        if self.approvals.exact.values().any(Exact::is_reading) {
             return;
         }
         for key in shown {
@@ -133,13 +180,10 @@ impl App {
                 // Not negotiated yet; the next snapshot tries again.
                 return;
             };
-            let Some(started) = self.exact_reader(key, chunk) else {
+            let Some(exact) = self.exact_start(key, chunk) else {
                 continue;
             };
-            let exact = started
-                .and_then(|(reader, step)| self.exact_step(reader, step))
-                .unwrap_or(Exact::Failed);
-            let reading = busy(&exact);
+            let reading = exact.is_reading();
             self.approvals.exact.insert(key, exact);
             if reading {
                 return;
@@ -147,34 +191,36 @@ impl App {
         }
     }
 
-    /// A reader for `key`; `None` when its card already has the exact arguments.
-    fn exact_reader(
-        &self,
-        key: Key,
-        chunk: u32,
-    ) -> Option<Result<(Box<ToolArgsText>, BlobTextStep), Error>> {
-        let call = self.approval_call(key)?;
-        if !matches!(call.args, ContentView::Blob { .. }) {
-            return None;
-        }
-        let approval = call.approval.as_ref()?;
-        let start = || {
-            let mut reader = ToolArgsText::new(
-                key.0,
-                ToolArgsOf::Approval(approval.id),
-                approval.args_digest,
-                approval.args_size,
-                chunk,
-            )?;
-            let step = reader.start()?;
-            Ok((Box::new(reader), step))
+    /// Starts on the stored diff, else on the arguments; `None` when the card has all it shows.
+    fn exact_start(&self, key: Key, chunk: u32) -> Option<Exact> {
+        let approval = self.approval_call(key)?.approval.as_ref()?;
+        let Some(diff) = &approval.proposed_diff else {
+            return self.exact_args(key, chunk);
         };
-        Some(start().map_err(|error: client_state::Error| {
-            gui_err!(Runtime, "approval arguments cannot be read", error)
-        }))
+        let exact = Reader::diff(key.0, diff, chunk)
+            .map_err(|error| gui_err!(Runtime, "change cannot be read", error))
+            .and_then(|(reader, step)| self.exact_step(reader, step));
+        Some(exact.unwrap_or_else(|_| self.exact_fallback(key)))
     }
 
-    fn exact_step(&self, reader: Box<ToolArgsText>, step: BlobTextStep) -> Result<Exact, Error> {
+    /// Starts on the arguments; `None` when they came inline.
+    fn exact_args(&self, key: Key, chunk: u32) -> Option<Exact> {
+        let call = self.approval_call(key)?;
+        let started = Reader::args(key.0, call, call.approval.as_ref()?, chunk)?;
+        let exact = started
+            .map_err(|error| gui_err!(Runtime, "approval arguments cannot be read", error))
+            .and_then(|(reader, step)| self.exact_step(reader, step));
+        Some(exact.unwrap_or(Exact::Failed))
+    }
+
+    /// Without its diff a card shows the complete arguments, which may have to be read first.
+    fn exact_fallback(&self, key: Key) -> Exact {
+        self.edit_chunk(key.0)
+            .and_then(|chunk| self.exact_args(key, chunk))
+            .unwrap_or(Exact::Failed)
+    }
+
+    fn exact_step(&self, reader: Reader, step: BlobTextStep) -> Result<Exact, Error> {
         match step {
             BlobTextStep::Read(read) => {
                 let sink = self
@@ -184,7 +230,8 @@ impl App {
                 let intent = sink.submit(Intent::Read(read))?;
                 Ok(Exact::Reading { intent, reader })
             }
-            BlobTextStep::Done(_) => Ok(Exact::Parsing),
+            // Neither a diff nor arguments are ever empty.
+            BlobTextStep::Done(_) => Err(gui_err!(Runtime, "nothing to read")),
         }
     }
 
@@ -205,42 +252,57 @@ impl App {
         let Some(Exact::Reading { mut reader, .. }) = self.approvals.exact.remove(&key) else {
             return Task::none();
         };
+        let diff = matches!(reader, Reader::Diff(..));
         let step = match status {
-            IntentStatus::Completed(IntentReply::ToolArgs(range)) => {
-                reader.push(range.clone()).ok()
-            }
+            IntentStatus::Completed(reply) => reader.push(reply),
             _ => None,
         };
         let (next, task) = match step {
-            Some(BlobTextStep::Done(text)) => (Exact::Parsing, self.exact_parse(key, text)),
+            Some(BlobTextStep::Done(text)) => {
+                (Exact::Parsing { diff }, self.exact_parse(key, reader, text))
+            }
             Some(step) => (
                 self.exact_step(reader, step).unwrap_or(Exact::Failed),
                 Task::none(),
             ),
             None => (Exact::Failed, Task::none()),
         };
+        let next = match next {
+            Exact::Failed if diff => self.exact_fallback(key),
+            next => next,
+        };
         self.approvals.exact.insert(key, next);
         task
     }
 
-    fn exact_parse(&self, key: Key, text: String) -> Task<Message> {
+    fn exact_parse(&self, key: Key, reader: Reader, text: String) -> Task<Message> {
         let Some(tool) = self.approval_call(key).map(|call| call.tool.clone()) else {
             return Task::none();
         };
         Task::perform(
             async move {
-                let parse = move || Arc::new(ExactArgs::new(&tool, &text));
-                tokio::task::spawn_blocking(parse).await.ok()
+                let parse = move || match reader {
+                    Reader::Diff(_, summary) => ExactArgs::proposed(&summary, &text),
+                    Reader::Args(_) => Some(ExactArgs::new(&tool, &text)),
+                };
+                let parsed = tokio::task::spawn_blocking(parse).await.ok().flatten();
+                parsed.map(Arc::new)
             },
             move |parsed| Message::Approval(ApprovalMsg::ExactParsed(key, parsed)),
         )
     }
 
-    /// Keeps parsed arguments while their card still waits for them.
+    /// Keeps what was parsed while its card still waits for it.
     pub(super) fn exact_parsed(&mut self, key: Key, parsed: Option<Arc<ExactArgs>>) {
-        if let Some(exact @ Exact::Parsing) = self.approvals.exact.get_mut(&key) {
-            *exact = parsed.map_or(Exact::Failed, Exact::Ready);
-        }
+        let Some(Exact::Parsing { diff }) = self.approvals.exact.get(&key) else {
+            return;
+        };
+        let exact = match parsed {
+            Some(parsed) => Exact::Ready(parsed),
+            None if *diff => self.exact_fallback(key),
+            None => Exact::Failed,
+        };
+        self.approvals.exact.insert(key, exact);
     }
 }
 
@@ -259,6 +321,22 @@ mod tests {
         assert_eq!(exact.change.len(), MAX_ROWS);
         assert!(exact.hidden >= 50);
         assert_eq!(&*exact.whole, whole);
+    }
+
+    #[test]
+    fn a_write_too_large_to_compare_shows_its_text_and_not_the_json() {
+        let content = "a longer line\\n".repeat(MAX_DIFF_BYTES / 8);
+        let exact = ExactArgs::new(
+            "write",
+            &format!(r#"{{"path":"a.txt","content":"{content}"}}"#),
+        );
+        assert_eq!(exact.subject, "a.txt");
+        assert!(exact.change.is_empty());
+        assert!(exact.text.starts_with("a longer line\na longer line"));
+        assert_eq!(exact.text.lines().count(), MAX_ROWS);
+        assert_eq!(exact.hidden, MAX_DIFF_BYTES / 8 - MAX_ROWS);
+        let emptied = ExactArgs::new("write", r#"{"path":"a.txt","content":""}"#);
+        assert_eq!((&*emptied.text, &*emptied.whole), ("", ""));
     }
 
     #[test]

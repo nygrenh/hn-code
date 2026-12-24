@@ -26,6 +26,8 @@ use crate::ui::{
 
 use super::{ApprovalMsg, Draft, Exact, RuleChoice, exact::MAX_ROWS};
 
+mod change;
+
 /// What a card needs besides the approval.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CardCx<'a> {
@@ -128,6 +130,35 @@ fn arguments<'a>(
     expand: crate::conversation::keys::RowKey,
 ) -> (String, Option<Element<'a, Message>>) {
     let l = cx.look;
+    let subject = client_present::tool_subject(call);
+    let summary = call
+        .approval
+        .as_ref()
+        .and_then(|a| a.proposed_diff.as_ref());
+    if let Some(shown) = summary.and_then(|diff| change::view(cx, key, diff, expand)) {
+        return (shown.path.unwrap_or(subject), Some(shown.body));
+    }
+    let (subject, body) = whole_arguments(cx, key, call, preview, expand);
+    let caption = change::missing(cx, key, call, summary.is_some());
+    let body = match (caption, body) {
+        (Some(caption), Some(body)) => {
+            let both = column![caption, body].spacing(l.space(Spacing::Xs));
+            Some(both.into())
+        }
+        (caption, body) => caption.or(body),
+    };
+    (subject, body)
+}
+
+/// The arguments in full, or as much as is held.
+fn whole_arguments<'a>(
+    cx: CardCx<'a>,
+    key: super::Key,
+    call: &ToolCallView,
+    preview: Option<Element<'a, Message>>,
+    expand: crate::conversation::keys::RowKey,
+) -> (String, Option<Element<'a, Message>>) {
+    let l = cx.look;
     let p = l.pal;
     let subject = client_present::tool_subject(call);
     if matches!(call.args, ContentView::Inline(_)) {
@@ -180,26 +211,28 @@ fn arguments<'a>(
         );
     }
     if exact.hidden > 0 {
-        body = body.push(
-            row![
-                caption_owned(l, format!("Showing the first {MAX_ROWS} lines")),
-                Action::new(
-                    "Copy all",
-                    ActionKind::Ghost,
-                    ActionState::Enabled(Message::CopyText(std::sync::Arc::clone(&exact.whole))),
-                )
-                .view(l)
-            ]
-            .spacing(l.space(Spacing::Sm))
-            .align_y(Center),
-        );
+        let caption = format!("Showing the first {MAX_ROWS} lines");
+        body = body.push(cut_note(l, caption, &exact.whole));
     }
     let bare = exact.change.is_empty() && exact.text.is_empty();
     (exact.subject.clone(), (!bare).then(|| body.into()))
 }
 
-fn caption_owned<'a>(l: Ctx, text: String) -> Element<'a, Message> {
-    l.label(text, Type::Small, l.pal.muted).into()
+/// Says that a text is cut and offers a copy of all of it.
+fn cut_note<'a>(l: Ctx, caption: String, whole: &std::sync::Arc<str>) -> Element<'a, Message> {
+    row![
+        l.label(caption, Type::Small, l.pal.muted),
+        Action::new(
+            "Copy all",
+            ActionKind::Ghost,
+            ActionState::Enabled(Message::CopyText(std::sync::Arc::clone(whole))),
+        )
+        .view(l)
+    ]
+    .spacing(l.space(Spacing::Sm))
+    .align_y(Center)
+    .wrap()
+    .into()
 }
 
 /// The card of a pending approval: what is asked, a preview of the change, then Allow once, Allow for this session, Don't allow.

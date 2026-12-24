@@ -15,7 +15,7 @@
 error_base::define_error!(Error, ErrorKind, tui_inline_err { Io, Mode });
 
 pub use approval::{
-    ApprovalPrompt, ApprovalRequest, ArgsState, PromptAction, PromptKey, ScriptOrigin,
+    ApprovalPrompt, ApprovalRequest, ArgsState, ChangeState, PromptAction, PromptKey, ScriptOrigin,
 };
 pub use backend::{StdoutBackend, TermSize, TerminalBackend};
 pub use calls::{CallsAction, CallsPanel};

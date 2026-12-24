@@ -189,6 +189,10 @@ fn approval_record(turn: &TurnView, call: &ToolCallView, approval: &ApprovalView
         "args_preview": approval.args_preview,
         "args_complete": matches!(call.args, ContentView::Inline(_)),
         "args_size": approval.args_size,
+        "proposed_diff": approval
+            .proposed_diff
+            .as_ref()
+            .map(|diff| output::proposed_diff(diff, None)),
         "environment": approval.environment.map(|identity| identity.to_string()),
         "remember": approval.remember_scopes.iter().map(format_rule).collect::<Vec<_>>(),
         "script": call.origin.parent().map(|parent| json!({
@@ -234,6 +238,7 @@ fn tool_record(turn: TurnId, call: &ToolCallView) -> Value {
         "truncated": result.is_some_and(|result| result.truncated),
         "diff": result.and_then(|result| result.diff.as_ref()).map(output::diff),
         "children": children,
+        "files": result.and_then(|result| result.child_digest.as_ref()).map(output::files),
     })
 }
 

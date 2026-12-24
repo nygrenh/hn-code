@@ -24,6 +24,8 @@ async fn scripts_lists_the_latest_turn_by_page_and_marks_what_is_cut() {
     assert_eq!(text.code, 0, "{text:?}");
     assert!(text.stdout.contains("Script 0"), "{text:?}");
     assert!(!text.stdout.contains("# end 0"), "titles only: {text:?}");
+    let files = "read 3 files, made 1 change in the scratch folder)";
+    assert!(text.stdout.contains(files), "{text:?}");
     assert!(text.stdout.contains("--full prints it all"), "{text:?}");
     assert!(text.stderr.contains("continue with --after 5"), "{text:?}");
     let listed = env
@@ -32,6 +34,9 @@ async fn scripts_lists_the_latest_turn_by_page_and_marks_what_is_cut() {
         .json();
     assert_eq!(listed["scripts"][0]["tool_call"], script_id(0).to_string());
     assert_eq!(listed["scripts"][0]["source"], source(0));
+    assert_eq!(listed["scripts"][0]["files"]["read"], 3);
+    assert_eq!(listed["scripts"][0]["files"]["scratch_changes"], 1);
+    assert!(listed["scripts"][1]["files"].is_null());
     assert_eq!(listed["scripts"][1]["args_complete"], false);
     assert!(
         listed["scripts"][1]["source"].is_null(),

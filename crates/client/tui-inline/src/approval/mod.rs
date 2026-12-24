@@ -2,15 +2,21 @@
 use crate::prelude::*;
 
 use client_present::{
-    Case, args_folder, args_unavailable, deny_all, fetching_args, incomplete_args, next_approval,
-    tool_effect, waiting_for_approval,
+    Case, args_folder, args_unavailable, change_cut, change_missing, change_unreadable, deny_all,
+    fetching_args, incomplete_args, new_text_instead, next_approval, reading_change, tool_effect,
+    waiting_for_approval,
 };
 
 use client_state::re_exports::ApprovalId;
-use client_state::view::{ApprovalView, ToolEffect};
+use client_state::view::{ApprovalView, ToolEffect, json_str_field};
 
 use crate::composer::{Composer, ComposerAction, ComposerKey};
 use crate::text::{prefixed_rows, sanitize};
+
+pub use change::ChangeState;
+use change::{Proposal, Scroll};
+
+mod change;
 
 /// Prefixes of the question's first and later rows.
 const QUESTION: (&str, &str) = ("? ", "  ");
@@ -26,6 +32,8 @@ pub struct ApprovalRequest {
     effects: Vec<ToolEffect>,
     remember: Option<String>,
     args: ArgsState,
+    /// The change it would make, when the master stored its diff.
+    proposal: Option<Box<Proposal>>,
     /// This request's position and how many wait, when more than one does.
     queue: Option<(u32, u32)>,
     script: Option<ScriptOrigin>,
@@ -73,9 +81,22 @@ impl ApprovalRequest {
             } else {
                 ArgsState::Complete
             },
+            proposal: approval
+                .proposed_diff
+                .as_ref()
+                .map(|diff| Box::new(Proposal::new(diff))),
             queue: None,
             script: None,
         }
+    }
+
+    /// Sets how much of the proposed change is at hand; nothing for a request without one.
+    #[must_use]
+    pub fn with_change(mut self, state: ChangeState) -> Self {
+        if let Some(proposal) = &mut self.proposal {
+            proposal.state = state;
+        }
+        self
     }
 
     /// Replaces the preview by the exact arguments.
@@ -130,11 +151,41 @@ impl ApprovalRequest {
 }
 
 impl ApprovalRequest {
+    /// The change, when the prompt shows it instead of the arguments.
+    fn shown_proposal(&self) -> Option<&Proposal> {
+        self.proposal
+            .as_deref()
+            .filter(|proposal| proposal.is_shown())
+    }
+
+    /// Why a call that changes a file shows its new text and not a diff.
+    fn no_diff(&self) -> Option<&'static str> {
+        match &self.proposal {
+            Some(_) => Some(change_unreadable()),
+            None => change_missing(&self.tool, None),
+        }
+    }
+
     /// Rows under the question: whether it is complete, where it comes from, how many wait.
     fn notes(&self, wrap: WrapWidth) -> Vec<Row> {
+        let change = match self.shown_proposal() {
+            Some(proposal) if proposal.diff().is_none() => {
+                Some(format!("{}. {}", proposal.headline(), reading_change()))
+            }
+            Some(proposal) => Some(proposal.headline().to_owned()),
+            // A cut preview is not the new text; its own note follows.
+            None if self.args != ArgsState::Complete => self.no_diff().map(str::to_owned),
+            None => self.no_diff().map(|why| {
+                let content = json_str_field(&self.args_preview, "content");
+                new_text_instead(why, content.as_deref() == Some(""))
+            }),
+        };
+        let diff = self.shown_proposal().and_then(Proposal::diff);
         let mut notes = Vec::new();
+        notes.extend(diff.and_then(change_cut));
         notes.extend(args_folder(&self.tool, &self.args_preview));
         match self.args {
+            _ if self.shown_proposal().is_some() => {}
             ArgsState::Complete => {}
             ArgsState::Incomplete => notes.push(incomplete_args().to_owned()),
             ArgsState::Reading => {
@@ -157,10 +208,15 @@ impl ApprovalRequest {
                 waiting_for_approval(total)
             ));
         }
-        notes
-            .iter()
-            .map(|note| Row::truncated(&format!("  {}", sanitize(note)), RowStyle::Dim, wrap))
-            .collect()
+        let mut rows = change.map_or_else(Vec::new, |text| {
+            prefixed_rows(&text, wrap, RowStyle::Plain, HINT)
+        });
+        let cut = |note: &String| {
+            let text = format!("  {}", sanitize(note));
+            Row::truncated(&text, RowStyle::Dim, wrap)
+        };
+        rows.extend(notes.iter().map(cut));
+        rows
     }
 }
 
@@ -223,13 +279,15 @@ enum Stage {
 ///
 /// Choosing: `a`/`y` approves, `r` approves and remembers (when offered),
 /// `d`/`n` asks for a deny reason, Tab shows the next waiting request and `x`
-/// refuses every waiting call of the same script (when offered). In the reason editor Enter denies and Esc
+/// refuses every waiting call of the same script (when offered). Up, Down, Space, Home
+/// and End move a diff that does not fit. In the reason editor Enter denies and Esc
 /// goes back. After an answer the prompt shows it was sent until the view
 /// resolves the approval.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApprovalPrompt {
     request: ApprovalRequest,
     stage: Stage,
+    scroll: Scroll,
 }
 
 impl ApprovalPrompt {
@@ -238,6 +296,27 @@ impl ApprovalPrompt {
         Self {
             request,
             stage: Stage::Choosing,
+            scroll: Scroll::START,
+        }
+    }
+
+    /// Shows newer facts about the same approval; the place in an unchanged diff stays.
+    pub(crate) fn replace(&mut self, request: ApprovalRequest) {
+        let scroll = self.scroll;
+        let same = self.request.proposal == request.proposal;
+        *self = Self::new(request);
+        if same {
+            self.scroll = scroll;
+        }
+    }
+
+    /// Applies the movement the keys asked for, now that the size is known.
+    pub(crate) fn settle(&mut self, width: u16, max_rows: usize) {
+        let room = self.diff_room(width, max_rows);
+        let diff = self.request.shown_proposal().and_then(Proposal::diff);
+        if let Some(diff) = diff {
+            let wrap = WrapWidth::Columns(width);
+            self.scroll.settle(diff, wrap, room.saturating_sub(1));
         }
     }
 
@@ -268,6 +347,9 @@ impl ApprovalPrompt {
             (Stage::Choosing, PromptKey::Cancel) => PromptAction::Unhandled,
             (Stage::Reason(_), PromptKey::Cancel) => {
                 self.stage = Stage::Choosing;
+                PromptAction::Edited
+            }
+            (Stage::Choosing, PromptKey::Key(key)) if self.scroll.apply(&key) => {
                 PromptAction::Edited
             }
             (Stage::Choosing, PromptKey::Key(ComposerKey::Char(ch))) => {
@@ -308,11 +390,11 @@ impl ApprovalPrompt {
         self.layout(width, usize::MAX).0.len()
     }
 
-    /// Rows within `max_rows` (at least one) and the cursor, when the reason
-    /// editor shows one. The question row is kept; hints go first.
-    pub(crate) fn layout(&self, width: u16, max_rows: usize) -> (Vec<Row>, Option<(usize, usize)>) {
-        let wrap = WrapWidth::Columns(width);
+    fn question(&self) -> String {
         let request = &self.request;
+        if matches!(self.stage, Stage::Reason(_)) {
+            return format!("deny {}: reason for the model", request.tool);
+        }
         let effects = request
             .effects
             .iter()
@@ -320,16 +402,21 @@ impl ApprovalPrompt {
             .collect::<Vec<_>>()
             .join(", ");
         // Spaces stay as they are: they can matter inside an argument.
-        let args = sanitize(&request.args_preview).replace('\n', " ");
-        let question = match &self.stage {
-            Stage::Reason(_) => format!("deny {}: reason for the model", request.tool),
-            _ => format!("allow {} [{effects}]: {args}", request.tool),
+        let args = match request.shown_proposal() {
+            Some(proposal) => proposal.path(),
+            None => &request.args_preview,
         };
-        let mut rows = prefixed_rows(&question, wrap, RowStyle::Bold, QUESTION);
+        let args = sanitize(args).replace('\n', " ");
+        format!("allow {} [{effects}]: {args}", request.tool)
+    }
+
+    /// The question within `max_rows`, and the notes under it.
+    fn head(&self, wrap: WrapWidth, max_rows: usize) -> Vec<Row> {
+        let mut rows = prefixed_rows(&self.question(), wrap, RowStyle::Bold, QUESTION);
         let notes = if matches!(self.stage, Stage::Reason(_)) {
             Vec::new()
         } else {
-            request.notes(wrap)
+            self.request.notes(wrap)
         };
         // The notes and one hint row stay; a long question says how much of it is cut.
         let kept = max_rows.saturating_sub(1 + notes.len()).max(1);
@@ -344,6 +431,11 @@ impl ApprovalPrompt {
             }
         }
         rows.extend(notes.into_iter().take(max_rows.saturating_sub(kept)));
+        rows
+    }
+
+    fn hints(&self, wrap: WrapWidth) -> Vec<Row> {
+        let request = &self.request;
         let hint = match &self.stage {
             Stage::Choosing => {
                 let mut hint = String::from("a approve   d deny");
@@ -364,18 +456,38 @@ impl ApprovalPrompt {
             Stage::Reason(_) => String::from("Enter deny   Esc back"),
             Stage::Sent => String::from("answer sent"),
         };
-        let left = max_rows.saturating_sub(rows.len());
+        prefixed_rows(&hint, wrap, RowStyle::Dim, HINT)
+    }
+
+    /// Rows left for the diff between the question and the hints.
+    fn diff_room(&self, width: u16, max_rows: usize) -> usize {
+        let wrap = WrapWidth::Columns(width);
+        max_rows
+            .saturating_sub(self.head(wrap, max_rows).len())
+            .saturating_sub(self.hints(wrap).len())
+    }
+
+    /// Rows within `max_rows` (at least one) and the cursor, when the reason
+    /// editor shows one. The question row is kept, then the hints; a diff gets what is left.
+    pub(crate) fn layout(&self, width: u16, max_rows: usize) -> (Vec<Row>, Option<(usize, usize)>) {
+        let wrap = WrapWidth::Columns(width);
+        let request = &self.request;
+        let mut rows = self.head(wrap, max_rows);
         let mut cursor = None;
         if let Stage::Reason(editor) = &self.stage {
+            let left = max_rows.saturating_sub(rows.len());
             let editor_rows = left.saturating_sub(1).max(usize::from(left > 0));
             if editor_rows > 0 {
                 let (input, (row, column)) = editor.layout(width, editor_rows);
                 cursor = Some((rows.len() + row, column));
                 rows.extend(input);
             }
+        } else if let Some(diff) = request.shown_proposal().and_then(Proposal::diff) {
+            let room = self.diff_room(width, max_rows);
+            rows.extend(change::rows(diff, self.scroll, wrap, room));
         }
         let left = max_rows.saturating_sub(rows.len());
-        let mut hints = prefixed_rows(&hint, wrap, RowStyle::Dim, HINT);
+        let mut hints = self.hints(wrap);
         hints.truncate(left);
         rows.extend(hints);
         if rows.is_empty() {

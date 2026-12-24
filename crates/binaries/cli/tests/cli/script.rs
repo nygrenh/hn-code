@@ -297,6 +297,22 @@ pub(crate) fn respond(
                 data: WireBytes::new(all.as_bytes()[start..end].to_vec()),
             }))
         }
+        ClientBody::ReadBlob(read) => {
+            let all = PROPOSED.as_bytes();
+            let start = usize::try_from(read.offset).unwrap().min(all.len());
+            let end = (start + usize::try_from(read.len).unwrap()).min(all.len());
+            reply(ServerBody::BlobChunk(protocol::BlobChunk {
+                digest: args_digest(PROPOSED),
+                offset: read.offset,
+                total_size: all.len() as u64,
+                data: WireBytes::new(all[start..end].to_vec()),
+                end: if end == all.len() {
+                    protocol::End::Eof
+                } else {
+                    protocol::End::More
+                },
+            }))
+        }
         ClientBody::ListApprovals(list) if shared.options.long_args => {
             let all = long_args();
             let mut approval = pending(shared, list.session_id.unwrap_or(SESSION));
@@ -313,10 +329,17 @@ pub(crate) fn respond(
                 next: list.session_id.is_some().then_some(6),
             }))
         }
-        ClientBody::ListApprovals(list) => reply(ServerBody::ApprovalList(ApprovalList {
-            approvals: vec![pending(shared, list.session_id.unwrap_or(SESSION))],
-            next: None,
-        })),
+        ClientBody::ListApprovals(list) => {
+            let session = list.session_id.unwrap_or(SESSION);
+            let approval = match shared.options.write {
+                Some(stored) => pending_write(shared, session, stored),
+                None => pending(shared, session),
+            };
+            reply(ServerBody::ApprovalList(ApprovalList {
+                approvals: vec![approval],
+                next: None,
+            }))
+        }
         ClientBody::Stop(_) => reply(ServerBody::StopAccepted(StopAccepted {
             stop_item_id: STOP_ITEM,
             targets: vec![StopTargetW {
@@ -400,6 +423,35 @@ fn args_digest(text: &str) -> protocol::WireDigest {
 }
 
 /// The one approval this master lists.
+/// The change the scripted write proposes; its last line tries to clear the terminal.
+pub(crate) const PROPOSED: &str =
+    "--- a/notes.md\n+++ b/notes.md\n@@ -1,2 +1,3 @@\n # Notes\n-Old aim\n+New aim\n+\x1b[2JMore\n";
+
+/// A waiting write, with its stored diff or without one.
+fn pending_write(shared: &Shared, session_id: SessionId, stored: bool) -> ApprovalSummaryW {
+    let mut approval = pending(shared, session_id);
+    approval.tool = String::from("write");
+    approval.effects = vec![ToolEffect::WRITE_WORKSPACE];
+    approval.args_preview = String::from("{\"path\":\"notes.md\"}");
+    approval.proposed_diff = stored.then(|| protocol::DiffSummaryW {
+        blob: protocol::BlobRefW {
+            digest: args_digest(PROPOSED),
+            size: PROPOSED.len() as u64,
+            media_type: String::from("text/plain"),
+        },
+        files: vec![protocol::DiffFileW {
+            path: String::from("notes.md"),
+            change: protocol::FileChangeW::MODIFIED,
+            insertions: 2,
+            deletions: 1,
+        }],
+        files_total: 1,
+        insertions: 2,
+        deletions: 1,
+    });
+    approval
+}
+
 fn pending(shared: &Shared, session_id: SessionId) -> ApprovalSummaryW {
     let environment = shared
         .environment

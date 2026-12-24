@@ -10,6 +10,8 @@ use client_state::view::{
 use crate::model::Model;
 
 pub(crate) use card::{CardCx, card};
+#[cfg(test)]
+pub(crate) use exact::MAX_ROWS;
 pub(crate) use exact::{Exact, ExactArgs};
 pub(crate) use list::badge_text;
 pub(crate) use list::{list, status_color};

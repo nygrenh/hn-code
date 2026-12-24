@@ -6,6 +6,7 @@
 )]
 
 mod calls;
+mod change;
 mod common;
 mod composer;
 mod contracts;

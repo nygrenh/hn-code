@@ -2,9 +2,9 @@
 use crate::prelude::*;
 
 use client_present::{
-    Case, ToolKind, approval_outcome, call_title, duration, effects, failure_class, in_flight,
-    latest_child, plural, script_counts, tool_kind, tool_status, tool_verb, waiting_for_approval,
-    workspace_outcome,
+    Case, ToolKind, approval_outcome, call_title, duration, effects, failure_class, file_counts,
+    in_flight, latest_child, plural, script_counts, tool_kind, tool_status, tool_verb,
+    waiting_for_approval, workspace_outcome,
 };
 use client_state::view::{
     ApprovalCardState, ContentView, DiffSummaryView, FileChange, LiveOutput, OutputTail,
@@ -94,7 +94,13 @@ fn script_rows(call: &ToolCallView, width: WrapWidth) -> Vec<Row> {
     }
     rows.extend(detail(&parts.join(", "), width));
     match result {
-        Some(result) => rows.extend(result_rows(result, width)),
+        Some(result) => {
+            let digest = result.child_digest.as_ref();
+            if let Some(files) = digest.and_then(file_counts) {
+                rows.extend(detail(&files, width));
+            }
+            rows.extend(result_rows(result, width));
+        }
         None => {
             if let Some(latest) = latest_child(summary) {
                 rows.extend(detail(&one_line(&latest), width));

@@ -176,6 +176,7 @@ fn fixture(
 
     let state = settings(scale, dark);
     let mut app = App::new(model, state, dark, None);
+    crate::demo::show_sample(&mut app);
     app.viewport = size;
     let device = Q::new(master, DeviceId::from_bytes([8; 32]));
     let phase = if matches!(surface, Surface::Offline) {

@@ -15,12 +15,10 @@ use super::harness::{Harness, software_renderer, write_png};
 mod quiet;
 
 fn app() -> App {
-    App::new(
-        crate::demo::model().unwrap(),
-        UiState::default(),
-        true,
-        None,
-    )
+    let model = crate::demo::model().unwrap();
+    let mut app = App::new(model, UiState::default(), true, None);
+    crate::demo::show_sample(&mut app);
+    app
 }
 
 fn texts(app: &App, dark: bool) -> Vec<String> {
@@ -134,7 +132,13 @@ fn the_composer_offers_no_overrides_until_the_master_reports() {
 #[test]
 fn a_write_approval_previews_the_change() {
     let seen = texts(&app(), false);
-    assert!(has(&seen, "Palette."), "the new file's text is previewed");
+    for wanted in [
+        "Adds 2 lines, removes 2",
+        "//! The palette.",
+        "Old commands were listed twice",
+    ] {
+        assert!(has(&seen, wanted), "missing {wanted}");
+    }
 }
 
 #[test]

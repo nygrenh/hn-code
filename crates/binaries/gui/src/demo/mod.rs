@@ -15,6 +15,9 @@ use crate::model::{MasterRow, Model};
 
 #[cfg(test)]
 pub(crate) use stress::{OPEN_TEXT, Spec, stress};
+pub(crate) use tools::show_sample;
+#[cfg(test)]
+pub(crate) use tools::stored;
 use transcript::transcript;
 
 pub(crate) mod environment;

@@ -135,7 +135,7 @@ impl<B: TerminalBackend> InlineTerminal<B> {
         match (request, &mut self.prompt) {
             (Some(request), Some(prompt)) if prompt.request().approval() == request.approval() => {
                 if prompt.request() != &request && !prompt.sent() && !prompt.editing_reason() {
-                    *prompt = ApprovalPrompt::new(request);
+                    prompt.replace(request);
                 }
             }
             (request, slot) => *slot = request.map(ApprovalPrompt::new),
@@ -255,6 +255,9 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     /// printed and are never repeated; the next draw repaints the live region.
     pub fn draw(&mut self, view: Option<&SessionView>) -> Result<(), Error> {
         let size = self.size();
+        if let Some(prompt) = &mut self.prompt {
+            prompt.settle(size.cols(), size.max_live_rows());
+        }
         let focus = match (&self.prompt, &self.choice) {
             (Some(prompt), _) => Focus::Prompt(prompt),
             (None, Some(choice)) => Focus::Choice(choice),

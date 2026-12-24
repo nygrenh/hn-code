@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use client_state::re_exports::{ApprovalId, ItemId, ToolOrigin, TurnId};
 use client_state::view::{
-    ApprovalView, ContentView, SessionView, ToolCallView, TurnState, TurnView,
+    ApprovalView, ContentView, DiffSummaryView, SessionView, ToolCallView, TurnState, TurnView,
 };
 use tui_inline::{Committer, WrapWidth};
 
@@ -97,6 +97,14 @@ fn prompt_line(
         ),
     };
     let folder = folder_note(&call.tool, args);
+    // The note on cut arguments already names the command.
+    let hint = if note.is_empty() {
+        format!("; `hn-code approvals --session {session} --full` prints the change")
+    } else {
+        String::new()
+    };
+    let change = change_note(&call.tool, approval.proposed_diff.as_ref(), &hint)
+        .map_or_else(String::new, |note| format!(" ({note})"));
     let args = args.replace(['\n', '\r'], " ");
     let origin = match (call.origin.parent(), script_line(turn, call)) {
         (None, _) => String::new(),
@@ -110,7 +118,7 @@ fn prompt_line(
         )
     });
     format!(
-        "? approval {id}{origin}: {tool} {args}{note}{folder}{environment} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
+        "? approval {id}{origin}: {tool} {args}{note}{change}{folder}{environment} — answer with `hn-code approve {session} {id}` or `hn-code deny {session} {id}`",
         id = approval.id,
         tool = call.tool,
     )
@@ -120,6 +128,19 @@ fn prompt_line(
 pub(crate) fn folder_note(tool: &str, args: &str) -> String {
     client_present::args_folder(tool, args)
         .map_or_else(String::new, |folder| format!(" ({folder})"))
+}
+
+/// What a waiting call would change, or why that is not known; `hint` follows a stored diff.
+pub(crate) fn change_note(
+    tool: &str,
+    diff: Option<&DiffSummaryView>,
+    hint: &str,
+) -> Option<String> {
+    if let Some(diff) = diff {
+        let headline = client_present::change_headline(diff).to_lowercase();
+        return Some(format!("{headline}{hint}"));
+    }
+    client_present::change_missing(tool, None).map(str::to_lowercase)
 }
 
 pub(crate) fn content_text(content: &ContentView) -> String {

@@ -9,7 +9,7 @@ use client_present::{Case, project_name, session_name, session_status};
 use std::io::Write;
 
 use client_runtime::re_exports::{MasterState, RegistryRecord};
-use client_state::re_exports::{OutputLimit, ReplyCut};
+use client_state::re_exports::{ChildDigest, OutputLimit, ReplyCut};
 use client_state::view::{
     Actor, ApprovalSummaryView, Delivery, DiffSummaryView, ProjectView, Replayed, SessionRow,
     WorkItemView, WorkspaceActionResult,
@@ -17,6 +17,7 @@ use client_state::view::{
 use serde_json::{Value, json};
 
 use crate::approval::format_rule;
+use crate::commands::approvals::Full;
 
 pub(crate) use environment::{environment, environment_source, environment_text};
 pub(crate) use money::{model_list, model_text, usage_fields};
@@ -182,8 +183,12 @@ pub(crate) fn actor(actor: Actor) -> Value {
     }
 }
 
-/// `full` is the complete argument text, when it was read.
-pub(crate) fn approval(approval: &ApprovalSummaryView, full: Option<&str>) -> Value {
+/// `full` holds the complete arguments and the diff, when they were read.
+pub(crate) fn approval(approval: &ApprovalSummaryView, full: &Full) -> Value {
+    let proposed = approval
+        .proposed_diff
+        .as_ref()
+        .map(|diff| proposed_diff(diff, full.diff.as_deref()));
     json!({
         "session": approval.session.id().to_string(),
         "approval": approval.approval.to_string(),
@@ -192,12 +197,13 @@ pub(crate) fn approval(approval: &ApprovalSummaryView, full: Option<&str>) -> Va
         "tool": approval.tool,
         "effects": approval.effects.iter().map(|effect| effect.wire_name()).collect::<Vec<_>>(),
         "args_preview": approval.args_preview,
-        "args": full,
+        "args": full.args,
         "args_complete": approval.args.is_none(),
         "args_size": approval.args_size,
         "environment": approval.environment.map(|identity| identity.to_string()),
         "remember": approval.remember_scopes.iter().map(format_rule).collect::<Vec<_>>(),
         "args_blob": approval.args.as_ref().map(|blob| blob.digest.to_string()),
+        "proposed_diff": proposed,
         "requested_seq": approval.requested_seq,
         "requested_at": approval.requested_at.to_string(),
         "state": approval.state.wire_name(),
@@ -223,6 +229,28 @@ pub(crate) fn diff(diff: &DiffSummaryView) -> Value {
         "insertions": diff.insertions,
         "deletions": diff.deletions,
         "files": files,
+    })
+}
+
+/// The change a waiting call proposes, with its text when it was read.
+pub(crate) fn proposed_diff(summary: &DiffSummaryView, text: Option<&str>) -> Value {
+    let mut value = diff(summary);
+    if let Some(value) = value.as_object_mut() {
+        value.insert("blob".into(), json!(summary.blob.digest.to_string()));
+        value.insert("text".into(), json!(text));
+    }
+    value
+}
+
+/// What a script did with files itself, outside of its calls.
+pub(crate) fn files(digest: &ChildDigest) -> Value {
+    let files = &digest.files;
+    json!({
+        "read": files.files_read,
+        "bytes_read": files.bytes_read,
+        "listed": files.listings,
+        "scratch_changes": files.scratch_writes,
+        "scratch_bytes_written": files.scratch_bytes,
     })
 }
 

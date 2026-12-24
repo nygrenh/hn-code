@@ -5,9 +5,9 @@ use client_state::re_exports::{
     ApprovalId, AttemptId, BlobDigest, ToolCallId, ToolDeadline, ToolOrigin, ToolSubject,
 };
 use client_state::view::{
-    AllowRule, ApprovalCardState, ApprovalView, ChildSummaryView, ContentView, LiveOutput,
-    OutputTail, PolicyDecision, RuleMatcher, ToolCallState, ToolCallView, ToolEffect,
-    TranscriptEntry,
+    AllowRule, ApprovalCardState, ApprovalView, BlobRefView, ChildSummaryView, ContentView,
+    DiffFileView, DiffSummaryView, FileChange, LiveOutput, OutputTail, PolicyDecision, RuleMatcher,
+    ToolCallState, ToolCallView, ToolEffect, TranscriptEntry,
 };
 
 use super::{at, id, text};
@@ -78,6 +78,63 @@ pub(super) fn pending(call: &mut ToolCallView, approval: ApprovalId, offers: Vec
     });
 }
 
+/// The change the demo's waiting write proposes.
+const PROPOSED: &str = "\
+--- a/crates/binaries/gui/src/palette/mod.rs
++++ b/crates/binaries/gui/src/palette/mod.rs
+@@ -1,3 +1,4 @@
+-//! The palette.
++//! The command palette: every command, found by typing part of its name.
++#![forbid(unsafe_code)]
+\x20
+ use iced::widget::{column, text_input};
+@@ -41,3 +42,2 @@
+     let shown = matches(&self.query, commands);
+-    // Old commands were listed twice.
+     column![input, list(shown)].into()
+";
+
+/// Shows the sample change on the card that waits for it; nothing can read it here.
+pub(crate) fn show_sample(app: &mut crate::app::App) {
+    let Some(session) = app.active else {
+        return;
+    };
+    for key in app.shown_approvals(session) {
+        let call = app.approval_call(key);
+        let diff = call
+            .and_then(|call| call.approval.as_ref()?.proposed_diff.clone())
+            .filter(|diff| diff.blob.digest == BlobDigest::of(PROPOSED.as_bytes()));
+        if let Some(diff) = diff {
+            app.approvals.show_sample(key, &diff, PROPOSED);
+        }
+    }
+}
+
+/// The stored summary of `text`, a diff of the file at `path`.
+pub(crate) fn stored(
+    path: &str,
+    change: FileChange,
+    text: &str,
+    (insertions, deletions): (u32, u32),
+) -> DiffSummaryView {
+    DiffSummaryView {
+        blob: BlobRefView {
+            digest: BlobDigest::of(text.as_bytes()),
+            size: text.len() as u64,
+            media_type: "text/plain".into(),
+        },
+        files: vec![DiffFileView {
+            path: path.into(),
+            change,
+            insertions,
+            deletions,
+        }],
+        files_total: 1,
+        insertions,
+        deletions,
+    }
+}
+
 /// A running test command and a write waiting for approval.
 pub(super) fn live_tools() -> Result<Vec<TranscriptEntry>, Error> {
     let output = LiveOutput {
@@ -125,6 +182,10 @@ pub(super) fn live_tools() -> Result<Vec<TranscriptEntry>, Error> {
             rule(RuleMatcher::Any),
         ],
     );
+    if let Some(approval) = &mut waiting.approval {
+        let diff = stored(path, FileChange::Modified, PROPOSED, (2, 2));
+        approval.proposed_diff = Some(diff);
+    }
     Ok(vec![
         TranscriptEntry::Tool(Box::new(running)),
         TranscriptEntry::Tool(Box::new(waiting)),

@@ -120,11 +120,13 @@ pub(crate) fn pending_approval(
         count(index.saturating_add(1)),
         count(view.pending_approval_index.len()),
     );
+    let read = read.filter(|read| read.approval() == approval.id);
+    if let Some(change) = read.and_then(ArgsRead::change) {
+        request = request.with_change(change.clone());
+    }
     let known = match &call.args {
         ContentView::Inline(text) => Some(Known::Exact(text)),
-        ContentView::Blob { .. } => read
-            .filter(|read| read.approval() == approval.id)
-            .map(ArgsRead::known),
+        ContentView::Blob { .. } => read.and_then(ArgsRead::known),
     };
     request = match known {
         Some(Known::Exact(text)) if text.len() <= MAX_SHOWN_ARGS => {

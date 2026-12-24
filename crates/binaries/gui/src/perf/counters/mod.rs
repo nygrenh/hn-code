@@ -15,6 +15,8 @@ pub(crate) struct Counters {
     /// Transcript rows constructed.
     pub(crate) rows_built: u64,
     pub(crate) approval_cards: u64,
+    /// Lines of stored changes laid out on approval cards.
+    pub(crate) diff_rows: u64,
     /// Script calls listed: chips and history rows.
     pub(crate) script_rows: u64,
     pub(crate) panes_built: u64,
@@ -50,6 +52,7 @@ impl Counters {
             prepared_misses: self.prepared_misses.saturating_sub(earlier.prepared_misses),
             rows_built: self.rows_built.saturating_sub(earlier.rows_built),
             approval_cards: self.approval_cards.saturating_sub(earlier.approval_cards),
+            diff_rows: self.diff_rows.saturating_sub(earlier.diff_rows),
             script_rows: self.script_rows.saturating_sub(earlier.script_rows),
             panes_built: self.panes_built.saturating_sub(earlier.panes_built),
             snapshots_applied: self

@@ -5,7 +5,7 @@ use protocol::{Decision, RuleMatcher};
 
 use crate::common::Env;
 use crate::fake::{FakeMaster, Options};
-use crate::script::{APPROVAL, LATE_APPROVAL, SESSION, WINNER, long_args};
+use crate::script::{APPROVAL, LATE_APPROVAL, PROPOSED, SESSION, WINNER, long_args};
 
 async fn paired() -> (Env, FakeMaster) {
     let fake = FakeMaster::start(Options::default()).await;
@@ -62,6 +62,52 @@ async fn approvals_mark_a_preview_and_full_reads_the_exact_arguments() {
         .json();
     assert_eq!(full["approvals"][0]["args"], long_args());
     assert_eq!(full["next"], 6, "the next page of the session");
+}
+
+async fn writing(stored: bool) -> (Env, FakeMaster) {
+    let fake = FakeMaster::start(Options {
+        write: Some(stored),
+        ..Options::default()
+    })
+    .await;
+    let env = Env::new();
+    env.pair(&fake).await;
+    (env, fake)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approvals_say_what_a_write_changes_and_full_prints_its_diff() {
+    let (env, _fake) = writing(true).await;
+    let text = env.run(&["approvals"], "").await;
+    let note = "(adds 2 lines, removes 1; --full prints the change)";
+    assert!(text.stdout.contains(note), "{text:?}");
+    assert!(!text.stdout.contains("New aim"), "{text:?}");
+    let full = env.run(&["approvals", "--full"], "").await;
+    assert!(
+        full.stdout.contains("(adds 2 lines, removes 1)"),
+        "{full:?}"
+    );
+    for line in ["\n    -Old aim\n", "\n    +New aim\n", "\n    +[2JMore\n"] {
+        assert!(full.stdout.contains(line), "missing {line:?}: {full:?}");
+    }
+
+    let listed = env.run(&["--json", "approvals"], "").await.json();
+    let diff = &listed["approvals"][0]["proposed_diff"];
+    assert_eq!(diff["insertions"], 2);
+    assert_eq!(diff["files"][0]["path"], "notes.md");
+    assert!(diff["blob"].is_string() && diff["text"].is_null());
+    let full = env.run(&["--json", "approvals", "--full"], "").await.json();
+    assert_eq!(full["approvals"][0]["proposed_diff"]["text"], PROPOSED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_without_a_diff_says_why() {
+    let (env, _fake) = writing(false).await;
+    let text = env.run(&["approvals", "--full"], "").await;
+    let note = "(the change is too large to compare)";
+    assert!(text.stdout.contains(note), "{text:?}");
+    let listed = env.run(&["--json", "approvals"], "").await.json();
+    assert!(listed["approvals"][0]["proposed_diff"].is_null());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -5,9 +5,12 @@ use std::sync::Arc;
 
 use client_state::re_exports::{ApprovalId, BlobDigest, Timestamp, ToolCallId, ToolOrigin};
 use client_state::view::{
-    AheadApproval, AheadView, BlobRefView, ContentView, IntentId, ReadRequest, SessionView,
-    ToolArgsOf, ToolArgsView, ToolCallState, ToolCallView, ToolStatus,
+    AheadApproval, AheadView, BlobChunkView, BlobRefView, ContentView, DiffFileView,
+    DiffSummaryView, FileChange, IntentId, IntentReply, ReadRequest, SessionView, ToolArgsOf,
+    ToolArgsView, ToolCallState, ToolCallView, ToolStatus,
 };
+
+use tui_inline::ChangeState;
 
 use super::transcript::{running, tool_call, view, with_tool};
 use crate::plain::{JsonSink, PlainSink};
@@ -162,12 +165,14 @@ fn exact_arguments_are_read_by_request_id_and_a_failed_read_stays_unavailable() 
     let text = r#"{"command": "cargo test"}"#;
     let call = long_call(text);
     let session = waiting().session;
-    let range = |offset: usize, data: &str| ToolArgsView {
-        of: ToolArgsOf::Approval(approval(2)),
-        digest: BlobDigest::of(text.as_bytes()),
-        offset: offset as u64,
-        total_size: text.len() as u64,
-        data: data.as_bytes().to_vec(),
+    let range = |offset: usize, data: &str| {
+        IntentReply::ToolArgs(ToolArgsView {
+            of: ToolArgsOf::Approval(approval(2)),
+            digest: BlobDigest::of(text.as_bytes()),
+            offset: offset as u64,
+            total_size: text.len() as u64,
+            data: data.as_bytes().to_vec(),
+        })
     };
     let (mut read, next) = ArgsRead::start(session, &call, Some(20)).unwrap();
     assert!(matches!(
@@ -175,25 +180,132 @@ fn exact_arguments_are_read_by_request_id_and_a_failed_read_stays_unavailable() 
         Some(ReadRequest::ReadToolArgs { offset: 0, len: 20, of: ToolArgsOf::Approval(id), .. })
             if id == approval(2)
     ));
-    read.sent(Some(IntentId::new(4)));
+    read.sent(IntentId::new(4));
     assert!(read.waits_for(IntentId::new(4)) && !read.waits_for(IntentId::new(5)));
-    assert_eq!(read.known(), Known::Reading);
+    assert_eq!(read.known(), Some(Known::Reading));
     let (head, tail) = text.split_at(20);
-    let next = read.push(range(0, head));
+    let next = read.push(&range(0, head));
     assert!(matches!(
         next,
         Some(ReadRequest::ReadToolArgs { offset: 20, .. })
     ));
-    assert!(read.push(range(20, tail)).is_none());
-    assert_eq!(read.known(), Known::Exact(text));
+    assert!(read.push(&range(20, tail)).is_none());
+    assert_eq!(read.known(), Some(Known::Exact(text)));
 
     let (mut wrong, _) = ArgsRead::start(session, &call, Some(64)).unwrap();
     let forged = text.replace("test", "nope");
-    assert!(wrong.push(range(0, &forged)).is_none());
-    assert_eq!(wrong.known(), Known::Unavailable, "the digest is checked");
+    assert!(wrong.push(&range(0, &forged)).is_none());
+    assert_eq!(
+        wrong.known(),
+        Some(Known::Unavailable),
+        "the digest is checked"
+    );
     let (offline, next) = ArgsRead::start(session, &call, None).unwrap();
     assert!(next.is_none() && offline.failed());
     assert!(ArgsRead::start(session, &child(2, None), Some(64)).is_none());
+}
+
+const DIFF: &str = "--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+
+/// `call` as a write that proposes `DIFF`.
+fn proposing(mut call: ToolCallView) -> ToolCallView {
+    call.tool = String::from("write");
+    let card = call.approval.as_mut().unwrap();
+    card.tool = String::from("write");
+    card.proposed_diff = Some(DiffSummaryView {
+        blob: BlobRefView {
+            digest: BlobDigest::of(DIFF.as_bytes()),
+            size: DIFF.len() as u64,
+            media_type: String::from("text/plain"),
+        },
+        files: vec![DiffFileView {
+            path: String::from("a.txt"),
+            change: FileChange::Modified,
+            insertions: 1,
+            deletions: 1,
+        }],
+        files_total: 1,
+        insertions: 1,
+        deletions: 1,
+    });
+    call
+}
+
+fn chunk(offset: usize, data: &str) -> IntentReply {
+    IntentReply::BlobChunk(BlobChunkView {
+        digest: BlobDigest::of(DIFF.as_bytes()),
+        offset: offset as u64,
+        total_size: DIFF.len() as u64,
+        data: data.as_bytes().to_vec(),
+        last: offset + data.len() == DIFF.len(),
+    })
+}
+
+#[test]
+fn the_sinks_say_what_a_waiting_write_changes() {
+    let call = proposing(tool_call(false));
+    let view = with_tool(view(&[], running()), call);
+    let lines = PlainSink::new().lines(Some(&view));
+    let note = "(adds 1 line, removes 1; `hn-code approvals --session ";
+    assert!(lines.iter().any(|line| line.contains(note)), "{lines:?}");
+    let records = JsonSink::new().records(&view);
+    let diff = &records
+        .iter()
+        .find(|record| record["type"] == "approval_requested")
+        .unwrap()["proposed_diff"];
+    assert_eq!(diff["files"][0]["path"], "a.txt");
+    assert_eq!(
+        (&diff["insertions"], &diff["deletions"]),
+        (&1.into(), &1.into())
+    );
+}
+
+#[test]
+fn a_proposed_diff_is_read_before_the_arguments_and_instead_of_them() {
+    let session = waiting().session;
+    for call in [child(2, None), long_call(r#"{"path":"a.txt"}"#)] {
+        let (mut read, next) = ArgsRead::start(session, &proposing(call), Some(30)).unwrap();
+        assert!(matches!(
+            next,
+            Some(ReadRequest::ReadBlob { offset: 0, .. })
+        ));
+        assert_eq!(read.change(), Some(&ChangeState::Reading));
+        let (head, tail) = DIFF.split_at(30);
+        let next = read.push(&chunk(0, head));
+        assert!(matches!(
+            next,
+            Some(ReadRequest::ReadBlob { offset: 30, .. })
+        ));
+        assert!(read.push(&chunk(30, tail)).is_none());
+        let Some(ChangeState::Ready(change)) = read.change() else {
+            panic!("the diff is ready");
+        };
+        assert_eq!(change.lines().len(), 2);
+        assert_eq!((read.known(), read.failed()), (None, false));
+    }
+}
+
+#[test]
+fn an_unreadable_diff_makes_way_for_the_arguments() {
+    let session = waiting().session;
+    let text = r#"{"path":"a.txt"}"#;
+    let long = proposing(long_call(text));
+    let (mut read, _) = ArgsRead::start(session, &long, Some(4_096)).unwrap();
+    read.sent(IntentId::new(4));
+    let next = read.push(&chunk(0, &DIFF.replace("new", "bad")));
+    assert!(matches!(next, Some(ReadRequest::ReadToolArgs { .. })));
+    assert!(!read.waits_for(IntentId::new(4)), "a new read follows");
+    assert_eq!(read.change(), Some(&ChangeState::Unreadable));
+    assert_eq!(read.known(), Some(Known::Reading));
+    assert!(read.fail().is_none());
+    assert_eq!(read.known(), Some(Known::Unavailable));
+
+    let inline = proposing(child(2, None));
+    let (mut read, _) = ArgsRead::start(session, &inline, Some(4_096)).unwrap();
+    assert!(read.fail().is_none(), "the arguments are at hand");
+    assert!(read.failed(), "so that a reconnect tries the diff again");
+    let (offline, next) = ArgsRead::start(session, &inline, None).unwrap();
+    assert!(next.is_none() && offline.failed());
 }
 
 #[test]

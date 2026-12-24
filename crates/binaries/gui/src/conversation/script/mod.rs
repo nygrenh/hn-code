@@ -354,6 +354,10 @@ fn details<'a>(
                 .map_or_else(|| Arc::from(text), Arc::clone);
             body = body.push(block(text, "output", RowId::ToolMore(t.id)));
         }
+        let files = result.child_digest.as_ref();
+        if let Some(files) = files.and_then(client_present::file_counts) {
+            body = body.push(crate::ui::para(l, files, Type::Small, p.muted));
+        }
     }
     body.push(calls(cx, t)).into()
 }

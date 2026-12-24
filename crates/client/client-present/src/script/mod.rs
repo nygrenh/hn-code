@@ -6,8 +6,10 @@ use client_state::view::{
     TranscriptEntry, TurnState, json_str_field, json_str_start,
 };
 
+pub use files::file_counts;
 pub use pages::ScriptPages;
 
+mod files;
 mod pages;
 
 /// The source in a script call's complete arguments.

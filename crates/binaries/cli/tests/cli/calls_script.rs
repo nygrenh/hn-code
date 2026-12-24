@@ -8,10 +8,10 @@ use event_records::{
     TurnStarted, UserMessage,
 };
 use protocol::{
-    BlobRefW, ChildCursorW, ChildrenPage, ClientBody, Corr, Effects, Live, ScriptCallW,
-    ScriptCursorW, ScriptsPage, ServerBody, SessionEvents, SessionStatus, SubHead, SubId,
-    Subscribed, ToolArgs, ToolArgsOf, ToolOriginW, ToolStatusW, ToolSubjectW, WireBytes,
-    WireDigest, WireEventHash,
+    BlobRefW, ChildCursorW, ChildDigestW, ChildrenPage, ClientBody, Corr, Effects, FileCountsW,
+    Live, ScriptCallW, ScriptCursorW, ScriptsPage, ServerBody, SessionEvents, SessionStatus,
+    SubHead, SubId, Subscribed, ToolArgs, ToolArgsOf, ToolOriginW, ToolStatusW, ToolSubjectW,
+    WireBytes, WireDigest, WireEventHash,
 };
 
 use crate::fake::{Reply, Shared};
@@ -75,12 +75,41 @@ fn script(n: u8) -> ScriptCallW {
     };
     let mut row = row(script_id(n), origin, "run_script", &args);
     row.requested_seq = 4 + u64::from(n);
+    if n == 0 {
+        row.status = Some(ToolStatusW::OK);
+        row.child_digest = Some(files_digest());
+    }
     row.args = (n == 2).then(|| BlobRefW {
         digest: digest(&args),
         size: args.len() as u64,
         media_type: String::from("application/json"),
     });
     row
+}
+
+/// A script that read three files and changed its scratch folder once, without calls.
+fn files_digest() -> ChildDigestW {
+    ChildDigestW {
+        total: 0,
+        started: 0,
+        statuses: [0; 11],
+        peak_open: 0,
+        undelivered: 0,
+        unconsumed_reads: 0,
+        unreleased_effects: 0,
+        world_changing_started: false,
+        partial_effects: Effects::NONE,
+        groups: Default::default(),
+        notable: Vec::new(),
+        notable_omitted: 0,
+        nonzero_exit: 0,
+        unreleased_first_names: Vec::new(),
+        files: FileCountsW {
+            files_read: 3,
+            scratch_writes: 1,
+            ..FileCountsW::default()
+        },
+    }
 }
 
 fn child(ordinal: u32) -> ScriptCallW {

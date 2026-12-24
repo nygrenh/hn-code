@@ -37,6 +37,8 @@ pub(crate) struct Options {
     pub(crate) live_tools: bool,
     /// List the approval with a preview only; its arguments are read by range.
     pub(crate) long_args: bool,
+    /// List a write whose diff is stored; `false` in it leaves the diff out as too large.
+    pub(crate) write: Option<bool>,
     /// Script a turn that ran scripts, with their calls and stored sources.
     pub(crate) scripts: bool,
     /// The project's command environment at first.
@@ -50,6 +52,7 @@ impl Default for Options {
             outcome: TurnOutcome::Completed,
             live_tools: false,
             long_args: false,
+            write: None,
             scripts: false,
             environment: Environment::default(),
         }

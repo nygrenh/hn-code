@@ -64,7 +64,10 @@ fn a_ready_master_is_asked_for_profiles_and_modes_once_per_connection() {
     let reads: Vec<_> = sent
         .iter()
         .map(|(_, i)| i)
-        .filter(|i| matches!(i, Intent::Read(_)))
+        // The demo's waiting write reads its diff as well.
+        .filter(|i| {
+            matches!(i, Intent::Read(_)) && !matches!(i, Intent::Read(ReadRequest::ReadBlob { .. }))
+        })
         .collect();
     assert_eq!(
         reads,

@@ -6,12 +6,14 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use client_state::re_exports::{SessionId, ToolCallId};
-use client_state::view::{ApprovalDecision, AttentionState, ContentView, Q, ToolCallView};
+use client_state::view::{
+    ApprovalDecision, AttentionState, ContentView, DiffSummaryView, Q, ToolCallView,
+};
 use iced::Task;
 
 use crate::app::{App, Message};
 
-use super::{Exact, Key};
+use super::{Exact, ExactArgs, Key};
 
 /// Approval cards built at once under one script.
 pub(crate) const MAX_SHOWN: usize = 3;
@@ -34,18 +36,39 @@ impl ApprovalsUi {
         self.exact.get(&key)
     }
 
-    /// Why `call` cannot be allowed yet: its complete arguments were not shown.
+    /// Why `call` cannot be allowed yet: its change or complete arguments were not shown.
     pub(super) fn unread(&self, key: Key, call: &ToolCallView) -> Option<&'static str> {
-        if matches!(call.args, ContentView::Inline(_)) {
+        let diff = call
+            .approval
+            .as_ref()
+            .and_then(|a| a.proposed_diff.as_ref());
+        let held = matches!(call.args, ContentView::Inline(_));
+        if held && diff.is_none() {
             return None;
         }
         match self.exact.get(&key) {
             Some(Exact::Ready(_)) => None,
+            // The card shows the inline text in place of the diff.
+            Some(Exact::Failed) if held => None,
             Some(Exact::Failed) => Some(client_present::args_unavailable()),
-            Some(Exact::Reading { .. } | Exact::Parsing) | None => {
-                Some(client_present::fetching_args())
-            }
+            Some(exact) if !exact.awaits_diff() => Some(client_present::fetching_args()),
+            None if diff.is_none() => Some(client_present::fetching_args()),
+            Some(_) | None => Some(client_present::reading_change()),
         }
+    }
+
+    /// Shows the diff `text` on the card of `key` without reading it, for samples.
+    pub(crate) fn show_sample(&mut self, key: Key, summary: &DiffSummaryView, text: &str) {
+        if let Some(exact) = ExactArgs::proposed(summary, text) {
+            self.exact
+                .insert(key, Exact::Ready(std::sync::Arc::new(exact)));
+        }
+    }
+
+    /// Leaves the card of `key` as after a failed read.
+    #[cfg(test)]
+    pub(crate) fn fail_sample(&mut self, key: Key) {
+        self.exact.insert(key, Exact::Failed);
     }
 
     pub(crate) const fn focused(&self) -> Option<Key> {

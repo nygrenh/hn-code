@@ -63,6 +63,9 @@ pub(crate) fn run(options: Options, backend: Option<Backend>) -> Result<(), Erro
         }
         app.gallery = matches!(content, Content::Gallery).then(crate::gallery::Gallery::new);
         std::sync::Arc::make_mut(&mut app.model).label_sessions(clock.offset);
+        if matches!(content, Content::Demo) {
+            demo::show_sample(&mut app);
+        }
         if matches!(content, Content::Live) {
             app.connection.local_data_dir = config::data_dir();
         }

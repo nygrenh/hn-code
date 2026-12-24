@@ -18,7 +18,7 @@ use crate::args::{
 use crate::client::Client;
 use crate::config::Settings;
 
-mod approvals;
+pub(crate) mod approvals;
 mod catalog;
 mod defaults;
 pub(crate) mod devices;

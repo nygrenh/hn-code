@@ -4,8 +4,9 @@ use crate::prelude::*;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ApprovalId, DeviceId, EnvironmentIdentity, SessionId};
 use client_state::view::{
-    AllowRule, ApprovalDecision, ApprovalFilter, ApprovalSummaryView, BlobTextStep, Intent,
-    IntentReply, Mutation, Q, ReadRequest, ToolArgsOf, ToolArgsText, ToolEffect,
+    AllowRule, ApprovalDecision, ApprovalFilter, ApprovalSummaryView, BlobText, BlobTextStep,
+    DiffSummaryView, Intent, IntentReply, Mutation, Q, ReadRequest, ToolArgsOf, ToolArgsText,
+    ToolEffect,
 };
 use serde_json::json;
 
@@ -51,14 +52,17 @@ pub(crate) async fn list(
     if json {
         let rows: Vec<_> = approvals
             .iter()
-            .map(|(approval, full)| output::approval(approval, full.as_deref()))
+            .map(|(approval, full)| output::approval(approval, full))
             .collect();
         output::json_line(&json!({ "approvals": rows, "next": next }))?;
     } else if approvals.is_empty() {
         output::line("no approvals")?;
     } else {
         for (approval, full) in &approvals {
-            output::line(&approval_text(approval, full.as_deref(), own))?;
+            output::line(&approval_text(approval, full, own))?;
+            if let Some(diff) = &full.diff {
+                output::line(&diff_text(diff))?;
+            }
         }
         if let Some(next) = next {
             output::note(&format!("more approvals; continue with --before {next}"))?;
@@ -67,8 +71,17 @@ pub(crate) async fn list(
     Ok(Exit::Success)
 }
 
-/// Approvals, each with its complete arguments when they were read, and where the next page starts.
-type Listed = (Vec<(ApprovalSummaryView, Option<String>)>, Option<u64>);
+/// What `--full` read of one approval.
+#[derive(Debug, Default)]
+pub(crate) struct Full {
+    /// The complete arguments, when the listing holds only a preview.
+    pub(crate) args: Option<String>,
+    /// The diff of the change it proposes.
+    pub(crate) diff: Option<String>,
+}
+
+/// Approvals, each with what was read of it, and where the next page starts.
+type Listed = (Vec<(ApprovalSummaryView, Full)>, Option<u64>);
 
 async fn list_on(
     client: &mut Client,
@@ -82,12 +95,14 @@ async fn list_on(
     };
     let mut rows = Vec::with_capacity(approvals.len());
     for approval in approvals {
-        let text = if full && approval.args.is_some() {
-            Some(exact_args(client, master, &approval).await?)
-        } else {
-            None
-        };
-        rows.push((approval, text));
+        let mut read = Full::default();
+        if full && approval.args.is_some() {
+            read.args = Some(exact_args(client, master, &approval).await?);
+        }
+        if let Some(diff) = approval.proposed_diff.as_ref().filter(|_| full) {
+            read.diff = Some(stored_diff(client, approval.session, diff).await?);
+        }
+        rows.push((approval, read));
     }
     Ok((rows, next))
 }
@@ -121,12 +136,39 @@ async fn exact_args(
     }
 }
 
-fn approval_text(
-    approval: &ApprovalSummaryView,
-    full: Option<&str>,
-    own: Option<DeviceId>,
-) -> String {
-    let args = full.unwrap_or(&approval.args_preview);
+/// Reads the stored diff of one approval, checked against its digest.
+async fn stored_diff(
+    client: &mut Client,
+    session: Q<SessionId>,
+    diff: &DiffSummaryView,
+) -> Result<String, Error> {
+    let invalid = |error| cli_err!(Runtime, "the approval's change could not be read", error);
+    let chunk = super::blob_chunk(client, session.master())?;
+    let mut reader = BlobText::new(session, diff.blob.clone(), chunk).map_err(invalid)?;
+    let mut step = reader.start().map_err(invalid)?;
+    loop {
+        let read = match step {
+            BlobTextStep::Done(text) => return Ok(text),
+            BlobTextStep::Read(read) => read,
+        };
+        let IntentReply::BlobChunk(range) = client.request(Intent::Read(read)).await? else {
+            return Err(unexpected());
+        };
+        step = reader.push(range).map_err(invalid)?;
+    }
+}
+
+/// The diff set in under its approval, without anything a terminal would act on.
+fn diff_text(diff: &str) -> String {
+    let lines: Vec<String> = tui_inline::sanitize(diff)
+        .lines()
+        .map(|line| format!("    {line}").trim_end().to_owned())
+        .collect();
+    lines.join("\n")
+}
+
+fn approval_text(approval: &ApprovalSummaryView, full: &Full, own: Option<DeviceId>) -> String {
+    let args = full.args.as_deref().unwrap_or(&approval.args_preview);
     let mut text = format!(
         "{}  {}  {}  {}: {}{}",
         approval.session.id(),
@@ -136,7 +178,16 @@ fn approval_text(
         args.replace(['\n', '\r'], " "),
         crate::plain::folder_note(&approval.tool, args),
     );
-    if full.is_none() && approval.args.is_some() {
+    let hint = if full.diff.is_none() {
+        "; --full prints the change"
+    } else {
+        ""
+    };
+    let diff = approval.proposed_diff.as_ref();
+    if let Some(note) = crate::plain::change_note(&approval.tool, diff, hint) {
+        text.push_str(&format!("  ({note})"));
+    }
+    if full.args.is_none() && approval.args.is_some() {
         text.push_str(&format!(
             "  ({}; --full prints them all)",
             client_present::incomplete_args().to_lowercase()

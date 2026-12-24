@@ -18,6 +18,7 @@ use crate::approvals::{Answer, ApprovalMsg, Key, MAX_REASON, resolved_text};
 use super::{connected, pending_approval};
 
 mod badge;
+mod change;
 mod rule;
 mod script;
 

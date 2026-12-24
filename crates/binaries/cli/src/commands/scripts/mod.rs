@@ -261,7 +261,11 @@ fn script_text(row: &ScriptRowView, known: bool) -> String {
     let title = client_present::title_in(&row.args_preview);
     let mut text = format!("{}  {}  {}", row.call_id, state_text(row), one_line(&title));
     if let Some(digest) = &row.child_digest {
-        text.push_str(&format!("  ({})", client_present::call_count(digest.total)));
+        text.push_str(&format!("  ({}", client_present::call_count(digest.total)));
+        if let Some(files) = client_present::file_counts(digest) {
+            text.push_str(&format!(", {}", files.to_lowercase()));
+        }
+        text.push(')');
     }
     if !known {
         text.push_str(&format!("  ({}; --full prints it all)", bytes(row)));
@@ -307,6 +311,7 @@ fn row_json(row: &ScriptRowView) -> Value {
         "effects": row.partial_effects.wire_name(),
         "summary": row.summary,
         "calls": row.child_digest.as_ref().map(|digest| digest.total),
+        "files": row.child_digest.as_ref().map(output::files),
         "requested_seq": row.requested_seq,
     })
 }

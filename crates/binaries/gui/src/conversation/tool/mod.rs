@@ -146,7 +146,16 @@ pub(super) fn approval_card<'a>(
         session: cx.session,
         row: RowId::ToolMore(t.id),
     };
-    let lines = change(t);
+    // The stored diff takes the place of the new text, unless it could not be read.
+    let failed = matches!(
+        cx.approvals.exact((cx.session, a.id)),
+        Some(approvals::Exact::Failed)
+    );
+    let lines = if a.proposed_diff.is_none() || failed {
+        change(t)
+    } else {
+        Vec::new()
+    };
     let preview = (!lines.is_empty()).then(|| {
         let view = DiffView::new(&lines);
         let view = if cx.toggled.contains(&more) {

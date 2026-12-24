@@ -16,6 +16,7 @@ use crate::perf::Counters;
 use crate::persist::UiState;
 
 mod bench;
+mod change;
 mod degrade;
 mod gather;
 mod keys;
@@ -63,7 +64,8 @@ impl Rig {
         let model = stress(spec).expect("stress model");
         let mut preparer = Preparer::default();
         preparer.prepare(&model);
-        let app = App::new(model, state, true, None);
+        let mut app = App::new(model, state, true, None);
+        crate::demo::show_sample(&mut app);
         Self {
             app,
             preparer,
