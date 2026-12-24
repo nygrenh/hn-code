@@ -47,7 +47,7 @@ impl MasterState {
         match body {
             ServerBody::WireError(error) => self.on_rpc_error(ctx, pending, &error),
             body if header.kind == pending.expected => {
-                if pending.script_read.is_some_and(|read| {
+                if pending.bound.is_some_and(|read| {
                     !read.matches(&body)
                         || self
                             .sessions

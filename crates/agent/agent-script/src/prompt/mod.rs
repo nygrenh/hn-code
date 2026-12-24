@@ -33,7 +33,7 @@ run_script runs Python with these rules:
 - Read project files with normal Python: `open(p)`, `Path(p).read_text()` without arguments, `Path.glob`, `os.walk`. Paths start at the project root. Do not start Python with `run_command` only to read files.
 - Change project files with `Path(p).write_text(text)` or `tools.edit`. `write_text` creates missing folders. `open(p, "w")` works only in `SCRATCH`.
 - `SCRATCH` is a private folder for temporary files, helper scripts and downloads. Commands reach it as `$HN_CODE_SCRATCH`. Commands that use it usually need approval.
-- Files, also those in `SCRATCH`, can be written only in the mode "Do the work".
+- The mode decides what can be written: in "Do the work" project files and `SCRATCH`, in "Plan first" only `SCRATCH`, in "Answer questions" nothing.
 - Listings include git-ignored files; `tools.find_files` skips them.
 "#;
 

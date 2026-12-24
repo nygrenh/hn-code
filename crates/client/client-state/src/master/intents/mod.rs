@@ -166,10 +166,11 @@ impl MasterState {
             return;
         }
         let deadline = match read {
-            ReadRequest::ReadBlob { .. } | ReadRequest::ReadToolArgs { .. } => {
-                ctx.config.blob_deadline
-            }
+            ReadRequest::ReadBlob { .. }
+            | ReadRequest::ReadToolArgs { .. }
+            | ReadRequest::ReadScratch { .. } => ctx.config.blob_deadline,
             ReadRequest::ReadChildren { .. }
+            | ReadRequest::ListScratch { .. }
             | ReadRequest::ReadScripts { .. }
             | ReadRequest::ListProjects { .. }
             | ReadRequest::ListSessions { .. }

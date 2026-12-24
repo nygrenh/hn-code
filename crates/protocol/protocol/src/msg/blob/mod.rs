@@ -11,17 +11,7 @@ use crate::types::{
     BlobRefW, End, MAX_BLOB_CHUNK_POSTCARD, MAX_FILE_NAME, MAX_MEDIA_TYPE, MAX_UPLOAD, Present,
     WireBytes, WireDigest,
 };
-use crate::validate::{BoundReason, bound, opt_text, range, text};
-
-fn chunk(field: &'static str, data: &WireBytes, min: usize) -> Result<(), Error> {
-    if data.len() < min {
-        return Err(bound(field, BoundReason::TooShort));
-    }
-    if data.len() > MAX_BLOB_CHUNK_POSTCARD {
-        return Err(bound(field, BoundReason::TooLong));
-    }
-    Ok(())
-}
+use crate::validate::{bytes, opt_text, range, text};
 
 /// Reads a range of a session-referenced blob (0x0901).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -61,7 +51,7 @@ pub struct BlobChunk {
 
 impl Validate for BlobChunk {
     fn validate(&self) -> Result<(), Error> {
-        chunk("data", &self.data, 0)
+        bytes("data", &self.data, 0, MAX_BLOB_CHUNK_POSTCARD)
     }
 }
 
@@ -117,7 +107,7 @@ pub struct PutBlobChunk {
 
 impl Validate for PutBlobChunk {
     fn validate(&self) -> Result<(), Error> {
-        chunk("data", &self.data, 1)
+        bytes("data", &self.data, 1, MAX_BLOB_CHUNK_POSTCARD)
     }
 }
 

@@ -76,6 +76,7 @@ pub struct FilesStart {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum FileAccess {
     ReadOnly,
+    ScratchOnly,
     ReadWrite,
 }
 

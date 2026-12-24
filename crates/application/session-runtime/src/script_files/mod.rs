@@ -294,7 +294,7 @@ impl ScriptFiles for SessionFiles {
     ) -> BoxFuture<'a, Result<FileReply, FileError>> {
         Box::pin(async move {
             let changes = matches!(request, FileRequest::Change(_));
-            if changes && self.access.folders.access != FileAccess::ReadWrite {
+            if changes && self.access.folders.access == FileAccess::ReadOnly {
                 return Err(text::read_only());
             }
             let (reply, counted) = self.run(request, cancellation).await?;

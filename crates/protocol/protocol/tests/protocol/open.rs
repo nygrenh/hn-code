@@ -210,6 +210,7 @@ fn precondition_current_round_trips_every_tag() {
         PreconditionCurrent::LeafMoved,
         PreconditionCurrent::TurnRunning,
         PreconditionCurrent::LaneNotEmpty,
+        PreconditionCurrent::FileChanged,
     ];
     for (index, current) in all.into_iter().enumerate() {
         let open = current.to_open().expect("encode");

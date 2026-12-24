@@ -167,7 +167,11 @@ fn bounded_key(query: &ReadRequest) -> bool {
             .is_none_or(|cursor| cursor.0.len() <= protocol::MAX_PAGE_TOKEN)
     };
     match query {
-        ReadRequest::ReadBlob { .. } | ReadRequest::ReadToolArgs { .. } => false,
+        // A folder's page and a file's part are out of date soon, and paths may be long.
+        ReadRequest::ReadBlob { .. }
+        | ReadRequest::ReadToolArgs { .. }
+        | ReadRequest::ListScratch { .. }
+        | ReadRequest::ReadScratch { .. } => false,
         ReadRequest::ReadChildren { .. } | ReadRequest::ReadScripts { .. } => true,
         ReadRequest::ListSessions { after, .. } => cursor_fits(after),
         ReadRequest::SearchSessions { query, .. } => query.len() <= protocol::MAX_TITLE,

@@ -55,7 +55,7 @@ def shape(value: object, /) -> str: ...  # fields, types, kinds of lines and odd
 def store(key: str, value: object, /) -> None: ...  # kept for later scripts if this script succeeds
 def load(key: str, /) -> Any: ...  # None when absent
 def delete(key: str, /) -> None: ...
-def propose_plan(title: str, plan: str, /) -> None: ...  # only in Plan first mode; one per script; plan at most 24576 bytes; replaces your earlier plan
+def propose_plan(title: str, plan: str | Path, /) -> None: ...  # only in Plan first mode; plan is the text or a file in SCRATCH, at most 24576 bytes; one per script; replaces your earlier plan
 def describe_tool(name: str, /) -> str: ...
 "#;
 

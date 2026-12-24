@@ -243,6 +243,15 @@ view_code!(
     }
 );
 view_code!(
+    /// What a scratch entry is.
+    ScratchKind {
+        File = 1 => "file",
+        Folder = 2 => "folder",
+        Link = 3 => "link",
+        Other = 4 => "other",
+    }
+);
+view_code!(
     /// What an RPC found missing.
     NotFoundEntity {
         Session = 1 => "session",

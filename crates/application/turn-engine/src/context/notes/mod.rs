@@ -22,10 +22,13 @@ pub(super) const fn mode_note(mode: Mode) -> &'static str {
         }
         Mode::Plan => {
             "[Note from the system: the mode is now \"Plan first\". Investigate with read-only \
-             tools. Changes to files and commands are refused. When you know enough, call \
-             propose_plan(title, plan) once, alone in its script, then end your answer with one or \
-             two sentences. The plan may be at most 24576 bytes. Do not repeat the plan in the \
-             answer, and do not ask for permission to start; the user decides in the app.\n\
+             tools. Commands and changes to project files are refused; you may write in SCRATCH. \
+             When you know enough, call propose_plan(title, plan) once, alone in its script, then \
+             end your answer with one or two sentences. The plan is the text or the Path of a file \
+             in SCRATCH, at most 24576 bytes. You can draft it there and edit it; what you propose \
+             is a copy, so propose again after later edits. A plan can refer to other files in \
+             SCRATCH by path. Do not repeat the plan in the answer, and do not ask for permission \
+             to start; the user decides in the app.\n\
              A good plan lets someone else do the work without asking you: the goal, the changes \
              and where they go, the order, how to check the result, and what you assumed. Facts \
              you can look up are not questions. If a choice is really the user's, ask it instead \

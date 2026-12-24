@@ -28,9 +28,9 @@ pub use codes::{
     LocalModelListStatus, Modality, Mode, ModelParam, NotFoundEntity, OutputStream, PageReset,
     ParameterPolicy, Permission, PlanOutcome, PlanStart, PolicyDecision, ProviderKind,
     Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
-    ReasoningVisibility, Retention, RpcCode, SessionStatus, SortBy, SortPartition, TitleSource,
-    TokenBasis, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, UsageLevel,
-    WindowSource, WorkspaceOutcome,
+    ReasoningVisibility, Retention, RpcCode, ScratchKind, SessionStatus, SortBy, SortPartition,
+    TitleSource, TokenBasis, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase,
+    UsageLevel, WindowSource, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket, VersionSkew,
@@ -87,7 +87,11 @@ pub use tool::{
 pub use usage::{ContextUsage, SummaryHold, UsageFreshness, UsageParts, UsageWindow};
 pub use work::{AttentionSummary, WorkStatus};
 
-pub use protocol::MAX_SCRIPT_PAGE_BYTES;
+pub use protocol::{MAX_SCRATCH_ENTRIES, MAX_SCRIPT_PAGE_BYTES};
+pub use scratch::{
+    MAX_SCRATCH_RESTARTS, ScratchChunkView, ScratchContents, ScratchCursor, ScratchEntryView,
+    ScratchFile, ScratchFileStep, ScratchName, ScratchPageView, ScratchProblem, ScratchStamp,
+};
 pub use script::{
     ChildCursor, ScriptCursor, ScriptPageView, ScriptRowView, ToolArgsOf, ToolArgsText,
     ToolArgsView, subject_text,
@@ -112,6 +116,7 @@ mod plan;
 mod queue;
 mod requests;
 mod rule;
+mod scratch;
 mod script;
 mod session;
 mod tool;

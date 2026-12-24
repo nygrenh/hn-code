@@ -16,7 +16,7 @@
 //! kind), `StaleRevision` (a project edit against an older revision; carries the current
 //! one), `Session` (a session actor kind), `SessionStore`, `KeyStore`, `Provider`
 //! (a provider factory failure), `Environment` (why a captured environment cannot be
-//! used), `ModelCatalogUnavailable` (no model catalogue for a
+//! used), `Scratch` (why a scratch path cannot be read), `ModelCatalogUnavailable` (no model catalogue for a
 //! provider kind) and `Internal`.
 #![forbid(unsafe_code)]
 
@@ -43,6 +43,7 @@ error_base::define_error!(
         MissingActiveSecret,
         Provider,
         Environment { problem: exec::EnvironmentProblem },
+        Scratch { problem: ScratchProblem },
         ModelCatalogUnavailable,
         Internal
     }
@@ -72,8 +73,8 @@ pub use ports::{
 };
 pub use projects::{RepoPathProblem, expand_home};
 pub use runtime::{
-    ApprovalListing, ArgsRead, ListedApproval, MasterRuntime, OfferedTool, SessionQueueFeed,
-    SessionReadout, SessionSubscription,
+    ApprovalListing, ArgsRead, ListedApproval, MasterRuntime, OfferedTool, ScratchPart,
+    ScratchProblem, ScratchRange, SessionQueueFeed, SessionReadout, SessionSubscription,
 };
 
 mod attention;

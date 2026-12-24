@@ -6,7 +6,8 @@
 use crate::prelude::*;
 
 use agent::{
-    FilePlace, FileReply, FileRequest, ScratchChange, ScriptFiles, re_exports::ScratchPath,
+    FileAccess, FilePlace, FileReply, FileRequest, ScratchChange, ScriptFiles,
+    re_exports::ScratchPath,
 };
 use frame_protocol::{
     FileData, FileFailure, FileKind, FilePath, FileRequest as Asked, FileValue, OpenMode,
@@ -21,7 +22,10 @@ pub(super) fn plan(files: &dyn ScriptFiles, request: Asked) -> Result<Plan, File
         Asked::Write { path, data } => {
             let Named { place, text } = create(files, &path)?;
             match place {
-                FilePlace::Project(_) => Ok(Plan::Write { path: text, data }),
+                FilePlace::Project(_) => {
+                    project_writable(files)?;
+                    Ok(Plan::Write { path: text, data })
+                }
                 FilePlace::Scratch(path) => {
                     let data = content(data);
                     scratch(ScratchChange::Write { path, data }, text, whole)
@@ -30,13 +34,13 @@ pub(super) fn plan(files: &dyn ScriptFiles, request: Asked) -> Result<Plan, File
         }
         Asked::Append { path, data } => {
             let Named { place, text } = create(files, &path)?;
-            let path = only_scratch(place, || text::append(&text))?;
+            let path = only_scratch(files, place, || text::append(&text))?;
             let data = content(data);
             scratch(ScratchChange::Append { path, data }, text, whole)
         }
         Asked::WriteAt { path, offset, data } => {
             let Named { place, text } = find(files, &path)?;
-            let path = only_scratch(place, || text::open_for_writing(&text))?;
+            let path = only_scratch(files, place, || text::open_for_writing(&text))?;
             let data = content(data);
             scratch(ScratchChange::WriteAt { path, offset, data }, text, whole)
         }
@@ -44,10 +48,10 @@ pub(super) fn plan(files: &dyn ScriptFiles, request: Asked) -> Result<Plan, File
             let Named { place, text } = create(files, &path)?;
             let data = agent::FileData::Text(String::new());
             let change = if mode == OpenMode::Append {
-                let path = only_scratch(place, || text::append(&text))?;
+                let path = only_scratch(files, place, || text::append(&text))?;
                 ScratchChange::Append { path, data }
             } else {
-                let path = only_scratch(place, || text::open_for_writing(&text))?;
+                let path = only_scratch(files, place, || text::open_for_writing(&text))?;
                 ScratchChange::Write { path, data }
             };
             scratch(change, text, done)
@@ -60,9 +64,13 @@ pub(super) fn plan(files: &dyn ScriptFiles, request: Asked) -> Result<Plan, File
             let Named { place, text } = create(files, &path)?;
             // Code that makes sure of a folder may go on when it is there; nothing changes.
             if exist_ok && matches!(place, FilePlace::Project(_)) {
-                return ask(stat(place), text, folder_exists);
+                let finish = match project_writable(files) {
+                    Ok(()) => folder_exists,
+                    Err(_refusal) => folder_exists_already,
+                };
+                return ask(stat(place), text, finish);
             }
-            let path = only_scratch(place, || text::make_folder(&text))?;
+            let path = only_scratch(files, place, || text::make_folder(&text))?;
             let change = ScratchChange::MakeFolder {
                 path,
                 parents,
@@ -72,12 +80,12 @@ pub(super) fn plan(files: &dyn ScriptFiles, request: Asked) -> Result<Plan, File
         }
         Asked::Unlink { path } => {
             let Named { place, text } = find(files, &path)?;
-            let path = only_scratch(place, text::remove)?;
+            let path = only_scratch(files, place, text::remove)?;
             scratch(ScratchChange::RemoveFile { path }, text, whole)
         }
         Asked::Rmdir { path } => {
             let Named { place, text } = find(files, &path)?;
-            let path = only_scratch(place, text::remove)?;
+            let path = only_scratch(files, place, text::remove)?;
             scratch(ScratchChange::RemoveFolder { path }, text, whole)
         }
         Asked::Rename { from, to } => {
@@ -87,8 +95,10 @@ pub(super) fn plan(files: &dyn ScriptFiles, request: Asked) -> Result<Plan, File
                     let change = ScratchChange::Rename { from: at, to };
                     scratch(change, from.text, whole)
                 }
-                (FilePlace::Project(_), FilePlace::Project(_)) => Err(text::remove()),
-                _ => Err(text::move_between()),
+                (FilePlace::Project(_), FilePlace::Project(_)) => {
+                    project_writable(files).and(Err(text::remove()))
+                }
+                _ => project_writable(files).and(Err(text::move_between())),
             }
         }
         Asked::Read { .. }
@@ -103,18 +113,28 @@ pub(super) fn plan(files: &dyn ScriptFiles, request: Asked) -> Result<Plan, File
 fn create(files: &dyn ScriptFiles, path: &FilePath) -> Result<Named, FileFailure> {
     let named = find(files, path)?;
     if named.text.contains(REPLACEMENT) {
-        return Err(text::not_utf8_name(&named.text));
+        return Err(text::not_utf8_name(&named.text, files.folders().access));
     }
     Ok(named)
 }
 
+/// Refuses to change the project where only scratch may change.
+fn project_writable(files: &dyn ScriptFiles) -> Result<(), FileFailure> {
+    match files.folders().access {
+        FileAccess::ReadWrite => Ok(()),
+        FileAccess::ScratchOnly => Err(text::only_scratch()),
+        FileAccess::ReadOnly => Err(text::read_only()),
+    }
+}
+
 fn only_scratch(
+    files: &dyn ScriptFiles,
     place: FilePlace,
     refusal: impl FnOnce() -> FileFailure,
 ) -> Result<ScratchPath, FileFailure> {
     match place {
         FilePlace::Scratch(path) => Ok(path),
-        FilePlace::Project(_) => Err(refusal()),
+        FilePlace::Project(_) => project_writable(files).and(Err(refusal())),
     }
 }
 
@@ -135,8 +155,17 @@ fn done(reply: Result<FileReply, FileFailure>, _path: &str) -> Answer {
 }
 
 fn folder_exists(reply: Result<FileReply, FileFailure>, path: &str) -> Answer {
+    is_folder(reply, path).ok_or_else(|| text::make_folder(path))
+}
+
+/// As [`folder_exists`] where only scratch may change.
+fn folder_exists_already(reply: Result<FileReply, FileFailure>, path: &str) -> Answer {
+    is_folder(reply, path).ok_or_else(text::only_scratch)
+}
+
+fn is_folder(reply: Result<FileReply, FileFailure>, path: &str) -> Option<FileValue> {
     match whole(reply, path) {
-        Ok(FileValue::Stat(stat)) if stat.kind == FileKind::Folder => Ok(FileValue::Done),
-        _ => Err(text::make_folder(path)),
+        Ok(FileValue::Stat(stat)) if stat.kind == FileKind::Folder => Some(FileValue::Done),
+        _ => None,
     }
 }

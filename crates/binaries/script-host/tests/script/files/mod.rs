@@ -183,7 +183,7 @@ async fn a_name_that_is_not_utf8_cannot_be_used_silently() {
 }
 
 #[tokio::test]
-async fn reading_works_and_writing_does_not_in_a_read_only_mode() {
+async fn reading_works_and_writing_does_not_where_nothing_may_change() {
     let engine = over(World::new(&[("a", text("x")), ("/data/scratch/b", text("y"))]).read_only());
     for expression in [
         "Path('a').write_text('z')",
@@ -202,11 +202,71 @@ async fn reading_works_and_writing_does_not_in_a_read_only_mode() {
         assert_eq!(outcome.status(), &ToolStatus::Ok, "{outcome:?}");
         let said = std::mem::take(&mut *engine.output.lock().unwrap());
         assert_eq!(
-            said, "xy\nfiles cannot be written in ask or plan mode.\n",
+            said,
+            "xy\nfiles, also those in SCRATCH, cannot be changed in \"Answer questions\" mode.\n",
             "{expression}"
         );
     }
     assert!(engine.started().is_empty());
+}
+
+#[tokio::test]
+async fn only_scratch_changes_where_a_plan_is_made() {
+    let nodes = [("a", text("x")), ("/data/scratch/b", text("y"))];
+    let engine = over(World::new(&nodes).scratch_only());
+    let refusal = "PermissionError project files cannot be changed in \"Plan first\" mode. Write \
+                   in SCRATCH instead.\n";
+    for expression in [
+        "Path('a').write_text('z')",
+        "Path('a').write_bytes(b'\\xff')",
+        "open('a', 'w')",
+        "open('a', 'a')",
+        "Path('a').unlink()",
+        "Path('d').mkdir()",
+        "Path('d').mkdir(exist_ok=True)",
+        "Path('a').rename('b')",
+        "Path('a').rename(SCRATCH / 'a')",
+        "(SCRATCH / 'b').rename('b')",
+    ] {
+        let code = format!(
+            "from pathlib import Path\ntry:\n    {expression}\nexcept OSError as error:\n    \
+             print(type(error).__name__, error)"
+        );
+        let outcome = run_allowed(&engine, &code, Default::default(), read_only()).await;
+        assert_eq!(outcome.status(), &ToolStatus::Ok, "{outcome:?}");
+        let said = std::mem::take(&mut *engine.output.lock().unwrap());
+        assert_eq!(said, refusal, "{expression}");
+    }
+    assert!(engine.started().is_empty());
+    let code = r#"
+(SCRATCH / "notes").mkdir()
+plan = SCRATCH / "notes/plan.md"
+plan.write_text("draft")
+with open(plan, "a") as file:
+    file.write(" two")
+plan.rename(SCRATCH / "plan.md")
+(SCRATCH / "b").unlink()
+print((SCRATCH / "plan.md").read_text())
+"#;
+    let outcome = run_allowed(&engine, code, Default::default(), read_only()).await;
+    assert_eq!(outcome.status(), &ToolStatus::Ok, "{outcome:?}");
+    assert_eq!(engine.printed(), "draft two\n");
+    assert_eq!(world(&engine).node("/work/app/a"), Some(text("x")));
+}
+
+/// No mode's text sends the model to commands that the mode refuses.
+#[tokio::test]
+async fn commands_are_suggested_only_where_they_run() {
+    let code = "try:\n    open('caf\\ufffd.txt')\nexcept OSError as error:\n    print(error)";
+    for (world, suggested) in [
+        (World::new(&[]), true),
+        (World::new(&[]).scratch_only(), false),
+        (World::new(&[]).read_only(), false),
+    ] {
+        let said = printed(&over(world), code).await;
+        assert!(said.contains("bytes that are not UTF-8"), "{said}");
+        assert_eq!(said.contains("run_command"), suggested, "{said}");
+    }
 }
 
 #[tokio::test]

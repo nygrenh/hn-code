@@ -7,7 +7,7 @@
 //! - [`ScratchFolder`] is the session's own folder, which scripts may change directly.
 //!
 //! Error kinds: `InvalidRequest{field}`, `NotARepository`, `NotFound`, `Exists`,
-//! `IsDirectory`, `NotDirectory`, `PathEscape`, `TooLarge{limit}`, `Git`, `Io`, `Timeout`, `Cancelled`, `Internal`.
+//! `IsDirectory`, `NotDirectory`, `PathEscape`, `TooLarge{limit}`, `Changed`, `Git`, `Io`, `Timeout`, `Cancelled`, `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -22,6 +22,7 @@ error_base::define_error!(
         NotDirectory,
         PathEscape,
         TooLarge { limit: u64 },
+        Changed,
         Git,
         Io,
         Timeout,
@@ -33,8 +34,9 @@ error_base::define_error!(
 pub use control::OperationControl;
 pub use files::{
     EntryInfo, EntryKind, FileLimits, FileRead, FileStamp, IgnoredFiles, Links, Listing,
-    LocalWorkspaceHandle, ReadWindow, ScratchFolder, ScratchPath, Tree, TreeEntry, TreeFolder,
-    TreeLimits, WalkLimits, WorkspaceHandle, WorkspacePath, free_bytes,
+    LocalWorkspaceHandle, ReadWindow, ScratchEntry, ScratchFolder, ScratchListing, ScratchPath,
+    Tree, TreeEntry, TreeFolder, TreeLimits, WalkLimits, WorkspaceHandle, WorkspacePath,
+    free_bytes,
 };
 pub use location::RepositoryPath;
 pub use port::{ChangeKind, ChangeTracker, ChangedFile, Changes, Snapshot, TrackRequest};

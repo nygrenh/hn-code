@@ -360,6 +360,30 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
                 after: cursor.after,
             }),
         }),
+        ReadRequest::ListScratch {
+            session,
+            path,
+            after,
+            limit,
+        } => ClientBody::ListScratch(protocol::ListScratch {
+            session_id: *session.id(),
+            path,
+            after: after.map(super::scratch::cursor),
+            limit,
+        }),
+        ReadRequest::ReadScratch {
+            session,
+            path,
+            offset,
+            len,
+            stamp,
+        } => ClientBody::ReadScratch(protocol::ReadScratch {
+            session_id: *session.id(),
+            path,
+            offset,
+            len,
+            stamp: stamp.map(|stamp| WireDigest::from_bytes(stamp.0.into_bytes())),
+        }),
         ReadRequest::ReadToolArgs {
             session,
             of,

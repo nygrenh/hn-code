@@ -145,8 +145,7 @@ fn encoded(value: &Value) -> Result<Vec<u8>, agent::Error> {
 /// A cap error with the limit, the measured size and what to do instead.
 fn over(what: &str, actual: usize, limit: usize) -> agent::Error {
     invalid(format!(
-        "{what} is {actual} bytes, over the {limit} byte limit; store a smaller summary \
-         or write a workspace file"
+        "{what} is {actual} bytes, over the {limit} byte limit; store a smaller summary"
     ))
 }
 
@@ -279,7 +278,7 @@ mod tests {
         let before = manifest.size;
         let error = manifest.set(&key("k3"), &value).expect_err("over the cap");
         assert!(error.message().contains(&MAX_BYTES.to_string()), "{error}");
-        assert!(error.message().contains("workspace file"), "{error}");
+        assert!(error.message().contains("smaller summary"), "{error}");
         assert_eq!((manifest.size, manifest.get(&key("k3"))), (before, None));
     }
 

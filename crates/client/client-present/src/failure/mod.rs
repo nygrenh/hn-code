@@ -4,7 +4,7 @@ use crate::prelude::*;
 use client_state::re_exports::MasterId;
 use client_state::view::{
     IntentFailure, IntentStatus, NotFoundEntity, PlanOutcome, PlanRefusal, PreconditionView,
-    RpcCode, RpcFailure, RpcFailureDetail,
+    RpcCode, RpcFailure, RpcFailureDetail, ScratchProblem,
 };
 
 use crate::{approval_state, item_state, plural, session_status};
@@ -81,6 +81,7 @@ fn rpc_failure(problem: &RpcFailure, master: Option<MasterId>) -> Wording {
         RpcFailureDetail::NotFound(entity) => return missing(*entity),
         RpcFailureDetail::Precondition(current) => return precondition(current),
         RpcFailureDetail::Folder(problem) => return crate::folder_problem(*problem),
+        RpcFailureDetail::Scratch(problem) => return scratch_problem(*problem),
         RpcFailureDetail::Field(_) | RpcFailureDetail::None => {}
     }
     let wording = match problem.code {
@@ -126,6 +127,19 @@ fn rpc_failure(problem: &RpcFailure, master: Option<MasterId>) -> Wording {
     } else {
         wording
     }
+}
+
+fn scratch_problem(problem: ScratchProblem) -> Wording {
+    Wording::label(match problem {
+        ScratchProblem::Missing => "The file no longer exists",
+        ScratchProblem::NotFolder => "This is not a folder",
+        ScratchProblem::IsFolder => "This is a folder",
+        ScratchProblem::NotFile => "This is not a regular file",
+        ScratchProblem::Outside => "This leads out of the scratch folder",
+        ScratchProblem::NotUtf8 => "This name cannot be opened",
+        ScratchProblem::Denied => "hn-code is not allowed to read this",
+        ScratchProblem::Changed => "The file keeps changing",
+    })
 }
 
 fn missing(entity: NotFoundEntity) -> Wording {

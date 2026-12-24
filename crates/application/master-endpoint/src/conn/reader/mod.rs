@@ -480,6 +480,8 @@ fn is_read(body: &ClientBody) -> bool {
             | ClientBody::ReadScripts(_)
             | ClientBody::ReadOpenScript(_)
             | ClientBody::ReadBlob(_)
+            | ClientBody::ListScratch(_)
+            | ClientBody::ReadScratch(_)
             | ClientBody::SubscribeSession(_)
             | ClientBody::SubscribeSessionList(_)
             | ClientBody::SubscribeQueue(_)

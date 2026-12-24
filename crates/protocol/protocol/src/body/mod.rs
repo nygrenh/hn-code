@@ -11,7 +11,8 @@ use crate::bootstrap::{Hello, Reject, Welcome};
 use crate::kind::Direction;
 use crate::msg::{
     approval::*, blob::*, catalog::*, connection::*, delta::*, environment::*, error::*, models::*,
-    pairing::*, plan::*, profile::*, push::*, queue::*, script::*, subscribe::*, usage::*, work::*,
+    pairing::*, plan::*, profile::*, push::*, queue::*, scratch::*, script::*, subscribe::*,
+    usage::*, work::*,
 };
 
 /// A DTO that is the body of exactly one kind.
@@ -173,6 +174,8 @@ body_enum!(
         PutBlobChunk,
         PutBlobFinish,
         PutBlobAbort,
+        ListScratch,
+        ReadScratch,
     }
 );
 
@@ -245,6 +248,8 @@ body_enum!(
         PutBlobAck,
         BlobStored,
         PutBlobAborted,
+        ScratchPage,
+        ScratchChunk,
     }
 );
 

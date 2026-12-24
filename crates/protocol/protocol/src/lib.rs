@@ -57,6 +57,7 @@ pub use msg::plan::*;
 pub use msg::profile::*;
 pub use msg::push::*;
 pub use msg::queue::*;
+pub use msg::scratch::*;
 pub use msg::script::*;
 pub use msg::subscribe::*;
 pub use msg::usage::*;

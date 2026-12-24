@@ -64,6 +64,8 @@ tokio = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# A real client for what the CLI does not show.
+client-runtime = { workspace = true }
 httpmock = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { version = "3.27.0", default-features = false }

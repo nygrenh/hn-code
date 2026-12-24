@@ -36,7 +36,13 @@ fn assert_round_trips(body: Body) {
 #[test]
 fn every_maximal_body_round_trips_except_postcard_sized_blob_chunks() {
     for body in all_bodies() {
-        if [BlobChunk::KIND, PutBlobChunk::KIND, ToolArgs::KIND].contains(&body.kind()) {
+        let chunks = [
+            BlobChunk::KIND,
+            PutBlobChunk::KIND,
+            ToolArgs::KIND,
+            ScratchChunk::KIND,
+        ];
+        if chunks.contains(&body.kind()) {
             // A 48 KiB chunk is postcard-only; JSON connections get 32 KiB (R-13).
             let error = JsonCodec
                 .encode(parts(), &body, MAX_BODY)
@@ -75,6 +81,16 @@ fn blob_chunks_at_the_json_limit_round_trip() {
             offset: u64::MAX - MAX_BLOB_CHUNK_JSON as u64,
             total_size: u64::MAX,
             data: WireBytes::new(vec![0xFF; MAX_BLOB_CHUNK_JSON]),
+        })
+        .into(),
+    );
+    assert_round_trips(
+        ServerBody::from(ScratchChunk {
+            offset: u64::MAX,
+            total_size: u64::MAX,
+            stamp: WireDigest::from_bytes([0xFF; 32]),
+            data: WireBytes::new(vec![0xFF; MAX_BLOB_CHUNK_JSON]),
+            end: End::Eof,
         })
         .into(),
     );

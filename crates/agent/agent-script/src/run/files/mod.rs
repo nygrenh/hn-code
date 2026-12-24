@@ -58,6 +58,7 @@ pub(super) fn start(files: &dyn ScriptFiles) -> Result<FilesStart, Error> {
         scratch_root: path(&folders.scratch)?,
         access: match folders.access {
             FileAccess::ReadOnly => SeenAccess::ReadOnly,
+            FileAccess::ScratchOnly => SeenAccess::ScratchOnly,
             FileAccess::ReadWrite => SeenAccess::ReadWrite,
         },
     })
@@ -113,7 +114,7 @@ where
         range: SourceRange,
     ) -> Result<(), FileFailure> {
         if !self.catalog.contains(write::NAME) {
-            return Err(text::read_only());
+            return Err(text::no_write_tool());
         }
         let queued = |intent: &Intent| intent.name == RUN_COMMAND;
         if !self.commands.is_empty() || self.intents.queued().any(queued) {

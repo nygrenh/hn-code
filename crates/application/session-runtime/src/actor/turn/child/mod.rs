@@ -54,7 +54,8 @@ impl SessionActor {
         let scratch = project.scratch_dir.clone();
         let access = match running.mode() {
             Mode::Agent => FileAccess::ReadWrite,
-            Mode::Ask | Mode::Plan => FileAccess::ReadOnly,
+            Mode::Plan => FileAccess::ScratchOnly,
+            Mode::Ask => FileAccess::ReadOnly,
         };
         let files = ScriptFileAccess::new(
             Arc::clone(&handle),

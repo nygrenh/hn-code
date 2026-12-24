@@ -19,7 +19,11 @@ use session_runtime::{
 };
 use tokio::sync::mpsc;
 
-use crate::{catalog_actor::CatalogHandle, data_dir::session_db, shared::Shared};
+use crate::{
+    catalog_actor::CatalogHandle,
+    data_dir::{scratch_dir, session_db},
+    shared::Shared,
+};
 
 use super::ActorContext;
 
@@ -219,7 +223,7 @@ async fn project_workspace(
         folder: shared.project_folder(project_id).await?,
         file_limits: shared.config.parts().file_limits,
         tracking_dir: session_dir.join("changes"),
-        scratch_dir: session_dir.join("scratch"),
+        scratch_dir: scratch_dir(session_dir),
         data_dir: shared.dir.root().to_path_buf(),
     };
     Ok((workspace, project_id, archived))

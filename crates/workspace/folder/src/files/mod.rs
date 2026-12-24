@@ -11,11 +11,12 @@ use std::{
 pub use limits::{IgnoredFiles, WalkLimits};
 pub use local::LocalWorkspaceHandle;
 pub use path::WorkspacePath;
-pub use scratch::{ScratchFolder, ScratchPath};
+pub use scratch::{ScratchEntry, ScratchFolder, ScratchListing, ScratchPath};
 pub use space::free_bytes;
 pub use stamp::FileStamp;
 pub use tree::{Tree, TreeEntry, TreeFolder, TreeLimits};
 
+mod beneath;
 mod confined;
 mod limits;
 mod local;

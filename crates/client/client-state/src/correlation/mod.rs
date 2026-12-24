@@ -32,22 +32,42 @@ pub(crate) enum Purpose {
     },
 }
 
-/// Binds a script read to the identity and cursor in its request.
+/// What a reply must agree with: the identity, cursor and bounds in its request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ScriptRead {
+pub(crate) enum BoundRead {
     Children(protocol::ReadChildren),
     Scripts(protocol::ReadScripts),
     Args(protocol::ReadToolArgs),
     Open(protocol::ReadOpenScript),
+    ScratchPage {
+        session: id_base::SessionId,
+        limit: u16,
+    },
+    ScratchChunk {
+        session: id_base::SessionId,
+        offset: u64,
+        len: u32,
+        stamp: Option<protocol::WireDigest>,
+    },
 }
 
-impl ScriptRead {
+impl BoundRead {
     pub(crate) fn from_body(body: &protocol::ClientBody) -> Option<Self> {
         match body {
             protocol::ClientBody::ReadChildren(read) => Some(Self::Children(*read)),
             protocol::ClientBody::ReadScripts(read) => Some(Self::Scripts(*read)),
             protocol::ClientBody::ReadToolArgs(read) => Some(Self::Args(*read)),
             protocol::ClientBody::ReadOpenScript(read) => Some(Self::Open(*read)),
+            protocol::ClientBody::ListScratch(read) => Some(Self::ScratchPage {
+                session: read.session_id,
+                limit: read.limit,
+            }),
+            protocol::ClientBody::ReadScratch(read) => Some(Self::ScratchChunk {
+                session: read.session_id,
+                offset: read.offset,
+                len: read.len,
+                stamp: read.stamp,
+            }),
             _ => None,
         }
     }
@@ -58,6 +78,7 @@ impl ScriptRead {
             Self::Scripts(read) => read.session_id,
             Self::Args(read) => read.session_id,
             Self::Open(read) => read.session_id,
+            Self::ScratchPage { session, .. } | Self::ScratchChunk { session, .. } => session,
         }
     }
 
@@ -93,6 +114,21 @@ impl ScriptRead {
                     && args.offset == read.offset
                     && args.data.len() <= read.len as usize
             }
+            (Self::ScratchPage { limit, .. }, protocol::ServerBody::ScratchPage(page)) => {
+                // A continuation after nothing would repeat the same page forever.
+                page.entries.len() <= usize::from(limit)
+                    && (page.next.is_none() || !page.entries.is_empty())
+            }
+            (
+                Self::ScratchChunk {
+                    offset, len, stamp, ..
+                },
+                protocol::ServerBody::ScratchChunk(chunk),
+            ) => {
+                chunk.offset == offset
+                    && chunk.data.len() <= len as usize
+                    && stamp.is_none_or(|stamp| stamp == chunk.stamp)
+            }
             _ => false,
         }
     }
@@ -104,7 +140,7 @@ pub(crate) struct Pending {
     pub(crate) expected: Kind,
     pub(crate) purpose: Purpose,
     pub(crate) deadline: Instant,
-    pub(crate) script_read: Option<ScriptRead>,
+    pub(crate) bound: Option<BoundRead>,
 }
 
 /// Per-connection correlation table. A `corr` is never reused while in flight.

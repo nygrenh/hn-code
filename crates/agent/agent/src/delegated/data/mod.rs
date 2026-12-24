@@ -243,6 +243,9 @@ pub trait ScriptStore: Send + Sync {
 ///
 /// A script only has it in a mode where the user expects a plan.
 pub trait ScriptProposals: Send + Sync {
+    /// Returns the most bytes of a plan's text.
+    fn max_plan_bytes(&self) -> usize;
+
     /// Buffers a plan; the user sees it once the script succeeded.
     ///
     /// # Errors

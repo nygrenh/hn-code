@@ -19,6 +19,7 @@ pub(crate) mod plan;
 pub(crate) mod profile;
 pub(crate) mod push;
 pub(crate) mod queue;
+pub(crate) mod scratch;
 pub(crate) mod script;
 pub(crate) mod subscribe;
 pub(crate) mod usage;

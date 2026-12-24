@@ -17,6 +17,7 @@ use super::super::devices::{CreatedInvite, DeviceInfoView, InviteInfoView};
 use super::super::environment::{EnvironmentSourceView, ProjectEnvironmentView};
 use super::super::models::{LocalModelsView, ModelPageView, ProbedLocalModelsView};
 use super::super::plan::{PlanRefusal, PlanRespondedView};
+use super::super::scratch::{ScratchChunkView, ScratchPageView, ScratchProblem};
 use super::super::session::Actor;
 use super::mutation::{MutationKind, SessionDefaults};
 use super::{IntentId, PageCursor};
@@ -80,6 +81,10 @@ pub enum IntentReply {
     ProbedLocalModels(Box<ProbedLocalModelsView>),
     /// One blob chunk.
     BlobChunk(BlobChunkView),
+    /// One page of a scratch folder.
+    ScratchPage(ScratchPageView),
+    /// One part of a scratch file.
+    ScratchChunk(ScratchChunkView),
     /// Bounded historical child page.
     Children(crate::view::ScriptPageView<crate::view::ChildCursor>),
     /// Bounded historical script page.
@@ -213,6 +218,8 @@ pub enum RpcFailureDetail {
     Field(String),
     /// Why a folder cannot be a project.
     Folder(FolderProblem),
+    /// Why a scratch path cannot be read.
+    Scratch(ScratchProblem),
     /// What was missing.
     NotFound(NotFoundEntity),
     /// Why a precondition failed.

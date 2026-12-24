@@ -1,4 +1,4 @@
-//! Typed `precondition_failed.current` (`OpenEnum` tags 1-22).
+//! Typed `precondition_failed.current` (`OpenEnum` tags 1-23).
 use crate::prelude::*;
 
 use id_base::ProjectId;
@@ -64,6 +64,8 @@ pub enum PreconditionCurrent {
     TurnRunning,
     /// Other work waits in the turn lane (tag 22).
     LaneNotEmpty,
+    /// The file is not the version that was being read (tag 23).
+    FileChanged,
 }
 
 impl Validate for PreconditionCurrent {
@@ -90,7 +92,8 @@ impl Validate for PreconditionCurrent {
             | Self::PlanSuperseded
             | Self::LeafMoved
             | Self::TurnRunning
-            | Self::LaneNotEmpty => Ok(()),
+            | Self::LaneNotEmpty
+            | Self::FileChanged => Ok(()),
         }
     }
 }
@@ -125,6 +128,7 @@ impl PreconditionCurrent {
             Self::LeafMoved => OpenEnum::pack(20, &()),
             Self::TurnRunning => OpenEnum::pack(21, &()),
             Self::LaneNotEmpty => OpenEnum::pack(22, &()),
+            Self::FileChanged => OpenEnum::pack(23, &()),
         }
     }
 
@@ -163,6 +167,7 @@ impl PreconditionCurrent {
             20 => unit(open, Self::LeafMoved)?,
             21 => unit(open, Self::TurnRunning)?,
             22 => unit(open, Self::LaneNotEmpty)?,
+            23 => unit(open, Self::FileChanged)?,
             _ => return Ok(None),
         }))
     }

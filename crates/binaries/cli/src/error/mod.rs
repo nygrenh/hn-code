@@ -93,6 +93,7 @@ impl Error {
                     RpcFailureDetail::None
                     | RpcFailureDetail::Field(_)
                     | RpcFailureDetail::Folder(_)
+                    | RpcFailureDetail::Scratch(_)
                     | RpcFailureDetail::NotFound(_)
                     | RpcFailureDetail::Precondition(
                         PreconditionView::SessionBusy(_)

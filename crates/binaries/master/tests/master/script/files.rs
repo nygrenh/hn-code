@@ -174,7 +174,7 @@ async fn a_project_write_waits_for_its_approval() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn read_only_modes_read_files_and_write_none() {
+async fn asking_changes_no_file_and_planning_only_scratch() {
     let world = World::new(Defaults::Allow).await;
     let session = world.session("agent").await;
     fs::write(world.repo.join("a.txt"), "project").unwrap();
@@ -189,14 +189,18 @@ async fn read_only_modes_read_files_and_write_none() {
         "(SCRATCH / 'kept').unlink()",
     ];
     let read = "print(Path('a.txt').read_text(), (SCRATCH / 'kept').read_text())\n";
-    let code = format!("{}{read}", attempts(&changes));
-    for mode in ["ask", "plan"] {
+    // The reads come first: in plan mode the last change takes the file away.
+    let code = format!("from pathlib import Path\n{read}{}", attempts(&changes));
+    let nothing = "files, also those in SCRATCH, cannot be changed in \"Answer questions\" mode.";
+    let project =
+        "project files cannot be changed in \"Plan first\" mode. Write in SCRATCH instead.";
+    for (mode, refusal, refused) in [("ask", nothing, changes.len()), ("plan", project, 3)] {
         world.model.script(&code);
         let turn = world.turn_with(&session, &["--mode", mode]).await;
         assert_eq!(turn.finished()["outcome"], "completed", "{mode}: {turn:?}");
         let told = world.model.last_result();
-        let refusal = "PermissionError files cannot be written in ask or plan mode.\n";
-        assert_eq!(told.matches(refusal).count(), changes.len(), "{told}");
+        let refusal = format!("PermissionError {refusal}\n");
+        assert_eq!(told.matches(&refusal).count(), refused, "{told}");
         assert_told(&told, &["project scratch\n"]);
     }
     assert!(!world.exists("made"));

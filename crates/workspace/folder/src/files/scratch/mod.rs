@@ -12,8 +12,10 @@ use super::{
 };
 
 pub use folder::ScratchFolder;
+pub use view::{ScratchEntry, ScratchListing};
 
 mod folder;
+mod view;
 
 /// A normalized path relative to a scratch folder.
 ///

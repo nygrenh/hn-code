@@ -2437,6 +2437,7 @@ dependencies = [
  "hn-code-base",
  "hn-code-blobs-fs",
  "hn-code-catalog",
+ "hn-code-client-runtime",
  "hn-code-env-nix",
  "hn-code-error-base",
  "hn-code-exec",

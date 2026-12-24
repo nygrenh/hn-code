@@ -194,4 +194,8 @@ kinds! {
     BLOB_STORED = 0x0908, "BlobStored", ServerToClient, RESP, None, Bounded;
     PUT_BLOB_ABORT = 0x0909, "PutBlobAbort", ClientToServer, REQ, Some(Kind::PUT_BLOB_ABORTED), Bounded;
     PUT_BLOB_ABORTED = 0x090A, "PutBlobAborted", ServerToClient, RESP, None, Bounded;
+    LIST_SCRATCH = 0x090B, "ListScratch", ClientToServer, REQ, Some(Kind::SCRATCH_PAGE), Bounded;
+    SCRATCH_PAGE = 0x090C, "ScratchPage", ServerToClient, RESP, None, Encoded;
+    READ_SCRATCH = 0x090D, "ReadScratch", ClientToServer, REQ, Some(Kind::SCRATCH_CHUNK), Bounded;
+    SCRATCH_CHUNK = 0x090E, "ScratchChunk", ServerToClient, RESP, None, Bounded;
 }

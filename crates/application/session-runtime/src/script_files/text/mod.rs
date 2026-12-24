@@ -49,7 +49,7 @@ pub(super) fn outside(path: &str) -> FileError {
 pub(super) fn read_only() -> FileError {
     FileError::new(
         FileErrorKind::Permission,
-        "files cannot be written in ask or plan mode.",
+        "files, also those in SCRATCH, cannot be changed in \"Answer questions\" mode.",
     )
 }
 

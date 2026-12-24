@@ -5,6 +5,7 @@
 )]
 use crate::prelude::*;
 
+use agent::FileAccess;
 use frame_protocol::{FileFailure, FileFailureKind, MAX_FILE_FAILURE_BYTES};
 
 pub(super) fn failure(kind: FileFailureKind, text: impl Into<String>) -> FileFailure {
@@ -18,7 +19,15 @@ fn refused(text: impl Into<String>) -> FileFailure {
 }
 
 pub(super) fn read_only() -> FileFailure {
-    refused("files cannot be written in ask or plan mode.")
+    refused("files, also those in SCRATCH, cannot be changed in \"Answer questions\" mode.")
+}
+
+pub(super) fn only_scratch() -> FileFailure {
+    refused("project files cannot be changed in \"Plan first\" mode. Write in SCRATCH instead.")
+}
+
+pub(super) fn no_write_tool() -> FileFailure {
+    refused("project files cannot be written: the write tool is not available.")
 }
 
 pub(super) fn open_for_writing(path: &str) -> FileFailure {
@@ -91,12 +100,17 @@ pub(super) fn too_many_calls(path: &str) -> FileFailure {
 }
 
 /// `path` came from a listing that could not show the real name.
-pub(super) fn not_utf8_name(path: &str) -> FileFailure {
+pub(super) fn not_utf8_name(path: &str, access: FileAccess) -> FileFailure {
+    // Commands run only where the project may change.
+    let instead = match access {
+        FileAccess::ReadWrite => " Use tools.run_command.",
+        FileAccess::ScratchOnly | FileAccess::ReadOnly => "",
+    };
     failure(
         FileFailureKind::Other,
         format!(
             "'{path}' has U+FFFD in its name, which stands for bytes that are not UTF-8. Python \
-             cannot name such a file here. Use tools.run_command."
+             cannot name such a file here.{instead}"
         ),
     )
 }

@@ -28,6 +28,7 @@ use crate::{
 
 pub use approvals::{ApprovalListing, ArgsRead, ListedApproval, SessionReadout};
 pub use queue::SessionQueueFeed;
+pub use scratch::{ScratchPart, ScratchProblem, ScratchRange};
 
 mod api;
 mod approvals;
@@ -38,6 +39,7 @@ mod lifecycle;
 mod plans;
 mod profiles;
 mod queue;
+mod scratch;
 mod sessions;
 
 /// The master runtime: every service of one master process, built from ports only.
@@ -78,6 +80,7 @@ pub struct MasterRuntime {
     environments: Arc<Environments>,
     captures: tokio::sync::Mutex<TaskOwner>,
     deletions: Arc<Deletions>,
+    scratch_reads: scratch::ScratchReads,
     supervisor_owner: TaskOwner,
     catalog_owner: TaskOwner,
     janitor_owner: TaskOwner,
@@ -208,6 +211,7 @@ impl MasterRuntime {
             environments,
             captures: tokio::sync::Mutex::new(captures),
             deletions,
+            scratch_reads: scratch::ScratchReads::default(),
             supervisor_owner,
             catalog_owner,
             janitor_owner,
@@ -316,6 +320,12 @@ impl MasterRuntime {
     #[cfg(test)]
     pub(crate) fn supervisor(&self) -> &Supervisor {
         &self.supervisor
+    }
+
+    /// The slots of scratch reads, for tests that hold them back.
+    #[cfg(test)]
+    pub(crate) fn scratch_slots(&self) -> Arc<tokio::sync::Semaphore> {
+        self.scratch_reads.slots()
     }
 
     /// A session's actor handle, opening it; tests reach the actor past the catalog.

@@ -9,7 +9,8 @@ use crate::prelude::*;
 use catalog::{CatalogEntity, CatalogLimit, Precondition, SessionActivity};
 use id_base::ProjectId;
 use master_runtime::{
-    ErrorKind as RuntimeKind, RepoPathProblem, RuntimeCapacities, re_exports::EnvironmentProblem,
+    ErrorKind as RuntimeKind, RepoPathProblem, RuntimeCapacities, ScratchProblem,
+    re_exports::EnvironmentProblem,
 };
 use observe_base::tracing::warn;
 use protocol::{
@@ -181,6 +182,7 @@ fn classify(
         ),
         RuntimeKind::Catalog { kind } => catalog(kind, request, existing),
         RuntimeKind::Environment { problem } => environment(*problem),
+        RuntimeKind::Scratch { problem } => scratch(*problem),
         RuntimeKind::StaleRevision { current } => (
             precondition(&PreconditionCurrent::Revision(
                 u32::try_from(current.get()).unwrap_or(u32::MAX),
@@ -519,6 +521,48 @@ fn repository_path(problem: RepoPathProblem) -> (ErrorDetail, &'static str) {
     (
         ErrorDetail::InvalidRequest {
             field: String::from("repo_path"),
+            reason,
+        },
+        message,
+    )
+}
+
+fn scratch(problem: ScratchProblem) -> (ErrorDetail, &'static str) {
+    let (reason, message) = match problem {
+        ScratchProblem::Missing => {
+            return (
+                not_found(NotFoundEntity::SCRATCH_PATH),
+                "path does not exist",
+            );
+        }
+        ScratchProblem::Changed => {
+            return (
+                precondition(&PreconditionCurrent::FileChanged),
+                "file changed while it was read",
+            );
+        }
+        ScratchProblem::NotFolder => (
+            InvalidRequestReason::PATH_NOT_FOLDER,
+            "path is not a folder",
+        ),
+        ScratchProblem::IsFolder => (InvalidRequestReason::PATH_IS_FOLDER, "path is a folder"),
+        ScratchProblem::NotFile => (
+            InvalidRequestReason::PATH_NOT_FILE,
+            "path is not a regular file",
+        ),
+        ScratchProblem::Outside => (
+            InvalidRequestReason::PATH_OUTSIDE,
+            "path leads out of the scratch folder",
+        ),
+        ScratchProblem::NotUtf8 => (
+            InvalidRequestReason::PATH_NOT_UTF8,
+            "a name that is not utf-8 cannot be read",
+        ),
+        ScratchProblem::Denied => (InvalidRequestReason::PATH_DENIED, "path is not readable"),
+    };
+    (
+        ErrorDetail::InvalidRequest {
+            field: String::from("path"),
             reason,
         },
         message,

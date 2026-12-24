@@ -22,6 +22,8 @@ use process_tree_base::{ReaperWorker, TreeReaper};
 
 use crate::{files::world::World, shapes};
 
+/// The plan bound of the engine.
+pub const MAX_PLAN: usize = 24_576;
 pub const BOUND: Duration = Duration::from_secs(90);
 
 /// How a fake child ends.
@@ -282,6 +284,10 @@ impl ScriptStore for Engine {
 }
 
 impl ScriptProposals for Engine {
+    fn max_plan_bytes(&self) -> usize {
+        MAX_PLAN
+    }
+
     fn propose(&self, title: &str, plan: &str) -> Result<(), agent::Error> {
         let mut plans = self.plans.lock().unwrap();
         plans.push((title.to_owned(), plan.to_owned()));

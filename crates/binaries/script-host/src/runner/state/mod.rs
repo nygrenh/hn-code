@@ -2,11 +2,14 @@ use crate::prelude::*;
 
 use std::io::{Read, Write};
 
-use frame_protocol::{Message, StateOperation, Value};
+use frame_protocol::{MAX_FILE_PATH_BYTES, Message, StateOperation, Value};
 use monty::FunctionCall;
 use monty_types::{ExcType, MontyException};
 
-use crate::{values::Export, wire::Wire};
+use crate::{
+    values::{Export, path_text},
+    wire::Wire,
+};
 
 pub(super) fn operation(name: &str) -> Option<StateOperation> {
     match name {
@@ -27,6 +30,13 @@ pub(super) fn invoke<R: Read, W: Write>(
     operation: StateOperation,
     call: &FunctionCall,
 ) -> Result<Result<Value, MontyException>, Error> {
+    // Only the call shows whether the plan is a text or a file.
+    let operation = match call.args.args().nth(1) {
+        Some(plan) if operation == StateOperation::ProposePlan && path_text(plan).is_some() => {
+            StateOperation::ProposePlanFile
+        }
+        _ => operation,
+    };
     let (key, value) = match parse(operation, call) {
         Ok(data) => data,
         Err(error) => {
@@ -91,6 +101,12 @@ fn parse(operation: StateOperation, call: &FunctionCall) -> Result<(String, Opti
                     host_err!(Value, "propose_plan requires a title and a plan")
                 })?)?,
         ),
+        StateOperation::ProposePlanFile => {
+            let path = args.next().and_then(path_text);
+            let path = path.filter(|path| path.len() <= MAX_FILE_PATH_BYTES);
+            let path = path.ok_or_else(|| host_err!(Value, "the path is too long"))?;
+            Some(Value::String(path.to_owned()))
+        }
         _ => None,
     };
     if args.next().is_some() {

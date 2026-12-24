@@ -73,6 +73,11 @@ impl World {
         self
     }
 
+    pub fn scratch_only(mut self) -> Self {
+        self.folders.access = FileAccess::ScratchOnly;
+        self
+    }
+
     pub fn node(&self, path: &str) -> Option<Node> {
         self.nodes.lock().unwrap().get(path).cloned()
     }
@@ -282,8 +287,13 @@ impl ScriptFiles for World {
     }
 
     fn locate(&self, path: &str) -> Result<FilePlace, FileError> {
+        let absolute = if path.starts_with('/') {
+            path.to_owned()
+        } else {
+            format!("{PROJECT}/{path}")
+        };
         let mut parts = Vec::new();
-        for part in path.split('/') {
+        for part in absolute.split('/') {
             match part {
                 "" | "." => {}
                 ".." => drop(parts.pop()),

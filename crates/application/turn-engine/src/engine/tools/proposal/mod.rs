@@ -21,6 +21,10 @@ impl StagedPlan {
 }
 
 impl ScriptProposals for StagedPlan {
+    fn max_plan_bytes(&self) -> usize {
+        MAX_PLAN_BYTES
+    }
+
     fn propose(&self, title: &str, plan: &str) -> Result<(), agent::Error> {
         let mut staged = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if staged.is_some() {

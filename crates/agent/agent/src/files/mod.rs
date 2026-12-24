@@ -33,9 +33,11 @@ pub enum FilePlace {
 /// What a script may do with files. The project itself is never writable directly.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum FileAccess {
-    /// Reads and listings only, as in ask and plan mode.
+    /// Reads and listings only, as in "Answer questions" mode.
     ReadOnly,
-    /// Scratch changes as well.
+    /// Scratch changes as well, as in "Plan first" mode.
+    ScratchOnly,
+    /// Scratch changes, and project writes through the `write` tool.
     ReadWrite,
 }
 

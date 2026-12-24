@@ -30,6 +30,7 @@ mod lifecycle;
 mod plan;
 mod profiles;
 mod queue;
+mod scratch;
 mod script;
 mod work;
 
@@ -362,6 +363,8 @@ async fn handle(conn: &Conn, body: ClientBody) -> Result<ServerBody, WireError> 
         ClientBody::PutBlobChunk(body) => blob::chunk(conn, body).await,
         ClientBody::PutBlobFinish(body) => blob::finish(conn, &body).await,
         ClientBody::PutBlobAbort(body) => blob::abort(conn, &body).await,
+        ClientBody::ListScratch(body) => scratch::list(conn, body).await,
+        ClientBody::ReadScratch(body) => scratch::read(conn, body).await,
         _ => Err(unavailable_feature()),
     }
 }

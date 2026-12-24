@@ -719,6 +719,7 @@ dependencies = [
  "hn-code-id-base",
  "hn-code-runtime-base",
  "ignore",
+ "rustix",
 ]
 
 [[package]]

@@ -38,6 +38,7 @@ mod providers;
 mod queue;
 mod requests;
 mod resync;
+mod scratch;
 mod secrets;
 mod store;
 mod suggested_rule;

@@ -493,5 +493,20 @@ pub fn client_bodies() -> Vec<ClientBody> {
         .into(),
         PutBlobFinish { upload_id: up() }.into(),
         PutBlobAbort { upload_id: up() }.into(),
+        ListScratch {
+            session_id: sid(),
+            path: s(MAX_PATH),
+            after: Some(WireBytes::new(vec![0xFF; MAX_SCRATCH_NAME])),
+            limit: MAX_SCRATCH_ENTRIES as u16,
+        }
+        .into(),
+        ReadScratch {
+            session_id: sid(),
+            path: s(MAX_PATH),
+            offset: u64::MAX,
+            len: MAX_BLOB_CHUNK_POSTCARD as u32,
+            stamp: Some(dig()),
+        }
+        .into(),
     ]
 }

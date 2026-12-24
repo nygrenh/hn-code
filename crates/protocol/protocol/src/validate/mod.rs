@@ -1,6 +1,8 @@
 //! Shared bounds checks run after decode and before encode in every codec.
 use crate::prelude::*;
 
+use crate::types::WireBytes;
+
 /// Why a bounded field was rejected; maps to `invalid_request{field, reason}`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BoundReason {
@@ -65,6 +67,22 @@ pub(crate) fn file_name(field: &'static str, value: &str, max: usize) -> Result<
     text(field, value, 1, max)?;
     if value.contains(['/', '\0']) {
         return Err(bound(field, BoundReason::Malformed));
+    }
+    Ok(())
+}
+
+/// A byte string of `min..=max` bytes.
+pub(crate) fn bytes(
+    field: &'static str,
+    value: &WireBytes,
+    min: usize,
+    max: usize,
+) -> Result<(), Error> {
+    if value.len() < min {
+        return Err(bound(field, BoundReason::TooShort));
+    }
+    if value.len() > max {
+        return Err(bound(field, BoundReason::TooLong));
     }
     Ok(())
 }

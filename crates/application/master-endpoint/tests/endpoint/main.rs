@@ -47,6 +47,7 @@ mod projects;
 mod queue;
 mod queue_feed;
 mod requests;
+mod scratch;
 mod scripts;
 mod secrets;
 mod stall;

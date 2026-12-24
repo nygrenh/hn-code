@@ -805,6 +805,81 @@ fn push_and_blob_kinds_reject_values_past_their_bounds() {
             OutOfRange,
         );
     }
+    let listing = ListScratch {
+        session_id: sid(),
+        path: String::new(),
+        after: None,
+        limit: 1,
+    };
+    listing.validate().expect("the scratch folder itself");
+    rejects(
+        &ListScratch {
+            path: s(MAX_PATH + 1),
+            ..listing.clone()
+        },
+        "path",
+        TooLong,
+    );
+    rejects(
+        &ListScratch {
+            path: "a\0".into(),
+            ..listing.clone()
+        },
+        "path",
+        Malformed,
+    );
+    for limit in [0, MAX_SCRATCH_ENTRIES as u16 + 1] {
+        let listing = ListScratch {
+            limit,
+            ..listing.clone()
+        };
+        rejects(&listing, "limit", OutOfRange);
+    }
+    for (len, reason) in [(0, TooShort), (MAX_SCRATCH_NAME + 1, TooLong)] {
+        let after = Some(WireBytes::new(vec![0; len]));
+        rejects(
+            &ListScratch {
+                after,
+                ..listing.clone()
+            },
+            "after",
+            reason,
+        );
+    }
+    let read = ReadScratch {
+        session_id: sid(),
+        path: "a/b".into(),
+        offset: 1,
+        len: 1,
+        stamp: Some(digest),
+    };
+    read.validate().expect("a later chunk");
+    rejects(
+        &ReadScratch {
+            stamp: None,
+            ..read.clone()
+        },
+        "stamp",
+        Malformed,
+    );
+    rejects(
+        &ReadScratch {
+            path: String::new(),
+            ..read.clone()
+        },
+        "path",
+        TooShort,
+    );
+    for len in [0, MAX_BLOB_CHUNK_POSTCARD as u32 + 1] {
+        rejects(
+            &ReadScratch {
+                len,
+                ..read.clone()
+            },
+            "len",
+            OutOfRange,
+        );
+    }
     let chunk = PutBlobChunk {
         upload_id: UploadId::from_bytes(K),
         offset: 0,

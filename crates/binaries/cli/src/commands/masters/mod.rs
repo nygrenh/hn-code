@@ -343,6 +343,8 @@ async fn revoke_self(client: &mut Client, master: MasterId) -> Result<(), Error>
         | IntentReply::LocalModels(..)
         | IntentReply::ProbedLocalModels(..)
         | IntentReply::BlobChunk(..)
+        | IntentReply::ScratchPage(..)
+        | IntentReply::ScratchChunk(..)
         | IntentReply::Children(..)
         | IntentReply::Scripts(..)
         | IntentReply::ToolArgs(..)

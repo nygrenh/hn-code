@@ -184,6 +184,11 @@ pub(crate) fn session_db(session_dir: &Path) -> PathBuf {
     session_dir.join("session.db")
 }
 
+/// The scratch folder inside a session directory.
+pub(crate) fn scratch_dir(session_dir: &Path) -> PathBuf {
+    session_dir.join("scratch")
+}
+
 /// Creates `path` and missing parents with mode `0700`.
 pub(crate) fn create_private_dir(path: &Path) -> Result<(), Error> {
     private::dir_builder()

@@ -501,7 +501,7 @@ impl MasterState {
             expected: expected.unwrap_or(protocol::Kind::ERROR),
             purpose,
             deadline: ctx.now + deadline,
-            script_read: crate::correlation::ScriptRead::from_body(&body),
+            bound: crate::correlation::BoundRead::from_body(&body),
         });
         let parts = FrameHeaderParts {
             corr,

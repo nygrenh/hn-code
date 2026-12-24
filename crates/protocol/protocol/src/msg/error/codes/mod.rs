@@ -37,6 +37,10 @@ open_code!(
         PATH_INSIDE_REPOSITORY = 9 => "path_inside_repository",
         PATH_RESERVED = 10 => "path_reserved",
         PATH_DENIED = 11 => "path_denied",
+        PATH_IS_FOLDER = 12 => "path_is_folder",
+        PATH_NOT_FILE = 13 => "path_not_file",
+        PATH_OUTSIDE = 14 => "path_outside",
+        PATH_NOT_UTF8 = 15 => "path_not_utf8",
     }
 );
 open_code!(
@@ -75,6 +79,7 @@ open_code!(
         TOOL_CALL = 12 => "tool_call",
         ENVIRONMENT = 13 => "environment",
         PLAN = 14 => "plan",
+        SCRATCH_PATH = 15 => "scratch_path",
     }
 );
 open_code!(

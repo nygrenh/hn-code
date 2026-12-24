@@ -23,6 +23,8 @@ error-base = { workspace = true }
 # Tracks open blocks from durable records for endpoint-side snapshots.
 event-records = { workspace = true }
 id-base = { workspace = true }
+# The entries of a scratch listing.
+folder = { workspace = true }
 integrity-base = { workspace = true }
 key-store = { workspace = true }
 master-runtime = { workspace = true }
@@ -71,4 +73,3 @@ tokio = { workspace = true, features = [
 ] }
 transport-client = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
-folder = { workspace = true }

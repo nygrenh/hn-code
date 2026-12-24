@@ -503,6 +503,26 @@ pub fn server_bodies() -> Vec<ServerBody> {
         .into(),
         BlobStored { blob: blob_ref() }.into(),
         PutBlobAborted { upload_id: up() }.into(),
+        ScratchPage {
+            entries: vec![ScratchEntryW {
+                name: s(MAX_SCRATCH_NAME),
+                form: ScratchNameW::Unusable,
+                kind: ScratchKind::OTHER,
+                is_link: true,
+                size: u64::MAX,
+                modified_ms: Some(UnixMillis(i64::MIN)),
+            }],
+            next: Some(WireBytes::new(vec![0xFF; MAX_SCRATCH_NAME])),
+        }
+        .into(),
+        ScratchChunk {
+            offset: u64::MAX,
+            total_size: u64::MAX,
+            stamp: dig(),
+            data: WireBytes::new(vec![0xFF; MAX_BLOB_CHUNK_POSTCARD]),
+            end: End::Eof,
+        }
+        .into(),
     ]
 }
 

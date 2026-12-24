@@ -118,6 +118,14 @@ impl Export {
     }
 }
 
+/// The text of a `pathlib.Path`.
+pub(crate) fn path_text(value: ObjectRef<'_>) -> Option<&str> {
+    match unstable::node(value) {
+        MontyNode::Path(path) => Some(path),
+        _ => None,
+    }
+}
+
 pub(crate) fn import(value: Value) -> MontyObject {
     match value {
         Value::None => MontyObject::none(),

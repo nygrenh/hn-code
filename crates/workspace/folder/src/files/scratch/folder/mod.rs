@@ -28,7 +28,8 @@ const CHECK_EVERY: usize = 1024;
 /// involved: a command that runs at the same time sees each step, and a failed write may have
 /// happened in part.
 ///
-/// Each method first creates the folder when it is missing, but never the one it lies in, so a
+/// Each method but [`Self::list`] and [`Self::read_part`] first creates the folder when it is
+/// missing, but never the one it lies in, so a
 /// deleted session does not come back. All fail with `Io` when that is not possible.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScratchFolder {

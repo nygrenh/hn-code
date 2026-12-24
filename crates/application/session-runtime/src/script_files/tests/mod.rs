@@ -399,7 +399,7 @@ async fn scratch_changes_answer_as_python_does() {
 }
 
 #[tokio::test]
-async fn ask_and_plan_mode_read_scratch_and_change_nothing() {
+async fn read_only_access_reads_scratch_and_changes_nothing() {
     let mut world = World::new();
     fs::create_dir(world.scratch()).expect("scratch");
     fs::write(world.scratch().join("a"), "kept").expect("file");
@@ -428,7 +428,8 @@ async fn ask_and_plan_mode_read_scratch_and_change_nothing() {
             to: scratch("b"),
         },
     ] {
-        let want = "files cannot be written in ask or plan mode.".to_owned();
+        let want = "files, also those in SCRATCH, cannot be changed in \"Answer questions\" mode."
+            .to_owned();
         let answer = refused(change(&files, request).await);
         assert_eq!(answer, (FileErrorKind::Permission, want));
     }

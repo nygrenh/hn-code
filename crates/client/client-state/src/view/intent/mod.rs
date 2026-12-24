@@ -112,6 +112,31 @@ pub enum ReadRequest {
         /// Length; at most the master's chunk limit.
         len: u32,
     },
+    /// Lists one folder of a session's scratch folder; answered with
+    /// [`IntentReply::ScratchPage`]. A session without one lists as empty.
+    ListScratch {
+        /// The session.
+        session: Q<SessionId>,
+        /// The folder, with `/` between names; empty for the scratch folder itself.
+        path: String,
+        /// Continuation of an earlier page.
+        after: Option<crate::view::ScratchCursor>,
+        /// Most entries, 1..=[`crate::view::MAX_SCRATCH_ENTRIES`].
+        limit: u16,
+    },
+    /// Reads one part of a scratch file; [`crate::view::ScratchFile`] makes these.
+    ReadScratch {
+        /// The session.
+        session: Q<SessionId>,
+        /// The file, with `/` between names.
+        path: String,
+        /// Start offset.
+        offset: u64,
+        /// Length; at most the master's chunk limit.
+        len: u32,
+        /// The version that earlier parts came from; required beyond offset 0.
+        stamp: Option<crate::view::ScratchStamp>,
+    },
     /// Reads a bounded page of a script's children.
     ReadChildren {
         session: Q<SessionId>,
@@ -206,6 +231,8 @@ impl ReadRequest {
             }
             Self::GetSession(session)
             | Self::ReadBlob { session, .. }
+            | Self::ListScratch { session, .. }
+            | Self::ReadScratch { session, .. }
             | Self::ReadChildren { session, .. }
             | Self::ReadScripts { session, .. }
             | Self::ReadToolArgs { session, .. }

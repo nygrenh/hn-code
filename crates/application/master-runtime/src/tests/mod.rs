@@ -27,5 +27,6 @@ mod projects;
 mod queue;
 mod readouts;
 mod resources;
+mod scratch;
 mod sessions;
 mod startup;

@@ -54,7 +54,7 @@ impl Ask {
             let reply = files.call(self.request, cancellation).await;
             let reply = reply.map_err(|error| {
                 if error.kind() == FileErrorKind::NotFound && self.path.contains(REPLACEMENT) {
-                    text::not_utf8_name(&self.path)
+                    text::not_utf8_name(&self.path, files.folders().access)
                 } else {
                     convert::failure(&error)
                 }

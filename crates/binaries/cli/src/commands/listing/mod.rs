@@ -145,6 +145,8 @@ async fn rows(
                     | IntentReply::LocalModels(..)
                     | IntentReply::ProbedLocalModels(..)
                     | IntentReply::BlobChunk(..)
+                    | IntentReply::ScratchPage(..)
+                    | IntentReply::ScratchChunk(..)
                     | IntentReply::Children(..)
                     | IntentReply::Scripts(..)
                     | IntentReply::ToolArgs(..)

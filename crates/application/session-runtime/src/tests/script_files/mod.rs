@@ -152,14 +152,14 @@ async fn file_work_leaves_counts_and_no_events_and_scratch_survives_a_restart() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn scratch_is_read_only_in_ask_and_plan_mode() {
-    let refused = "files cannot be written in ask or plan mode.";
-    let steps = json!({ "files": [
-        ["unwritten", "SCRATCH/x", refused],
-        ["read", "SCRATCH/kept", "kept"],
-    ]});
-    for mode in [Mode::Ask, Mode::Plan] {
-        let mut harness = harness(vec![steps.clone()], |_| {}).await;
+async fn scratch_changes_in_plan_mode_and_not_in_ask_mode() {
+    let refused = "files, also those in SCRATCH, cannot be changed in \"Answer questions\" mode.";
+    for (mode, step) in [
+        (Mode::Ask, ["unwritten", "SCRATCH/x", refused]),
+        (Mode::Plan, ["write", "SCRATCH/x", "draft"]),
+    ] {
+        let steps = json!({ "files": [step, ["read", "SCRATCH/kept", "kept"]] });
+        let mut harness = harness(vec![steps], |_| {}).await;
         fs::create_dir(harness.scratch()).expect("scratch");
         fs::write(harness.scratch().join("kept"), "kept").expect("file");
         let (handle, _exit) = harness.start().await;
@@ -167,7 +167,7 @@ async fn scratch_is_read_only_in_ask_and_plan_mode() {
         enqueue(&handle, "go").await;
         let events = turn_end(&handle).await;
         assert_eq!(scripts(&events)[0].0, ToolStatus::Ok, "{mode:?}");
-        assert!(!harness.scratch().join("x").exists());
+        assert_eq!(harness.scratch().join("x").exists(), mode == Mode::Plan);
     }
 }
 

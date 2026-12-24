@@ -366,6 +366,8 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
             data: body.data.into_vec(),
         }),
         ServerBody::BlobChunk(body) => IntentReply::BlobChunk(blob_chunk(body)),
+        ServerBody::ScratchPage(body) => IntentReply::ScratchPage(super::scratch::page(body)?),
+        ServerBody::ScratchChunk(body) => IntentReply::ScratchChunk(super::scratch::chunk(body)),
         ServerBody::ApprovalResponded(body) => IntentReply::ApprovalResponded(
             ApprovalRespondedView {
                 approval: body.approval_id,
@@ -564,33 +566,42 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
         PreconditionCurrent::Environment(problem) => {
             PreconditionView::Environment(crate::view::EnvironmentProblem::from_code(problem.get()))
         }
+        // `failure_detail` tells this one as a problem of the path.
+        PreconditionCurrent::FileChanged => PreconditionView::Other,
     }
 }
 
 /// The view of an RPC error. A malformed detail keeps code and message.
 pub(crate) fn rpc_failure(error: &WireError) -> RpcFailure {
-    let detail = match error.detail() {
-        Ok(Some(ErrorDetail::InvalidRequest { field, reason })) => {
+    let detail = error.detail().ok().flatten();
+    RpcFailure {
+        code: RpcCode::from_code(error.code.get()),
+        message: error.message.clone(),
+        retry_after_ms: error.retry_after_ms,
+        detail: detail.map_or(RpcFailureDetail::None, failure_detail),
+    }
+}
+
+fn failure_detail(detail: ErrorDetail) -> RpcFailureDetail {
+    if let Some(problem) = super::scratch::problem(&detail) {
+        return RpcFailureDetail::Scratch(problem);
+    }
+    match detail {
+        ErrorDetail::InvalidRequest { field, reason } => {
             match crate::view::FolderProblem::from_reason(reason).filter(|_| field == "repo_path") {
                 Some(problem) => RpcFailureDetail::Folder(problem),
                 None => RpcFailureDetail::Field(field),
             }
         }
-        Ok(Some(ErrorDetail::NotFound { entity })) => {
+        ErrorDetail::NotFound { entity } => {
             RpcFailureDetail::NotFound(NotFoundEntity::from_code(entity.get()))
         }
-        Ok(Some(ErrorDetail::PreconditionFailed { current })) => {
+        ErrorDetail::PreconditionFailed { current } => {
             match PreconditionCurrent::from_open(&current) {
                 Ok(Some(current)) => RpcFailureDetail::Precondition(precondition(current)),
                 _ => RpcFailureDetail::Precondition(PreconditionView::Other),
             }
         }
         _ => RpcFailureDetail::None,
-    };
-    RpcFailure {
-        code: RpcCode::from_code(error.code.get()),
-        message: error.message.clone(),
-        retry_after_ms: error.retry_after_ms,
-        detail,
     }
 }
