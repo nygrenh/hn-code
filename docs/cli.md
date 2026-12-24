@@ -437,10 +437,10 @@ Built-in workspace tools (`hn-code-tools-workspace`):
 - `search`: search the project folder's text files line by line (`read_workspace`). `path` limits it to one folder or file. It returns up to 200 matches; `max_matches` allows up to 5000, and `count_only` counts all matches, in total and per file, without their text.
 - `find_files`: list the project folder's files, optionally by glob or below one folder (`read_workspace`). It returns up to 5000 files by path; `sort` set to `size` returns the largest first, so the limit leaves out only the smallest.
 - `edit`: replace text that occurs exactly once in a file (`write_workspace`). When the text is not there, the error shows the most similar place and the first difference, and nothing is changed.
-- `write`: create a file or replace its whole contents (`write_workspace`).
-- `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds; an optional `cwd` starts it in a subfolder instead (`run_process`, `write_workspace`).
+- `write`: create a file or replace its whole contents (`write_workspace`). An approval holds for the change it shows: when the file changed since then, or since the script last read it, nothing is written.
+- `run_command`: run a shell command with `/bin/sh -c` in the project folder; per-call `timeout` in seconds; an optional `cwd` starts it in a subfolder or in the session's scratch folder instead (`run_process`, `write_workspace`). `HN_CODE_SCRATCH` holds the path of that folder, which lasts as long as the session and is deleted with it.
 
-Paths are relative to the project folder. An absolute path inside it is turned into the relative one before rules, approvals and clients see it; one outside it is refused. The same holds for `cwd`, which must be an existing folder. It only sets where a command starts: the command can still go elsewhere.
+Paths are relative to the project folder. An absolute path inside it is turned into the relative one before rules, approvals and clients see it; one outside it is refused. The same holds for `cwd`, which must be an existing folder; one in the scratch folder stays absolute. It only sets where a command starts: the command can still go elsewhere.
 
 `search` and `find_files` leave out what git ignores unless the call sets `include_ignored`. They follow the `.gitignore` files inside the project folder and its `.git/info/exclude`, and nothing outside it: not your global git ignore file, not the `.gitignore` files above a project that is a subfolder of its repository, and not `info/exclude` in a linked worktree. A file that git tracks although a pattern ignores it is left out too. Naming an ignored folder as the `path` of `search` or `find_files` includes it, a file named as the `path` of `search` is always searched, whatever git ignores and `path_glob` says, and `read_file` reads ignored files as usual.
 
@@ -476,6 +476,8 @@ hn-code deny <session> <approval> [--reason <text>]
 - `MATCHER`: `*` (any arguments, the default), `argv=WORD…` (commands whose argv starts with these space-separated words) or `glob=PATTERN` (paths matching a glob).
 
 An `argv` rule holds in every subfolder a command may start in, unless the program is itself a relative path such as `./build.sh`: that is another file in another folder, so with a `cwd` it needs its own approval or a `*` rule.
+
+A command that names the session's scratch folder always asks, unless a `*` rule allows it: scripts can write there without asking, so `argv=python3` does not cover a file from it. This covers `cwd`, the program and its arguments, also in the form `--option=path` and through links. It guards against mistakes and is no sandbox: a program can still load scratch files that its command line does not name.
 
 For example `hn-code approve <session> <approval> --remember 'run_command:run_process:argv=cargo test'`. In a project with a [command environment](#command-environment), a `run_process` rule holds only there. The rule counts from then on, also for the later calls of the same script; calls that already wait still need their own answer. The deny reason is shown to the model.
 

@@ -10,7 +10,7 @@ use base::BoxFuture;
 use exec::{
     CommandLine, CommandRequest, CommandResult, CommandStatus, ExecutionIo, RelativeDirectory,
 };
-use folder::WorkspacePath;
+use folder::{ScratchFolder, ScratchPath, WorkspaceHandle, WorkspacePath};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
@@ -19,15 +19,18 @@ use std::{
 };
 
 use crate::{
-    args::{from_folder, parse, slash_path, workspace_path, written},
+    args::{from_folder, parse, slash_path, written},
     bounded::check,
     registry::describe,
     report::{INVALID_UTF8, Meta, TEXT_MEDIA_TYPE, finish, refused, typed},
     shape::{Decl, OPT, REQ, Ty, signature},
 };
 
+use scratch::Scratch;
+
 pub(crate) use shell::Shell;
 
+mod scratch;
 mod shell;
 
 const NAME: &str = "run_command";
@@ -88,13 +91,39 @@ struct Args {
     command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     timeout: Option<u64>,
+    /// Added by [`RunCommandTool::prepare`]; the schema refuses it from the model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    uses_scratch: bool,
 }
 
-impl Args {
-    /// The folder to run in; the root when none is given.
-    fn folder(&self) -> Result<WorkspacePath, Error> {
-        let cwd = self.cwd.as_deref().unwrap_or_default();
-        workspace_path(cwd).map_err(cwd_error)
+/// Where a command starts.
+enum Folder {
+    Project(WorkspacePath),
+    Scratch(ScratchPath),
+}
+
+impl Folder {
+    /// The folder of prepared arguments; the root when none is given.
+    fn of(args: &Args, scratch: Option<&Path>) -> Result<Self, Error> {
+        let cwd = Path::new(args.cwd.as_deref().unwrap_or_default());
+        let inside = scratch.and_then(|scratch| cwd.strip_prefix(scratch).ok());
+        match inside {
+            Some(inside) => ScratchPath::new(inside).map(Self::Scratch),
+            None => WorkspacePath::new(cwd).map(Self::Project),
+        }
+        .map_err(|error| cwd_error(from_folder(error)))
+    }
+
+    /// The path below the project or scratch folder.
+    fn relative(&self) -> &Path {
+        match self {
+            Self::Project(path) => path.as_path(),
+            Self::Scratch(path) => path.as_path(),
+        }
+    }
+
+    fn is_root(&self) -> bool {
+        self.relative().as_os_str().is_empty()
     }
 }
 
@@ -108,22 +137,79 @@ fn cwd_error(error: Error) -> Error {
     error_base::translate(error, kind, message)
 }
 
-/// Leaves out a `cwd` that names the root and writes any other one relative and checked.
-async fn prepared(ports: ToolPorts<'_>, args: ToolArgs) -> Result<ToolArgs, Error> {
+/// Leaves out a `cwd` that names the root, writes any other one in its one checked form, and
+/// notes whether the command uses the scratch folder.
+async fn prepared(shell: Shell, ports: ToolPorts<'_>, args: ToolArgs) -> Result<ToolArgs, Error> {
     let Ok(mut fields) = parse::<Args>(&args) else {
         return Ok(args);
     };
-    let Some(cwd) = fields.cwd.take() else {
+    if fields.cwd.is_none() && ports.scratch.is_none() {
         return Ok(args);
-    };
-    fields.cwd = check(&ports, "locate-cwd", move |workspace| {
-        let folder = workspace.locate(Path::new(&cwd)).map_err(from_folder)?;
-        workspace.check_directory(&folder).map_err(from_folder)?;
-        Ok((!folder.is_root()).then(|| slash_path(&folder)))
+    }
+    let scratch = ports
+        .scratch
+        .map(|path| ScratchFolder::new(path.to_path_buf()));
+    let cwd = fields.cwd.take();
+    let had_cwd = cwd.is_some();
+    let argv = shell.argv(&fields.command).unwrap_or_default();
+    let (cwd, uses_scratch) = check(&ports, "locate-cwd", move |workspace| {
+        let cwd = cwd.unwrap_or_default();
+        let folder = locate(workspace, scratch.as_ref(), Path::new(&cwd)).map_err(cwd_error)?;
+        let Some(scratch) = scratch else {
+            return Ok((written_cwd(&folder, None), false));
+        };
+        let uses = match &folder {
+            Folder::Scratch(_) => true,
+            Folder::Project(path) => {
+                let start = workspace.root().join(path);
+                let real = scratch.real_root().map_err(from_folder)?;
+                Scratch::new(scratch.path(), real).is_used(&start, &argv)
+            }
+        };
+        Ok((written_cwd(&folder, Some(scratch.path())), uses))
     })
-    .await
-    .map_err(cwd_error)?;
-    written(&fields)
+    .await?;
+    if !had_cwd && !uses_scratch {
+        return Ok(args);
+    }
+    written(&Args {
+        cwd,
+        uses_scratch,
+        ..fields
+    })
+}
+
+/// Finds the folder that `cwd` names and checks that it is one.
+fn locate(
+    workspace: &dyn WorkspaceHandle,
+    scratch: Option<&ScratchFolder>,
+    cwd: &Path,
+) -> Result<Folder, Error> {
+    // Scratch first, as the data directory may lie in the project, which then hides it.
+    if let Some(scratch) = scratch.filter(|_| cwd.is_absolute()) {
+        match scratch.locate(cwd) {
+            Ok(path) => {
+                scratch.check_directory(&path).map_err(from_folder)?;
+                return Ok(Folder::Scratch(path));
+            }
+            Err(error) if error.kind() == folder::ErrorKind::PathEscape => {}
+            Err(error) => return Err(from_folder(error)),
+        }
+    }
+    let path = workspace.locate(cwd).map_err(from_folder)?;
+    workspace.check_directory(&path).map_err(from_folder)?;
+    Ok(Folder::Project(path))
+}
+
+/// The `cwd` argument for `folder`: relative in the project, absolute in scratch.
+fn written_cwd(folder: &Folder, scratch: Option<&Path>) -> Option<String> {
+    match folder {
+        Folder::Project(path) if path.is_root() => None,
+        Folder::Project(path) => Some(slash_path(path)),
+        Folder::Scratch(path) => {
+            scratch.map(|scratch| scratch.join(path).to_string_lossy().into_owned())
+        }
+    }
 }
 
 /// Whether `program` is found through the folder the command starts in.
@@ -166,7 +252,7 @@ impl RunCommandTool {
 
     async fn run(&self, context: ToolContext<'_>, args: ToolArgs) -> Result<ToolOutcome, Error> {
         let args: Args = parse(&args)?;
-        let folder = args.folder()?;
+        let folder = Folder::of(&args, context.scratch())?;
         let Args {
             command, timeout, ..
         } = args;
@@ -190,7 +276,7 @@ impl RunCommandTool {
             .and_then(|request| request.with_preview_limit(MAX_TOOL_PREVIEW_BYTES))
             .map_err(|error| tools_workspace_err!(Internal, "command request is invalid", error))?;
         if !folder.is_root() {
-            let directory = RelativeDirectory::new(folder.as_path())
+            let directory = RelativeDirectory::new(folder.relative())
                 .map_err(|error| tools_workspace_err!(Internal, "cwd is invalid", error))?;
             request = request.with_directory(directory);
         }
@@ -199,6 +285,10 @@ impl RunCommandTool {
             context.progress(),
             context.cancellation().clone(),
         );
+        let root = match (&folder, context.scratch()) {
+            (Folder::Scratch(_), Some(scratch)) => scratch,
+            _ => context.workspace().root(),
+        };
         let guard = match context.begin_operation(OperationKind::Process, NAME) {
             Ok(guard) => guard,
             Err(error) if matches!(error.kind(), agent::ErrorKind::Cancelled) => {
@@ -233,10 +323,7 @@ impl RunCommandTool {
             }
         }
         // A dropped future drops the guard, which the supervisor records as dropped.
-        let result = context
-            .executor()
-            .execute(context.workspace().root(), request, io)
-            .await;
+        let result = context.executor().execute(root, request, io).await;
         // A refused launch leaves no process behind to account for.
         let unlaunched = |error: &exec::Error| {
             matches!(
@@ -297,17 +384,21 @@ impl Tool for RunCommandTool {
         args: ToolArgs,
     ) -> BoxFuture<'a, Result<Prepared, agent::Error>> {
         Box::pin(async move {
-            let args = prepared(ports, args).await.map_err(refused)?;
+            let args = prepared(self.shell, ports, args).await.map_err(refused)?;
             Ok(Prepared::from(args))
         })
     }
 
-    /// `./x` in a subfolder is another file than at the root, so no argv rule may match it.
+    /// `./x` in a subfolder is another file than at the root, and scratch files are written
+    /// without asking, so no argv rule may match a command that uses either.
     fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {
         let Ok(args) = parse::<Args>(args) else {
             return PolicySubject::opaque();
         };
-        let Ok(folder) = args.folder() else {
+        if args.uses_scratch {
+            return PolicySubject::from_opaque_command(args.command);
+        }
+        let Ok(folder) = Folder::of(&args, None) else {
             return PolicySubject::opaque();
         };
         let elsewhere = |argv: &Vec<String>| {

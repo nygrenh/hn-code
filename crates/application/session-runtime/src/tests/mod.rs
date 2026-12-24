@@ -27,6 +27,7 @@ mod replay;
 mod requests;
 mod requeue;
 mod retry;
+mod script_files;
 mod spill;
 mod steer;
 mod stop;

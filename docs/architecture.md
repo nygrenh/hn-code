@@ -121,9 +121,9 @@ The turn engine runs provider rounds (streamed through the `ModelProvider` port)
 
 Tools declare effects: `read_workspace`, `write_workspace`, `run_process`, `network`, `external`. Reads are always allowed. `ask` and `plan` allow only read-only calls; in `agent` mode every other effect needs a session allow-rule or a durable approval. An approval is an `approvals` row plus an `ApprovalRequested` event; the first answer from any client wins, and "remember" adds an allow-rule in the same commit. Approvals have no timeout unless the session policy sets one. A rule that could never apply, such as a read rule, is refused when it is added.
 
-Before policy decides, `Tool::prepare` rewrites a call's arguments to one form: an absolute path inside the project becomes relative, and a `cwd` that names the project folder is dropped. Policy, the log, approvals and the tool all see that form. A call it refuses is not recorded and asks nobody.
+Before policy decides, `Tool::prepare` rewrites a call's arguments to one form: an absolute path inside the project becomes relative, and a `cwd` that names the project folder is dropped. It may add arguments the model cannot set, since the schema refuses them: `write` records the content it would replace as `base`, and `run_command` marks a command that names the session's scratch folder with `uses_scratch`, which gives it an opaque policy subject. Policy, the log, approvals and the tool all see that form. A call it refuses is not recorded and asks nobody.
 
-`Tool::prepare` may also return the change a call would make. An approval stores it as `proposed_diff`: a bounded `DiffSummary` in the event and the row, and the whole diff as a blob. A diff that is too large to store is left out. No tool proposes one yet.
+`Tool::prepare` may also return the change a call would make. An approval stores it as `proposed_diff`: a bounded `DiffSummary` in the event and the row, and the whole diff as a blob. A diff that is too large to store is left out. `write` proposes its real diff. It compares the file with `base` again under the exclusive `folder` lock, so an approval covers only the change it showed.
 
 **Session defaults** are stored once on the master (`SessionDefaults` in `hn-code-catalog`, read and replaced with `GetSessionDefaults` and `SetSessionDefaults`): the mode, the default model profile, and whether editing and running commands ask or are allowed. `CreateSession` fills a mode or profile it omits from the defaults, and the master writes the allow-rules the defaults grant into the session's genesis commit, so the session starts complete in one operation. A session never changes when the defaults do. A new master starts with `agent` mode and both permissions allowed.
 
@@ -160,7 +160,12 @@ Each session's physical work is counted in `PhysicalOperations`, which outlives 
 
 The sandbox is the language's: a script has no files, network, processes or environment of its own. Commands it runs through `run_command` are ordinary commands and are not sandboxed.
 
-The frame protocol and the ports are ready for file access, but it is switched off: the master starts every helper without folders and answers a `File` request with a permission error. A helper has one state or file request open at a time; a wrong id or stage closes the conversation. The `ScriptFiles` port of `agent` decides what a script may touch: it can read the project and the scratch folder, and its change type names scratch paths only. `ReadLedger` holds the `FileVersion` of files the session read. `ChildDigest` counts a script's file requests, since they are not child calls.
+Scripts cannot use files yet: the master starts every helper without folders and answers a `File` request with a permission error. A helper has one state or file request open at a time; a wrong id or stage closes the conversation. The master's side is complete:
+
+- **Access.** `SessionFiles` (`hn-code-session-runtime`) implements the `ScriptFiles` port of `agent`. A script can read the project and the session's scratch folder, and change scratch in `agent` mode only: the change type cannot name a project path. The size, listing and time limits are in `ScriptFileLimits`. A listing over a limit is an error and never a part of the list; it includes what git ignores. File requests take no `folder` lock and leave no events; `ChildDigest` counts them.
+- **Confinement.** One implementation in `hn-code-folder` serves the tools and the scripts. No path or link leads out of the folder it starts in, and `.git` and the data directory are refused in the project.
+- **Changed files.** Each script has a `ReadLedger` with the `FileVersion` of files it read, by itself or with `read_file`, and of files it changed with `edit` or `write`. `write` refuses a file that is no longer as the script last saw it.
+- **Scratch.** The folder is made on first use, shared by all branches and never rolled back. Commands find its path in `HN_CODE_SCRATCH`. Script writes stop at a size limit and while the disk is almost full, since that would also block the session's commits. Commands are not limited, and Windows does not report the free space.
 
 ### Project environments
 
@@ -168,7 +173,7 @@ Commands get the baseline environment (`exec::STANDARD_INHERITED`) unless a proj
 
 - **Capture.** `NixEnvironments` (`hn-code-env-nix`) reads the inputs from the current git commit, refuses dirty or unpinned ones, and evaluates and builds the dev shell from that snapshot alone. The project's Nix code runs only then, and only for the source identity the request names. `shellHook` never runs.
 - **What is kept.** Only a fixed list of variables, with `PATH` from the dev shell alone; a value that looks like a credential refuses the capture. Clients, events and logs get names and identities, never values.
-- **Use.** Only `run_command` uses an active environment. Script helpers and `hn-code exec` keep the baseline. Each call checks that the declared inputs still match the captured source, unless the user accepted a changed one. A call that cannot use the environment ends as `environment_changed` before it is requested; nothing falls back to the baseline.
+- **Use.** Only `run_command` uses an active environment. Script helpers and `hn-code exec` keep the baseline. `HN_CODE_SCRATCH` is added to it and does not count towards its identity. Each call checks that the declared inputs still match the captured source, unless the user accepted a changed one. A call that cannot use the environment ends as `environment_changed` before it is requested; nothing falls back to the baseline.
 - **Identity.** An `EnvironmentIdentity` covers the source, the system, the dev shell and the variables. The records of a call and its approval name it, and a remembered command rule applies only under the identity it was made with. A call approved under one identity never starts under another.
 - **Clients** see a summary of each project's environment in the pushed catalogue. The details, such as why a capture failed, are read on request, and polled only while a capture runs (`ProjectEnvironmentView::next_read`). A client finds staleness by comparing an inspection with the active capture.
 - **Without Nix** the master runs as usual, and only captures are refused. Windows has no captured environments.
@@ -227,11 +232,12 @@ Every SQLite database is opened through `hn-code-storage-base::open_sqlite`, whi
 | `sessions/<id>/session.db`                  | `hn-code-session-sqlite`: session metadata, the actor lease, the event chain, projections, the work queue, execution attempts, blob references, idempotency records             |
 | `sessions/<id>/blobs/`, `uploads/`, `logs/` | `hn-code-blobs-fs`: content-addressed blobs, staged uploads, process output spools                                                                                              |
 | `sessions/<id>/changes`                     | scratch for the running turn's change record                                                                                                                                    |
+| `sessions/<id>/scratch`                     | files of the session's scripts and commands, private to the master's account; made on first use                                                                                 |
 | `environments/`                             | `hn-code-env-nix`: the captured project environments, and the links that keep their store paths from garbage collection                                                         |
 | `script-host/`                              | the empty working directory of the script helpers                                                                                                                               |
 | `tmp/`, `trash/`, `quarantine/`             | sessions being created, deleted session directories the janitor purges, orphan directories startup could not adopt                                                              |
 
-One session database represents one session; global indexes belong to `master.db`. Session rows in `master.db` are an index the actors keep up to date, and startup reconciles it against `sessions/*`. Deleting a session is resumable: the directory moves to `trash/`, and the index row goes last.
+One session database represents one session; global indexes belong to `master.db`. Session rows in `master.db` are an index the actors keep up to date, and startup reconciles it against `sessions/*`. Deleting a session is resumable: the directory moves to `trash/`, and the index row goes last. The janitor opens closed folders before it removes them. An entry it cannot remove holds up no other and is tried again at the next tick.
 
 ### Events and blobs
 

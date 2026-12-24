@@ -216,7 +216,7 @@ fn read_is_bounded_by_window_and_handle_limit() {
     fs::create_dir(fixture.root().join("dir")).expect("dir");
     assert_eq!(
         escape_kind(handle.read(&path("dir"), ReadWindow::head(1))),
-        ErrorKind::InvalidRequest { field: "path" }
+        ErrorKind::IsDirectory
     );
 }
 
@@ -263,11 +263,11 @@ fn write_creates_parents_replaces_and_keeps_permissions() {
     assert!(leftovers.is_empty(), "no temporary file remains");
     assert_eq!(
         escape_kind(handle.write(&WorkspacePath::root(), b"x")),
-        ErrorKind::InvalidRequest { field: "path" }
+        ErrorKind::IsDirectory
     );
     assert_eq!(
         escape_kind(handle.write(&path("a"), b"x")),
-        ErrorKind::InvalidRequest { field: "path" }
+        ErrorKind::IsDirectory
     );
 }
 
@@ -323,7 +323,7 @@ fn walk_is_bounded_skips_git_and_does_not_follow_symlinks() {
     assert!(bounded.is_truncated());
     assert_eq!(
         escape_kind(handle.walk(&path("b"), WalkLimits::new(1, 1, IgnoredFiles::Skip))),
-        ErrorKind::InvalidRequest { field: "path" }
+        ErrorKind::NotDirectory
     );
 }
 
@@ -437,7 +437,7 @@ fn check_directory_accepts_only_existing_directories() {
     }
     let kind = |name| escape_kind(handle.check_directory(&path(name)));
     assert_eq!(kind("missing"), ErrorKind::NotFound);
-    assert_eq!(kind("file"), ErrorKind::InvalidRequest { field: "path" });
+    assert_eq!(kind("file"), ErrorKind::NotDirectory);
 }
 
 #[test]

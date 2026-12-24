@@ -1,5 +1,6 @@
 //! Physical work is supervised: guard lifecycle, dropped futures and pool wait.
 use std::{
+    fs::Metadata,
     path::Path,
     sync::{
         Arc, Mutex,
@@ -10,8 +11,8 @@ use std::{
 
 use agent::{OperationEnd, ToolArgs, ToolRegistry, ToolStatus};
 use folder::{
-    EntryInfo, FileLimits, FileRead, Listing, ReadWindow, WalkLimits, WorkspaceHandle,
-    WorkspacePath,
+    EntryInfo, FileLimits, FileRead, FileStamp, Links, Listing, OperationControl, ReadWindow, Tree,
+    TreeLimits, WalkLimits, WorkspaceHandle, WorkspacePath,
 };
 use runtime_base::CancellationToken;
 
@@ -54,12 +55,33 @@ impl WorkspaceHandle for Gated {
         self.inner.read(path, window)
     }
 
-    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<(), folder::Error> {
+    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<FileStamp, folder::Error> {
         self.inner.write(path, contents)
     }
 
     fn stat(&self, path: &WorkspacePath) -> Result<Option<EntryInfo>, folder::Error> {
         self.inner.stat(path)
+    }
+
+    fn read_whole(&self, path: &WorkspacePath, limit: u64) -> Result<FileRead, folder::Error> {
+        self.inner.read_whole(path, limit)
+    }
+
+    fn metadata(&self, path: &WorkspacePath, links: Links) -> Result<Metadata, folder::Error> {
+        self.inner.metadata(path, links)
+    }
+
+    fn real_path(&self, path: &WorkspacePath) -> Result<WorkspacePath, folder::Error> {
+        self.inner.real_path(path)
+    }
+
+    fn tree(
+        &self,
+        path: &WorkspacePath,
+        limits: TreeLimits,
+        control: &OperationControl,
+    ) -> Result<Tree, folder::Error> {
+        self.inner.tree(path, limits, control)
     }
 
     fn walk(&self, path: &WorkspacePath, limits: WalkLimits) -> Result<Listing, folder::Error> {

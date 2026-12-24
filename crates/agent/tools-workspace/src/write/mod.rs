@@ -2,21 +2,22 @@
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, Effect, FileChange, OutputKind, PolicySubject, Prepared, StructuredDiff, Tool,
-    ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolPorts,
+    BodyKind, Effect, FileChange, FileVersion, OutputKind, PolicySubject, Prepared, StructuredDiff,
+    Tool, ToolArgs, ToolContext, ToolDescriptor, ToolOutcome, ToolPorts, re_exports::BlobDigest,
 };
 use base::BoxFuture;
-use folder::{EntryKind, ReadWindow, WorkspaceHandle, WorkspacePath};
-use serde::Deserialize;
-use std::{fmt, time::Duration};
+use folder::{WorkspaceHandle, WorkspacePath};
+use serde::{Deserialize, Serialize};
+use std::{fmt, path::Path, time::Duration};
 
 use crate::{
-    args::{from_folder, parse, relative_path, slash_path, workspace_path},
-    bounded::blocking,
+    args::{from_folder, named_path, parse, slash_path, workspace_path, written},
+    bounded::{blocking, check},
     diff::file_diff,
     edit::{WRITE_RESULT, diff_outcome},
     registry::{describe, path_subject},
     report::{Meta, finish, refused, unfinished},
+    seen::{note, whole},
     shape::{Decl, REQ, Ty, signature},
 };
 
@@ -35,11 +36,31 @@ const INPUT: &[Decl] = &[
     ("content", Ty::Text, REQ, "The complete new file contents."),
 ];
 
+const MIB: u64 = 1024 * 1024;
+
+/// What the model may say.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
     path: String,
     content: String,
+}
+
+/// What [`WriteTool::prepare`] makes of it, and what is recorded, approved and run.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Planned {
+    path: String,
+    /// Digest of the content that the write replaces; null for a new file, never left out.
+    #[serde(deserialize_with = "Option::deserialize")]
+    base: Option<String>,
+    content: String,
+}
+
+/// The file before a write.
+struct Current {
+    text: String,
+    version: FileVersion,
 }
 
 /// Writes a whole file; see the crate docs.
@@ -68,15 +89,17 @@ impl WriteTool {
     }
 
     async fn run(&self, context: ToolContext<'_>, args: ToolArgs) -> Result<ToolOutcome, Error> {
-        let Args { path, content } = parse(&args)?;
-        let path = workspace_path(&path)?;
+        let planned: Planned = parse(&args)?;
+        let path = workspace_path(&planned.path)?;
+        let target = path.clone();
         let step = blocking(&context, NAME, move |workspace| {
-            overwrite(workspace, &path, &content)
+            overwrite(workspace, &target, &planned)
         })
         .await;
         match unfinished(step, NAME) {
             Ok(written) => {
-                let (created, diff) = written?;
+                let (created, diff, version) = written?;
+                note(&context, &path, version);
                 let verb = if created { "created" } else { "wrote" };
                 diff_outcome(verb, diff, Meta::default().flag("created", created))
             }
@@ -103,15 +126,11 @@ impl Tool for WriteTool {
         ports: ToolPorts<'a>,
         args: ToolArgs,
     ) -> BoxFuture<'a, Result<Prepared, agent::Error>> {
-        Box::pin(async move {
-            let args = relative_path(ports, args).await.map_err(refused)?;
-            Ok(Prepared::from(args))
-        })
+        Box::pin(async move { plan(ports, args).await.map_err(refused) })
     }
 
     fn policy_subject(&self, args: &ToolArgs) -> PolicySubject {
-        parse::<Args>(args)
-            .map_or_else(|_| PolicySubject::opaque(), |args| path_subject(&args.path))
+        named_path(args).map_or_else(PolicySubject::opaque, |path| path_subject(&path))
     }
 }
 
@@ -124,40 +143,110 @@ impl fmt::Debug for WriteTool {
     }
 }
 
-/// Writes the file; returns whether it is new, and the change.
+/// Compares the file with what the script last saw of it, and works out the change.
+async fn plan(ports: ToolPorts<'_>, args: ToolArgs) -> Result<Prepared, Error> {
+    let Args { path, content } = parse(&args)?;
+    let (path, current, diff, content) = check(&ports, "plan-write", move |workspace| {
+        let path = workspace.locate(Path::new(&path)).map_err(from_folder)?;
+        fits(&path, &content, workspace.limits().max_write_bytes())?;
+        let current = current(workspace, &path)?;
+        let diff = change(&path, current.as_ref(), &content);
+        Ok((path, current.map(|current| current.version), diff, content))
+    })
+    .await?;
+    let seen = ports.ledger.and_then(|ledger| ledger.last(&path));
+    // A file that is gone has no text that this write could undo.
+    if let (Some(seen), Some(current)) = (seen, current)
+        && !seen.is_same(&current)
+    {
+        let message = format!(
+            "'{}' changed after this script read it. Read it again, redo your change and write \
+             again.",
+            slash_path(&path)
+        );
+        return Err(tools_workspace_err!(Changed, message));
+    }
+    let args = written(&Planned {
+        path: slash_path(&path),
+        base: base(current.as_ref()),
+        content,
+    })?;
+    Ok(Prepared {
+        args,
+        diff: Some(diff),
+    })
+}
+
+fn fits(path: &WorkspacePath, content: &str, limit: u64) -> Result<(), Error> {
+    let size = content.len() as u64;
+    if size <= limit {
+        return Ok(());
+    }
+    let message = format!(
+        "the text for '{}' is {} MiB; the limit is {} MiB.",
+        slash_path(path),
+        size.div_ceil(MIB),
+        limit.div_ceil(MIB)
+    );
+    Err(tools_workspace_err!(TooLarge, message))
+}
+
+fn base(current: Option<&FileVersion>) -> Option<String> {
+    current
+        .and_then(FileVersion::digest)
+        .map(BlobDigest::to_string)
+}
+
+/// The file at `path` now; `None` when it does not exist.
+fn current(
+    workspace: &dyn WorkspaceHandle,
+    path: &WorkspacePath,
+) -> Result<Option<Current>, Error> {
+    let read = match workspace.read_whole(path, workspace.limits().max_read_bytes()) {
+        Ok(read) => read,
+        Err(error) if error.kind() == folder::ErrorKind::NotFound => return Ok(None),
+        Err(error) if matches!(error.kind(), folder::ErrorKind::TooLarge { .. }) => {
+            return Err(error_base::translate(
+                error,
+                ErrorKind::TooLarge,
+                "existing file exceeds the read limit",
+            ));
+        }
+        Err(error) => return Err(from_folder(error)),
+    };
+    Ok(Some(Current {
+        text: String::from_utf8_lossy(read.bytes()).into_owned(),
+        version: whole(*read.stamp(), read.bytes()),
+    }))
+}
+
+fn change(path: &WorkspacePath, current: Option<&Current>, content: &str) -> StructuredDiff {
+    let (change, before) = match current {
+        Some(current) => (FileChange::Modified, current.text.as_str()),
+        None => (FileChange::Added, ""),
+    };
+    file_diff(slash_path(path), change, before, content)
+}
+
+/// Writes the file if it still is what `planned` replaces. The caller holds the folder lock,
+/// so only another program can come in between. Returns whether the file is new, the change
+/// and the new version.
 fn overwrite(
     workspace: &dyn WorkspaceHandle,
     path: &WorkspacePath,
-    content: &str,
-) -> Result<(bool, StructuredDiff), Error> {
-    let existing = workspace.stat(path).map_err(from_folder)?;
-    let (created, change, before) = match existing.map(|entry| entry.kind()) {
-        None => (true, FileChange::Added, String::new()),
-        Some(EntryKind::File | EntryKind::Symlink) => {
-            let read = workspace
-                .read(path, ReadWindow::head(workspace.limits().max_read_bytes()))
-                .map_err(from_folder)?;
-            if read.is_truncated() {
-                return Err(tools_workspace_err!(
-                    TooLarge,
-                    "existing file exceeds the read limit"
-                ));
-            }
-            let before = String::from_utf8_lossy(read.bytes()).into_owned();
-            (false, FileChange::Modified, before)
-        }
-        Some(EntryKind::Directory | EntryKind::Other) => {
-            return Err(tools_workspace_err!(
-                InvalidArguments,
-                "path is not a regular file"
-            ));
-        }
-    };
-    workspace
-        .write(path, content.as_bytes())
-        .map_err(from_folder)?;
-    Ok((
-        created,
-        file_diff(slash_path(path), change, &before, content),
-    ))
+    planned: &Planned,
+) -> Result<(bool, StructuredDiff, FileVersion), Error> {
+    let current = current(workspace, path)?;
+    if base(current.as_ref().map(|current| &current.version)) != planned.base {
+        let message = format!(
+            "'{}' changed after this write was checked. Read it again, redo your change and \
+             write again.",
+            slash_path(path)
+        );
+        return Err(tools_workspace_err!(Changed, message));
+    }
+    let content = planned.content.as_bytes();
+    let stamp = workspace.write(path, content).map_err(from_folder)?;
+    let diff = change(path, current.as_ref(), &planned.content);
+    Ok((current.is_none(), diff, whole(stamp, content)))
 }

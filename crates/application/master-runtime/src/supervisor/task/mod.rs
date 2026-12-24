@@ -234,6 +234,7 @@ async fn project_workspace(
         folder,
         file_limits: shared.config.parts().file_limits,
         tracking_dir: session_dir.join("changes"),
+        scratch_dir: session_dir.join("scratch"),
         data_dir: shared.dir.root().to_path_buf(),
     };
     Ok((workspace, project_id, archived))

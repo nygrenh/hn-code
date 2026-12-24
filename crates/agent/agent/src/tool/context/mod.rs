@@ -215,6 +215,7 @@ impl<'a> ToolContext<'a> {
             self.ports.executor,
             self.ports.operations.closed_notice(self.call_id),
             self.environment.clone(),
+            self.ports.scratch,
         )
     }
 

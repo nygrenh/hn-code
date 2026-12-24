@@ -6,7 +6,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::path::{Folder, normalize};
+use super::{
+    confined::Confined,
+    path::{Folder, normalize},
+};
+
+pub use folder::ScratchFolder;
+
+mod folder;
 
 /// A normalized path relative to a scratch folder.
 ///
@@ -38,6 +45,11 @@ impl ScratchPath {
     /// Returns whether this is the scratch folder itself.
     pub fn is_root(&self) -> bool {
         self.0.as_os_str().is_empty()
+    }
+
+    /// The path without links that this one leads to in `folder`.
+    pub(super) fn real_in(&self, folder: &Confined) -> Result<Self, Error> {
+        folder.real_path(&self.0).map(Self)
     }
 
     /// Returns the relative path.

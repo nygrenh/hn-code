@@ -465,6 +465,11 @@ impl Harness {
         self.session_dir.parent().expect("dir").join("repo")
     }
 
+    /// The session's scratch folder.
+    pub(crate) fn scratch(&self) -> PathBuf {
+        self.session_dir.join("scratch")
+    }
+
     pub(crate) fn blob_store(&self) -> FileBlobStore {
         FileBlobStore::new(&self.session_dir, self.pool.clone(), self.fs_limits)
             .expect("blob store")
@@ -486,6 +491,7 @@ impl Harness {
             folder: RepositoryPath::new(self.folder()).expect("folder"),
             file_limits: FileLimits::default(),
             tracking_dir: self.session_dir.join("changes"),
+            scratch_dir: self.scratch(),
             data_dir: self.session_dir.clone(),
         };
         SessionPorts {

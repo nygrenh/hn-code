@@ -1,5 +1,6 @@
 //! A temporary folder, in-memory spool and blob ports, and a call runner.
 use std::{
+    collections::HashMap,
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -11,9 +12,9 @@ use std::{
 };
 
 use agent::{
-    BlobRef, BlobSink, FieldValue, OperationLedger, ToolArgs, ToolContext, ToolOutcome, ToolPorts,
-    ToolRegistry, Truncation,
-    re_exports::{BoxFuture, OutputProgress, OutputSpool, OutputStream},
+    BlobRef, BlobSink, FieldValue, FileVersion, OperationLedger, Prepared, ReadLedger, ToolArgs,
+    ToolContext, ToolOutcome, ToolPorts, ToolRegistry, ToolStatus, Truncation,
+    re_exports::{BoxFuture, OutputProgress, OutputSpool, OutputStream, WorkspacePath},
 };
 use exec::{BlobDigest, SpooledOutput};
 use exec_local::{LocalExecutor, LocalExecutorConfig};
@@ -36,6 +37,9 @@ pub struct Fixture {
     pub progress: Recorder,
     pub registry: WorkspaceTools,
     pub operations: OperationLedger,
+    /// What a calling script has seen; `None` for a call of the model.
+    pub ledger: Option<MemoryLedger>,
+    pub scratch: Option<PathBuf>,
 }
 
 impl Fixture {
@@ -65,7 +69,23 @@ impl Fixture {
             progress: Recorder::default(),
             registry: WorkspaceTools::try_new().expect("registry"),
             operations: OperationLedger::new(),
+            ledger: None,
+            scratch: None,
         }
+    }
+
+    /// A fixture whose session has a scratch folder, which does not exist yet.
+    pub fn with_scratch() -> Self {
+        let mut fixture = Self::new();
+        fixture.scratch = Some(fixture.base.join("scratch"));
+        fixture
+    }
+
+    /// A fixture whose calls all come from one script.
+    pub fn of_script() -> Self {
+        let mut fixture = Self::new();
+        fixture.ledger = Some(MemoryLedger::default());
+        fixture
     }
 
     pub fn root(&self) -> PathBuf {
@@ -125,20 +145,23 @@ impl Fixture {
             executor: &self.executor,
             blobs: &self.blobs,
             operations: &self.operations,
-            ledger: None,
-            scratch: None,
+            ledger: self.ledger.as_ref().map(|ledger| ledger as &dyn ReadLedger),
+            scratch: self.scratch.as_deref(),
         }
     }
 
     /// The arguments the engine would record and run, or why the call is refused.
     pub async fn prepare(&self, name: &str, args: &str) -> Result<ToolArgs, String> {
+        self.propose(name, args).await.map(|prepared| prepared.args)
+    }
+
+    /// As [`Self::prepare`], with the change an approval would show.
+    pub async fn propose(&self, name: &str, args: &str) -> Result<Prepared, String> {
         let tool = self.registry.get(name).expect("tool is registered");
         let ports = self.ports(Arc::new(self.local()), &self.pool);
         let args = ToolArgs::try_new(args).expect("args");
         let prepared = tool.prepare(ports, args).await;
-        let prepared = prepared.map_err(|error| error.message().to_owned())?;
-        assert_eq!(prepared.diff, None);
-        Ok(prepared.args)
+        prepared.map_err(|error| error.message().to_owned())
     }
 
     /// The result of a call as a script sees it, without its text and call id.
@@ -168,7 +191,7 @@ impl Fixture {
         self.shape(name, &outcome)
     }
 
-    /// Dispatches `name` through the registry with a 10 s deadline.
+    /// Prepares and runs `name` with a 10 s deadline, as the engine does.
     pub async fn call(&self, name: &str, args: &str) -> ToolOutcome {
         self.call_with(
             name,
@@ -179,7 +202,36 @@ impl Fixture {
         .await
     }
 
+    /// Refused arguments become an error outcome.
     pub async fn call_with(
+        &self,
+        name: &str,
+        args: &str,
+        cancellation: CancellationToken,
+        deadline: Duration,
+    ) -> ToolOutcome {
+        match self.prepare(name, args).await {
+            Ok(args) => {
+                self.run_with(name, args.as_str(), cancellation, deadline)
+                    .await
+            }
+            Err(message) => ToolOutcome::new(
+                ToolStatus::Error {
+                    message: message.clone(),
+                },
+                message,
+            ),
+        }
+    }
+
+    /// Runs `name` with arguments that are prepared already.
+    pub async fn run(&self, name: &str, args: &str) -> ToolOutcome {
+        let deadline = Duration::from_secs(10);
+        self.run_with(name, args, CancellationToken::new(), deadline)
+            .await
+    }
+
+    async fn run_with(
         &self,
         name: &str,
         args: &str,
@@ -226,6 +278,20 @@ pub fn pool(workers: usize, queued: usize) -> BlockingPool {
 
 pub fn symlink(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).expect("symlink");
+}
+
+#[derive(Default)]
+pub struct MemoryLedger(Mutex<HashMap<WorkspacePath, FileVersion>>);
+
+impl ReadLedger for MemoryLedger {
+    fn record(&self, path: &WorkspacePath, version: FileVersion) {
+        let mut seen = self.0.lock().expect("ledger");
+        seen.insert(path.clone(), version);
+    }
+
+    fn last(&self, path: &WorkspacePath) -> Option<FileVersion> {
+        self.0.lock().expect("ledger").get(path).copied()
+    }
 }
 
 #[derive(Default)]

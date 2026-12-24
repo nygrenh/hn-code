@@ -5,12 +5,13 @@ use crate::prelude::*;
 use std::sync::Arc;
 
 use agent::{
-    ByteRange, CallableSet, CorrelationKey, DelegatedTool, OutputHandle, ScriptContext,
-    StaticToolRegistry, StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest,
-    SubCallStatus, Tool, ToolArgs, ToolComposition, ToolDescriptor, ToolName, ToolOutcome,
-    ToolStatus,
+    ByteRange, CallableSet, CorrelationKey, DelegatedTool, FileData, FileForm, FilePlace,
+    FileReply, FileRequest, OutputHandle, ScratchChange, ScriptContext, StaticToolRegistry,
+    StoreKey, StoreOp, StoreValue, SubCallOutcome, SubCallRequest, SubCallStatus, Tool, ToolArgs,
+    ToolComposition, ToolDescriptor, ToolName, ToolOutcome, ToolStatus,
 };
 use base::BoxFuture;
+use runtime_base::CancellationToken;
 use serde_json::Value;
 
 struct Script(ToolDescriptor);
@@ -64,8 +65,8 @@ impl DelegatedTool for Script {
     }
 }
 
-/// Runs, in this order: `put`, `load`, `absent`, `read`, `refused`, `missing`, `list`, `subjects`, `unlisted`, `calls` in gathers of
-/// `batch`, all of them `repeat` times, `fail`.
+/// Runs, in this order: `put`, `load`, `absent`, `read`, `refused`, `missing`, `list`,
+/// `subjects`, `unlisted`, `files`, `calls` in gathers of `batch`, all of them `repeat` times, `fail`.
 async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, agent::Error> {
     let key = StoreKey::try_new("fixture")?;
     if let Some(value) = code.get("put") {
@@ -126,6 +127,11 @@ async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, 
         let refused = refused.expect_err("a sibling's result was read");
         assert!(found.is_empty() && refused.message().contains("another branch"));
     }
+    let files = code.get("files").and_then(Value::as_array);
+    for step in files.into_iter().flatten() {
+        let step: Vec<String> = serde_json::from_value(step.clone()).expect("file step");
+        file_step(context, &step).await;
+    }
     let calls = code.get("calls").and_then(Value::as_array);
     let calls = calls.cloned().unwrap_or_default();
     let count = |name, default| {
@@ -149,6 +155,37 @@ async fn steps(context: &ScriptContext<'_>, code: &Value) -> Result<ToolStatus, 
         };
     }
     Ok(status)
+}
+
+/// Runs `[operation, path, text]`: `text` is what is written, or what is read or refused.
+/// `SCRATCH` in a path stands for the scratch folder.
+async fn file_step(context: &ScriptContext<'_>, step: &[String]) {
+    let [operation, path, text] = step else {
+        panic!("invalid file step: {step:?}");
+    };
+    let files = context.files().expect("files");
+    let path = path.replace("SCRATCH", &files.folders().scratch);
+    let place = files.locate(&path);
+    let request = match (operation.as_str(), place) {
+        ("write" | "unwritten", Ok(FilePlace::Scratch(path))) => {
+            let data = FileData::Text(text.clone());
+            FileRequest::Change(ScratchChange::Write { path, data })
+        }
+        (_, Ok(place)) => {
+            let form = FileForm::Text;
+            FileRequest::Read { place, form }
+        }
+        (_, Err(error)) => panic!("{path}: {error}"),
+    };
+    let answer = files.call(request, CancellationToken::new()).await;
+    match (operation.as_str(), answer) {
+        ("read", Ok(FileReply::Text(found))) => assert_eq!(&found, text, "{path}"),
+        ("write", Ok(FileReply::Written(_))) => {}
+        ("unwritten" | "unread", Err(error)) => {
+            assert!(error.text().contains(text), "{path}: {error}");
+        }
+        (_, answer) => panic!("{step:?}: {answer:?}"),
+    }
 }
 
 /// Prints a line for every earlier script of the branch and every call each made.

@@ -21,6 +21,8 @@ pub struct ProjectWorkspace {
     pub file_limits: FileLimits,
     /// The session's directory for a turn's snapshot, removed after the turn.
     pub tracking_dir: PathBuf,
+    /// The session's scratch folder, created on first use. Kept until the session is deleted.
+    pub scratch_dir: PathBuf,
     /// The master's data directory, hidden from tools and tracking.
     pub data_dir: PathBuf,
 }

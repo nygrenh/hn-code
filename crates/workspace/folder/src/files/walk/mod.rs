@@ -1,12 +1,10 @@
 //! Bounded depth-first directory walk that never follows symlinks.
 use crate::prelude::*;
 
-use super::{
-    EntryInfo, IgnoredFiles, Listing, WalkLimits, WorkspacePath, local::io_error, path::GIT_DIR,
-};
+use super::{EntryInfo, IgnoredFiles, Listing, WalkLimits, WorkspacePath, confined::Confined};
 use rules::{RuleReader, Rules};
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
 };
@@ -34,19 +32,18 @@ struct Names {
     cut: bool,
 }
 
-/// Walks the directory `real` inside `root`, reporting paths under `start`.
+/// Walks the directory `real` inside `folder`, reporting paths under `start`.
 pub(super) fn walk(
-    root: &Path,
+    folder: &Confined,
     real: &Path,
     start: &WorkspacePath,
     limits: WalkLimits,
-    hidden: Option<&Path>,
 ) -> Result<Listing, Error> {
     let mut listing = Listing::default();
     let mut unexamined = limits.max_examined();
     let mut checks = MAX_PATTERN_CHECKS;
     let mut reader = match limits.ignored() {
-        IgnoredFiles::Skip => Some(RuleReader::new(root)),
+        IgnoredFiles::Skip => Some(RuleReader::new(folder.root())),
         IgnoredFiles::Include => None,
     };
     let mut pending = vec![Pending {
@@ -62,7 +59,7 @@ pub(super) fn walk(
             Some(reader) => reader.enter(&directory.rules, &directory.real),
             None => Rules::default(),
         };
-        let Names { names, cut } = read_names(&directory.real, unexamined)?;
+        let Names { names, cut } = read_names(folder, &directory.real, unexamined)?;
         unexamined -= names.len();
         let mut subdirectories = Vec::new();
         for (name, is_directory) in names {
@@ -72,10 +69,7 @@ pub(super) fn walk(
             };
             checks = left;
             let real = directory.real.join(&name);
-            if name == OsStr::new(GIT_DIR)
-                || hidden == Some(real.as_path())
-                || rules.ignore(&real, is_directory)
-            {
+            if folder.leaves_out(&name, &real) || rules.ignore(&real, is_directory) {
                 continue;
             }
             if listing.entries.len() == limits.max_entries() {
@@ -86,7 +80,7 @@ pub(super) fn walk(
                 Ok(metadata) => metadata,
                 // Removed between listing and stat: skip it.
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(io_error(error)),
+                Err(error) => return Err(folder.error(error)),
             };
             let path = directory.path.child(&name);
             if metadata.is_dir() && directory.depth < limits.max_depth() {
@@ -112,11 +106,11 @@ pub(super) fn walk(
 }
 
 /// Reads at most `max` names, so a huge directory cannot exhaust memory.
-fn read_names(directory: &Path, max: usize) -> Result<Names, Error> {
+fn read_names(folder: &Confined, directory: &Path, max: usize) -> Result<Names, Error> {
     let mut names = Vec::new();
     let mut cut = false;
-    for entry in fs::read_dir(directory).map_err(io_error)? {
-        let entry = entry.map_err(io_error)?;
+    for entry in fs::read_dir(directory).map_err(|error| folder.error(error))? {
+        let entry = entry.map_err(|error| folder.error(error))?;
         if names.len() == max {
             cut = true;
             break;

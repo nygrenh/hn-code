@@ -255,3 +255,72 @@ async fn a_delete_drops_the_catalog_attention_state_of_the_session() {
     );
     shutdown(runtime).await;
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_takes_scratch_along_with_closed_folders_and_follows_no_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let env = Env::new(Vec::new());
+    let runtime = env.start().await;
+    let project = register(&runtime, &env).await;
+    let session_id = create(&runtime, &project, None).await.parts().session_id;
+    let outside = env.data.join("outside");
+    fs::create_dir(&outside).expect("folder");
+    fs::write(outside.join("kept"), "").expect("file");
+    let mode = |path: &std::path::Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    mode(&outside, 0o500);
+    let scratch = env.session_dir(session_id).join("scratch");
+    let cache = scratch.join("cache/module");
+    fs::create_dir_all(&cache).expect("folders");
+    fs::write(cache.join("source"), "").expect("file");
+    symlink(&outside, cache.join("link")).expect("link");
+    mode(&cache, 0o500);
+    mode(&scratch.join("cache"), 0o000);
+    runtime
+        .delete_session(session_id, device(), key())
+        .await
+        .expect("delete");
+    let purged = janitor::tick(runtime.shared()).await.expect("tick");
+    assert_eq!((purged, entries(&env.data.join("trash"))), (1, 0));
+    assert_eq!(entries(&outside), 1);
+    let kept = fs::metadata(&outside).expect("metadata").permissions();
+    assert_eq!(kept.mode() & 0o777, 0o500);
+    mode(&outside, 0o700);
+    shutdown(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trash_that_cannot_be_removed_holds_up_no_other_and_is_tried_again() {
+    let env = Env::new(Vec::new());
+    let runtime = env
+        .try_start(super::fixtures::config(|parts| {
+            parts.trash_purge_per_tick = 1;
+        }))
+        .await
+        .expect("start");
+    let trash = env.data.join("trash");
+    // A file is no folder tree, so its removal fails.
+    for name in ["a", "b", "c"] {
+        fs::write(trash.join(name), "").expect("file");
+    }
+    fs::create_dir(trash.join("z")).expect("folder");
+    wait_for("the removable entry", || async {
+        janitor::tick(runtime.shared()).await.expect("tick");
+        (!trash.join("z").exists()).then_some(())
+    })
+    .await;
+    assert_eq!(entries(&trash), 3);
+    fs::remove_file(trash.join("b")).expect("remove");
+    fs::create_dir(trash.join("b")).expect("folder");
+    // The runtime's own janitor may remove it first.
+    wait_for("the retried entry", || async {
+        janitor::tick(runtime.shared()).await.expect("tick");
+        (!trash.join("b").exists()).then_some(())
+    })
+    .await;
+    assert_eq!(entries(&trash), 2);
+    shutdown(runtime).await;
+}

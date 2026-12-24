@@ -58,14 +58,47 @@ pub(crate) fn list_create_dirs(tmp: &Path) -> Result<Vec<(SessionId, PathBuf)>, 
     Ok(found)
 }
 
-/// Removes a directory tree; a missing one is not an error.
+/// Removes a directory tree, also one with folders that are closed to writing; a missing
+/// one is not an error.
 pub(crate) fn remove_tree(path: &Path) -> Result<(), Error> {
-    match fs::remove_dir_all(path) {
+    let removed = match fs::remove_dir_all(path) {
+        // Commands leave such folders in scratch, module caches for example.
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            open_folders(path).and_then(|()| fs::remove_dir_all(path))
+        }
+        removed => removed,
+    };
+    match removed {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             Err(Error::io(error, "directory not removed"))
         }
         _ => Ok(()),
     }
+}
+
+/// Lets the owner list and change every folder of the tree, following no links.
+#[cfg(unix)]
+fn open_folders(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Folder permissions do not stop a removal here.
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "the unix version can fail")]
+fn open_folders(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// Renames `from` to `to` and fsyncs both parent directories.

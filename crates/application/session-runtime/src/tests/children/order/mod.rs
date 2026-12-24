@@ -137,6 +137,18 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
     let (requests, receiver) = tokio::sync::mpsc::channel(8);
     accept_all(receiver);
     let cancel = CancellationToken::new();
+    let project = Arc::new(crate::project_folder::LazyHandle::new(
+        harness.folder(),
+        ports.project.file_limits,
+        ports.project.data_dir.clone(),
+    ));
+    let files = crate::script_files::ScriptFileAccess::new(
+        project,
+        &ports.project.scratch_dir,
+        agent::FileAccess::ReadWrite,
+        parts.script_files,
+        ports.blocking.clone(),
+    );
     let port = ActorTurnPort::new(
         TurnPortParts {
             requests,
@@ -157,6 +169,7 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
             environment: Arc::new(crate::BaselineEnvironment),
             spools: ports.spools,
             blobs: ports.blobs,
+            files,
             store_deadline: parts.store_op_deadline,
             resource_wait: WAIT,
         },

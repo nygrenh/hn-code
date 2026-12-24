@@ -32,7 +32,7 @@ async fn a_cwd_that_names_the_root_is_as_if_left_out() {
         let args = command("ls", cwd);
         let prepared = fixture.prepare("run_command", &args).await.expect(cwd);
         assert_eq!(prepared.as_str(), plain, "{cwd:?}");
-        let ran = fixture.call("run_command", prepared.as_str()).await;
+        let ran = fixture.run("run_command", prepared.as_str()).await;
         assert_eq!(ran.output_preview(), "marker\n", "{cwd:?}");
     }
     let untouched = r#"{ "timeout": 5, "command": "ls" }"#;
@@ -53,7 +53,7 @@ async fn every_spelling_of_a_subfolder_is_one_call_that_runs_there() {
             r#"{"cwd":"crates/foo","command":"ls"}"#,
             "{cwd}"
         );
-        let ran = fixture.call("run_command", prepared.as_str()).await;
+        let ran = fixture.run("run_command", prepared.as_str()).await;
         assert_eq!(ran.status(), &ToolStatus::Ok, "{cwd}");
         assert_eq!(ran.output_preview(), "marker\n", "{cwd}");
     }
@@ -85,7 +85,7 @@ async fn a_bad_cwd_is_refused_with_its_reason_before_anything_runs() {
         let text = refused.expect_err(cwd);
         assert!(text.starts_with("cwd: ") && text.contains(reason), "{text}");
         // Even a call that skipped the check, or whose folder changed since, runs nothing.
-        let outcome = fixture.call("run_command", &args).await;
+        let outcome = fixture.run("run_command", &args).await;
         if cwd != ".git" {
             assert!(error_message(&outcome).starts_with("cwd: "), "{cwd}");
         }
@@ -136,22 +136,21 @@ async fn an_absolute_path_inside_the_project_becomes_the_relative_one() {
     fixture.write("src/a.txt", "old\n");
     let absolute = fixture.root().join("src/a.txt").display().to_string();
     for (name, rest) in [
+        ("read_file", ""),
         ("edit", r#","old":"old","new":"new""#),
         ("write", r#","content":"x""#),
-        ("read_file", ""),
     ] {
         let given = |path: &str| format!(r#"{{"path":"{path}"{rest}}}"#);
         let prepared = fixture.prepare(name, &given(&absolute)).await.expect(name);
-        let relative = ToolArgs::try_new(given("src/a.txt")).expect("args");
-        assert_eq!(json(&prepared), json(&relative), "{name}");
+        let same = fixture.prepare(name, &given("src/a.txt")).await;
+        assert_eq!(json(&prepared), json(&same.expect(name)), "{name}");
+        assert_eq!(json(&prepared)["path"], "src/a.txt", "{name}");
         assert_eq!(
             subject(&fixture, name, &prepared),
             PolicySubject::from_paths(vec!["src/a.txt".to_owned()]),
             "{name}"
         );
-        let same = fixture.prepare(name, relative.as_str()).await.expect(name);
-        assert_eq!(same, relative, "{name}");
-        let outcome = fixture.call(name, prepared.as_str()).await;
+        let outcome = fixture.run(name, prepared.as_str()).await;
         assert_eq!(outcome.status(), &ToolStatus::Ok, "{name}");
 
         let sibling = fixture.root().with_file_name("root2").join("a.txt");

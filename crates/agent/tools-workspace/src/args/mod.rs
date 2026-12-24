@@ -18,6 +18,11 @@ struct Named {
     path: Option<String>,
 }
 
+/// The path a file tool's arguments name, whatever else they hold.
+pub(crate) fn named_path(args: &ToolArgs) -> Option<String> {
+    parse::<Named>(args).ok()?.path
+}
+
 /// Parses `args` into `T`; unknown fields, wrong types and missing fields are refused.
 pub(crate) fn parse<T: DeserializeOwned>(args: &ToolArgs) -> Result<T, Error> {
     serde_json::from_str(args.as_str()).map_err(|source| {
@@ -30,7 +35,7 @@ pub(crate) fn parse<T: DeserializeOwned>(args: &ToolArgs) -> Result<T, Error> {
 ///
 /// Relative and malformed arguments stay as they are; the tool itself judges them.
 pub(crate) async fn relative_path(ports: ToolPorts<'_>, args: ToolArgs) -> Result<ToolArgs, Error> {
-    let Ok(Named { path: Some(path) }) = parse(&args) else {
+    let Some(path) = named_path(&args) else {
         return Ok(args);
     };
     if !Path::new(&path).is_absolute() {
@@ -79,7 +84,10 @@ pub(crate) fn from_folder(error: folder::Error) -> Error {
         folder::ErrorKind::PathEscape => ErrorKind::PathEscape,
         folder::ErrorKind::NotFound => ErrorKind::NotFound,
         folder::ErrorKind::TooLarge { .. } => ErrorKind::TooLarge,
-        folder::ErrorKind::InvalidRequest { .. } => ErrorKind::InvalidArguments,
+        folder::ErrorKind::InvalidRequest { .. }
+        | folder::ErrorKind::Exists
+        | folder::ErrorKind::IsDirectory
+        | folder::ErrorKind::NotDirectory => ErrorKind::InvalidArguments,
         folder::ErrorKind::Io => ErrorKind::Io,
         _ => ErrorKind::Internal,
     };

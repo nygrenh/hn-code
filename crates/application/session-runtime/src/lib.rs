@@ -74,6 +74,7 @@ pub use publish::{
 pub use queue_feed::{
     MAX_INCLUDE_TERMINAL, QueueFeedItem, QueueSubscribeRequest, QueueSubscription,
 };
+pub use script_files::ScriptFileLimits;
 pub use subscription::{
     BlockSnapshot, DeltaMode, DeltaTarget, EndReason, EventCursor, ResetReason, SubscribeRequest,
     Subscription, SubscriptionItem,
@@ -90,6 +91,7 @@ mod ports;
 mod project_folder;
 mod publish;
 mod queue_feed;
+mod script_files;
 mod subscription;
 
 pub mod prelude;

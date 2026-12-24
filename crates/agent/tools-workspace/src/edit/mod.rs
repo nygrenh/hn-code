@@ -2,9 +2,9 @@
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, DiffSummary, Effect, FileChange, LineOp, MAX_RESULT_LIST_ITEMS, OutputKind,
-    PolicySubject, Prepared, Records, StructuredDiff, Tool, ToolArgs, ToolContext, ToolDescriptor,
-    ToolOutcome, ToolPorts, ToolStatus,
+    BodyKind, DiffSummary, Effect, FileChange, FileVersion, LineOp, MAX_RESULT_LIST_ITEMS,
+    OutputKind, PolicySubject, Prepared, Records, StructuredDiff, Tool, ToolArgs, ToolContext,
+    ToolDescriptor, ToolOutcome, ToolPorts, ToolStatus,
 };
 use base::BoxFuture;
 use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
@@ -17,6 +17,7 @@ use crate::{
     diff::file_diff,
     registry::{describe, path_subject},
     report::{Meta, finish, int, push, refused, typed, unfinished},
+    seen::{note, whole},
     shape::{Decl, REQ, Record, Ty, signature},
 };
 
@@ -117,12 +118,17 @@ impl EditTool {
             ));
         }
         let path = workspace_path(&path)?;
+        let edited = path.clone();
         let step = blocking(&context, NAME, move |workspace| {
-            replace(workspace, &path, &old, &new)
+            replace(workspace, &edited, &old, &new)
         })
         .await;
         match unfinished(step, NAME) {
-            Ok(diff) => diff_outcome("edited", diff?, Meta::default()),
+            Ok(done) => {
+                let (diff, version) = done?;
+                note(&context, &path, version);
+                diff_outcome("edited", diff, Meta::default())
+            }
             Err(stopped) => Ok(stopped.into()),
         }
     }
@@ -237,12 +243,13 @@ pub(crate) fn read_text(
         .map_err(|error| tools_workspace_err!(NotText, "file is not UTF-8 text", error))
 }
 
+/// Replaces the one place that holds `old`; returns the change and the new version.
 fn replace(
     workspace: &dyn WorkspaceHandle,
     path: &WorkspacePath,
     old: &str,
     new: &str,
-) -> Result<StructuredDiff, Error> {
+) -> Result<(StructuredDiff, FileVersion), Error> {
     let before = read_text(workspace, path)?;
     match occurrences(&before, old) {
         0 => {
@@ -259,15 +266,11 @@ fn replace(
         }
     }
     let after = before.replacen(old, new, 1);
-    workspace
+    let stamp = workspace
         .write(path, after.as_bytes())
         .map_err(from_folder)?;
-    Ok(file_diff(
-        slash_path(path),
-        FileChange::Modified,
-        &before,
-        &after,
-    ))
+    let diff = file_diff(slash_path(path), FileChange::Modified, &before, &after);
+    Ok((diff, whole(stamp, after.as_bytes())))
 }
 
 /// Counts occurrences of `needle`, overlapping ones included, stopping at two.

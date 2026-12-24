@@ -4,9 +4,10 @@
 //!   It only reads the folder and its git data.
 //! - [`WorkspaceHandle`] is blocking, confined file access for tools;
 //!   [`LocalWorkspaceHandle`] implements it on the local filesystem.
+//! - [`ScratchFolder`] is the session's own folder, which scripts may change directly.
 //!
-//! Error kinds: `InvalidRequest{field}`, `NotARepository`, `NotFound`,
-//! `PathEscape`, `TooLarge{limit}`, `Git`, `Io`, `Timeout`, `Cancelled`, `Internal`.
+//! Error kinds: `InvalidRequest{field}`, `NotARepository`, `NotFound`, `Exists`,
+//! `IsDirectory`, `NotDirectory`, `PathEscape`, `TooLarge{limit}`, `Git`, `Io`, `Timeout`, `Cancelled`, `Internal`.
 #![forbid(unsafe_code)]
 
 error_base::define_error!(
@@ -16,6 +17,9 @@ error_base::define_error!(
         InvalidRequest { field: &'static str },
         NotARepository,
         NotFound,
+        Exists,
+        IsDirectory,
+        NotDirectory,
         PathEscape,
         TooLarge { limit: u64 },
         Git,
@@ -28,8 +32,9 @@ error_base::define_error!(
 
 pub use control::OperationControl;
 pub use files::{
-    EntryInfo, EntryKind, FileLimits, FileRead, FileStamp, IgnoredFiles, Listing,
-    LocalWorkspaceHandle, ReadWindow, ScratchPath, WalkLimits, WorkspaceHandle, WorkspacePath,
+    EntryInfo, EntryKind, FileLimits, FileRead, FileStamp, IgnoredFiles, Links, Listing,
+    LocalWorkspaceHandle, ReadWindow, ScratchFolder, ScratchPath, Tree, TreeEntry, TreeFolder,
+    TreeLimits, WalkLimits, WorkspaceHandle, WorkspacePath, free_bytes,
 };
 pub use location::RepositoryPath;
 pub use port::{ChangeKind, ChangeTracker, ChangedFile, Changes, Snapshot, TrackRequest};

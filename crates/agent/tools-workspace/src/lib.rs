@@ -8,7 +8,7 @@
 //! as [`agent::ToolStatus::Error`] outcomes rather than errors.
 //!
 //! Error kinds: `InvalidArguments`, `PathEscape`, `NotFound`, `TooLarge`,
-//! `NoMatch`, `Ambiguous`, `NotText`, `Io`, `Busy` (the blocking pool is full) and
+//! `Changed` (the file is no longer what a write replaces), `NoMatch`, `Ambiguous`, `NotText`, `Io`, `Busy` (the blocking pool is full) and
 //! `ResourceBusy` (no worker became free before the call's deadline) become error outcomes;
 //! `Blobs`, `Command` and `Internal` are returned as
 //! [`agent::Error`]s.
@@ -22,6 +22,7 @@ error_base::define_error!(
         PathEscape,
         NotFound,
         TooLarge,
+        Changed,
         NoMatch,
         Ambiguous,
         NotText,
@@ -53,6 +54,7 @@ mod registry;
 mod report;
 mod run_command;
 mod search;
+mod seen;
 mod shape;
 mod walk;
 mod write;

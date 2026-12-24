@@ -2,11 +2,11 @@
 use crate::prelude::*;
 
 use agent::{
-    BodyKind, Effect, OutputKind, PolicySubject, Prepared, Tool, ToolArgs, ToolContext,
-    ToolDescriptor, ToolOutcome, ToolPorts,
+    BodyKind, Effect, FileVersion, OutputKind, PolicySubject, Prepared, Tool, ToolArgs,
+    ToolContext, ToolDescriptor, ToolOutcome, ToolPorts,
 };
 use base::BoxFuture;
-use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
+use folder::{FileStamp, ReadWindow, WorkspaceHandle, WorkspacePath};
 use serde::Deserialize;
 use std::{fmt, time::Duration};
 
@@ -15,6 +15,7 @@ use crate::{
     bounded::{Stop, blocking},
     registry::{describe, path_subject},
     report::{INVALID_UTF8, Meta, finish, refused, text, unfinished},
+    seen::{note, whole},
     shape::{Decl, OPT, REQ, Ty, signature},
 };
 
@@ -101,6 +102,8 @@ struct Read {
     truncated: bool,
     lossy: bool,
     meta: Meta,
+    /// What the script then knows of the file.
+    version: FileVersion,
 }
 
 /// Reads a text file; see the crate docs.
@@ -158,9 +161,10 @@ impl ReadFileTool {
         let path = workspace_path(&path)?;
         let shown = slash_path(&path);
         let stop = Stop::of(&context);
+        let file = path.clone();
         let step = blocking(&context, NAME, move |workspace| match range {
-            Some(range) => read_lines(workspace, &path, range, &stop),
-            None => read_bytes(workspace, &path, offset.unwrap_or(0), limit),
+            Some(range) => read_lines(workspace, &file, range, &stop),
+            None => read_bytes(workspace, &file, offset.unwrap_or(0), limit),
         })
         .await;
         let read = match unfinished(step, NAME) {
@@ -170,6 +174,7 @@ impl ReadFileTool {
         let Some(read) = read else {
             return Ok(stopped(&context).into());
         };
+        note(&context, &path, read.version);
         let meta = read
             .meta
             .text("path", &shown)
@@ -234,6 +239,15 @@ fn stopped(context: &ToolContext<'_>) -> crate::report::Stopped {
     }
 }
 
+/// Only a read of the whole file tells its content apart later.
+fn version(stamp: FileStamp, bytes: &[u8], complete: bool) -> FileVersion {
+    if complete {
+        whole(stamp, bytes)
+    } else {
+        FileVersion::stamped(stamp)
+    }
+}
+
 fn read_lines(
     workspace: &dyn WorkspaceHandle,
     path: &WorkspacePath,
@@ -245,6 +259,11 @@ fn read_lines(
     else {
         return Ok(None);
     };
+    let version = version(
+        selected.stamp,
+        &selected.bytes,
+        selected.bytes.len() as u64 == selected.file_size,
+    );
     let decoded = String::from_utf8_lossy(&selected.bytes);
     let lossy = matches!(decoded, std::borrow::Cow::Owned(_));
     let of = selected
@@ -272,6 +291,7 @@ fn read_lines(
         truncated: selected.cut,
         lossy,
         meta,
+        version,
     }))
 }
 
@@ -306,6 +326,11 @@ fn read_bytes(
     let consumed = decoded.consumed as u64;
     let next = offset + consumed;
     let next_offset = (next < size).then_some(next);
+    let version = version(
+        *read.stamp(),
+        read.bytes(),
+        offset == 0 && next_offset.is_none(),
+    );
     let wanted = limit.unwrap_or(u64::MAX).min(size - offset);
     let truncated = consumed < wanted;
     let mut header = if size == 0 {
@@ -330,5 +355,6 @@ fn read_bytes(
         truncated,
         lossy: decoded.lossy,
         meta,
+        version,
     }))
 }

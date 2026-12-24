@@ -14,7 +14,7 @@ pub use ledger::{FileVersion, ReadLedger};
 pub use reply::{
     FileCounts, FileKind, FileReply, FileStat, FileTree, MAX_TREE_ENTRIES, TreeEntry, TreeFolder,
 };
-pub use request::{FileData, FileForm, FileRequest, Links, ScanRequest, ScratchChange};
+pub use request::{FileData, FileForm, FileRequest, ScanRequest, ScratchChange};
 
 mod error;
 mod ledger;

@@ -17,6 +17,8 @@ mod read_windows;
 mod registry;
 mod result_shapes;
 mod run_command;
+mod scratch;
 mod search;
 mod supervision;
 mod typed_results;
+mod writes;

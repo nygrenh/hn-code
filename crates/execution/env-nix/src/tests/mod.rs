@@ -68,6 +68,7 @@ fn an_allowlist_has_no_reserved_or_secret_names() {
     for name in [
         "HOME",
         "BASH_ENV",
+        "HN_CODE_SCRATCH",
         "LD_PRELOAD",
         "shellHook",
         "API_TOKEN",

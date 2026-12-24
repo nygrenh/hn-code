@@ -38,6 +38,8 @@ folder = { workspace = true }
 [dev-dependencies]
 blobs-fs = { workspace = true }
 session-sqlite = { workspace = true }
+# The real tools, for what a script's files and its calls have to agree on.
+tools-workspace = { workspace = true }
 tempfile = { version = "3.27.0", default-features = false }
 tokio = { workspace = true, features = [
   "macros",

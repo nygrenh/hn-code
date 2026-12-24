@@ -41,7 +41,7 @@ pub(crate) fn is_file(
 ) -> Result<bool, Error> {
     match workspace.check_directory(path) {
         Ok(()) => Ok(false),
-        Err(error) if matches!(error.kind(), folder::ErrorKind::InvalidRequest { .. }) => {
+        Err(error) if error.kind() == folder::ErrorKind::NotDirectory => {
             // Opening a pipe would block, so only what may be a file is read.
             let entry = workspace.stat(path).map_err(from_folder)?;
             if entry.is_some_and(|entry| entry.kind() == EntryKind::Other) {

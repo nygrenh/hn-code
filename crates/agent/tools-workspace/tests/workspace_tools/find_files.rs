@@ -96,7 +96,7 @@ async fn bad_globs_and_paths_are_error_outcomes() {
         (r#"{"pattern":""}"#, "pattern must be"),
         (long.as_str(), "pattern must be"),
         (r#"{"path":"../outside"}"#, "leaves the workspace"),
-        (r#"{"path":"/etc"}"#, "leaves the workspace"),
+        (r#"{"path":"/etc"}"#, "outside the project"),
         (r#"{"path":"link"}"#, "outside the workspace"),
         (r#"{"path":".git"}"#, "git metadata"),
         (r#"{"path":"missing"}"#, "does not exist"),

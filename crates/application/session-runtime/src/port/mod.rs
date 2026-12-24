@@ -35,6 +35,7 @@ use crate::{
     MasterResources, ResourcePermit, SessionBlobs, SessionSpool, SessionSpools, SpoolKey,
     live::Live,
     project_folder::{ChangeRecorder, FolderGuard, FolderLock, LockMode},
+    script_files::ScriptFileAccess,
 };
 
 pub(crate) use spool::SpoolHandle;
@@ -108,6 +109,7 @@ pub(crate) struct ActorTurnPort {
     pub(crate) environment: Arc<dyn crate::CommandEnvironments>,
     pub(crate) spools: Arc<dyn SessionSpools>,
     pub(crate) blobs: Arc<dyn SessionBlobs>,
+    pub(crate) files: ScriptFileAccess,
     pub(crate) cancel: CancellationToken,
     pub(crate) store_deadline: Duration,
     pub(crate) resource_wait: Duration,
@@ -135,6 +137,7 @@ pub(crate) struct TurnPortParts {
     pub(crate) environment: Arc<dyn crate::CommandEnvironments>,
     pub(crate) spools: Arc<dyn SessionSpools>,
     pub(crate) blobs: Arc<dyn SessionBlobs>,
+    pub(crate) files: ScriptFileAccess,
     pub(crate) store_deadline: Duration,
     pub(crate) resource_wait: Duration,
 }
@@ -155,6 +158,7 @@ impl ActorTurnPort {
             environment: parts.environment,
             spools: parts.spools,
             blobs: parts.blobs,
+            files: parts.files,
             cancel,
             store_deadline: parts.store_deadline,
             resource_wait: parts.resource_wait,

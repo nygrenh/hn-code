@@ -61,6 +61,7 @@ const RESERVED: &[&str] = &[
     "NIX_BUILD_TOP",
     "ENV",
     "BASH_ENV",
+    "HN_CODE_SCRATCH",
     "BASHOPTS",
     "SHELLOPTS",
     "PROMPT_COMMAND",

@@ -7,14 +7,15 @@ use crate::prelude::*;
 
 use std::{
     fmt,
+    fs::Metadata,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 
 use agent::re_exports::BoxFuture;
 use folder::{
-    EntryInfo, FileLimits, FileRead, Listing, LocalWorkspaceHandle, ReadWindow, WalkLimits,
-    WorkspaceHandle, WorkspacePath,
+    EntryInfo, FileLimits, FileRead, FileStamp, Links, Listing, LocalWorkspaceHandle,
+    OperationControl, ReadWindow, Tree, TreeLimits, WalkLimits, WorkspaceHandle, WorkspacePath,
 };
 use session::re_exports::MediaType;
 
@@ -77,12 +78,33 @@ impl WorkspaceHandle for LazyHandle {
         self.handle()?.read(path, window)
     }
 
-    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<(), folder::Error> {
+    fn write(&self, path: &WorkspacePath, contents: &[u8]) -> Result<FileStamp, folder::Error> {
         self.handle()?.write(path, contents)
     }
 
     fn stat(&self, path: &WorkspacePath) -> Result<Option<EntryInfo>, folder::Error> {
         self.handle()?.stat(path)
+    }
+
+    fn read_whole(&self, path: &WorkspacePath, limit: u64) -> Result<FileRead, folder::Error> {
+        self.handle()?.read_whole(path, limit)
+    }
+
+    fn metadata(&self, path: &WorkspacePath, links: Links) -> Result<Metadata, folder::Error> {
+        self.handle()?.metadata(path, links)
+    }
+
+    fn real_path(&self, path: &WorkspacePath) -> Result<WorkspacePath, folder::Error> {
+        self.handle()?.real_path(path)
+    }
+
+    fn tree(
+        &self,
+        path: &WorkspacePath,
+        limits: TreeLimits,
+        control: &OperationControl,
+    ) -> Result<Tree, folder::Error> {
+        self.handle()?.tree(path, limits, control)
     }
 
     fn walk(&self, path: &WorkspacePath, limits: WalkLimits) -> Result<Listing, folder::Error> {

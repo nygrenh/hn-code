@@ -2,7 +2,7 @@
 #![expect(unused_imports, reason = "the mandatory prelude import is unused here")]
 use crate::prelude::*;
 
-use folder::ScratchPath;
+use folder::{Links, ScratchPath};
 use std::fmt;
 
 use super::FilePlace;
@@ -47,15 +47,6 @@ pub enum FileForm {
     Text,
     /// As bytes.
     Bytes,
-}
-
-/// What happens to symbolic links.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Links {
-    /// Their target is used.
-    Follow,
-    /// They are entries themselves.
-    Keep,
 }
 
 /// Lists a folder tree.

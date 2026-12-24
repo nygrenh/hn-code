@@ -170,7 +170,10 @@ async fn a_remembered_rule_allows_only_its_own_environment() {
         [(false, identity(OLD)), (true, identity(OLD)), (false, None)]
     );
     let ran = harness.executor.environment.lock().expect("lock").clone();
-    assert_eq!(ran, Some(Kept(OLD).environment().expect("usable")));
+    let kept = Kept(OLD).environment().expect("usable");
+    let scratch = harness.scratch();
+    let kept = kept.set("HN_CODE_SCRATCH", scratch).expect("usable");
+    assert_eq!(ran, Some(kept));
     assert_ne!(ran, Some(Environment::standard()));
     drop(events(&handle).await);
 }

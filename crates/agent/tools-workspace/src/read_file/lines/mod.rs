@@ -1,7 +1,7 @@
 //! Line ranges found by scanning a file in bounded chunks.
 use crate::prelude::*;
 
-use folder::{ReadWindow, WorkspaceHandle, WorkspacePath};
+use folder::{FileStamp, ReadWindow, WorkspaceHandle, WorkspacePath};
 
 use crate::bounded::Stop;
 
@@ -17,6 +17,8 @@ pub(super) struct Selected {
     pub(super) last_line: usize,
     pub(super) total_lines: Option<usize>,
     pub(super) file_size: u64,
+    /// Of the first chunk, so that a change during the scan counts as one after it.
+    pub(super) stamp: FileStamp,
     /// The budget ended the range before its last requested line.
     pub(super) cut: bool,
 }
@@ -48,6 +50,7 @@ pub(super) fn select(
 ) -> Result<Option<Selected>, Error> {
     let mut bytes = Vec::new();
     let mut start_offset = None;
+    let mut stamp = None;
     let (mut position, mut line, mut file_size) = (0_u64, 1_usize, 0_u64);
     let mut open_line = false;
     let mut next_offset = None;
@@ -65,6 +68,7 @@ pub(super) fn select(
             .read(path, window)
             .map_err(crate::args::from_folder)?;
         file_size = read.file_size();
+        stamp.get_or_insert(*read.stamp());
         if read.bytes().is_empty() {
             state = Scan::Eof;
             continue;
@@ -115,6 +119,7 @@ pub(super) fn select(
         next_offset = Some(start_offset + whole as u64);
     }
     super::window::reject_nul(&bytes, start_offset)?;
+    let stamp = stamp.ok_or_else(|| tools_workspace_err!(Internal, "scan read nothing"))?;
     let count = bytes.iter().filter(|byte| **byte == b'\n').count()
         + usize::from(bytes.last().is_some_and(|byte| *byte != b'\n'));
     if matches!(state, Scan::RangeDone) && next_offset.is_some_and(|next| next >= file_size) {
@@ -127,6 +132,7 @@ pub(super) fn select(
         next_offset,
         total_lines: total,
         file_size,
+        stamp,
         cut,
     }))
 }

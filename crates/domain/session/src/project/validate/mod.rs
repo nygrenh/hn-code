@@ -282,6 +282,7 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
                 if let Some(actual) = &event.child_digest {
                     expected.undelivered = actual.undelivered;
                     expected.unconsumed_reads = actual.unconsumed_reads;
+                    expected.files = actual.files;
                     expected.unreleased_effects = actual.unreleased_effects;
                     expected.unreleased_first_names = actual.unreleased_first_names.clone();
                 }

@@ -21,9 +21,9 @@ use tokio::{
 };
 use turn_engine::{ScriptResources, ScriptSeal};
 
-use crate::{SessionBlobs, SessionSpool};
+use crate::{SessionBlobs, SessionSpool, script_files::SessionFiles};
 
-use super::{ActorTurnPort, ChildMessage, port_error};
+use super::{ActorTurnPort, ChildMessage, operation::CallOperations, port_error};
 
 mod capture;
 mod manifest;
@@ -53,6 +53,7 @@ pub(super) struct Resources {
     state: Arc<Mutex<State>>,
     ready: Arc<Notify>,
     writer: tokio::sync::Mutex<TaskOwner>,
+    files: SessionFiles,
 }
 
 impl Resources {
@@ -84,7 +85,13 @@ impl Resources {
             .await
             .map_err(|_elapsed| port_error("script spool open timed out"))?
             .map_err(|source| turn_engine::Error::port("script spool open failed", source))?;
-        port.slot().entry(parent).or_default().spool = Some(Arc::clone(&spool));
+        let operations = {
+            let mut slots = port.slot();
+            let slot = slots.entry(parent).or_default();
+            slot.spool = Some(Arc::clone(&spool));
+            CallOperations::of(slot, &port.operations)
+        };
+        let files = port.files.open(parent, Box::new(operations));
         let state = Arc::new(Mutex::new(state));
         let ready = Arc::new(Notify::new());
         let mut writer = TaskOwner::new("script-output", NonZeroUsize::MIN);
@@ -111,6 +118,7 @@ impl Resources {
             state,
             ready,
             writer: tokio::sync::Mutex::new(writer),
+            files,
         })
     }
 }
@@ -182,11 +190,11 @@ impl ScriptOutput for Resources {
 
 impl ScriptResources for Resources {
     fn files(&self) -> Option<&dyn agent::ScriptFiles> {
-        None
+        Some(&self.files)
     }
 
     fn ledger(&self) -> Option<&dyn agent::ReadLedger> {
-        None
+        Some(self.files.seen())
     }
 
     fn seal(&self, success: bool) -> BoxFuture<'_, Result<ScriptSeal, turn_engine::Error>> {

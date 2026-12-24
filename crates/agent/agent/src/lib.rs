@@ -60,7 +60,7 @@ pub use diff::{
 };
 pub use files::{
     FileAccess, FileCounts, FileData, FileError, FileErrorKind, FileForm, FileKind, FilePlace,
-    FileReply, FileRequest, FileStat, FileTree, FileVersion, Links, MAX_TREE_ENTRIES, ReadLedger,
+    FileReply, FileRequest, FileStat, FileTree, FileVersion, MAX_TREE_ENTRIES, ReadLedger,
     ScanRequest, ScratchChange, ScriptFiles, ScriptFolders, TreeEntry, TreeFolder,
 };
 pub use local_model::{LocalModel, MAX_LOCAL_MODELS};

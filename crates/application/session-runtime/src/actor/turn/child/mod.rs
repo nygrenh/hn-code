@@ -3,9 +3,9 @@ use crate::prelude::*;
 
 use std::{convert::Infallible, sync::Arc};
 
-use agent::ToolPorts;
+use agent::{FileAccess, ToolPorts};
 use folder::WorkspaceHandle;
-use session::RunningTurn;
+use session::{RunningTurn, re_exports::Mode};
 use tokio::{sync::oneshot, time::Instant};
 use turn_engine::{TurnPorts, TurnSpec, run_turn};
 
@@ -13,6 +13,7 @@ use crate::{
     ResolvedModel,
     port::{ActorTurnPort, TurnPortParts},
     project_folder::{ChangeRecorder, LazyHandle, SessionBlobSink},
+    script_files::ScriptFileAccess,
 };
 
 use super::{
@@ -51,6 +52,24 @@ impl SessionActor {
             budget: model.budget,
             config: parts.turn,
         };
+        let project = &self.ports.project;
+        let handle: Arc<dyn WorkspaceHandle> = Arc::new(LazyHandle::new(
+            project.folder.as_path().to_path_buf(),
+            project.file_limits,
+            project.data_dir.clone(),
+        ));
+        let scratch = project.scratch_dir.clone();
+        let access = match running.mode() {
+            Mode::Agent => FileAccess::ReadWrite,
+            Mode::Ask | Mode::Plan => FileAccess::ReadOnly,
+        };
+        let files = ScriptFileAccess::new(
+            Arc::clone(&handle),
+            &scratch,
+            access,
+            parts.script_files,
+            self.ports.blocking.clone(),
+        );
         let port_parts = TurnPortParts {
             requests: self.child_tx.clone(),
             db: Arc::clone(&self.db),
@@ -65,6 +84,7 @@ impl SessionActor {
             environment: Arc::clone(&self.ports.environment),
             spools: Arc::clone(&self.ports.spools),
             blobs: Arc::clone(&self.ports.blobs),
+            files,
             store_deadline: parts.store_op_deadline,
             resource_wait: parts.resource_wait_max,
         };
@@ -73,12 +93,6 @@ impl SessionActor {
         let executor = Arc::clone(&self.ports.executor);
         let blocking = self.ports.blocking.clone();
         let sink = SessionBlobSink(Arc::clone(&self.ports.blobs));
-        let project = &self.ports.project;
-        let handle: Arc<dyn WorkspaceHandle> = Arc::new(LazyHandle::new(
-            project.folder.as_path().to_path_buf(),
-            project.file_limits,
-            project.data_dir.clone(),
-        ));
         #[cfg(test)]
         let hang = self.faults.hang_after_turn;
         let (report_tx, report_rx) = oneshot::channel();
@@ -96,7 +110,7 @@ impl SessionActor {
                         blobs: &sink,
                         operations: &port,
                         ledger: None,
-                        scratch: None,
+                        scratch: Some(&scratch),
                     },
                     port: &port,
                 };

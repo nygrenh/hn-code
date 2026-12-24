@@ -16,3 +16,7 @@ id-base = { workspace = true }
 # walk: only its gitignore matcher.
 ignore = { workspace = true }
 runtime-base = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# The free space of a filesystem, without unsafe code.
+rustix = { workspace = true, features = ["std", "fs"] }

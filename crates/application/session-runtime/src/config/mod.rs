@@ -6,6 +6,8 @@ use std::time::Duration;
 use turn_engine::TurnConfig;
 use work_queue::QueueLimits;
 
+use crate::ScriptFileLimits;
+
 /// The unvalidated values of an [`ActorConfig`]; [`Default`] holds the S3-1 defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ActorConfigParts {
@@ -40,6 +42,8 @@ pub struct ActorConfigParts {
     pub blob_gc_lookups_on_open: usize,
     /// The whole collection at open; on expiry the rest stays unchecked and kept.
     pub blob_gc_open_deadline: Duration,
+    /// What scripts may read, list and keep in scratch.
+    pub script_files: ScriptFileLimits,
 }
 
 impl Default for ActorConfigParts {
@@ -60,6 +64,7 @@ impl Default for ActorConfigParts {
             blob_gc_grace: Duration::from_secs(3600),
             blob_gc_lookups_on_open: 4096,
             blob_gc_open_deadline: Duration::from_secs(2),
+            script_files: ScriptFileLimits::default(),
         }
     }
 }
@@ -85,6 +90,7 @@ impl ActorConfig {
             ("title_deadline", parts.title_deadline),
             ("blob_gc_grace", parts.blob_gc_grace),
             ("blob_gc_open_deadline", parts.blob_gc_open_deadline),
+            ("script_files", parts.script_files.deadline),
         ];
         if let Some((field, _)) = deadlines.iter().find(|(_, value)| value.is_zero()) {
             return Err(invalid(field));
@@ -94,6 +100,7 @@ impl ActorConfig {
             ("work_inbox", parts.work_inbox),
             ("notifier_capacity", parts.notifier_capacity),
             ("delta_capacity", parts.delta_capacity),
+            ("script_files", parts.script_files.list_entries),
         ];
         if let Some((field, _)) = bounds.iter().find(|(_, value)| *value == 0) {
             return Err(invalid(field));

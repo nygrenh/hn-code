@@ -2,7 +2,7 @@
 //! collects unreferenced session blobs (§7.4).
 use crate::prelude::*;
 
-use std::{fs, future::Future, path::PathBuf, sync::Arc};
+use std::{fs, future::Future, path::Path, sync::Arc};
 
 use catalog::{TombstoneFloor, TombstoneRetention};
 use observe_base::tracing::{debug, warn};
@@ -96,18 +96,24 @@ pub(crate) fn wake_if_moved(feeds: &Feeds, before: TombstoneFloor, after: Tombst
     moved
 }
 
-fn purge(trash: &std::path::Path, bound: usize) -> Result<usize, Error> {
-    let entries: Vec<PathBuf> = fs::read_dir(trash)
-        .map_err(|source| Error::io(source, "trash directory unreadable"))?
-        .take(bound)
-        .map(|entry| {
-            entry
-                .map(|entry| entry.path())
-                .map_err(|source| Error::io(source, "trash directory unreadable"))
-        })
-        .collect::<Result<_, _>>()?;
-    for path in &entries {
-        remove_tree(path)?;
+/// Removes up to `bound` entries. One that fails is logged, passed over and tried again at
+/// the next tick, so it holds up no other.
+fn purge(trash: &Path, bound: usize) -> Result<usize, Error> {
+    let entries =
+        fs::read_dir(trash).map_err(|source| Error::io(source, "trash directory unreadable"))?;
+    let mut removed = 0;
+    for entry in entries {
+        if removed == bound {
+            break;
+        }
+        let entry = entry.map_err(|source| Error::io(source, "trash directory unreadable"))?;
+        match remove_tree(&entry.path()) {
+            Ok(()) => removed += 1,
+            Err(error) => {
+                let entry = entry.file_name();
+                warn!(entry = %entry.display(), error = %error, "trash entry not removed");
+            }
+        }
     }
-    Ok(entries.len())
+    Ok(removed)
 }

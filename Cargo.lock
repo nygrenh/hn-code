@@ -2340,6 +2340,7 @@ dependencies = [
  "hn-code-id-base",
  "hn-code-runtime-base",
  "ignore",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -2695,6 +2696,7 @@ dependencies = [
  "hn-code-runtime-base",
  "hn-code-session",
  "hn-code-session-sqlite",
+ "hn-code-tools-workspace",
  "hn-code-turn-engine",
  "hn-code-work-queue",
  "serde_json",
