@@ -4,6 +4,7 @@ use crate::prelude::*;
 use crate::approval::ApprovalPrompt;
 use crate::choice::ChoicePrompt;
 use crate::composer::Composer;
+use crate::plan::PlanPrompt;
 
 /// What owns the input rows: the composer, or an approval prompt in its place.
 #[derive(Clone, Copy, Debug)]
@@ -12,6 +13,8 @@ pub enum Focus<'a> {
     Composer(&'a Composer),
     /// An approval prompt, which takes the composer's focus.
     Prompt(&'a ApprovalPrompt),
+    /// A plan's question: above the composer, or in its place once it has the keys.
+    Plan(&'a PlanPrompt, &'a Composer),
     /// A one-key question, such as the conflict prompt.
     Choice(&'a ChoicePrompt),
 }
@@ -21,6 +24,10 @@ impl Focus<'_> {
         match self {
             Self::Composer(composer) => composer.wanted_rows(width),
             Self::Prompt(prompt) => prompt.wanted_rows(width),
+            Self::Plan(plan, _) if plan.focused() => plan.wanted_rows(width),
+            Self::Plan(plan, composer) => {
+                plan.banner(width, usize::MAX).len() + composer.wanted_rows(width)
+            }
             Self::Choice(choice) => choice.wanted_rows(width),
         }
     }
@@ -32,6 +39,17 @@ impl Focus<'_> {
                 (rows, Some(cursor))
             }
             Self::Prompt(prompt) => prompt.layout(width, rows),
+            Self::Plan(plan, _) if plan.focused() => plan.layout(width, rows),
+            Self::Plan(plan, composer) => {
+                // The input comes first when the terminal is too small for both.
+                let input = composer.wanted_rows(width).min(rows);
+                let mut above = plan.banner(width, rows - input);
+                let hint = client_present::plan_hint();
+                let (input, (row, column)) = composer.layout_hinted(hint, width, input);
+                let cursor = (above.len() + row, column);
+                above.extend(input);
+                (above, Some(cursor))
+            }
             Self::Choice(choice) => (choice.layout(width, rows), None),
         }
     }

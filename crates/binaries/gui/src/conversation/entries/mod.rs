@@ -56,6 +56,8 @@ pub(super) struct TranscriptCtx<'a> {
     pub(super) work: Option<client_state::view::WorkStatus>,
     /// The turn Regenerate acts on.
     pub(super) regenerate: Option<TurnId>,
+    /// What plan lines need.
+    pub(super) plans: crate::plans::PlanCx<'a>,
     /// A message being edited for resend.
     pub(super) edit: Option<&'a EditDraft>,
 }
@@ -226,6 +228,12 @@ fn block<'a>(
     col.into()
 }
 
+/// Whether `entry` is an empty user message.
+fn says_nothing(entry: &TranscriptEntry) -> bool {
+    matches!(entry, TranscriptEntry::User(message)
+        if message.attachments.is_empty() && content_text(&message.content).0.is_empty())
+}
+
 /// One turn: its rows in commit order, keyed by their ids, then how it ended.
 pub(super) fn turn<'a>(
     cx: TranscriptCtx<'a>,
@@ -239,7 +247,19 @@ pub(super) fn turn<'a>(
     };
     let mut rows: Vec<(RowKey, Element<'a, Message>)> = Vec::new();
     let prepared = cx.prepared.and_then(|session| session.turn(turn));
+    let work = crate::plans::work(cx.plans, turn);
+    let working = work.is_some();
+    if let Some(work) = work {
+        rows.push((
+            key(RowId::Work(turn.id)),
+            gate(work, cx.layers.inline().is_none()),
+        ));
+    }
     for entry in &turn.entries {
+        // Work on a plan may start without a note; the line above says what it is.
+        if working && says_nothing(entry) {
+            continue;
+        }
         let element = match entry {
             TranscriptEntry::User(m) => user(cx, turn.id, prepared, m),
             TranscriptEntry::Block(b) => block(cx, prepared, b),
@@ -272,6 +292,9 @@ pub(super) fn turn<'a>(
             );
             rows.push((key(id), owned));
         }
+    }
+    for (id, plan) in crate::plans::under_turn(cx.plans, turn) {
+        rows.push((key(id), gate(plan, cx.layers.inline().is_none())));
     }
     let live = cx.work.filter(|status| status.turn == turn.id);
     if live.is_none()

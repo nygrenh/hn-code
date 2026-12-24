@@ -11,6 +11,7 @@ mod common;
 mod composer;
 mod contracts;
 mod guard;
+mod plans;
 mod properties;
 mod queue;
 mod scenarios;

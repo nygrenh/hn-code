@@ -18,6 +18,7 @@ mod invite;
 mod live;
 mod local;
 mod plain;
+mod plans;
 mod profiles;
 mod queue;
 mod script;

@@ -20,6 +20,7 @@ mod intents;
 mod keys;
 mod model;
 mod notify;
+mod plans;
 pub(super) mod queue;
 mod status;
 

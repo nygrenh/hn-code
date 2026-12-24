@@ -14,6 +14,9 @@ use crate::{
     turn_ending,
 };
 
+mod context;
+mod plan;
+
 #[test]
 fn formats_offsets_across_midnight_and_uses_supplied_now() {
     let epoch = Timestamp::from_unix_millis(0).expect("the epoch");

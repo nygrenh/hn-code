@@ -5,6 +5,7 @@ use crate::prelude::*;
 
 use client_state::re_exports::{BlockId, MessageId, SessionId, ToolCallId, TurnId};
 use client_state::view::{Q, TranscriptEntry, TurnView};
+use id_base::PlanId;
 
 /// What a row shows, by its own durable id.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -19,6 +20,12 @@ pub(crate) enum RowId {
     ToolMore(ToolCallId),
     /// All lines of a script's source.
     ScriptSource(ToolCallId),
+    /// A plan under the turn that proposed it.
+    Plan(PlanId),
+    /// All of a long plan.
+    PlanWhole(PlanId),
+    /// The plan a turn carries out.
+    Work(TurnId),
     /// How a turn ended.
     Ending(TurnId),
     /// The files a turn changed, collapsed to one line.

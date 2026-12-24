@@ -28,23 +28,25 @@ pub fn mode_effect(mode: Mode, allowed: Option<SessionPermissions>) -> Wording {
         Mode::Plan => Wording::label("Plan first").with_detail(
             "Reads your project and proposes a plan. It never edits files or runs commands, whatever the permissions say.",
         ),
-        Mode::Agent => Wording::label("Do the work").with_detail(match allowed {
-            None => "Reads, edits files and runs commands. Each edit and command asks first unless the permissions allow it.",
-            Some(now) => match (now.edit, now.run_commands) {
-                (Permission::Allow, Permission::Allow) => {
-                    "Reads, edits files and runs commands. Edits and commands are allowed without asking."
-                }
-                (Permission::Allow, _) => {
-                    "Reads, edits files and runs commands. Edits are allowed without asking; each command asks first."
-                }
-                (_, Permission::Allow) => {
-                    "Reads, edits files and runs commands. Commands are allowed without asking; each edit asks first."
-                }
-                _ => "Reads, edits files and runs commands. Each edit and command asks first.",
-            },
-        }),
+        Mode::Agent => Wording::label("Do the work").with_detail(format!(
+            "Reads, edits files and runs commands. {}",
+            asks_first(allowed)
+        )),
         Mode::Unknown(_) => Wording::label("Unknown mode")
             .with_detail("Another way of working this master offers."),
+    }
+}
+
+/// Which actions of "Do the work" ask first, as a sentence.
+pub(crate) const fn asks_first(allowed: Option<SessionPermissions>) -> &'static str {
+    let Some(now) = allowed else {
+        return "Each edit and command asks first unless the permissions allow it.";
+    };
+    match (now.edit, now.run_commands) {
+        (Permission::Allow, Permission::Allow) => "Edits and commands are allowed without asking.",
+        (Permission::Allow, _) => "Edits are allowed without asking; each command asks first.",
+        (_, Permission::Allow) => "Commands are allowed without asking; each edit asks first.",
+        _ => "Each edit and command asks first.",
     }
 }
 

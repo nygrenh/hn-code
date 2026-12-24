@@ -11,6 +11,7 @@ use crate::committer::Committer;
 use crate::composer::Composer;
 use crate::guard::RESTORE_SEQUENCE;
 use crate::live::{Focus, LiveRegion};
+use crate::plan::{PlanAction, PlanPrompt, PlanRequest};
 use crate::queue::QueuePanel;
 use crate::screen::Screen;
 use crate::text::wrap_rows;
@@ -89,6 +90,7 @@ pub struct InlineTerminal<B: TerminalBackend> {
     composer: Composer,
     prompt: Option<ApprovalPrompt>,
     choice: Option<ChoicePrompt>,
+    plan: Option<PlanPrompt>,
     queue: Option<QueuePanel>,
     calls: Option<CallsPanel>,
     notices: Vec<Row>,
@@ -112,6 +114,7 @@ impl<B: TerminalBackend> InlineTerminal<B> {
             composer: Composer::new(),
             prompt: None,
             choice: None,
+            plan: None,
             queue: None,
             calls: None,
             notices: Vec::new(),
@@ -164,6 +167,41 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     /// The one-key question, while one is set.
     pub const fn choice(&self) -> Option<&ChoicePrompt> {
         self.choice.as_ref()
+    }
+
+    /// Asks about the plan of `request`, or stops asking. The same plan keeps its note. An
+    /// approval prompt and a one-key question take precedence.
+    pub fn set_plan(&mut self, request: Option<PlanRequest>) {
+        match (request, &mut self.plan) {
+            (Some(request), Some(prompt)) if prompt.request().plan() == request.plan() => {
+                prompt.update(request);
+            }
+            (request, slot) => *slot = request.map(PlanPrompt::new),
+        }
+    }
+
+    /// The plan's question, while there is one.
+    pub const fn plan(&self) -> Option<&PlanPrompt> {
+        self.plan.as_ref()
+    }
+
+    /// Moves the keys to the plan's question; `false` when there is none on screen.
+    pub fn focus_plan(&mut self) -> bool {
+        match &mut self.plan {
+            Some(plan) if self.prompt.is_none() && self.choice.is_none() => {
+                plan.focus();
+                true
+            }
+            Some(_) | None => false,
+        }
+    }
+
+    /// Applies `key` to the plan's question; [`PlanAction::Unhandled`] when it does not have
+    /// the keys or does not use this one.
+    pub fn plan_key(&mut self, key: PromptKey) -> PlanAction {
+        self.plan
+            .as_mut()
+            .map_or(PlanAction::Unhandled, |plan| plan.apply(key))
     }
 
     /// Shows `panel` between the transcript tail and the status line, or hides
@@ -258,10 +296,11 @@ impl<B: TerminalBackend> InlineTerminal<B> {
         if let Some(prompt) = &mut self.prompt {
             prompt.settle(size.cols(), size.max_live_rows());
         }
-        let focus = match (&self.prompt, &self.choice) {
-            (Some(prompt), _) => Focus::Prompt(prompt),
-            (None, Some(choice)) => Focus::Choice(choice),
-            (None, None) => Focus::Composer(&self.composer),
+        let focus = match (&self.prompt, &self.choice, &self.plan) {
+            (Some(prompt), ..) => Focus::Prompt(prompt),
+            (None, Some(choice), _) => Focus::Choice(choice),
+            (None, None, Some(plan)) => Focus::Plan(plan, &self.composer),
+            (None, None, None) => Focus::Composer(&self.composer),
         };
         let room = self.live.focus_budget(size, focus);
         // The panel gets at most half of the rows the input and status leave.
@@ -335,6 +374,7 @@ impl<B: TerminalBackend> std::fmt::Debug for InlineTerminal<B> {
             .field("composer", &self.composer)
             .field("prompt", &self.prompt.as_ref().map(ApprovalPrompt::request))
             .field("choice", &self.choice.as_ref().map(ChoicePrompt::question))
+            .field("plan", &self.plan.as_ref().map(PlanPrompt::request))
             .field("queue", &self.queue)
             .field("calls", &self.calls)
             .finish_non_exhaustive()

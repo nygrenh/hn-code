@@ -28,6 +28,7 @@ use prepared::Estimate;
 mod ahead;
 pub(crate) mod branch;
 mod changes;
+mod context;
 mod delivery;
 pub(crate) mod ending;
 mod entries;
@@ -117,6 +118,7 @@ fn transcript<'a>(
             prepared: app.model.prepared.get(&view.session).map(AsRef::as_ref),
             work: client_state::view::WorkStatus::of(view),
             regenerate: branch::regenerate_target(view),
+            plans: plan_cx(app, l, view),
             edit: app.layers.resend(),
         };
         let positions = view.branch_positions();
@@ -144,8 +146,13 @@ fn transcript<'a>(
         |(frame, rows)| (frame, Some(rows)),
     );
     let ahead = view.and_then(|view| ahead::view(app, l, view));
+    let plan = view.and_then(|view| {
+        let card = crate::plans::card(plan_cx(app, l, view), crate::plans::waiting(view)?);
+        Some(gate(card, app.layers.inline().is_none()))
+    });
     let content = column![
         turns,
+        plan,
         ahead,
         delivery,
         Space::new().height(l.space(Spacing::Xl))
@@ -190,6 +197,19 @@ fn transcript<'a>(
         app.layers.inline().is_none(),
     ));
     stack(layers).into()
+}
+
+fn plan_cx<'a>(app: &'a App, l: Ctx, view: &'a SessionView) -> crate::plans::PlanCx<'a> {
+    crate::plans::PlanCx {
+        look: l,
+        view,
+        model: &app.model,
+        plans: &app.plans,
+        prepared: app.model.prepared.get(&view.session).map(AsRef::as_ref),
+        toggled: &app.toggled,
+        permissions: app.session_permissions(),
+        connected: app.sink.is_some(),
+    }
 }
 
 fn span(app: &App, l: Ctx) -> window::Span {
@@ -250,18 +270,27 @@ fn frame(app: &App, l: Ctx, view: &SessionView, turns: &[&TurnView]) -> std::rc:
     app.scroll.frame(ids, estimate, span(app, l), pinned)
 }
 
-fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
-    let p = l.pal;
+/// What the empty message field says.
+pub(crate) fn composer_hint(app: &App) -> &'static str {
     let view = app.active.and_then(|id| app.model.transcript(id));
+    // A message typed now asks for changes to the plan.
+    if view.is_some_and(|view| crate::plans::waiting(view).is_some()) {
+        return client_present::plan_hint();
+    }
     let started = view.is_some_and(|view| !view.turns.is_empty());
     let working = view.and_then(client_state::view::WorkStatus::of).is_some();
+    client_present::composer_hint(started, working)
+}
+
+fn composer<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
+    let p = l.pal;
     let input = Editor::new(
         l,
         &app.input,
         EditorState::Editable(Box::new(Message::Edit)),
     )
     .id(INPUT_ID)
-    .placeholder(client_present::composer_hint(started, working))
+    .placeholder(composer_hint(app))
     .height(EditorHeight::Composer)
     .submit(Submit::Enter, crate::app::CommandId::Send.press());
     let toolbar = responsive(move |size| toolbar(app, l, size.width)).height(Length::Shrink);

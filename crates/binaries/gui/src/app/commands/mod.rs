@@ -414,9 +414,12 @@ impl App {
             NextApproval => (
                 Glyph(Icon::Check),
                 Sessions,
-                client_present::next_approval().into(),
-                "Move to the next call that waits for you".into(),
-                available(self.has_approvals(), "Nothing waits for approval"),
+                client_present::next_waiting().into(),
+                "Move to the next call or plan that waits for you".into(),
+                available(
+                    self.has_approvals() || self.has_plans(),
+                    "Nothing waits for you",
+                ),
             ),
             Send => (
                 Glyph(Icon::ArrowUp),

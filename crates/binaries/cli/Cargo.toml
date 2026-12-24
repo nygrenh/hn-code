@@ -18,6 +18,7 @@ client-state = { workspace = true }
 time = { workspace = true, features = ["local-offset"] }
 tui-inline = { workspace = true }
 tui-wizard = { workspace = true }
+id-base = { workspace = true }
 key-store = { workspace = true }
 error-base = { workspace = true }
 observe-base = { workspace = true }

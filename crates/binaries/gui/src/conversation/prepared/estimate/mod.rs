@@ -36,7 +36,9 @@ impl Estimate {
             .take(crate::approvals::MAX_SHOWN)
             .count();
         let mut out = Self {
-            rows: 1 + CARD_ROWS * u32::try_from(cards).unwrap_or(u32::MAX),
+            rows: 1
+                + u32::from(turn.plan.is_some())
+                + CARD_ROWS * u32::try_from(cards).unwrap_or(u32::MAX),
             ..Self::default()
         };
         for entry in &turn.entries {

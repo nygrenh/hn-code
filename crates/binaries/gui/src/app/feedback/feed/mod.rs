@@ -9,6 +9,9 @@ use client_runtime::LocalStoreOperation;
 use client_state::re_exports::{MasterId, SessionId, Timestamp};
 use client_state::view::{AttentionState, MutationKind, NotifyKind, Q, Target};
 
+use client_state::view::PlanStanding;
+use id_base::PlanId;
+
 use crate::app::Severity;
 use crate::model::Model;
 
@@ -290,8 +293,15 @@ fn answered(card: &mut Card, model: &Model) -> bool {
     let Event::Attention(note) = &card.event else {
         return false;
     };
-    let NotifyKind::AwaitingApproval { approval, .. } = &note.kind else {
-        return false;
+    let approval = match &note.kind {
+        NotifyKind::AwaitingApproval { approval, .. } => approval,
+        NotifyKind::PlanReady { plan, .. } => {
+            let (session, plan) = (note.session, *plan);
+            return plan_answered(card, model, session, plan);
+        }
+        NotifyKind::TurnFinished { .. }
+        | NotifyKind::TurnFailed { .. }
+        | NotifyKind::Interrupted { .. } => return false,
     };
     let entry = model
         .attention
@@ -314,4 +324,20 @@ fn answered(card: &mut Card, model: &Model) -> bool {
                 .flat_map(|turn| turn.tool_calls())
                 .any(|call| call.approval.as_ref().is_some_and(|a| a.id == *approval))
         })
+}
+
+/// Whether `model` shows that `plan` no longer waits; a model older than it says nothing.
+fn plan_answered(card: &mut Card, model: &Model, session: Q<SessionId>, plan: PlanId) -> bool {
+    let entries = model.attention.entries.iter();
+    let waits = entries.filter(|entry| entry.session == session).any(
+        |entry| matches!(&entry.state, AttentionState::PlanReady { plan: it, .. } if *it == plan),
+    );
+    let standing = model
+        .transcript(session)
+        .and_then(|view| view.plan_standing(plan));
+    if waits || standing == Some(PlanStanding::Proposed) {
+        card.waited = true;
+        return false;
+    }
+    card.waited || standing.is_some()
 }

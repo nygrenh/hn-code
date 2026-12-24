@@ -162,10 +162,7 @@ impl App {
             tracing::warn!(source = %local.source, operation = ?local.operation, "desktop action failed");
         }
         if let Event::Attention(note) = &event
-            && matches!(
-                note.kind,
-                NotifyKind::PlanReady { .. } | NotifyKind::TurnFinished { .. }
-            )
+            && matches!(note.kind, NotifyKind::TurnFinished { .. })
         {
             self.feedback.unseen.mark(note.session, &viewer);
         }
@@ -174,7 +171,10 @@ impl App {
             && route::wants_desktop(delivery, settings.desktop, &viewer)
             && let Some(text) = desktop_text(note, &self.model)
         {
-            let limited = !matches!(note.kind, NotifyKind::AwaitingApproval { .. });
+            let limited = !matches!(
+                note.kind,
+                NotifyKind::AwaitingApproval { .. } | NotifyKind::PlanReady { .. }
+            );
             let alert = desktop::Alert {
                 session: note.session,
                 text,

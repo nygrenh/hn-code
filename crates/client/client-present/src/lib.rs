@@ -14,6 +14,10 @@ pub use chat::{
     tool_result, tool_subject, tool_verb, turn_changes, working,
 };
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
+pub use context::{
+    UsageDetail, UsageSummary, context_advice, context_bar, context_details, context_title,
+    context_unknown, context_usage, tokens,
+};
 pub use ending::{
     Ending, effects, failure_class, provider_quote, reply_cut, turn_ending, turn_outcome,
 };
@@ -37,6 +41,12 @@ pub use permissions::{
     defaults_model_heading, defaults_permissions_heading, defaults_scope, defaults_summary,
     defaults_title, mode_effect, permission, reading_defaults, reads_always_allowed,
     session_permissions_chip, session_permissions_lines, session_permissions_now,
+};
+pub use plan::{
+    PlanChoice, next_waiting, plan_decided, plan_heading, plan_hint, plan_mode_effect,
+    plan_note_hint, plan_ready, plan_refusal, plan_sending, plan_show_all, plan_show_less,
+    plan_start, plan_status, plan_still_open, plan_waiting, plan_waits_for_turn, turn_running,
+    work_line, work_start,
 };
 pub use provider::{
     local_model_list_status, provider_kind, quantization, reasoning_level, sort_by, sort_partition,
@@ -71,6 +81,7 @@ pub use wording::{Case, NextStep, Wording};
 mod change;
 mod chat;
 mod close;
+mod context;
 mod ending;
 mod environment;
 mod event;
@@ -80,6 +91,7 @@ mod format;
 mod labels;
 mod local_server;
 mod permissions;
+mod plan;
 mod provider;
 mod queue;
 mod script;

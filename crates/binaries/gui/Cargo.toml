@@ -39,6 +39,7 @@ serde-base = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 tracing = { workspace = true }
 time = { workspace = true, features = ["local-offset"] }
+id-base = { workspace = true }
 unicode-segmentation = { workspace = true }
 # CommonMark parsing for transcript text; no default features (no HTML writer or CLI).
 pulldown-cmark = { workspace = true }

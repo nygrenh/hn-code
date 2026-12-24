@@ -5,7 +5,7 @@
 //! once above the live region; [`LiveRegion`] lays out the streaming tail, the
 //! status line and the [`Composer`], or an [`ApprovalPrompt`] or [`ChoicePrompt`]
 //! in its place, plus an optional [`QueuePanel`]
-//! or [`CallsPanel`]. [`InlineTerminal`] paints both through a
+//! or [`CallsPanel`]. A [`PlanPrompt`] stands above the composer until it is given the keys. [`InlineTerminal`] paints both through a
 //! [`TerminalBackend`], so tests can drive a terminal emulator instead of a TTY.
 //! The renderer never uses the alternate screen and only appends to scrollback,
 //! except for an explicit clear-and-replay (session or branch switch, reflow).
@@ -24,6 +24,7 @@ pub use committer::{Advance, Committer};
 pub use composer::{Composer, ComposerAction, ComposerKey};
 pub use guard::{CrosstermModes, TerminalGuard, TerminalModes, restore_terminal};
 pub use live::{Focus, LiveFrame, LiveRegion};
+pub use plan::{PlanAction, PlanPrompt, PlanRequest, put_aside};
 pub use queue::{QueueAction, QueuePanel};
 pub use terminal::{BellPolicy, InlineOptions, InlineTerminal, ResizePolicy};
 pub use text::{Row, RowStyle, WrapWidth, sanitize, wrap};
@@ -38,6 +39,7 @@ mod error;
 mod failure;
 mod guard;
 mod live;
+mod plan;
 mod queue;
 mod screen;
 mod spill;

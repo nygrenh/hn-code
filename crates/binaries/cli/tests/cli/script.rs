@@ -63,6 +63,11 @@ pub(crate) fn respond(
     {
         return replies;
     }
+    if let Some(stage) = shared.options.plan
+        && let Some(replies) = crate::plans_script::respond(shared, stage, (corr, sub), body)
+    {
+        return replies;
+    }
     let reply = |body| vec![(corr, SubId(0), body)];
     match body {
         ClientBody::GetMasterInfo(_) => reply(ServerBody::MasterInfo(protocol::MasterInfo {

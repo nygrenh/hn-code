@@ -22,6 +22,8 @@ use transcript::transcript;
 
 pub(crate) mod environment;
 #[cfg(test)]
+pub(crate) mod plan;
+#[cfg(test)]
 mod script;
 #[cfg(test)]
 mod stress;

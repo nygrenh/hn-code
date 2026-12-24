@@ -12,8 +12,8 @@ use crate::settings::Accent;
 use crate::theme::Type;
 use crate::ui::{
     Action, ActionKind, ActionState, Chip, Choice, Ctx, Editor, EditorHeight, EditorState, Field,
-    FieldState, ListRow, Spacing, Swatch, SwitchState, Tip, Tone, badge, choice, select, swatches,
-    switch,
+    FieldState, ListRow, Meter, Spacing, Swatch, SwitchState, Tip, Tone, badge, choice, select,
+    swatches, switch,
 };
 
 use super::{FOCUS_ID, group, sample, strip};
@@ -159,6 +159,7 @@ fn chips<'a>(ctx: Ctx) -> Element<'a, Message> {
                     Chip::new("Disabled", off()).menu(false).view(ctx),
                 ],
             ),
+            strip(ctx, meters(ctx)),
             strip(
                 ctx,
                 [
@@ -171,6 +172,25 @@ fn chips<'a>(ctx: Ctx) -> Element<'a, Message> {
             ),
         ],
     )
+}
+
+fn meters<'a>(ctx: Ctx) -> [Element<'a, Message>; 7] {
+    let meter = |figure: &str| Meter::new(figure, format!("Used: {figure}"), Message::Noop);
+    [
+        meter("41%").percent(Some(41)).view(ctx),
+        meter("41%").percent(Some(41)).open(true).view(ctx),
+        meter("41%").percent(Some(41)).old(true).view(ctx),
+        meter("67%")
+            .percent(Some(67))
+            .mark(Some("!"), Tone::Warning)
+            .view(ctx),
+        meter("100%")
+            .percent(Some(100))
+            .mark(Some("x"), Tone::Danger)
+            .view(ctx),
+        meter("0%").percent(Some(0)).view(ctx),
+        meter("53k").view(ctx),
+    ]
 }
 
 fn inputs<'a>(ctx: Ctx, editor: &'a text_editor::Content) -> Element<'a, Message> {

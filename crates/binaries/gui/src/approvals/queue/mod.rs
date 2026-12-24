@@ -152,8 +152,23 @@ impl App {
             || super::count(&self.model) > 0
     }
 
+    /// Moves the keyboard to what waits for the user: approvals first, then a plan.
+    pub(super) fn next_waiting(&mut self) -> Task<Message> {
+        if self.waiting_plan().is_some() && !self.approval_waits() {
+            return self.next_plan();
+        }
+        self.next_approval().unwrap_or_else(|| self.next_plan())
+    }
+
+    /// Whether the open session asks for an approval, which comes before its plan.
+    fn approval_waits(&self) -> bool {
+        self.active
+            .and_then(|session| self.next_in(session))
+            .is_some()
+    }
+
     /// Moves the keyboard to the next unanswered approval, in this session first.
-    pub(super) fn next_approval(&mut self) -> Task<Message> {
+    fn next_approval(&mut self) -> Option<Task<Message>> {
         let here = self.active.and_then(|session| self.next_in(session));
         let elsewhere = || {
             self.model.attention.awaiting_approval().find_map(|entry| {
@@ -166,15 +181,14 @@ impl App {
             })
         };
         let Some((key, script, seq)) = here else {
-            return elsewhere().map_or_else(Task::none, |session| {
-                self.update(Message::SelectSession(session))
-            });
+            let session = elsewhere()?;
+            return Some(self.update(Message::SelectSession(session)));
         };
         self.approvals.focused = Some((key, seq));
         if let Some(script) = script {
             self.approvals_from((key.0, script), seq);
         }
-        crate::ui::focus_control(allow_id(key))
+        Some(crate::ui::focus_control(allow_id(key)))
     }
 
     fn next_in(&self, session: Q<SessionId>) -> Option<(Key, Option<ToolCallId>, u64)> {

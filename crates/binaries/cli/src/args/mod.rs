@@ -19,12 +19,12 @@ pub(crate) use commands::{
     EditResendArgs, EnvActivate, EnvCapture, EnvCommand, EnvConfigure, EnvShow, ExecArgs,
     FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke, MasterCommand, MasterStart,
     MasterTarget, MastersAdd, MastersCommand, MastersRm, MastersSet, ModelsCommand, ModelsLs,
-    OverrideArgs, ParamArgs, PolicyCommand, PolicySet, ProfilesAdd, ProfilesCheck, ProfilesCommand,
-    ProfilesUpdate, ProjectArg, ProjectsAdd, ProjectsCommand, ProjectsLs, ProjectsRename,
-    ProviderArg, QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs,
-    QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs, RoutingArgs, ScriptsArgs, SendArgs,
-    SessionsCommand, SessionsDelete, SessionsLs, SessionsNew, SessionsRename, SessionsSearch,
-    SetupArgs, StopArgs, Switch, TitleCommand,
+    OverrideArgs, ParamArgs, PlansCommand, PlansShow, PolicyCommand, PolicySet, ProfilesAdd,
+    ProfilesCheck, ProfilesCommand, ProfilesUpdate, ProjectArg, ProjectsAdd, ProjectsCommand,
+    ProjectsLs, ProjectsRename, ProviderArg, QueueArgs, QueueCancel, QueueCommand, QueueEdit,
+    QueueLs, QueueMoveArgs, QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs, RoutingArgs,
+    ScriptsArgs, SendArgs, SessionsCommand, SessionsDelete, SessionsLs, SessionsNew,
+    SessionsRename, SessionsSearch, SetupArgs, StopArgs, Switch, TitleCommand,
 };
 
 mod commands;

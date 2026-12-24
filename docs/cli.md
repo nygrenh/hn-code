@@ -328,6 +328,7 @@ hn-code sessions ls [--project <id>] [--archived] [--limit <n>]
 hn-code sessions new [--project <id>] [--title <title>] [--mode ask|plan|agent] [--profile <id>]
 hn-code sessions setup
 hn-code sessions show <session>
+hn-code sessions context <session>
 hn-code sessions rename <session> <title>
 hn-code sessions archive <session>
 hn-code sessions unarchive <session>
@@ -345,6 +346,8 @@ approval rules. The wizard prints the created session and how to open it. It
 does not send a model request.
 
 When a master cannot be reached, `sessions ls` lists the sessions cached in `client.db`. The text output says so on stderr (`<label> is offline; showing cached sessions`, or `offline, cached` in the group header), and JSON carries `"source": "cache"` instead of `"source": "master"`. Commands that change something or read beyond the cached list still need the master. When a connection attempt fails and no cached list can stand in, the command exits 4 at once instead of waiting for `--timeout`.
+
+`context` prints how much of the model's space the conversation uses: the share, what uses it, what is left and what is kept for the reply. A number that rests on an estimate says "about". Without a known window size there is no share. With `--json` it prints `{"context": …}` with `used_tokens`, `exact`, `window` (`tokens`, `source`, `used_percent`; `null` when unknown), `level` (`plenty`, `near`, `due`, `full` or `unknown`), `reply_reserve_tokens`, `cached_tokens` and `parts`; `context` is `null` until the master has measured it.
 
 `delete` removes the session and its history, leaves the project folder alone, and needs `--yes`. `title generate` queues an automatic title in the background lane.
 
@@ -446,6 +449,24 @@ Paths are relative to the project folder. An absolute path inside it is turned i
 
 Reads are always allowed. In `agent` mode editing and running commands need a matching session allow-rule or an approval, unless the [saved defaults](#defaults-for-new-sessions) already allow them for new sessions; `ask` and `plan` allow neither. A rule for `run_process` also covers the writes of the same command. **Commands are not sandboxed**: a command can do anything your account can, including outside the project folder. There is no network tool, so there is no network permission. A rule that could never apply (a read rule, or one for an effect no tool declares) is refused instead of stored.
 
+## Plans
+
+In `plan` mode the model can hand in a plan, which waits for your answer.
+
+```text
+hn-code plans show --session <session> [<plan>]
+hn-code plans accept --session <session> <plan> --start here|fresh [--note <text>]
+hn-code plans reject --session <session> <plan>
+```
+
+`show` prints the newest plan of the conversation, or the one you name: its id, where it stands and its text. With `--json` it prints `{"plan": …}` with `id`, `version`, `title`, `body`, `state` (`proposed`, `accepted`, `rejected` or `superseded`; `null` for a plan of another branch), `can_answer_now`, `replaced_by`, `decision` and `carried_out_by`.
+
+`accept` starts the work and switches the session to `agent` mode. `--start` is required: `here` continues in the same conversation, `fresh` gives the model the plan alone, while your history stays visible. `--note` adds something for the model. `reject` puts the plan aside; it can still be accepted. To change a plan, send a message that says what should change.
+
+The first answer from any client wins. An answer that cannot be taken now exits 12 and says why: the plan was answered on another device, a newer version exists, the conversation moved on, a response is running, or a message is queued.
+
+`follow --json` prints a `plan` record after the turn that proposed it, and `turn_started` names in `plan` the plan that a turn carries out.
+
 ## Defaults for new sessions
 
 ```text
@@ -534,6 +555,7 @@ Exit 12 covers every refused precondition and lost race:
 - `devices revoke` or `masters rm --revoke` of the master's last active device (`last_device`);
 - `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`);
 - `projects env` changes against an older revision, a capture while another runs, or an environment that is stale or not kept;
+- an answer to a plan that was already answered, was replaced or cannot start now;
 - any other precondition the master refused, such as archiving a busy session.
 
 With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on stderr; exit 12 has kind `conflict`.
@@ -556,10 +578,11 @@ With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on s
 | Alt-←, Alt-→        | switch the newest fork of the active branch to the previous or next sibling |
 | Ctrl-O              | move the keys to the queue panel and back                                   |
 | Ctrl-T              | open or close the calls panel of the newest script                          |
+| Tab                 | while a plan waits: move the keys to its question and back                  |
 
 In the queue panel, `↑`/`k` and `↓`/`j` select an item, `K`/`J` move it up or down, `s` toggles steer, `c` or Delete cancels it, and Esc leaves the panel. When a change loses a race against another client, `r` rebases it on the current item and `d` discards it.
 
-The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|default` and `/model <profile name or id>|default`; `/mode` and `/model` apply to the next turn only.
+The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|default` and `/model <profile name or id>|default`; `/mode` and `/model` apply to the next turn only. `/plan` is short for `/mode plan`. `/context` prints how much of the model's space is used and by what; the status line shows it as `space 41%`.
 
 While an approval waits, a prompt takes the composer's place:
 
@@ -571,7 +594,15 @@ While an approval waits, a prompt takes the composer's place:
 - `d` or `n`: deny; type a reason for the model, then Enter to deny or Esc to go back.
 - Esc outside the reason editor stops the running turn.
 
-The terminal bell rings when a session awaits approval and when a turn finishes or fails. `--no-bell` or `HN_CODE_NO_BELL` turns it off.
+A plan is printed in full to the scrollback, and a question above the message field says that it waits. What you type is a message that changes the plan. Tab moves the keys to the question:
+
+- `h`: start here, in this conversation.
+- `f`: start fresh, with the plan alone in the model's space.
+- `n`: not this plan. It is put aside; `/plan answer` asks again.
+- `a`: add or edit a note for the model; Enter or Esc keeps it and goes back.
+- Tab or Esc goes back to the message field, and so does any other letter. Enter answers nothing.
+
+The terminal bell rings when a session awaits approval, when a plan is ready and when a turn finishes or fails. `--no-bell` or `HN_CODE_NO_BELL` turns it off.
 
 ## GUI
 

@@ -2123,6 +2123,7 @@ dependencies = [
  "hn-code-crypto",
  "hn-code-error-base",
  "hn-code-event-records",
+ "hn-code-id-base",
  "hn-code-key-store",
  "hn-code-observe-base",
  "hn-code-process-base",
@@ -2166,6 +2167,7 @@ name = "hn-code-client-present"
 version = "0.1.0"
 dependencies = [
  "hn-code-client-state",
+ "hn-code-id-base",
  "hn-code-time-base",
  "time",
 ]
@@ -2365,6 +2367,7 @@ dependencies = [
  "hn-code-client-runtime",
  "hn-code-client-state",
  "hn-code-error-base",
+ "hn-code-id-base",
  "hn-code-key-store",
  "hn-code-process-base",
  "hn-code-serde-base",
@@ -2807,6 +2810,7 @@ dependencies = [
  "hn-code-client-present",
  "hn-code-client-state",
  "hn-code-error-base",
+ "hn-code-id-base",
  "proptest",
  "unicode-width 0.2.3",
  "vt100",

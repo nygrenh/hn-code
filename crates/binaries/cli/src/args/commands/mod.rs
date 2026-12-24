@@ -29,6 +29,7 @@ pub(crate) use history::{
     PolicySet, RegenerateArgs, RetryArgs, SessionArg, TitleCommand,
 };
 pub(crate) use master::{MasterCommand, MasterStart, MasterTarget};
+pub(crate) use plans::{PlansCommand, PlansShow};
 pub(crate) use queue::{
     QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer,
 };
@@ -40,6 +41,7 @@ mod environment;
 mod history;
 mod master;
 mod pairing;
+mod plans;
 mod profiles;
 mod queue;
 mod setup;
@@ -92,6 +94,9 @@ pub(crate) enum Command {
     Approve(ApproveArgs),
     /// Deny a tool call; the first answer wins.
     Deny(DenyArgs),
+    /// Plans the model proposed: show one, accept it or put it aside.
+    #[command(subcommand)]
+    Plans(PlansCommand),
     /// Run a command in a session's project folder (not mode-gated).
     Exec(ExecArgs),
     /// A session's queue: list or follow it, or edit a queued item.
@@ -135,6 +140,7 @@ impl Command {
                 SessionsCommand::Setup
                     | SessionsCommand::Ls(_)
                     | SessionsCommand::Show(_)
+                    | SessionsCommand::Context(_)
                     | SessionsCommand::Search(_)
             ),
             Self::Projects(command) => !matches!(
@@ -145,6 +151,7 @@ impl Command {
                 !matches!(command, ProfilesCommand::Ls | ProfilesCommand::Check(_))
             }
             Self::Defaults(_) => false,
+            Self::Plans(command) => !matches!(command, PlansCommand::Show(_)),
             Self::Queue(queue) => !matches!(queue.command, None | Some(QueueCommand::Ls(_))),
             Self::Branch(command) => matches!(command, BranchCommand::Switch(_)),
             Self::Policy(command) => matches!(command, PolicyCommand::Set(_)),
@@ -171,6 +178,8 @@ pub(crate) enum SessionsCommand {
     New(SessionsNew),
     /// Show one session with its policy and allow-rules.
     Show(SessionArg),
+    /// Show how much of the model's space the conversation uses.
+    Context(SessionArg),
     /// Rename a session.
     Rename(SessionsRename),
     /// Archive an idle session.

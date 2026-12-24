@@ -199,7 +199,10 @@ pub(crate) fn desktop_text(note: &Notification, model: &Model) -> Option<String>
         } else {
             format!("{title}: needs approval for {tool}")
         }),
-        NotifyKind::PlanReady { .. } => Some(format!("{title}: plan ready")),
+        NotifyKind::PlanReady { .. } => Some(format!(
+            "{title}: {}",
+            client_present::Case::Lower.apply(client_present::plan_ready())
+        )),
         NotifyKind::TurnFinished { .. } => Some(format!("{title} finished")),
         NotifyKind::TurnFailed { .. } => {
             let reason = client_present::notification(note).headline(client_present::Case::Lower);

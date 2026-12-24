@@ -181,6 +181,25 @@ impl Composer {
         }
     }
 
+    /// Shows `hint` after the prompt while the input is empty.
+    pub(crate) fn layout_hinted(
+        &self,
+        hint: &str,
+        width: u16,
+        max_rows: usize,
+    ) -> (Vec<Row>, (usize, usize)) {
+        let (rows, cursor) = self.layout(width, max_rows);
+        if !self.is_empty() {
+            return (rows, cursor);
+        }
+        let row = Row::truncated(
+            &format!("{PROMPT}{hint}"),
+            RowStyle::Dim,
+            WrapWidth::Columns(width),
+        );
+        (vec![row], cursor)
+    }
+
     /// Lays the input out at `width`, at most `max_rows` rows (scrolled to keep
     /// the cursor visible). Returns the rows and the cursor's row and column.
     pub fn layout(&self, width: u16, max_rows: usize) -> (Vec<Row>, (usize, usize)) {

@@ -48,6 +48,13 @@ fn failed(n: u8) -> NotifyKind {
 }
 
 /// One event of every variant, with the payloads that make distinct keys.
+fn plan_ready() -> NotifyKind {
+    NotifyKind::PlanReady {
+        plan: id_base::PlanId::from_bytes([1; 16]),
+        title: "Add retry".into(),
+    }
+}
+
 fn every_event(model: &Model) -> Vec<Event> {
     let master = model.masters[0].id;
     let session = session(model);
@@ -309,6 +316,7 @@ fn routing_table_for_session_news() {
             count: 1,
         },
     );
+    let plan = attention(&model, plan_ready());
     let finished = attention(
         &model,
         NotifyKind::TurnFinished {
@@ -327,6 +335,12 @@ fn routing_table_for_session_news() {
     let table = [
         (
             &ask,
+            (Toast(Sticky), WhenAway),
+            (Toast(Sticky), WhenAway),
+            (Nothing, WhenAway),
+        ),
+        (
+            &plan,
             (Toast(Sticky), WhenAway),
             (Toast(Sticky), WhenAway),
             (Nothing, WhenAway),
@@ -413,6 +427,8 @@ fn lifetimes_follow_urgency_and_tone() {
         },
     );
     assert_eq!(life(&ask), Lifetime::UntilResolved);
+    let plan = attention(&model, plan_ready());
+    assert_eq!(life(&plan), Lifetime::UntilResolved);
     assert_eq!(
         life(&Event::App(AppTrouble::Task)),
         Lifetime::UntilDismissed

@@ -22,6 +22,8 @@ mod live_script;
 mod master;
 mod pairing;
 mod pairing_script;
+mod plans;
+mod plans_script;
 mod profiles;
 mod profiles_script;
 mod projects;

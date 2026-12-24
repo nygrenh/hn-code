@@ -7,7 +7,9 @@
 use crate::prelude::*;
 
 use client_state::re_exports::DeviceId;
-use client_state::view::{Actor, AllowRule, ApprovalState, RuleMatcher, ToolEffect};
+use client_state::view::{
+    Actor, AllowRule, ApprovalState, DeviceInfoView, PlanRefusal, RuleMatcher, ToolEffect,
+};
 
 /// Every effect a rule can name. Reads never ask, and no tool uses the others.
 const EFFECTS: [ToolEffect; 2] = [ToolEffect::WriteWorkspace, ToolEffect::RunProcess];
@@ -103,6 +105,47 @@ pub(crate) fn actor_text(by: Option<Actor>, own: Option<DeviceId>) -> String {
         Some(Actor::Device(device)) => format!("device {device}"),
         Some(Actor::Master) => String::from("the master"),
         None => String::from("an unknown actor"),
+    }
+}
+
+/// The device that acted, when it is not `own`: its name in `listed`, else "another device".
+pub(crate) fn other_device(
+    by: Option<Actor>,
+    own: Option<DeviceId>,
+    listed: &[DeviceInfoView],
+) -> Option<String> {
+    let Actor::Device(device) = by? else {
+        return None;
+    };
+    if own == Some(device) {
+        return None;
+    }
+    let row = listed.iter().find(|row| row.id == device);
+    let name = row.map(|row| tui_inline::sanitize(&row.name));
+    Some(
+        name.filter(|name| !name.is_empty())
+            .unwrap_or_else(|| String::from("another device")),
+    )
+}
+
+/// Why the answer to a plan was not taken and what to do.
+pub(crate) fn plan_refusal_text(
+    refusal: PlanRefusal,
+    own: Option<DeviceId>,
+    listed: &[DeviceInfoView],
+) -> String {
+    let by = match refusal {
+        PlanRefusal::Decided { by, .. } => by,
+        PlanRefusal::Superseded
+        | PlanRefusal::LeafMoved
+        | PlanRefusal::TurnRunning
+        | PlanRefusal::LaneNotEmpty => None,
+    };
+    let other = other_device(by, own, listed);
+    let wording = client_present::plan_refusal(refusal, other.as_deref());
+    match wording.detail {
+        Some(detail) => format!("{}. {detail}", wording.headline),
+        None => wording.headline.into_owned(),
     }
 }
 

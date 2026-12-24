@@ -4,6 +4,7 @@ use crate::prelude::*;
 use client_state::re_exports::SessionId;
 use client_state::view::{
     AllowRule, Intent, IntentReply, Mutation, Q, ReadRequest, SessionDetailView, SessionRuleView,
+    UsageFreshness,
 };
 use serde_json::json;
 
@@ -43,6 +44,35 @@ pub(crate) async fn show(
         output::json_line(&detail_json(&detail))?;
     } else {
         for line in detail_text(&detail) {
+            output::line(&line)?;
+        }
+    }
+    Ok(Exit::Success)
+}
+
+/// Prints how much of the model's space a session uses, as the master last measured it.
+///
+/// # Errors
+///
+/// Connection and request failures; an unknown session is [`ErrorKind::Rejected`].
+pub(crate) async fn context(
+    settings: &Settings,
+    wanted: Option<&str>,
+    session: SessionId,
+    json: bool,
+) -> Result<Exit, Error> {
+    let reply = ask(settings, wanted, |master| {
+        Intent::Read(ReadRequest::GetSession(Q::new(master, session)))
+    })
+    .await?;
+    let IntentReply::SessionDetail(detail) = reply else {
+        return Err(unexpected());
+    };
+    let usage = detail.context.as_ref();
+    if json {
+        output::json_line(&json!({ "context": usage.map(output::context) }))?;
+    } else {
+        for line in output::context_lines(usage.map(|usage| (usage, UsageFreshness::Current))) {
             output::line(&line)?;
         }
     }

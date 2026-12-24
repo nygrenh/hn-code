@@ -16,6 +16,7 @@ use crate::app::FeedbackMsg;
 use crate::app::Message;
 use crate::app::feedback::Window;
 use crate::conversation::{INPUT_ID, LIST_ID};
+use crate::demo::plan::{PLAN, Stage, planned};
 use crate::demo::{OPEN_TEXT, Spec};
 use crate::dock::Pane;
 use crate::tests::render::harness::Harness;
@@ -275,4 +276,25 @@ fn a_pulsing_dot_redraws_slowly_and_only_in_a_focused_window() {
     rig.update(Message::Feedback(FeedbackMsg::Focus(Window::Focused)));
     let reduced = rig.app.view_ctx().look;
     assert_eq!(next(reduced), RedrawRequest::Wait);
+}
+
+#[test]
+fn a_long_plan_costs_no_more_than_its_start() {
+    let costs = [PLAN.repeat(4), PLAN.repeat(60)].map(|body| {
+        let (mut rig, _) = open(SMALL);
+        let session = rig.app.active.unwrap();
+        let by = client_state::view::Actor::Master;
+        let view = planned(session, Stage::Waiting, by, &body).unwrap();
+        let model = Arc::make_mut(&mut rig.app.model);
+        model.transcripts.insert(session, Arc::new(view));
+        model.prepared = rig.preparer.prepare(model);
+        rig.rebuild(WIDTH);
+        let work = rig.rebuild(WIDTH);
+        assert_eq!(work.counts.plan_cards, 1);
+        assert_eq!(work.counts.markdown_parses, 0);
+        assert_eq!(work.counts.prepared_misses, 0);
+        assert!(work.shaped.is_empty(), "{:#?}", work.shaped);
+        (work.counts.rows_built, work.counts.lines_reshaped)
+    });
+    assert_eq!(costs[0], costs[1]);
 }

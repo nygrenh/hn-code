@@ -59,16 +59,22 @@ impl Model {
         master: client_state::re_exports::MasterId,
         device: client_state::re_exports::DeviceId,
     ) -> String {
-        let own = self
-            .snapshot
-            .master(master)
-            .and_then(|m| m.connection().device.as_ref().map(|d| d.id));
+        let own = self.own_device(master);
         let listed = self.remote(&client_state::view::ReadRequest::ListDevices(master));
         let rows = match listed.value.as_deref() {
             Some(client_state::view::IntentReply::Devices(rows)) => rows.as_slice(),
             _ => &[],
         };
         device_name(own, rows, device)
+    }
+
+    /// This device under `master`.
+    pub(crate) fn own_device(
+        &self,
+        master: client_state::re_exports::MasterId,
+    ) -> Option<client_state::re_exports::DeviceId> {
+        let master = self.snapshot.master(master)?;
+        master.connection().device.as_ref().map(|device| device.id)
     }
 
     #[cfg(test)]

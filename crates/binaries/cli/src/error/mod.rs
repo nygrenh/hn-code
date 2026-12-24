@@ -76,7 +76,10 @@ impl Error {
             | IntentFailure::ConnectionLost
             | IntentFailure::MasterUnavailable => cli_err!(Unreachable, message),
             IntentFailure::Timeout | IntentFailure::Abandoned => cli_err!(Timeout, message),
-            IntentFailure::PlanRefused(_) => cli_err!(Conflict, message),
+            IntentFailure::PlanRefused(refusal) => cli_err!(
+                Conflict,
+                crate::approval::plan_refusal_text(*refusal, own, &[])
+            ),
             IntentFailure::Conflict(failure) => {
                 let hint = match failure.detail {
                     RpcFailureDetail::Precondition(PreconditionView::Revision(current)) => {

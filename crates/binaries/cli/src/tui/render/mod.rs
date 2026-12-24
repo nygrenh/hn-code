@@ -5,14 +5,17 @@ use crate::prelude::*;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use client_present::PlanChoice;
 use client_state::re_exports::{ApprovalId, TurnId};
 use client_state::view::{
     AllowRule, ApprovalDecision, ConflictResolution, Delivery, IntentId, QueueView, SessionView,
 };
+use id_base::PlanId;
 use tokio::sync::{mpsc, oneshot};
 use tui_inline::{
     ApprovalRequest, CallsAction, CallsPanel, ChoicePrompt, ComposerAction, ComposerKey,
-    InlineTerminal, PromptAction, PromptKey, QueueAction, QueuePanel, TermSize, TerminalBackend,
+    InlineTerminal, PlanAction, PlanPrompt, PlanRequest, PromptAction, PromptKey, QueueAction,
+    QueuePanel, TermSize, TerminalBackend,
 };
 
 use super::history::{branch_target, last_message, regenerate_target};
@@ -38,6 +41,10 @@ pub(crate) enum RenderMsg {
     Queue(Option<Arc<QueueView>>),
     /// The approval to prompt for, if any.
     Approval(Option<PendingApproval>),
+    /// The plan to ask about, if any.
+    Plan(Option<PlanRequest>),
+    /// Moves the keys to the plan's question.
+    FocusPlan,
     Status(Option<String>),
     Notice(String),
     /// Ring the terminal bell, unless turned off.
@@ -73,6 +80,15 @@ pub(crate) enum UiEvent {
         decision: ApprovalDecision,
         remember: Option<AllowRule>,
     },
+    /// Answers a plan, as shown with this turn last.
+    AnswerPlan {
+        plan: PlanId,
+        leaf: TurnId,
+        choice: PlanChoice,
+        note: String,
+    },
+    /// The user left the question about a plan.
+    LeftPlan,
     /// Show the next waiting approval.
     NextApproval,
     /// Deny every waiting call of the script that made this one.
@@ -181,6 +197,34 @@ fn answer(shown: &Shown, action: PromptAction) -> Option<UiEvent> {
     }
 }
 
+/// Whether a plan's question has the keys.
+fn planning<B: TerminalBackend>(terminal: &InlineTerminal<B>) -> bool {
+    terminal.prompt().is_none()
+        && terminal.choice().is_none()
+        && terminal.plan().is_some_and(PlanPrompt::focused)
+}
+
+fn queue_focused<B: TerminalBackend>(terminal: &InlineTerminal<B>) -> bool {
+    terminal.queue().is_some_and(QueuePanel::focused)
+}
+
+fn plan_event<B: TerminalBackend>(
+    terminal: &InlineTerminal<B>,
+    action: PlanAction,
+) -> Option<UiEvent> {
+    let request = terminal.plan()?.request();
+    match action {
+        PlanAction::Answer { choice, note } => Some(UiEvent::AnswerPlan {
+            plan: request.plan(),
+            leaf: request.leaf(),
+            choice,
+            note,
+        }),
+        PlanAction::Leave => Some(UiEvent::LeftPlan),
+        _ => None,
+    }
+}
+
 /// Shows the oldest waiting conflict, or none.
 fn show_conflict<B: TerminalBackend>(terminal: &mut InlineTerminal<B>, shown: &Shown) {
     let prompt = shown.conflicts.front().map(|(_, text)| {
@@ -191,8 +235,8 @@ fn show_conflict<B: TerminalBackend>(terminal: &mut InlineTerminal<B>, shown: &S
     terminal.set_choice(prompt);
 }
 
-/// Where keys go: the approval prompt, then a conflict, then the calls panel,
-/// then a focused queue panel, then the composer.
+/// Where keys go: the approval prompt, then a conflict, then a plan the user moved to, then
+/// the calls panel, then a focused queue panel, then the composer.
 fn on_key<B: TerminalBackend>(
     terminal: &mut InlineTerminal<B>,
     shown: &mut Shown,
@@ -210,6 +254,20 @@ fn on_key<B: TerminalBackend>(
         let (intent, _) = shown.conflicts.pop_front()?;
         show_conflict(terminal, shown);
         return Some(UiEvent::Resolve { intent, resolution });
+    }
+    if planning(terminal) {
+        let action = terminal.plan_key(PromptKey::Key(key.clone()));
+        if action != PlanAction::Unhandled {
+            return plan_event(terminal, action);
+        }
+    } else if key == ComposerKey::Char('\t')
+        && terminal.calls().is_none()
+        && !queue_focused(terminal)
+    {
+        // Tab goes to a waiting plan; without one it is text.
+        if terminal.focus_plan() {
+            return None;
+        }
     }
     if terminal.calls().is_some() {
         return CallsPanel::action(&key).map(UiEvent::Calls);
@@ -232,12 +290,17 @@ pub(crate) fn apply<B: TerminalBackend>(
     let empty = terminal.composer().is_empty();
     let prompting = terminal.prompt().is_some();
     let calls = terminal.calls().is_some();
-    let panel_focused = terminal.queue().is_some_and(QueuePanel::focused);
+    let panel_focused = queue_focused(terminal);
+    let planning = planning(terminal);
     Ok(match message {
         RenderMsg::Key(key) => on_key(terminal, shown, key),
         RenderMsg::Submit(_) if prompting => {
             let action = terminal.prompt_key(PromptKey::Key(ComposerKey::Submit));
             answer(shown, action)
+        }
+        RenderMsg::Submit(_) if planning => {
+            let action = terminal.plan_key(PromptKey::Key(ComposerKey::Submit));
+            plan_event(terminal, action)
         }
         RenderMsg::Submit(_) if terminal.choice().is_some() || calls || panel_focused => None,
         RenderMsg::Submit(delivery) => match terminal.composer_mut().apply(ComposerKey::Submit) {
@@ -248,6 +311,10 @@ pub(crate) fn apply<B: TerminalBackend>(
             _ => None,
         },
         RenderMsg::Escape => match terminal.prompt_key(PromptKey::Cancel) {
+            PromptAction::Unhandled if planning => {
+                let action = terminal.plan_key(PromptKey::Cancel);
+                plan_event(terminal, action)
+            }
             PromptAction::Unhandled if calls => Some(UiEvent::Calls(CallsAction::Close)),
             PromptAction::Unhandled if panel_focused => {
                 if let Some(panel) = terminal.queue_mut() {
@@ -326,6 +393,14 @@ pub(crate) fn apply<B: TerminalBackend>(
         RenderMsg::Approval(approval) => {
             terminal.set_approval(approval.as_ref().map(|pending| pending.request.clone()));
             shown.approval = approval;
+            None
+        }
+        RenderMsg::Plan(request) => {
+            terminal.set_plan(request);
+            None
+        }
+        RenderMsg::FocusPlan => {
+            terminal.focus_plan();
             None
         }
         RenderMsg::Bell => {

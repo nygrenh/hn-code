@@ -13,7 +13,7 @@ pub(crate) use card::{CardCx, card};
 #[cfg(test)]
 pub(crate) use exact::MAX_ROWS;
 pub(crate) use exact::{Exact, ExactArgs};
-pub(crate) use list::badge_text;
+pub(crate) use list::{badge_text, waiting_text};
 pub(crate) use list::{list, status_color};
 pub(crate) use queue::{ApprovalsUi, CallKey, MAX_SHOWN, allow_id};
 #[cfg(test)]
@@ -179,16 +179,10 @@ pub(crate) fn actor_text(
     }
 }
 
-/// `reason` cut to [`MAX_REASON`] bytes at a character boundary.
-pub(crate) fn clamp_reason(mut reason: String) -> String {
-    if reason.len() > MAX_REASON {
-        let mut end = MAX_REASON;
-        while !reason.is_char_boundary(end) {
-            end -= 1;
-        }
-        reason.truncate(end);
-    }
-    reason
+/// `text` cut to `max` bytes at a character boundary.
+pub(crate) fn clamp(mut text: String, max: usize) -> String {
+    text.truncate(text.floor_char_boundary(max));
+    text
 }
 
 /// Waiting approvals across every master.

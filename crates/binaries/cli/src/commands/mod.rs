@@ -28,6 +28,7 @@ pub(crate) mod listing;
 mod master;
 mod masters;
 mod models;
+pub(crate) mod plans;
 pub(crate) mod profiles;
 pub(crate) mod projects;
 pub(crate) mod queue;
@@ -170,6 +171,10 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Sessions(SessionsCommand::Show(args))) => {
             sessions::show(settings, wanted, args.session, json).await
         }
+        Some(Command::Sessions(SessionsCommand::Context(args))) => {
+            sessions::context(settings, wanted, args.session, json).await
+        }
+        Some(Command::Plans(command)) => plans::run(settings, wanted, command, json).await,
         Some(Command::Sessions(SessionsCommand::Rename(args))) => {
             sessions::rename(settings, wanted, args, json).await
         }

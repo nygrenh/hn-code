@@ -277,6 +277,7 @@ impl App {
                 self.environment_snapshot();
                 self.edit_sync();
                 self.approvals_sync();
+                self.plans.sync(&self.model);
                 self.scroll.stick();
             }
             Message::Started(result) => {
@@ -295,6 +296,7 @@ impl App {
                 ));
             }
             Message::SelectSession(id) => {
+                self.context_open = false;
                 self.switch_to(id);
                 self.refresh_permissions();
                 self.open_active();
@@ -326,6 +328,8 @@ impl App {
             Message::ToggleSidebar => self.toggle_sidebar(),
             Message::ToggleTheme => self.appearance.toggle_theme(Instant::now()),
             Message::Approval(m) => return self.approval_update(m),
+            Message::Plan(m) => return self.plan_update(m),
+            Message::ContextDetails(open) => self.context_open = open,
             Message::Script(m) => self.script_update(m),
             Message::Feedback(m) => self.feedback_update(m),
             Message::Report(..)

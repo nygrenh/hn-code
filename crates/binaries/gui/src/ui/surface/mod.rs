@@ -31,7 +31,7 @@ pub(super) fn boxed<'a>(
 }
 
 /// The body of a popover or menu.
-pub(super) fn floating<'a>(
+pub(crate) fn floating<'a>(
     ctx: Ctx,
     content: impl Into<Element<'a, Message>>,
 ) -> Container<'a, Message> {

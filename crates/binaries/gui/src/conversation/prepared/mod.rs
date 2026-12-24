@@ -10,14 +10,18 @@ use client_state::view::{
     TranscriptEntry, TurnView,
 };
 
+use id_base::PlanId;
+
 use crate::ui::{Doc, parse_markdown};
 
 pub(crate) use estimate::Estimate;
+pub(crate) use plan::PreparedPlan;
 #[cfg(test)]
 pub(crate) use script::MAX_RUNNING;
 pub(crate) use script::{RunningChild, ScriptFacts, WaitingChild, cut};
 
 mod estimate;
+mod plan;
 mod script;
 
 /// Which markdown text of a turn.
@@ -125,6 +129,7 @@ impl PreparedTurn {
 #[derive(Debug, Default)]
 pub(crate) struct PreparedSession {
     turns: HashMap<TurnId, Arc<PreparedTurn>>,
+    plans: HashMap<PlanId, Arc<PreparedPlan>>,
 }
 
 impl PreparedSession {
@@ -141,10 +146,21 @@ impl PreparedSession {
                 (turn.id, prepared)
             })
             .collect();
-        Self { turns }
+        let plans = view
+            .plans
+            .all
+            .iter()
+            .map(|plan| {
+                let kept = previous.and_then(|previous| previous.plans.get(&plan.id));
+                // A plan's text never changes, only what was decided about it.
+                let prepared = kept.map_or_else(|| Arc::new(PreparedPlan::new(plan)), Arc::clone);
+                (plan.id, prepared)
+            })
+            .collect();
+        Self { turns, plans }
     }
 
-    /// Non-ASCII characters of the turns not shared with `previous`.
+    /// Non-ASCII characters of the turns and plans not shared with `previous`.
     pub(crate) fn new_characters<'a>(
         &'a self,
         previous: Option<&'a Self>,
@@ -153,7 +169,16 @@ impl PreparedSession {
             let kept = previous.and_then(|previous| previous.turns.get(id));
             !kept.is_some_and(|kept| Arc::ptr_eq(kept, turn))
         });
-        fresh.flat_map(|(_, turn)| turn.unusual.iter().copied())
+        let plans = self.plans.iter().filter(move |(id, _)| {
+            previous.is_none_or(|previous| !previous.plans.contains_key(*id))
+        });
+        fresh
+            .flat_map(|(_, turn)| turn.unusual.iter().copied())
+            .chain(plans.flat_map(|(_, plan)| plan.unusual.iter().copied()))
+    }
+
+    pub(crate) fn plan(&self, plan: PlanId) -> Option<&PreparedPlan> {
+        self.plans.get(&plan).map(Arc::as_ref)
     }
 
     /// The preparation of exactly `turn`; `None` if it changed or was never prepared.

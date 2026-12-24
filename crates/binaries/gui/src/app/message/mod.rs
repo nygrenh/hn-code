@@ -19,6 +19,7 @@ use crate::live::Live;
 use crate::model::Model;
 use crate::palette::PaletteMsg;
 use crate::persist::LocalRecoveryId;
+use crate::plans::PlanMsg;
 use crate::profiles::ProfilesMsg;
 use crate::projects::CatalogMsg;
 use crate::queue::QueueMsg;
@@ -143,6 +144,10 @@ pub(crate) enum Message {
     Stop,
     /// An approval card event.
     Approval(ApprovalMsg),
+    /// A plan card event.
+    Plan(PlanMsg),
+    /// Opens or closes the details of the used space.
+    ContextDetails(bool),
     /// A script card event.
     Script(crate::conversation::script::ScriptMsg),
     /// A card or window focus event.

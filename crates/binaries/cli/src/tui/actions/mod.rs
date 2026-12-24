@@ -15,6 +15,7 @@ use super::render::{RenderMsg, UiEvent};
 use super::{Ui, attention};
 
 mod calls;
+pub(crate) mod plan;
 
 impl Ui<'_> {
     /// Handles one render-thread event; `false` quits.
@@ -31,6 +32,16 @@ impl Ui<'_> {
                 self.selected = snapshot
                     .session(self.session)
                     .and_then(|view| attention::next_approval(view, self.selected));
+                self.paint().await?;
+            }
+            UiEvent::AnswerPlan {
+                plan,
+                leaf,
+                choice,
+                note,
+            } => self.answer_plan(plan, leaf, choice, &note).await?,
+            UiEvent::LeftPlan => {
+                self.reopened = None;
                 self.paint().await?;
             }
             UiEvent::DenyScript(approval) => self.deny_script(approval).await?,
@@ -99,6 +110,8 @@ impl Ui<'_> {
                     .await?;
             }
             Some(Slash::Model(ModelChoice::Name(name))) => self.lookup_profile(name).await?,
+            Some(Slash::AnswerPlan) => self.reopen_plan().await?,
+            Some(Slash::Context) => self.context_details().await?,
             Some(Slash::Unknown(message)) => self.send(RenderMsg::Notice(message)).await?,
             None => {
                 let send = Mutation::SendTurn {
@@ -338,7 +351,7 @@ impl Ui<'_> {
         self.send(RenderMsg::Approval(None)).await
     }
 
-    async fn intent(&mut self, intent: Intent) -> Result<(), Error> {
+    pub(super) async fn intent(&mut self, intent: Intent) -> Result<(), Error> {
         match self.client.handle().intent(intent) {
             Ok(id) => {
                 self.pending.insert(id);

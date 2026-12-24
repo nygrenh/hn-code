@@ -7,8 +7,8 @@ use clap::error::ErrorKind as ClapKind;
 
 use crate::args::{
     BranchCommand, Cli, Command, DevicesCommand, InvitesCommand, MastersCommand, ModeArg,
-    PolicyCommand, ProfilesCommand, ProjectsCommand, QueueCommand, SessionsCommand, Switch,
-    TitleCommand, parse,
+    PlansCommand, PolicyCommand, ProfilesCommand, ProjectsCommand, QueueCommand, SessionsCommand,
+    Switch, TitleCommand, parse,
 };
 
 const UUID: &str = "00000000-0000-4000-8000-000000000001";
@@ -45,6 +45,47 @@ fn table() -> Vec<(Vec<&'static str>, Expect)> {
             Parses(|cli| {
                 cli.command.is_none() && !cli.json && cli.timeout == Duration::from_secs(30)
             }),
+        ),
+        (
+            vec!["plans", "accept", "--session", UUID, UUID],
+            Fails(ClapKind::MissingRequiredArgument),
+        ),
+        (
+            vec![
+                "plans",
+                "accept",
+                "--session",
+                UUID,
+                UUID,
+                "--start",
+                "later",
+            ],
+            Fails(ClapKind::InvalidValue),
+        ),
+        (
+            vec![
+                "plans",
+                "accept",
+                "--session",
+                UUID,
+                UUID,
+                "--start",
+                "fresh",
+            ],
+            Parses(|cli| {
+                cli.command.as_ref().is_some_and(Command::mutates)
+                    && matches!(&cli.command, Some(Command::Plans(PlansCommand::Accept(args)))
+                        if args.note.is_empty()
+                            && args.start.choice() == client_present::PlanChoice::Fresh)
+            }),
+        ),
+        (
+            vec!["plans", "show", "--session", UUID],
+            Parses(|cli| !cli.command.as_ref().is_some_and(Command::mutates)),
+        ),
+        (
+            vec!["sessions", "context", UUID],
+            Parses(|cli| !cli.command.as_ref().is_some_and(Command::mutates)),
         ),
         (
             vec!["--session", UUID, "--plain", "--reflow"],

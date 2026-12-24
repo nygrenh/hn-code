@@ -48,6 +48,7 @@ pub(super) fn view<'a>(
             .view(l),
         );
     }
+    line = line.push(super::context::view(app, l));
     let (modes, mode) = app.mode_picker();
     if modes.is_empty() {
         if let ModeChoice::Mode(current) = mode {

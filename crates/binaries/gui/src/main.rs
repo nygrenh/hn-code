@@ -55,6 +55,7 @@ mod new_session;
 mod palette;
 mod perf;
 mod persist;
+mod plans;
 mod prelude;
 mod profiles;
 mod projects;

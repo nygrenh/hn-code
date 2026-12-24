@@ -12,6 +12,7 @@ use client_state::re_exports::{ApprovalId, ItemId, ToolOrigin, TurnId};
 use client_state::view::{
     ApprovalView, ContentView, DiffSummaryView, SessionView, ToolCallView, TurnState, TurnView,
 };
+use id_base::PlanId;
 use tui_inline::{Committer, WrapWidth};
 
 pub(crate) use json::JsonSink;
@@ -29,6 +30,8 @@ const REPLAY_MARKER: &str = "── transcript replayed ──";
 pub(crate) struct PlainSink {
     committer: Committer,
     prompted: HashSet<ApprovalId>,
+    /// The plan whose answers were printed last.
+    asked: Option<PlanId>,
 }
 
 impl PlainSink {
@@ -53,9 +56,23 @@ impl PlainSink {
                     lines.push(prompt_line(view, turn, call, approval));
                 }
             }
+            if let Some(plan) = client_present::plan_waiting(view)
+                && self.asked.replace(plan.id) != Some(plan.id)
+            {
+                lines.push(plan_line(view, plan.id));
+            }
         }
         lines
     }
+}
+
+/// How to answer the plan that waits.
+fn plan_line(view: &SessionView, plan: PlanId) -> String {
+    let session = view.session.id();
+    format!(
+        "{}: `hn-code plans accept {plan} --session {session} --start here|fresh` or `hn-code plans reject {plan} --session {session}`",
+        client_present::plan_ready()
+    )
 }
 
 /// Waiting approvals of the active branch in request order, script calls included.

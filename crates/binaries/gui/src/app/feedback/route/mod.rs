@@ -69,11 +69,11 @@ pub(crate) fn route(event: &Event, viewer: &Viewer, _model: &Model) -> Delivery 
                 ..delivery
             };
             match &note.kind {
-                NotifyKind::AwaitingApproval { .. } => {
+                NotifyKind::AwaitingApproval { .. } | NotifyKind::PlanReady { .. } => {
                     away(card(Urgency::Sticky, Severity::Warning))
                 }
-                // A finished turn is state: the sidebar and Activity show it. So is the plan of one.
-                NotifyKind::PlanReady { .. } | NotifyKind::TurnFinished { .. } => away(Delivery {
+                // A finished turn is state: the sidebar and Activity show it.
+                NotifyKind::TurnFinished { .. } => away(Delivery {
                     surface: Surface::Ambient,
                     desktop: Desktop::Never,
                     tone: Severity::Info,
@@ -122,7 +122,10 @@ pub(crate) fn lifetime(event: &Event, delivery: Delivery, now: Instant) -> Lifet
     match (event, delivery.surface) {
         (Event::Undo(offer), _) => Lifetime::Until(offer.expires),
         (Event::Attention(note), Surface::Toast(Urgency::Sticky))
-            if matches!(note.kind, NotifyKind::AwaitingApproval { .. }) =>
+            if matches!(
+                note.kind,
+                NotifyKind::AwaitingApproval { .. } | NotifyKind::PlanReady { .. }
+            ) =>
         {
             Lifetime::UntilResolved
         }

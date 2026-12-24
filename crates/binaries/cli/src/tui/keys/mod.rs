@@ -9,6 +9,9 @@
 //! the next waiting approval and `x` denies all waiting calls of the same script. The
 //! arrows, Space, Home and End scroll a diff that does not fit.
 //!
+//! While a plan waits, Tab moves the keys to its question and back: `h` starts here, `f`
+//! starts fresh, `n` puts the plan aside and `a` edits the note; Enter answers nothing.
+//!
 //! Ctrl-O moves the keys to the queue panel and back (see
 //! [`tui_inline::QueuePanel::apply`]); Esc also leaves it. Alt-← and Alt-→
 //! switch the newest fork of the active branch to the previous or next

@@ -40,6 +40,19 @@ pub(crate) fn bordered(p: Pal, bg: Color, radius: f32) -> impl Fn(&Theme) -> con
     }
 }
 
+/// A box whose border says that it waits for an answer.
+pub(crate) fn outlined(
+    p: Pal,
+    bg: Color,
+    border: Color,
+    radius: f32,
+) -> impl Fn(&Theme) -> container::Style {
+    move |theme| container::Style {
+        border: rounded(border, HAIRLINE, radius),
+        ..bordered(p, bg, radius)(theme)
+    }
+}
+
 pub(crate) fn pill(bg: Color, radius: f32) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(bg.into()),

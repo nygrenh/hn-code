@@ -1,4 +1,5 @@
-//! Composer slash commands: `/quit`, `/stop`, and per-turn `/mode` and `/model`.
+//! Composer slash commands: `/quit`, `/stop`, `/context`, plans, and per-turn `/mode` and
+//! `/model`.
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"
@@ -27,6 +28,10 @@ pub(crate) enum Slash {
     /// Mode of the next turn; `None` is the session default.
     Mode(Option<Mode>),
     Model(ModelChoice),
+    /// Asks again about a plan that was put aside.
+    AnswerPlan,
+    /// Prints how much of the model's space is used.
+    Context,
     /// Not a command this UI knows; the notice to show.
     Unknown(String),
 }
@@ -51,6 +56,13 @@ pub(crate) fn parse(text: &str) -> Option<Slash> {
                 "unknown mode {other}; use ask, plan, agent or default"
             )),
         },
+        // Short for `/mode plan`.
+        ("plan", None, false) => Slash::Mode(Some(Mode::Plan)),
+        ("plan", Some("answer"), false) => Slash::AnswerPlan,
+        ("plan", _, _) => Slash::Unknown(String::from(
+            "usage: /plan makes a plan first, /plan answer opens the last plan again",
+        )),
+        ("context", None, false) => Slash::Context,
         ("model", Some("default"), false) => Slash::Model(ModelChoice::Default),
         ("model", Some(model), false) => Slash::Model(
             model
@@ -66,7 +78,7 @@ pub(crate) fn parse(text: &str) -> Option<Slash> {
             }
         )),
         _ => Slash::Unknown(format!(
-            "unknown command /{name}; try /mode, /model, /stop or /quit"
+            "unknown command /{name}; try /plan, /mode, /model, /context, /stop or /quit"
         )),
     })
 }

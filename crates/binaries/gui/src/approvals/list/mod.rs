@@ -26,6 +26,14 @@ pub(crate) fn badge_text(n: usize) -> String {
     }
 }
 
+/// What waits in Activity: `2 approvals, 1 plan`.
+pub(crate) fn waiting_text(approvals: usize, plans: usize) -> String {
+    let plans = (plans > 0).then(|| client_present::plural(plans as u64, "plan", "plans"));
+    let approvals = (approvals > 0).then(|| badge_text(approvals));
+    let words: Vec<_> = approvals.into_iter().chain(plans).collect();
+    words.join(", ")
+}
+
 fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, Message>> {
     let p = l.pal;
     let transcript = app.model.transcript(e.session);
@@ -55,7 +63,9 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
                 Some(detail),
             )
         }
-        AttentionState::PlanReady { title, .. } => ("Plan ready", Some(title.clone())),
+        AttentionState::PlanReady { title, .. } => {
+            (client_present::plan_ready(), Some(title.clone()))
+        }
         AttentionState::TurnFailed { turn, class } => (
             "Work failed",
             Some(turn_detail(

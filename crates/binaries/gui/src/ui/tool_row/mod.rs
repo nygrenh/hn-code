@@ -3,14 +3,14 @@
 use crate::prelude::*;
 
 use iced::widget::{Space, column, container, row};
-use iced::{Center, Color, Element, Length};
+use iced::{Center, Color, Element, Font, Length};
 
 use crate::app::Message;
 use crate::icons::{Icon, icon};
 use crate::theme::{Control, IconSize, Radius, Type};
 
 use super::pressable::{Face, Pressable};
-use super::{ActionState, Ctx, Line, MONO, Spacing, Tone};
+use super::{ActionState, Ctx, Line, MONO, SizeClass, Spacing, Tone, para};
 
 /// The fact at the right end of a row.
 #[derive(Clone, Debug)]
@@ -32,6 +32,7 @@ pub(crate) struct ToolRow<'a> {
     subject: String,
     result: Option<ToolResult>,
     disclosure: Option<(bool, Message)>,
+    sentence: bool,
     body: Option<Element<'a, Message>>,
 }
 
@@ -43,6 +44,7 @@ impl<'a> ToolRow<'a> {
             subject: subject.into(),
             result: None,
             disclosure: None,
+            sentence: false,
             body: None,
         }
     }
@@ -55,6 +57,12 @@ impl<'a> ToolRow<'a> {
     /// Makes the header toggle `body`.
     pub(crate) fn disclosure(mut self, open: bool, toggle: Message) -> Self {
         self.disclosure = Some((open, toggle));
+        self
+    }
+
+    /// The verb is a whole sentence and the subject a title: a narrow row puts it below.
+    pub(crate) const fn sentence(mut self) -> Self {
+        self.sentence = true;
         self
     }
 
@@ -72,18 +80,23 @@ impl<'a> ToolRow<'a> {
             Some((false, _)) => icon(Icon::ChevronRight, small, p.muted).into(),
             None => Space::new().width(small).into(),
         };
-        let mut head = row![
-            chevron,
-            icon(self.icon, small, p.muted),
-            Line::new(ctx, self.verb.clone()),
-            Line::new(ctx, self.subject)
-                .font(MONO)
-                .size(Type::Small)
-                .color(p.muted)
-                .width(Length::Fill),
-        ]
-        .spacing(ctx.space(Spacing::Md))
-        .align_y(Center);
+        let subject = Line::new(ctx, self.subject)
+            .font(if self.sentence { Font::DEFAULT } else { MONO })
+            .size(Type::Small)
+            .color(p.muted)
+            .width(Length::Fill);
+        let words: Element<'a, Message> = if self.sentence && ctx.size == SizeClass::Compact {
+            let verb = para(ctx, self.verb.clone(), Type::Body, p.text);
+            column![verb, subject].into()
+        } else {
+            row![Line::new(ctx, self.verb.clone()), subject]
+                .spacing(ctx.space(Spacing::Md))
+                .align_y(Center)
+                .into()
+        };
+        let mut head = row![chevron, icon(self.icon, small, p.muted), words]
+            .spacing(ctx.space(Spacing::Md))
+            .align_y(Center);
         if let Some(result) = self.result {
             head = head.push(result_view(ctx, result));
         }

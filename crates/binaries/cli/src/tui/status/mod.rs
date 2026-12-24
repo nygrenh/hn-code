@@ -101,6 +101,9 @@ pub(crate) fn session_parts(
             .chain(client_present::running_ahead(ahead));
         parts.extend(facts.map(|fact| format!("{fact} (catching up)")));
     }
+    if let Some((usage, freshness)) = view.context_usage() {
+        parts.push(client_present::context_usage(usage, freshness).status);
+    }
     if steering && client_present::runs_script(view) {
         parts.push(client_present::steer_pending().to_owned());
     } else if view.status == SessionStatus::Running {

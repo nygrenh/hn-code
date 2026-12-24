@@ -11,6 +11,7 @@ use client_state::view::{
     ToolCallState, ToolCallView, ToolStatus, TranscriptEntry, TurnState, TurnView,
     WorkspaceActionState,
 };
+use id_base::PlanId;
 use serde_json::{Value, json};
 
 use super::content_text;
@@ -27,6 +28,7 @@ enum Emitted {
     Tool(ToolCallId),
     Action(ItemId),
     TurnFinished(TurnId),
+    Plan(PlanId),
 }
 
 /// Final transcript units as NDJSON records, each exactly once.
@@ -173,6 +175,11 @@ impl JsonSink {
                 record.extend(output::usage_fields(turn));
                 records.push(Value::Object(record));
             }
+            for plan in view.plans.all.iter().filter(|plan| plan.turn == turn.id) {
+                if self.emitted.insert(Emitted::Plan(plan.id)) {
+                    records.push(json!({ "type": "plan", "plan": output::plan(view, plan) }));
+                }
+            }
         }
         records
     }
@@ -270,6 +277,7 @@ fn turn_started(turn: &TurnView) -> Value {
         "provider_kind": turn.provider_kind,
         "model": turn.model,
         "mode": turn.mode.wire_name(),
+        "plan": turn.plan.map(|plan| plan.to_string()),
     })
 }
 

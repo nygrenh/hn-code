@@ -18,7 +18,7 @@
 //! | 9 | `--wait`: the turn or workspace action was stopped; `projects env capture`: it was cancelled |
 //! | 10 | `--wait`: the turn or workspace action was interrupted; `projects env capture`: the master stopped |
 //! | 11 | `approve`/`deny`: the approval was already resolved (the message says how and by whom) |
-//! | 12 | conflict: a queue edit was made against a stale item revision, the master refused a precondition, or `--idempotency-key` was already used for a different change; nothing changed. `--rebase` re-issues revision-checked edits against the current revision. Also `devices revoke` (or `masters rm --revoke`) of the master's last active device (`last_device`), and `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`) |
+//! | 12 | conflict: a queue edit was made against a stale item revision, the master refused a precondition, a plan could not be answered now (the message says why), or `--idempotency-key` was already used for a different change; nothing changed. `--rebase` re-issues revision-checked edits against the current revision. Also `devices revoke` (or `masters rm --revoke`) of the master's last active device (`last_device`), and `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`) |
 //! | 13 | `--wait`: the turn's last reply was cut off, by an output limit or the provider's content filter |
 //! | 130 | interrupted by Ctrl-C |
 use crate::prelude::*;

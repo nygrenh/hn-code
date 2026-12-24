@@ -17,6 +17,7 @@ use client_state::view::{
 };
 use crossterm::event::{Event, EventStream};
 use futures_util::StreamExt;
+use id_base::PlanId;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::MissedTickBehavior;
 use tui_inline::{
@@ -32,7 +33,7 @@ use crate::config::Settings;
 use keys::{KeyAction, map_key};
 use render::{RenderMsg, UiEvent, render_loop};
 
-mod actions;
+pub(crate) mod actions;
 pub(crate) mod args;
 pub(crate) mod attention;
 pub(crate) mod calls;
@@ -178,6 +179,8 @@ async fn interactive(
         answers: HashSet::new(),
         denied_together: HashSet::new(),
         selected: None,
+        reopened: None,
+        asked: None,
         args: None,
         calls: None,
         lookups: HashMap::new(),
@@ -235,6 +238,10 @@ struct Ui<'a> {
     denied_together: HashSet<IntentId>,
     /// The approval the user moved to; the oldest when unset or answered.
     selected: Option<ApprovalId>,
+    /// The plan put aside that the user asked to answer after all.
+    reopened: Option<PlanId>,
+    /// The plan last asked about; a decision on it is reported.
+    asked: Option<PlanId>,
     /// The exact arguments of the prompt's approval.
     args: Option<args::ArgsRead>,
     /// The open calls panel.
@@ -378,6 +385,10 @@ impl Ui<'_> {
                     self.send(RenderMsg::Notice(resolved_message(*state, *by, own)))
                         .await?;
                 }
+                IntentStatus::Failed(IntentFailure::PlanRefused(refusal)) => {
+                    self.pending.remove(id);
+                    self.plan_refused(*refusal).await?;
+                }
                 IntentStatus::Failed(failure) => {
                     self.pending.remove(id);
                     self.denied_together.remove(id);
@@ -400,6 +411,14 @@ impl Ui<'_> {
         }
         if let ClientEvent::Notify(notification) = event {
             self.notify(notification).await?;
+        }
+        if let ClientEvent::Session {
+            session,
+            change: SessionChange::PlanDecided(plan),
+        } = event
+            && *session == self.session
+        {
+            self.plan_decided(*plan).await?;
         }
         // A read that failed with the connection is tried again once the session is live.
         if let ClientEvent::Session {
@@ -450,6 +469,9 @@ impl Ui<'_> {
         let approval = view
             .as_deref()
             .and_then(|view| attention::pending_approval(view, self.selected, self.args.as_ref()));
+        let plan = view
+            .as_deref()
+            .and_then(|view| self.plan_request(view, &snapshot));
         let calls = self.calls.as_ref().zip(view.as_deref());
         let calls = calls.and_then(|(calls, view)| calls.panel(view));
         let queue = snapshot.queue(self.session).cloned();
@@ -457,6 +479,7 @@ impl Ui<'_> {
         self.send(RenderMsg::Queue(queue)).await?;
         self.send(RenderMsg::Calls(calls)).await?;
         self.send(RenderMsg::Approval(approval)).await?;
+        self.send(RenderMsg::Plan(plan)).await?;
         self.send(RenderMsg::Status(Some(line))).await
     }
 

@@ -48,6 +48,7 @@ Panes are moved by dragging their headers, resized by dragging the dividers, and
 | `Ctrl T`                | switch between light and dark     |
 | `Ctrl ,`                | open or close settings            |
 | `Ctrl .`                | stop the running work             |
+| `Ctrl J`                | go to the next approval or plan   |
 | `Alt Shift` + arrow     | move the focused pane             |
 | `Escape`                | close the topmost overlay         |
 | `Enter` / `Shift Enter` | in the composer: send / new line  |
@@ -134,6 +135,8 @@ The composer sends to the active session; a turn that cannot be sent puts its te
 
 In the composer, a model chip and a mode chip (**How hn-code works**) override the session's mode and model for the next turns, from the lists the master reports. The mode list has one entry per mode; the session's own mode is simply the selected one. In **Do the work** mode a permission chip beside them says what the session may do without asking, for example **Edits and commands allowed** (amber when commands are allowed); it is read from the session's rules and opens Session settings. Messages waiting to be sent, whether queued behind a running turn or still being sent, appear as lines above the composer with their state, such as **Sends after the current response**, without opening the Queue. When those lists cannot be read, the GUI says so once and asks again when the master reconnects or when you choose refresh in **Model profiles**. The GUI keeps an override until you change it back, and remembers it across restarts on this device only; the CLI's `hn-code send --mode` and `--profile` apply to one turn only. A chip opens its choices just above itself. In a narrow pane the chips shrink to icons and the connection line is dropped; Send stays in place.
 
+Beside the model chip, a small ring with a number says how much of the model's space the next message uses, for example **41%**. It gains a `!` when the space runs low and an `x` when it is full; when the size of the model's window is not known it shows the used tokens and no ring. Press it for the details: what uses the space, how much is left and what is kept for the reply. Numbers that rest on an estimate say "about", and one that a newer value is about to replace is dimmed and says **(updating)**.
+
 Under a finished turn, a footer shows the model and the active time; its tooltip holds the token usage (input, output, reasoning and cache reads), followed by the billed cost when the provider reported it; an unknown cost is left out rather than shown as zero. When routing served the turn with another model, such as an OpenRouter fallback, a **served by** chip names it. A turn that did not complete also shows its outcome and reason. Hovering a turn, or tabbing to it, shows icons to copy the response and, on the last turn, to regenerate it; a message of yours shows icons to copy and edit it.
 
 On a finished turn you can **regenerate** it, or **edit** its message and resend it; both create a sibling branch. Where a turn has siblings, arrows step between them, which switches the session's active branch.
@@ -187,15 +190,29 @@ What the assistant does appears between its messages as short rows:
 - A **Thought** row is the model's reasoning, one line until opened.
 - A line under the transcript says what is going on: **Working…**, **Waiting for you** or **Stopping…**. **Jump to latest** brings the view back to the end after you scroll away; while you are at the end the transcript follows new output.
 
+## Plans
+
+In **Plan first** mode the model can hand in a plan. When its response is done, a card at the end of the conversation shows the version, the title and the plan as Markdown. A long plan shows its start, with **Show all of the plan** below it, so the answers stay close.
+
+- **Start here** carries the plan out in this conversation. The line below says how much of the model's space is already used.
+- **Start fresh** carries it out with the plan alone in the model's space. Your history stays visible.
+- **Not this plan** puts it aside. Nothing starts.
+
+Both ways to start switch the session to **Do the work**. No answer is preselected and Enter in the optional note does not answer. To change the plan, type what should change in the message field; the next version then replaces this one, which folds to one line.
+
+`Ctrl J` moves to the note of a waiting plan; Tab goes on to the answers. A plan that was put aside can still be accepted: open its row in the transcript. If the plan cannot be started now, for example because a message is queued, the card says why and what to do. The first answer from any client wins, and the others show it with the name of the device.
+
+Work on a plan begins with a line such as **Started fresh from the accepted plan**, which opens the plan. Your note, if you added one, follows as a message.
+
 ## Approvals
 
-A tool call that needs approval shows a card inline in the transcript, with a question such as "Let hn-code edit this file?" and what it would touch. The badge in the top bar counts approvals waiting on any master and opens Activity.
+A tool call that needs approval shows a card inline in the transcript, with a question such as "Let hn-code edit this file?" and what it would touch. The badge in the top bar counts approvals and plans waiting on any master and opens Activity.
 
 - **Allow once**.
 - **Allow for this session** adds a session allow-rule. It appears when a rule can be suggested; its tooltip names the rule. A second step, **Don't ask again this session for:**, offers plain choices, narrowest first: **Commands starting with…** (you type the start of the command) or **Every command**, and **Files matching…** or **Every file change** for edits. A call that cannot be narrowed safely starts on the narrow choice with its field empty, so "allow everything" is never the default.
 - **Don't allow** asks for an optional reason, which is passed to the model.
 
-Calls inside a script ask one by one under the script's row, each with the source line it comes from. A few cards show at a time, with **Previous** and **Next** for the rest, and **Next approval** in the command palette moves through them. **Deny all from this script** refuses every waiting call. Any denial ends the script; what it already did stays done.
+Calls inside a script ask one by one under the script's row, each with the source line it comes from. A few cards show at a time, with **Previous** and **Next** for the rest, and **Next waiting for you** (`Ctrl J`) moves through them and then to waiting plans. **Deny all from this script** refuses every waiting call. Any denial ends the script; what it already did stays done.
 
 When a request is too large for the card, the card reads the complete arguments first, and allowing stays disabled until they are shown. If they cannot be read you can still refuse.
 
@@ -205,7 +222,7 @@ The first answer from any client wins; a card answered elsewhere shows who resol
 
 What the GUI tells you depends on where it can say it. Each fact appears in exactly one of three ways: inline where it happens, as a quiet signal that follows state, or as a card.
 
-**Activity pane.** It lists what needs you (approvals, failed turns, interrupted work) above earlier items, across every master. Each entry can **Open session** or **Copy details**; an approval can be answered right there with **Approve** or **Deny**.
+**Activity pane.** It lists what needs you (approvals, plans, failed turns, interrupted work) above earlier items, across every master. Each entry can **Open session** or **Copy details**; an approval can be answered right there with **Approve** or **Deny**.
 
 **Inline.** A failure of something you just did is shown at that thing, never as a card:
 
@@ -218,18 +235,18 @@ What the GUI tells you depends on where it can say it. Each fact appears in exac
 
 **Ambient signals.** These follow state, appear and disappear on their own, and never move the layout:
 
-- The sidebar marks a session that finished while you were elsewhere with a quiet dot, no word; opening the session clears it. Working, needs you and failed keep their dot and word.
-- The pane toggles in the header carry a count while their pane is closed: approvals waiting on **Activity**, items needing attention on **Queue**.
+- The sidebar marks a session that finished while you were elsewhere with a quiet dot, no word; opening the session clears it. Working, needs you, a plan that waits (**Plan ready for you**) and failed keep their dot and word.
+- The pane toggles in the header carry a count while their pane is closed: approvals and plans waiting on **Activity**, items needing attention on **Queue**.
 - The left of the status line shows at most one persistent fact, such as **Changes held in memory** or that the folder is shared with another session.
 
 **Cards.** Cards float in a lane at the bottom right, over the content; they never move panes, and only the cards take clicks. The lane holds a few cards at once; the rest sit behind a **+N more** chip that expands it, and **Show fewer** folds it again. A card has a headline, an optional detail, at most one follow-up button (such as **Open**, **Undo** or **Open Masters**), and a ✕ to dismiss. **Copy** appears only on cards with technical detail. Repeats of the same fact are one card with a count (`×3`) instead of a stack.
 
 - _Passing_ cards expire on their own: undo offers last for the undo window, other information a few seconds, trouble somewhat longer.
-- _Sticky_ cards stay until the cause is gone or you dismiss them: an approval waiting (also gone once answered anywhere, or once you open its session), a master that needs pairing or whose key changed, a local store that failed, a stopped background task.
+- _Sticky_ cards stay until the cause is gone or you dismiss them: an approval or a plan waiting (also gone once answered anywhere, or once you open its session), a master that needs pairing or whose key changed, a local store that failed, a stopped background task.
 - A card is not shown for something you are already looking at: the window is focused and the session's conversation (or the open Masters dialog) is on screen. If it becomes visible later, the card is withdrawn.
-- Approvals waiting appear as a sticky card when unseen; a failed turn as a passing error card when unseen; a finished turn never as a card, only as the sidebar dot and an Activity entry. Interrupted work becomes a card only when it may have changed files.
+- Approvals and plans waiting appear as a sticky card when unseen; a failed turn as a passing error card when unseen; a finished turn never as a card, only as the sidebar dot and an Activity entry. Interrupted work becomes a card only when it may have changed files.
 
-**Desktop notifications.** The **Desktop notifications** setting is **When the window is in the background** (the default) or **Off**. In the background, approvals waiting, finished turns and failed turns send an OS notification; nothing else does. On Linux this uses `notify-send`; where it is missing, nothing is sent. A session's new notification replaces its previous one. Finished and failed turns notify at most once per session every 30 seconds; approvals are never held back. Regaining focus does not retract notifications already shown.
+**Desktop notifications.** The **Desktop notifications** setting is **When the window is in the background** (the default) or **Off**. In the background, approvals waiting, plans waiting, finished turns and failed turns send an OS notification; nothing else does. On Linux this uses `notify-send`; where it is missing, nothing is sent. A session's new notification replaces its previous one. Finished and failed turns notify at most once per session every 30 seconds; approvals and plans are never held back. Regaining focus does not retract notifications already shown.
 
 The gallery (`hn-code-gui --gallery`) shows every card kind under **Notification lane**.
 

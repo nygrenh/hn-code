@@ -117,7 +117,7 @@ fn confirm<'a>(
     .into()
 }
 
-/// Quiet trailing status: a dot and a word for working, needs you and failed; a bare dot for new.
+/// Quiet trailing status: a dot and words for working, needs you, a plan and failed; a bare dot for new.
 fn badge<'a>(app: &App, l: Ctx, session: &SessionRow) -> Option<Element<'a, Message>> {
     let work = app.model.transcript(session.id).and_then(WorkStatus::of);
     let waiting = session.pending_approvals > 0 || work.is_some_and(|w| w.waiting_on.is_some());
@@ -128,6 +128,7 @@ fn badge<'a>(app: &App, l: Ctx, session: &SessionRow) -> Option<Element<'a, Mess
     };
     let (word, color) = match client_present::session_badge(status) {
         Some(word) => (word, status_color(l.pal, status)),
+        None if app.plans.is_ready(session.id) => (client_present::plan_ready(), l.pal.amber),
         None if session.archived => ("Archived", l.pal.faint),
         // Finished while the user was elsewhere: a quiet dot, no word.
         None if app.feedback.is_unseen(session.id) => {

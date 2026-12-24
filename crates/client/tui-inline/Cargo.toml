@@ -13,6 +13,7 @@ path = "src/lib.rs"
 client-present = { workspace = true }
 client-state = { workspace = true }
 error-base = { workspace = true }
+id-base = { workspace = true }
 crossterm = { workspace = true }
 unicode-width = { workspace = true }
 

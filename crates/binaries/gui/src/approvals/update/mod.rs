@@ -8,7 +8,7 @@ use iced::Task;
 
 use crate::app::{App, Message};
 
-use super::{ActivityAnswer, ApprovalMsg, Draft, Key, RuleChoice, clamp_reason};
+use super::{ActivityAnswer, ApprovalMsg, Draft, Key, MAX_REASON, RuleChoice, clamp};
 
 impl App {
     /// Applies an approval card event.
@@ -65,7 +65,7 @@ impl App {
             }
             ApprovalMsg::DenyReason(key, text) => {
                 if let Some(Draft::Deny(reason)) = self.layers.approval_draft_mut(key) {
-                    *reason = clamp_reason(text);
+                    *reason = clamp(text, MAX_REASON);
                 }
             }
             ApprovalMsg::Deny(key) => {
@@ -80,7 +80,7 @@ impl App {
                     self.layers.set_approval_editor(None);
                 }
             }
-            ApprovalMsg::Next => return self.next_approval(),
+            ApprovalMsg::Next => return self.next_waiting(),
             ApprovalMsg::ShowFrom(script, seq) => self.approvals_from(script, seq),
             ApprovalMsg::DenyScript(script) => self.deny_script(script),
             ApprovalMsg::ExactParsed(key, parsed) => self.exact_parsed(key, parsed),

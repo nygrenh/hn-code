@@ -103,15 +103,19 @@ impl App {
         if self.workbench.is_visible(pane) {
             return None;
         }
-        let (n, wording): (usize, fn(usize) -> String) = match pane {
-            Pane::Activity => (approvals::count(&self.model), approvals::badge_text),
-            Pane::Queue => (
-                queue::attention(self.model.queue(self.active?)?),
-                queue::badge_text,
-            ),
+        let (n, wording) = match pane {
+            Pane::Activity => {
+                let approvals = approvals::count(&self.model);
+                let plans = crate::plans::count(&self.model);
+                (approvals + plans, approvals::waiting_text(approvals, plans))
+            }
+            Pane::Queue => {
+                let n = queue::attention(self.model.queue(self.active?)?);
+                (n, queue::badge_text(n))
+            }
             _ => return None,
         };
-        (n > 0).then(|| (n, wording(n)))
+        (n > 0).then_some((n, wording))
     }
 
     /// The one persistent ambient fact for the status line's left side.

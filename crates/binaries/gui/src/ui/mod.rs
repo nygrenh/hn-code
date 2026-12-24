@@ -42,6 +42,7 @@ pub(crate) use markdown::{
     parsed as markdown_parsed,
 };
 pub(crate) use menu::Menu;
+pub(crate) use meter::Meter;
 pub(crate) use pane_header::PaneHeader;
 #[cfg(test)]
 pub(crate) use panel::{BODY_ID, FOOTER_ID, HEADER_ID, PANEL_ID};
@@ -52,6 +53,7 @@ pub(crate) use reveal::{Reveal, Slot};
 pub(crate) use shadow::{paint as paint_shadow, shadowed};
 pub(crate) use spot::Spot;
 pub(crate) use structure::{Scroll, section};
+pub(crate) use surface::floating;
 pub(crate) use swatch::{Swatch, swatches};
 pub(crate) use thought::Thought;
 pub(crate) use toaster::toaster;
@@ -79,6 +81,7 @@ mod logo;
 mod look;
 mod markdown;
 mod menu;
+mod meter;
 mod pane_header;
 mod panel;
 mod popover;
