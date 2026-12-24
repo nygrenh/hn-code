@@ -2,15 +2,16 @@
 use crate::prelude::*;
 
 use catalog::{
-    ContextWindow, DataCollection, FallbackPolicy, ModelProfile, OpenRouterSettings,
-    ParameterPolicy, ProfileParams, ProviderKind, Quantization, ReasoningConfig, ReasoningEffort,
-    ReasoningVisibility, RetentionPolicy, SortBy, SortPartition, WindowSource,
+    ContextWindow, DataCollection, FallbackPolicy, ModelProfile, ModelServer, OpenRouterSettings,
+    ParameterPolicy, ProfileParams, ProviderKind, Quantization, QueueOrder, ReasoningConfig,
+    ReasoningEffort, ReasoningVisibility, RetentionPolicy, SortBy, SortPartition, WindowSource,
 };
 use protocol::{
-    ContextWindowW, DataCollectionCode, FallbackPolicyCode, HasSecret, OpenRouterSettingsW,
-    ParameterPolicyCode, ProfileInfo, ProfileParamsW, ProviderKindCode, ProviderKindW,
-    QuantizationCode, ReasoningLevel, ReasoningModeCode, ReasoningVisibilityCode, ReasoningW,
-    RetentionCode, SortByCode, SortPartitionCode, WindowSourceCode,
+    ContextWindowW, DataCollectionCode, FallbackPolicyCode, HasSecret, ModelServerSettingsW,
+    ModelServerW, OpenRouterSettingsW, ParameterPolicyCode, ProfileInfo, ProfileParamsW,
+    ProviderKindCode, ProviderKindW, QuantizationCode, QueueOrderCode, ReasoningLevel,
+    ReasoningModeCode, ReasoningVisibilityCode, ReasoningW, RetentionCode, SortByCode,
+    SortPartitionCode, WindowSourceCode,
 };
 
 use super::{actor, millis};
@@ -42,6 +43,7 @@ pub(crate) fn profile_info(profile: &ModelProfile, used_by_sessions: u32) -> Pro
         provider_kind: provider_kind(parts.provider.kind()),
         model: parts.model.as_str().to_owned(),
         base_url: parts.base_url.as_ref().map(|url| url.as_str().to_owned()),
+        server: profile.server().clone(),
         params: params(&parts.params),
         openrouter: parts.provider.openrouter().map(openrouter),
         has_secret: if profile.has_secret() {
@@ -54,6 +56,21 @@ pub(crate) fn profile_info(profile: &ModelProfile, used_by_sessions: u32) -> Pro
         updated_by: actor(parts.updated_by),
         updated_at_ms: millis(parts.updated_at),
         ext: Vec::new(),
+    }
+}
+
+pub(crate) fn model_server(server: ModelServer) -> ModelServerW {
+    let settings = server.settings;
+    ModelServerW {
+        address: server.address,
+        settings: ModelServerSettingsW {
+            requests_at_once: settings.requests_at_once.map(|requests| requests.get()),
+            order: match settings.order {
+                QueueOrder::ToEnd => QueueOrderCode::TO_END,
+                QueueOrder::TakeTurns => QueueOrderCode::TAKE_TURNS,
+            },
+            first_token_secs: settings.first_token.get(),
+        },
     }
 }
 

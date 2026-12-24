@@ -92,8 +92,9 @@ impl Run<'_> {
         let parts = *self.spec.config.parts();
         let provider = self.ports.provider;
         let started = Instant::now();
-        let call_deadline = started + parts.provider_call_max;
-        let mut wait_until = started + parts.provider_first_event;
+        // Both start with the first event, so a slow start is the server's limit alone.
+        let mut call_deadline = None;
+        let mut wait_until = started + self.spec.first_event_max;
         let mut state = Stream {
             round,
             started,
@@ -112,13 +113,10 @@ impl Run<'_> {
         self.phase(round, TurnPhase::WaitingForModel);
         let mut stream = provider.stream(request, self.cancel.clone());
         let finish = loop {
-            let deadline = wait_until.min(call_deadline);
-            let which = if deadline == call_deadline {
-                "provider call exceeded its deadline"
-            } else if state.first_event.is_none() {
-                "provider sent no first event in time"
-            } else {
-                "provider stream stayed idle too long"
+            let (deadline, which) = match call_deadline {
+                None => (wait_until, "provider sent no first event in time"),
+                Some(call) if call <= wait_until => (call, "provider call exceeded its deadline"),
+                Some(_) => (wait_until, "provider stream stayed idle too long"),
             };
             let polled = self
                 .race(async {
@@ -133,6 +131,7 @@ impl Run<'_> {
                 Poll::Event(Ok(event)) => {
                     if state.first_event.is_none() {
                         state.first_event = Some(started.elapsed());
+                        call_deadline = Some(Instant::now() + parts.provider_call_max);
                     }
                     if !state.streaming
                         && matches!(

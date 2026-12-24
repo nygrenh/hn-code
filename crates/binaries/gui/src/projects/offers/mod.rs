@@ -5,7 +5,7 @@ use crate::prelude::*;
 use std::fmt;
 
 use client_state::re_exports::ProfileId;
-use client_state::view::{Mode, ProfileView, ProviderKind, TurnOverrides};
+use client_state::view::{Mode, ModelServerView, ProfileView, ProviderKind, TurnOverrides};
 
 /// One master's modes and profiles; empty until it answered.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -14,6 +14,8 @@ pub(crate) struct Offers {
     pub(crate) modes: Vec<Mode>,
     /// Profiles from `ListProfiles`.
     pub(crate) profiles: Vec<ProfileView>,
+    /// The model servers of the profiles.
+    pub(crate) servers: Vec<ModelServerView>,
     /// Provider kinds as `(kind, label)`, from `GetMasterInfo`.
     pub(crate) provider_kinds: Vec<(ProviderKind, String)>,
 }

@@ -1,10 +1,9 @@
 use crate::prelude::*;
 
 use agent_http_base::reqwest::Url;
+use id_base::ServerAddress;
 use std::fmt;
 use zeroize::Zeroizing;
-
-mod host;
 
 const MAX_API_KEY_BYTES: usize = 4 * 1024;
 const MAX_MODEL_BYTES: usize = 256;
@@ -138,9 +137,10 @@ impl OpenAiConfig {
             validate_api_key(key)?;
         }
         validate_nonempty_bounded(&model, MAX_MODEL_BYTES, "model")?;
-        let self_hosted = host::is_self_hosted(&parse_base_url(&base_url)?);
+        let address = ServerAddress::of_url(parse_base_url(&base_url)?.as_str())
+            .map_err(|error| agent_openai_err!(InvalidConfig, "base URL is invalid", error))?;
         Ok(Self {
-            self_hosted,
+            self_hosted: address.is_private(),
             api_key,
             model,
             base_url,

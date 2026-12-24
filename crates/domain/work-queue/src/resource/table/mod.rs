@@ -1,10 +1,6 @@
 //! The all-or-nothing resource table.
 use crate::prelude::*;
 
-use std::collections::BTreeMap;
-
-use id_base::ProfileId;
-
 use crate::{Resource, ResourceMode, ResourceRequest};
 
 /// How many slots of each counted resource this table may hand out.
@@ -12,8 +8,6 @@ use crate::{Resource, ResourceMode, ResourceRequest};
 pub struct ResourceCapacity {
     /// Process slots.
     pub max_processes: u32,
-    /// Call slots per model profile.
-    pub max_model_per_profile: u32,
     /// Executing-session slots available to this session.
     pub session_active: u32,
 }
@@ -46,7 +40,6 @@ pub struct ResourceTable {
     capacity: ResourceCapacity,
     folder: FolderHold,
     processes: u32,
-    models: BTreeMap<ProfileId, u32>,
     session_holders: u32,
 }
 
@@ -57,7 +50,6 @@ impl ResourceTable {
             capacity,
             folder: FolderHold::Free,
             processes: 0,
-            models: BTreeMap::new(),
             session_holders: 0,
         }
     }
@@ -110,9 +102,6 @@ impl ResourceTable {
                 _ => self.folder == FolderHold::Free,
             },
             Resource::Process => self.processes < self.capacity.max_processes,
-            Resource::Model(profile) => {
-                self.models.get(profile).copied().unwrap_or(0) < self.capacity.max_model_per_profile
-            }
             Resource::SessionActive => self.session_holders > 0 || self.capacity.session_active > 0,
         }
     }
@@ -129,10 +118,6 @@ impl ResourceTable {
                 };
             }
             Resource::Process => self.processes = self.processes.saturating_add(1),
-            Resource::Model(profile) => {
-                let used = self.models.entry(*profile).or_insert(0);
-                *used = used.saturating_add(1);
-            }
             Resource::SessionActive => {
                 self.session_holders = self.session_holders.saturating_add(1);
             }
@@ -148,14 +133,6 @@ impl ResourceTable {
                 };
             }
             Resource::Process => self.processes = self.processes.saturating_sub(1),
-            Resource::Model(profile) => {
-                if let Some(used) = self.models.get_mut(profile) {
-                    *used = used.saturating_sub(1);
-                    if *used == 0 {
-                        self.models.remove(profile);
-                    }
-                }
-            }
             Resource::SessionActive => {
                 self.session_holders = self.session_holders.saturating_sub(1);
             }

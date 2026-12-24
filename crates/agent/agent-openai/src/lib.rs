@@ -1,6 +1,6 @@
 //! Streaming [`agent::ModelProvider`] over OpenAI-compatible chat completions.
 //!
-//! Deadlines are the caller's: `provider_first_event`, `provider_idle` and
+//! Deadlines are the caller's: `first_event_max`, `provider_idle` and
 //! `provider_call_max` wrap the returned stream. The adapter sets no HTTP
 //! timeout and does not retry.
 #![forbid(unsafe_code)]

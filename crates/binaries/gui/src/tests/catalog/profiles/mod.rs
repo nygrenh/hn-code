@@ -93,6 +93,8 @@ pub(super) fn profile(master: client_state::re_exports::MasterId) -> ProfileView
         provider: ProviderView::OpenAi,
         model: "gpt-test".into(),
         base_url: None,
+        server: client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: ProfileParams::default(),
         has_secret: false,
         revision: 1,
@@ -641,6 +643,7 @@ fn a_matching_profile_in_the_refetch_never_authorizes_storing_the_key() {
         IntentReply::Profiles {
             profiles: vec![unrelated.clone()],
             title_profile: None,
+            servers: Vec::new(),
         },
     );
     let (replay, sent) = only_intent(&recorder);
@@ -672,6 +675,7 @@ fn replay_recovers_the_profile_id_even_if_it_was_renamed_after_creation() {
         IntentReply::Profiles {
             profiles: vec![],
             title_profile: None,
+            servers: Vec::new(),
         },
     );
     let (replay, sent) = only_intent(&recorder);

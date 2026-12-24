@@ -7,8 +7,8 @@ use id_base::{IdempotencyKey, InviteId, ItemId, ProfileId, ProjectId, SessionId}
 
 use super::super::blob::WorkItemDetailView;
 use super::super::catalog::{
-    ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ProfileView,
-    ProjectView, SessionDetailView, SessionRow, StopAcceptedView, WorkItemView,
+    ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ModelServerView,
+    ProfileView, ProjectView, SessionDetailView, SessionRow, StopAcceptedView, WorkItemView,
 };
 use super::super::codes::{
     ApprovalState, EnvironmentProblem, ItemKind, ItemState, NotFoundEntity, RpcCode, SessionStatus,
@@ -64,7 +64,11 @@ pub enum IntentReply {
         profiles: Vec<ProfileView>,
         /// Profile used for auto-titles.
         title_profile: Option<ProfileId>,
+        /// The servers of the profiles.
+        servers: Vec<ModelServerView>,
     },
+    /// A model server after its settings changed.
+    ModelServer(ModelServerView),
     /// The master's saved session defaults.
     SessionDefaults(SessionDefaults),
     /// A project's command environment after a read or a change.

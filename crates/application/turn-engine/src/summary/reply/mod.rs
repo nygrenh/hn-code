@@ -1,15 +1,15 @@
 //! One request for a summary: the stream under its deadlines, and what it cost.
 use crate::prelude::*;
 
+use std::time::Duration;
+
 use agent::{ChatRequest, ModelEvent, ModelProvider, ServedModel, ServedProvider};
 use futures_util::StreamExt;
 use runtime_base::CancellationToken;
 use session::re_exports::{BoundedText, FailureClass, Usage};
 use tokio::time::{Instant, sleep_until};
 
-use crate::{
-    TurnConfigParts, context::MAX_USER_TEXT_BYTES, convert::usage_to_record, engine::Halt,
-};
+use crate::{context::MAX_USER_TEXT_BYTES, convert::usage_to_record, engine::Halt};
 
 use super::instruction::{Unusable, has_headings};
 
@@ -35,6 +35,19 @@ impl Spent {
     }
 }
 
+/// The time limits of one request.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Limits {
+    /// Request sent to first event.
+    pub(super) first_event_max: Duration,
+    /// Gap between events.
+    pub(super) idle: Duration,
+    /// First event to the end.
+    pub(super) call_max: Duration,
+    /// When the whole summary must be written.
+    pub(super) deadline: Instant,
+}
+
 /// Whether an answer is a summary.
 pub(super) type Answer = Result<String, Unusable>;
 
@@ -42,15 +55,15 @@ pub(super) type Answer = Result<String, Unusable>;
 pub(super) async fn ask(
     provider: &dyn ModelProvider,
     request: ChatRequest,
-    config: &TurnConfigParts,
-    deadline: Instant,
+    limits: Limits,
     cancel: &CancellationToken,
     spent: &mut Spent,
 ) -> Result<Answer, Halt> {
     spent.requests = spent.requests.saturating_add(1);
     let started = Instant::now();
-    let end = deadline.min(started + config.provider_call_max);
-    let mut wait_until = started + config.provider_first_event;
+    let mut end = limits.deadline;
+    let mut wait_until = started + limits.first_event_max;
+    let mut answered = false;
     let mut stream = provider.stream(request, cancel.clone());
     let mut text = String::new();
     let mut called = false;
@@ -67,7 +80,11 @@ pub(super) async fn ask(
                 ));
             }
         };
-        wait_until = Instant::now() + config.provider_idle;
+        wait_until = Instant::now() + limits.idle;
+        if !answered {
+            answered = true;
+            end = end.min(Instant::now() + limits.call_max);
+        }
         match event {
             Some(Ok(ModelEvent::TextDelta { text: more, .. })) => {
                 if text.len().saturating_add(more.len()) > MAX_USER_TEXT_BYTES {

@@ -589,6 +589,7 @@ dependencies = [
  "hn-code-agent-http-base",
  "hn-code-base",
  "hn-code-error-base",
+ "hn-code-id-base",
  "hn-code-json-base",
  "hn-code-observe-base",
  "hn-code-runtime-base",

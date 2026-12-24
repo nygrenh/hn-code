@@ -186,6 +186,7 @@ fn live_response_words_every_phase_and_uses_actual_pending_approval() {
     let mut work = WorkStatus {
         turn: TurnId::from_bytes([1; 16]),
         phase: None,
+        ahead: None,
         round: 0,
         since: Timestamp::UNIX_EPOCH,
         waiting_on: None,
@@ -203,10 +204,7 @@ fn live_response_words_every_phase_and_uses_actual_pending_approval() {
         (TurnPhase::RunningTool, "Using a tool"),
         (TurnPhase::AwaitingApproval, "Waiting for approval"),
         (TurnPhase::WaitingForWorkspace, "Waiting for the workspace"),
-        (
-            TurnPhase::WaitingForResource,
-            "Waiting for a shared resource",
-        ),
+        (TurnPhase::QueuedForModel, "Waiting for the model"),
         (TurnPhase::Stopping, "Stopping"),
         (TurnPhase::Unknown(99), "Working"),
     ] {
@@ -218,6 +216,16 @@ fn live_response_words_every_phase_and_uses_actual_pending_approval() {
             Some("Round 2, phase observed 2 minutes ago")
         );
     }
+    work.phase = Some(TurnPhase::QueuedForModel);
+    work.ahead = Some(2);
+    assert_eq!(
+        crate::work_status(work, "now").headline,
+        "Waiting for the model, 2 ahead"
+    );
+    assert_eq!(
+        crate::working(work.phase, work.ahead, false).headline,
+        "Waiting for the model, 2 ahead"
+    );
     work.phase = Some(TurnPhase::Streaming);
     work.waiting_on = Some(ApprovalId::from_bytes([2; 16]));
     assert_eq!(

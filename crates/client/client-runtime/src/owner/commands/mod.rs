@@ -39,6 +39,7 @@ impl Owner {
                     | Intent::Read(_)
                     | Intent::ProbeLocalModels { .. }
                     | Intent::SetSessionDefaults { .. }
+                    | Intent::SetModelServer { .. }
                     | Intent::ChangeEnvironment { .. }
                     | Intent::SubscribeAttention(_)
                     | Intent::UnsubscribeAttention(_)

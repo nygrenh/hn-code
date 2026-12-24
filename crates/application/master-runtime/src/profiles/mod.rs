@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use catalog::{
     Actor, CredentialRef, IdempotencyClaim, IdempotencyOutcome, IdempotentWrite, ModelProfile,
-    PageLimit, ProfileListing, RemoveProfile, SecretState,
+    ModelServer, PageLimit, ProfileListing, RemoveProfile, SecretState, SetModelServer,
 };
 use id_base::{IdempotencyKey, ProfileId};
 use key_store::{KeyAlias, WriteOnlySecret};
@@ -263,6 +263,29 @@ pub(crate) async fn list_profiles(
 ) -> Result<Vec<ProfileListing>, Error> {
     shared
         .call(shared.store().list_profiles(limit), "profiles not listed")
+        .await
+}
+
+/// Lists the servers that profiles use.
+pub(crate) async fn list_model_servers(shared: &Shared) -> Result<Vec<ModelServer>, Error> {
+    shared
+        .call(
+            shared.store().list_model_servers(),
+            "model servers not listed",
+        )
+        .await
+}
+
+/// Replaces the settings of a server.
+pub(crate) async fn set_model_server(
+    shared: &Shared,
+    command: SetModelServer,
+) -> Result<ModelServer, Error> {
+    shared
+        .call(
+            shared.store().set_model_server(command),
+            "model server not changed",
+        )
         .await
 }
 

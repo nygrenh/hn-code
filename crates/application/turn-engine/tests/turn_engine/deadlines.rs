@@ -32,7 +32,6 @@ fn round_status(port: &FakePort) -> Vec<ModelCallStatus> {
 #[tokio::test(start_paused = true)]
 async fn defaults_match_the_deadline_table() {
     let parts = *TurnConfig::default().parts();
-    assert_eq!(parts.provider_first_event, Duration::from_secs(60));
     assert_eq!(parts.provider_idle, Duration::from_secs(120));
     assert_eq!(parts.provider_call_max, Duration::from_secs(15 * 60));
     assert_eq!(parts.turn_active_budget, Duration::from_secs(60 * 60));
@@ -78,8 +77,65 @@ async fn provider_first_event_expiry_fails_provider_timeout() {
     let started = Instant::now();
     let report = run_default(&provider, Vec::new(), &port).await;
     assert_eq!(class(&report), FailureClass::ProviderTimeout);
-    assert_eq!(started.elapsed(), Duration::from_secs(60));
+    assert_eq!(started.elapsed(), FIRST_EVENT_MAX);
     assert_eq!(round_status(&port), [ModelCallStatus::TimedOut]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_first_event_does_not_use_up_the_call() {
+    let provider = FakeProvider::new(vec![vec![
+        Step::Sleep(Duration::from_secs(50)),
+        start(0),
+        Step::Sleep(Duration::from_secs(20)),
+        delta(0, "x"),
+        Step::Sleep(Duration::from_secs(20)),
+        delta(0, "x"),
+    ]]);
+    let port = FakePort::new("hi");
+    let config = config(|p| p.provider_call_max = Duration::from_secs(30));
+    let started = Instant::now();
+    let report = run(
+        &provider,
+        Vec::new(),
+        &port,
+        spec(Mode::Agent, config),
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(class(&report), FailureClass::ProviderTimeout);
+    assert_eq!(started.elapsed(), Duration::from_secs(80));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_queue_for_the_model_counts_against_nothing() {
+    let provider = FakeProvider::new(vec![text_round("done")]);
+    let port = FakePort::new("hi");
+    let wait = Duration::from_secs(24 * 60 * 60);
+    port.edit(|state| state.model_wait = wait);
+    let report = run_default(&provider, Vec::new(), &port).await;
+    assert!(matches!(report.outcome, Outcome::Completed { .. }));
+    assert_eq!(report.wall, wait);
+    assert_eq!(report.active, Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_ends_the_queue_for_the_model_at_once() {
+    let provider = FakeProvider::new(vec![text_round("done")]);
+    let port = FakePort::new("hi");
+    port.edit(|state| state.model_wait = Duration::MAX);
+    let cancel = CancellationToken::new();
+    let spec = spec(Mode::Agent, TurnConfig::default());
+    let turn = run(&provider, Vec::new(), &port, spec, cancel.clone());
+    let started = Instant::now();
+    let stop = async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        cancel.cancel();
+    };
+    let (report, ()) = tokio::join!(turn, stop);
+    assert!(matches!(report.outcome, Outcome::Stopped { .. }));
+    assert_eq!(started.elapsed(), Duration::from_secs(3));
+    assert!(port.facts().is_empty());
+    assert!(provider.requests().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

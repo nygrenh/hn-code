@@ -91,6 +91,8 @@ pub(crate) struct Shared {
     pub(crate) accepted: AtomicUsize,
     /// The saved session defaults.
     pub(crate) defaults: Mutex<protocol::SessionDefaultsW>,
+    /// The server of every profile.
+    pub(crate) server: Mutex<protocol::ModelServerW>,
     /// The project's command environment.
     pub(crate) environment: Mutex<Environment>,
     /// The environment of every rule added by a policy edit.
@@ -153,6 +155,7 @@ pub(crate) enum Seen {
     ListModels(protocol::ListModels),
     ListLocalModels(client_state::re_exports::ProfileId),
     SetDefaults(protocol::SessionDefaultsW),
+    SetServer(protocol::ModelServerW),
 }
 
 /// How a keyed request meets the idempotency table.
@@ -222,6 +225,14 @@ impl FakeMaster {
                 default_profile: None,
                 edit: protocol::Permission::ALLOW,
                 run_commands: protocol::Permission::ALLOW,
+            }),
+            server: Mutex::new(protocol::ModelServerW {
+                address: crate::profiles_script::server(),
+                settings: protocol::ModelServerSettingsW {
+                    requests_at_once: Some(1),
+                    order: protocol::QueueOrderCode::TO_END,
+                    first_token_secs: 1_800,
+                },
             }),
         });
         let task = tokio::spawn(serve(listener, Arc::clone(&shared)));

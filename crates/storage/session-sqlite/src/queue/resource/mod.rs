@@ -4,34 +4,15 @@ use crate::prelude::*;
 use id_base::ItemId;
 use work_queue::{Resource, ResourceKind, ResourceMode, ResourceRequest, ResourceSet};
 
-use crate::{
-    columns::{blob, text_from},
-    error::corrupt,
-};
+use crate::columns::{blob, text_from};
 
 const ENTITY: SessionEntity = SessionEntity::WorkItem;
 
-/// Returns `resource_key`: the id's hex for a keyed resource, else empty.
-fn key_text(resource: &Resource) -> String {
-    match resource {
-        Resource::Model(profile) => serde_base::hex::encode(profile.as_bytes()),
-        Resource::Folder | Resource::Process | Resource::SessionActive => String::new(),
-    }
-}
-
-fn key_from<T: From<[u8; 16]>>(key: &str) -> StoreResult<T> {
-    serde_base::hex::decode_array::<16>(key)
-        .map(T::from)
-        .stored(ENTITY, "resource_key")
-}
-
-fn resource_from(kind: ResourceKind, key: &str) -> StoreResult<Resource> {
-    match (kind, key) {
-        (ResourceKind::Folder, "") => Ok(Resource::Folder),
-        (ResourceKind::Process, "") => Ok(Resource::Process),
-        (ResourceKind::SessionActive, "") => Ok(Resource::SessionActive),
-        (ResourceKind::Model, key) => Ok(Resource::Model(key_from(key)?)),
-        _ => Err(corrupt(ENTITY, "resource_key")),
+const fn resource_of(kind: ResourceKind) -> Resource {
+    match kind {
+        ResourceKind::Folder => Resource::Folder,
+        ResourceKind::Process => Resource::Process,
+        ResourceKind::SessionActive => Resource::SessionActive,
     }
 }
 
@@ -43,14 +24,12 @@ pub(super) async fn insert_resources(
     let id = blob(&item);
     for request in resources.iter() {
         let kind = request.resource().kind().as_str();
-        let key = key_text(request.resource());
         let mode = request.mode().as_str();
         sqlx::query!(
-            "INSERT INTO work_item_resources (item_id, resource, resource_key, mode)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO work_item_resources (item_id, resource, mode)
+             VALUES (?1, ?2, ?3)",
             id,
             kind,
-            key,
             mode,
         )
         .execute(&mut *conn)
@@ -75,7 +54,7 @@ pub(super) async fn read_resources(
 ) -> StoreResult<ResourceSet> {
     let id = blob(&item);
     let rows = sqlx::query!(
-        "SELECT resource, resource_key, mode FROM work_item_resources WHERE item_id = ?1",
+        "SELECT resource, mode FROM work_item_resources WHERE item_id = ?1",
         id,
     )
     .fetch_all(&mut *conn)
@@ -86,8 +65,7 @@ pub(super) async fn read_resources(
         .map(|row| {
             let kind: ResourceKind = text_from(&row.resource, ENTITY, "resource")?;
             let mode: ResourceMode = text_from(&row.mode, ENTITY, "mode")?;
-            ResourceRequest::new(resource_from(kind, &row.resource_key)?, mode)
-                .stored(ENTITY, "resource_mode")
+            ResourceRequest::new(resource_of(kind), mode).stored(ENTITY, "resource_mode")
         })
         .collect::<StoreResult<Vec<_>>>()?;
     Ok(ResourceSet::new(requests))

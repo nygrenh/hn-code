@@ -17,9 +17,10 @@ pub use attention::{
 pub use blob::{AttemptView, BlobText, BlobTextStep, MAX_BLOB_TEXT_BYTES, WorkItemDetailView};
 pub use catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, ContextWindow, MasterInfoView,
-    ModelTarget, OpenRouterView, ProfileParams, ProfileView, ProjectView, ProviderView,
-    ReasoningChoice, SessionDetailView, SessionListView, SessionPermissions, SessionRow,
-    SessionRuleView, StopAcceptedView, StopTargetView, ToolView, ViewSource, WorkItemView,
+    ModelServerSettings, ModelServerView, ModelTarget, OpenRouterView, ProfileParams, ProfileView,
+    ProjectView, ProviderView, ReasoningChoice, SessionDetailView, SessionListView,
+    SessionPermissions, SessionRow, SessionRuleView, StopAcceptedView, StopTargetView, ToolView,
+    ViewSource, WorkItemView,
 };
 pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CapturePhase,
@@ -27,7 +28,7 @@ pub use codes::{
     FailureClass, FallbackPolicy, FileChange, InterruptReason, ItemKind, ItemState, LaneKind,
     LocalModelListStatus, Modality, Mode, ModelParam, NotFoundEntity, OutputStream, PageReset,
     ParameterPolicy, Permission, PlanOutcome, PlanStart, PolicyDecision, ProviderKind,
-    Quantization, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
+    Quantization, QueueOrder, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
     ReasoningVisibility, Retention, RpcCode, ScratchKind, SessionStatus, SortBy, SortPartition,
     SummaryCause, TitleSource, TokenBasis, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome,
     TurnPhase, UsageLevel, WindowSource, WorkspaceOutcome,

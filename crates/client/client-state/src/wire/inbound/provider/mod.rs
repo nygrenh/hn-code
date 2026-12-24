@@ -3,8 +3,8 @@ use crate::prelude::*;
 
 use id_base::MasterId;
 use protocol::{
-    HasSecret, LocalModels, ModelInfoW, ModelPage, OpenRouterSettingsW, PriceKind, PriceW,
-    ProfileInfo, ProfileParamsW, ProviderKindCode, ReasoningModeCode, ReasoningSupportW,
+    HasSecret, LocalModels, ModelInfoW, ModelPage, ModelServerW, OpenRouterSettingsW, PriceKind,
+    PriceW, ProfileInfo, ProfileParamsW, ProviderKindCode, ReasoningModeCode, ReasoningSupportW,
     ReasoningW,
 };
 
@@ -12,10 +12,10 @@ use crate::error::timestamp;
 use crate::view::{
     CatalogFreshness, CivilDate, ContextWindow, CostView, DataCollection, FallbackPolicy,
     LocalModelListStatus, LocalModelView, LocalModelsView, Modality, ModelPageView, ModelParam,
-    ModelPricingView, ModelView, OpenRouterView, PageCursor, PageReset, ParameterPolicy, PriceView,
-    ProfileParams, ProfileView, ProviderView, Quantization, ReasoningBudgetSupport,
-    ReasoningChoice, ReasoningLevel, ReasoningRequirement, ReasoningSupportView,
-    ReasoningVisibility, Retention, SortBy, SortPartition, WindowSource,
+    ModelPricingView, ModelServerSettings, ModelServerView, ModelView, OpenRouterView, PageCursor,
+    PageReset, ParameterPolicy, PriceView, ProfileParams, ProfileView, ProviderView, Quantization,
+    QueueOrder, ReasoningBudgetSupport, ReasoningChoice, ReasoningLevel, ReasoningRequirement,
+    ReasoningSupportView, ReasoningVisibility, Retention, SortBy, SortPartition, WindowSource,
 };
 
 /// A known mode missing its effort or budget is malformed; an unknown mode is kept.
@@ -106,6 +106,17 @@ fn provider(
     }
 }
 
+pub(crate) fn model_server(server: ModelServerW) -> ModelServerView {
+    ModelServerView {
+        address: server.address,
+        settings: ModelServerSettings {
+            requests_at_once: server.settings.requests_at_once,
+            order: QueueOrder::from_code(server.settings.order.get()),
+            first_token_secs: server.settings.first_token_secs,
+        },
+    }
+}
+
 pub(crate) fn profile_view(master: MasterId, profile: ProfileInfo) -> Result<ProfileView, Error> {
     Ok(ProfileView {
         id: Q::new(master, profile.profile_id),
@@ -113,6 +124,7 @@ pub(crate) fn profile_view(master: MasterId, profile: ProfileInfo) -> Result<Pro
         provider: provider(profile.provider_kind, profile.openrouter)?,
         model: profile.model,
         base_url: profile.base_url,
+        server: profile.server,
         params: params(profile.params)?,
         has_secret: profile.has_secret == HasSecret::Yes,
         revision: profile.revision,

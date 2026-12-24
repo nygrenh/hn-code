@@ -3,8 +3,6 @@ use crate::prelude::*;
 
 use std::collections::BTreeMap;
 
-use id_base::ProfileId;
-
 use crate::{TurnPayload, text::invalid_value};
 
 pub use table::{Holding, ResourceCapacity, ResourceTable};
@@ -18,8 +16,6 @@ text_enum!(
         Folder = "folder",
         /// A process slot.
         Process = "process",
-        /// A model call slot.
-        Model = "model",
         /// The session's executing slot.
         SessionActive = "session_active",
     }
@@ -38,15 +34,13 @@ text_enum!(
 );
 
 /// One resource. The derived order is the global acquisition order, so every
-/// [`ResourceSet`] acquires folder, process, model, then session-active.
+/// [`ResourceSet`] acquires folder, process, then session-active.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Resource {
     /// The project folder.
     Folder,
     /// The master's process slots.
     Process,
-    /// The call slots of one model profile.
-    Model(ProfileId),
     /// The master's executing-session slots.
     SessionActive,
 }
@@ -57,7 +51,6 @@ impl Resource {
         match self {
             Self::Folder => ResourceKind::Folder,
             Self::Process => ResourceKind::Process,
-            Self::Model(_) => ResourceKind::Model,
             Self::SessionActive => ResourceKind::SessionActive,
         }
     }
@@ -79,9 +72,7 @@ impl ResourceRequest {
     pub fn new(resource: Resource, mode: ResourceMode) -> Result<Self, Error> {
         let supported = match resource {
             Resource::Folder => matches!(mode, ResourceMode::Shared | ResourceMode::Exclusive),
-            Resource::Process | Resource::Model(_) | Resource::SessionActive => {
-                mode == ResourceMode::Counted
-            }
+            Resource::Process | Resource::SessionActive => mode == ResourceMode::Counted,
         };
         if supported {
             Ok(Self { resource, mode })
@@ -103,11 +94,6 @@ impl ResourceRequest {
     /// Requests a process slot.
     pub const fn process() -> Self {
         Self::known(Resource::Process, ResourceMode::Counted)
-    }
-
-    /// Requests a model call slot.
-    pub const fn model(profile: ProfileId) -> Self {
-        Self::known(Resource::Model(profile), ResourceMode::Counted)
     }
 
     /// Requests the session's executing slot.
@@ -198,8 +184,8 @@ impl IntoIterator for ResourceSet {
 
 /// Returns what an item holds for its whole run (S3-1 §2.4 rule 2).
 ///
-/// Turns take the folder and model slots per tool call and per round, so
-/// they admit with `session-active` alone. Holding a process from admission
+/// Turns take the folder per tool call and a place at their model server per
+/// round, so they admit with `session-active` alone. Holding a process from admission
 /// keeps a workspace item from waiting while it holds the folder.
 pub fn admission_resources(payload: &ItemPayload) -> ResourceSet {
     let session = ResourceRequest::session_active();

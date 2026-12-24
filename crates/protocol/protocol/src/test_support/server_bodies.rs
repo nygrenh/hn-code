@@ -200,8 +200,10 @@ pub fn server_bodies() -> Vec<ServerBody> {
         ProfileList {
             profiles: vec![profile()],
             title_profile: Some(ProfileId::from_bytes(ID)),
+            servers: vec![server()],
         }
         .into(),
+        ModelServerInfo { server: server() }.into(),
         ProfileUpdated {
             profile: profile(),
             replayed: Replayed::Yes,
@@ -476,12 +478,19 @@ pub fn server_bodies() -> Vec<ServerBody> {
         .into(),
         TurnProgress {
             turn_id: TurnId::from_bytes(ID),
-            phase: TurnPhase::new(u16::MAX),
+            phase: TurnPhase::QUEUED_FOR_MODEL,
             round: u16::MAX,
+            ahead: Some(u32::MAX),
         }
         .into(),
         DeltaGap {
             target: GapTarget::ToolArgs(ToolCallId::from_bytes(ID)),
+        }
+        .into(),
+        SummaryProgress {
+            summary_id: SummaryId::from_bytes(ID),
+            phase: TurnPhase::QUEUED_FOR_MODEL,
+            ahead: Some(u32::MAX),
         }
         .into(),
         BlobChunk {

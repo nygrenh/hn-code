@@ -111,7 +111,6 @@ section! {
         counts {
             max_open_sessions: usize,
             max_executing_sessions: usize,
-            model_calls_per_profile: usize,
             process_slots: usize,
             trash_purge_per_tick: usize,
             blob_gc_sessions_per_pass: usize,

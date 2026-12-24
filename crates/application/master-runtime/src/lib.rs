@@ -93,6 +93,7 @@ mod error;
 mod feeds;
 mod ids;
 mod janitor;
+mod model_queue;
 mod models;
 mod open_files;
 mod pairing;

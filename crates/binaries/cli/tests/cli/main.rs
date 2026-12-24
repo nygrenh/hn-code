@@ -33,6 +33,7 @@ mod queue_script;
 mod reset;
 mod script;
 mod secrets;
+mod servers;
 mod setup;
 mod stream;
 mod summaries;

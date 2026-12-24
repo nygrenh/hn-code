@@ -109,7 +109,7 @@ fn a_summary_runs_below_the_transcript_and_then_leaves_its_marker_once() {
         before.last().unwrap(),
         "in 0, out 0, $0.02, $0.04 for the whole session"
     );
-    let running = committer.advance(Some(&with_run(SummaryState::Running)), WIDE, usize::MAX);
+    let running = committer.advance(Some(&with_run(SummaryState::STARTED)), WIDE, usize::MAX);
     assert!(running.history().is_empty());
     assert_eq!(running.live()[0].text(), "─ Summarising earlier messages…");
     let rows = printed(&mut committer, &written(), WIDE);

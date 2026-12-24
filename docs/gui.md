@@ -171,6 +171,16 @@ Every edit is checked against the item's revision, the one the editor loaded. Wh
 
 **Model profiles** in the command palette lists each master's model profiles (name, provider and model, and whether an API key is stored), with a refresh button per master. For a saved OpenAI-compatible profile, **Check models** asks that master to list models using the stored profile and shows the typed outcome, exact configured-id match, and returned ids with context sizes when available. **Add a model profile** opens the wizard on its own page; **Edit** and **Replace key** on a listed profile open the edit flow and the key form. Setup connects a first model without this wizard; the wizard is for everything else.
 
+### Model servers
+
+Below the profiles, **Model servers** lists each server they use, with its settings and its profiles. All sessions and profiles on one server wait in one queue. **Change** opens the settings:
+
+- **Requests at once**: how many requests the server gets at the same time; empty means no limit.
+- **Who goes next**: **Finish one response first**, or **Take turns** after each step.
+- **Longest wait for the first word**: the time limit of a started request. Time in the queue does not count.
+
+A new limit or order holds at once; the time limit holds from the next response.
+
 ### Adding a profile
 
 A header shows the steps and your place; **Back**, **Cancel** and the primary button are always at the bottom, Enter continues and Esc goes back. Each step checks its own input and shows the problem next to the field without clearing anything. Steps that do not apply are left out:
@@ -201,7 +211,7 @@ What the assistant does appears between its messages as short rows:
 - A script is one **Ran script** row named after its first comment or statement. While it runs it shows how many calls have finished, the calls in flight and the elapsed time; afterwards how many calls it made, and how many failed or were denied. A failed script says so and never **Done**. Opened, it shows the source, what the script printed and its calls, a page at a time.
 - The chevron opens what the call did: the change as a diff, else the command's output (the first lines until you **Expand** it), else why it failed.
 - A **Thought** row is the model's reasoning, one line until opened.
-- A line under the transcript says what is going on: **Working…**, **Waiting for you** or **Stopping…**. **Jump to latest** brings the view back to the end after you scroll away; while you are at the end the transcript follows new output.
+- A line under the transcript says what is going on: **Working…**, **Waiting for the model, 2 ahead**, **Waiting for you** or **Stopping…**. **Jump to latest** brings the view back to the end after you scroll away; while you are at the end the transcript follows new output.
 
 ## Plans
 
@@ -223,7 +233,7 @@ Work on a plan begins with a line such as **Started fresh from the accepted plan
 
 A summary frees space: the model writes down what the conversation is about and reads that instead of the older messages. You keep them all. Ask for one with the button beside the number for the model's space, with **Summarise now** in its details or in the command palette, or by sending `/summarise`. Words after the command say what the summary should pay attention to, for example `/summarise the retry limits`. It is written by the session's model, so it costs money like a response, and it waits until the current response is done.
 
-While it is written, a box at the end of the conversation says so, and **Stop** ends it. When it is done the box stays as a marker, at the place from where the model reads the summary instead:
+While it is written, a box at the end of the conversation says so, also how many requests go to the model first, and **Stop** ends it. When it is done the box stays as a marker, at the place from where the model reads the summary instead:
 
 - **Show summary** opens the text, who wrote it, and which messages the model still reads word for word.
 - **Undo summary** lets the model read the older messages again. **Use summary again** takes that back. Neither is offered while a response runs, and the way back only until you send the next message.

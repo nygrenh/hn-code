@@ -8,7 +8,7 @@ use client_state::re_exports::{ItemId, ProfileId, Timestamp, TurnId};
 use client_state::view::{
     Actor, ContentView, ContextAnchor, ContextPlace, ContextRootView, ContextSeed, CostView,
     SessionStatus, SessionView, SummaryCause, SummarySpent, SummaryState, SummaryView, TurnOutcome,
-    UsageView,
+    TurnPhase, UsageView,
 };
 use id_base::{ContextRootId, SummaryId};
 
@@ -118,22 +118,31 @@ fn an_undo_or_redo_of_any_client_is_told_and_a_new_summary_is_not() {
     let redo = seen(&undone).notice(&written);
     assert!(redo.is_some_and(|text| text.contains("instead of")));
     assert_eq!(seen(&written).notice(&written), None);
-    let before = seen(&talk(SummaryState::Running));
+    let before = seen(&talk(SummaryState::STARTED));
     assert_eq!(before.notice(&written), None, "its marker says so");
 }
 
 #[test]
 fn the_status_line_says_that_a_summary_is_written_and_how_to_stop_it() {
-    let parts = session_parts(&talk(SummaryState::Running), false, Clock::UTC, None);
+    let parts = session_parts(&talk(SummaryState::STARTED), false, Clock::UTC, None);
     let parts = parts.join("   ");
     assert!(parts.contains("summarising earlier messages"), "{parts}");
     assert!(parts.ends_with("Esc stop"), "{parts}");
+    let queued = SummaryState::Running {
+        phase: Some(TurnPhase::QueuedForModel),
+        ahead: Some(2),
+    };
+    let parts = session_parts(&talk(queued), false, Clock::UTC, None).join("   ");
+    assert!(
+        parts.contains("summarising earlier messages: waiting for the model, 2 ahead"),
+        "{parts}"
+    );
 }
 
 #[test]
 fn json_has_one_record_of_a_summary_and_the_cost_of_the_session() {
     let mut sink = JsonSink::new();
-    let running = sink.records(&talk(SummaryState::Running));
+    let running = sink.records(&talk(SummaryState::STARTED));
     let turn = running.last().expect("the turn ended");
     assert_eq!(turn["type"], "turn_finished");
     let records = sink.records(&written());

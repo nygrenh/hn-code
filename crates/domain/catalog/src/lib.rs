@@ -90,6 +90,7 @@ pub use query::{
 pub use seq::{
     BootEpoch, ChangeSeq, FeedCursor, HeadSeq, Revision, SummaryVersion, TombstoneFloor,
 };
+pub use server::{FirstTokenSecs, ModelServer, ModelServerSettings, QueueOrder, RequestsAtOnce};
 pub use session::{
     Archival, AvailabilityReason, DeleteRequest, IndexUpdate, IndexUpdateDrop, IndexUpdateOutcome,
     QueuedCount, SessionActivity, SessionAvailability, SessionErrorReason, SessionIndexEntry,
@@ -101,7 +102,7 @@ pub use store::{
     BeginProfileCredentialReplacement, CancelInvite, ClearEnvironment, CreateSessionBegin,
     CreateSessionFinish, DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
     MasterStore, PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
-    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SaveEnvironment,
+    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SaveEnvironment, SetModelServer,
     SetProfileCredential, TitleSearch, UnarchiveProject, UnarchiveSession, UpdateProfile,
     UpdateProject,
 };
@@ -123,6 +124,7 @@ mod profile;
 mod project;
 mod query;
 mod seq;
+mod server;
 mod session;
 mod store;
 

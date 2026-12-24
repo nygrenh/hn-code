@@ -19,12 +19,23 @@ use protocol::{
 use crate::outbox::MESSAGE_MEDIA_TYPE;
 use crate::view::{
     AllowRule, ApprovalDecision, ApprovalFilter, Delivery, IncludeArchived, IntentFailure, Mode,
-    Mutation, PlanAnswer, ReadRequest, RuleMatcher, SessionDefaults, SessionPolicyChoice,
-    TurnOverrides,
+    ModelServerView, Mutation, PlanAnswer, ReadRequest, RuleMatcher, SessionDefaults,
+    SessionPolicyChoice, TurnOverrides,
 };
 
 mod provider;
 mod work;
+
+pub(crate) fn wire_server(server: ModelServerView) -> protocol::ModelServerW {
+    protocol::ModelServerW {
+        address: server.address,
+        settings: protocol::ModelServerSettingsW {
+            requests_at_once: server.settings.requests_at_once,
+            order: protocol::QueueOrderCode::new(server.settings.order.code()),
+            first_token_secs: server.settings.first_token_secs,
+        },
+    }
+}
 
 pub(crate) fn wire_defaults(defaults: SessionDefaults) -> protocol::SessionDefaultsW {
     protocol::SessionDefaultsW {

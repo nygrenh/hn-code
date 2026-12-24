@@ -17,7 +17,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use id_base::{BlockId, TurnId};
+use id_base::{BlockId, SummaryId, TurnId};
 use observe_base::tracing::warn;
 use protocol::{
     BlockDelta, Body, Codec, Corr, FrameHeaderParts, MAX_BODY, MAX_DELTA, ServerBody, SubId,
@@ -43,6 +43,7 @@ pub(crate) enum StateKey {
     Status,
     Usage,
     Progress(TurnId),
+    SummaryProgress(SummaryId),
 }
 
 /// The result of a subscription push.

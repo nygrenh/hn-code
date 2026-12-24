@@ -15,12 +15,11 @@ pub struct ActorConfigParts {
     pub store_op_deadline: Duration,
     /// From a Stop or shutdown to the child's return; then it is aborted and joined.
     pub stop_drain_deadline: Duration,
-    /// Wait for the folder lock or a master resource; expiry is `workspace_busy` or
-    /// `resource_busy`.
+    /// Wait for the folder lock; expiry is `workspace_busy`.
     pub resource_wait_max: Duration,
     /// One folder snapshot or comparison.
     pub workspace_op_deadline: Duration,
-    /// One title job, resolution to answer; expiry fails the item `provider_timeout`.
+    /// One title request, slot to answer; expiry fails the item `provider_timeout`.
     pub title_deadline: Duration,
     /// Control inbox bound; a full inbox answers `Busy`.
     pub control_inbox: usize,

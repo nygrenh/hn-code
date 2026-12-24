@@ -95,7 +95,8 @@ pub(super) fn work(app: &mut App) {
     let current = Arc::make_mut(view.turns.last_mut().expect("running demo response"));
     current.entries.clear();
     current.state = TurnState::Running {
-        phase: Some(TurnPhase::WaitingForResource),
+        phase: Some(TurnPhase::QueuedForModel),
+        ahead: Some(2),
         round: 3,
         since: current.started_at,
     };

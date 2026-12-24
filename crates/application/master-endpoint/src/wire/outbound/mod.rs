@@ -28,7 +28,7 @@ pub(crate) use models::{model_info, model_page, model_page_token};
 pub(crate) use pairing::{device_info, invite_info};
 pub(crate) use payload::work_item_payload;
 pub(crate) use plan::{plan_refusal, plan_responded};
-pub(crate) use profile::{profile_info, profile_revision, provider_kind_info};
+pub(crate) use profile::{model_server, profile_info, profile_revision, provider_kind_info};
 pub(crate) use scratch::{scratch_chunk, scratch_entry};
 pub(crate) use script::{children_page, open_script, scripts_page, tool_args};
 pub(crate) use usage::context_usage;

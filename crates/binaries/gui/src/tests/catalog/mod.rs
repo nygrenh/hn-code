@@ -22,6 +22,7 @@ mod branch;
 mod efforts;
 mod environments;
 mod grouping;
+pub(super) mod model_servers;
 mod models;
 mod offers;
 mod openrouter;
@@ -137,6 +138,7 @@ fn seed_offers(app: &mut App, master: MasterId) {
         Ok(IntentReply::Profiles {
             profiles: offers.profiles,
             title_profile: None,
+            servers: offers.servers,
         }),
     );
     model.set_read(

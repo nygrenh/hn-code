@@ -81,6 +81,7 @@ open_code!(
         PLAN = 14 => "plan",
         SCRATCH_PATH = 15 => "scratch_path",
         CONTEXT_ROOT = 16 => "context_root",
+        MODEL_SERVER = 17 => "model_server",
     }
 );
 open_code!(

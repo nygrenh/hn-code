@@ -58,6 +58,7 @@ enum Surface {
     NewProfile,
     EditProfile,
     ReplaceKey,
+    ModelServer,
     Setup,
     SetupFailed,
     Choices,
@@ -80,7 +81,7 @@ enum Surface {
     LocalRecovery,
 }
 
-const SURFACES: [(&str, Surface); 43] = [
+const SURFACES: [(&str, Surface); 44] = [
     ("main", Surface::Main),
     ("offline", Surface::Offline),
     ("palette", Surface::Palette),
@@ -104,6 +105,7 @@ const SURFACES: [(&str, Surface); 43] = [
     ("new-profile", Surface::NewProfile),
     ("edit-profile", Surface::EditProfile),
     ("replace-key", Surface::ReplaceKey),
+    ("model-server", Surface::ModelServer),
     ("setup", Surface::Setup),
     ("setup-failed", Surface::SetupFailed),
     ("choices", Surface::Choices),
@@ -334,6 +336,8 @@ fn fixture(
                     model: "mock-model".into(),
                     provider: ProviderView::OpenAi,
                     base_url: None,
+                    server: client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+                        .expect("server"),
                     params: ProfileParams::default(),
                     has_secret: true,
                     revision: 1,
@@ -346,6 +350,20 @@ fn fixture(
                 _ => ProfilesMsg::Add(owner),
             };
             drop(app.update(Message::Profiles(action)));
+        }
+        Surface::ModelServer => {
+            let server = crate::tests::catalog::model_servers::server();
+            let offers = app.catalog.offers.entry(master).or_default();
+            offers.servers = vec![server.clone()];
+            drop(app.update(Message::Profiles(ProfilesMsg::Open)));
+            let owner = app.layers.focus_key().expect("profile list");
+            drop(
+                app.update(Message::ModelServer(crate::model_servers::ServerMsg::Open(
+                    owner,
+                    master,
+                    server.address,
+                ))),
+            );
         }
         Surface::Setup | Surface::SetupFailed => {
             let spec = crate::launch::Spec {
@@ -553,7 +571,7 @@ fn verify_live(surface: Surface, probe: &Measure, view: Rectangle, case: &str) {
             "Copy message",
         ],
         Surface::Work => &[
-            "Waiting…",
+            "Waiting for the model, 2 ahead",
             "served by claude-fallback",
             "Some actions may already have taken effect",
             "Cleanup was incomplete",
@@ -663,7 +681,7 @@ fn live_paint_sample(surface: Surface) -> Option<&'static str> {
     match surface {
         Surface::Activity => Some("Review files"),
         Surface::Delivery => Some("Delivery is unconfirmed"),
-        Surface::Work => Some("Waiting…"),
+        Surface::Work => Some("Waiting for the model, 2 ahead"),
         _ => None,
     }
 }
@@ -834,6 +852,7 @@ async fn production_render_matrix() {
                         Surface::SessionSettings
                             | Surface::EditProfile
                             | Surface::ReplaceKey
+                            | Surface::ModelServer
                             | Surface::RenameDevice
                     ) {
                         let footer = probe.containers[&Id::new(FOOTER_ID)];

@@ -75,7 +75,7 @@ pub(crate) fn context_root(
 /// One run that writes, wrote or failed to write a summary.
 pub(crate) fn summary_run(run: &SummaryView) -> Value {
     let (state, problem, message) = match &run.state {
-        SummaryState::Running => ("running", None, None),
+        SummaryState::Running { .. } => ("running", None, None),
         SummaryState::Written { .. } => ("written", None, None),
         SummaryState::Failed {
             problem, message, ..

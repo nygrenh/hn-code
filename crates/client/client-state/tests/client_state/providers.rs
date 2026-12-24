@@ -47,6 +47,8 @@ fn profile_info(kind: ProviderKindCode, openrouter: Option<OpenRouterSettingsW>)
         provider_kind: kind,
         model: String::from("openai/gpt-5"),
         base_url: None,
+        server: hn_code_client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: ProfileParamsW {
             context_window: Some(ContextWindowW {
                 tokens: 400_000,
@@ -98,6 +100,7 @@ fn list_profiles(profiles: Vec<ProfileInfo>) -> IntentStatus {
         ServerBody::ProfileList(ProfileList {
             profiles,
             title_profile: None,
+            servers: Vec::new(),
         }),
     );
     let found = statuses(&effects, id);

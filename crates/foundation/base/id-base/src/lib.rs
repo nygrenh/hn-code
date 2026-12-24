@@ -3,14 +3,14 @@
 //! Every semantic identifier has its own type. UUID ids (`SessionId`,
 //! `ItemId`, ..., `IdempotencyKey`) are 16 bytes; [`MasterId`] and
 //! [`DeviceId`] are 32-byte SHA-256 fingerprints of a Noise static public key
-//! under distinct domain tags (S3-1 §7.2).
+//! under distinct domain tags (S3-1 §7.2). [`ServerAddress`] names a model server.
 //!
 //! Serde exception (AGENTS.md A-6, decision O-4): these passive value types
 //! implement Serde and are used directly in wire DTOs and event records. In
 //! binary formats (postcard) a UUID id is 16 raw bytes and a fingerprint 32
 //! raw bytes; in human-readable formats (JSON) a UUID id is its lowercase
-//! hyphenated text and a fingerprint 64 lowercase hex digits. No other domain
-//! type gains Serde.
+//! hyphenated text and a fingerprint 64 lowercase hex digits. A server address is
+//! text in both. No other domain type gains Serde.
 //!
 //! ```
 //! use hn_code_id_base::{MasterId, SessionId};
@@ -36,6 +36,7 @@ error_base::define_error!(
     }
 );
 
+pub use address::ServerAddress;
 pub use fingerprint::{DeviceId, MasterId, STATIC_PUB_LEN};
 pub use ids::{
     ApprovalId, AttemptId, BlockId, ContextRootId, EventId, IdempotencyKey, InviteId, ItemId,
@@ -47,6 +48,7 @@ pub use ids::{
 #[macro_use]
 mod uuid_id;
 
+mod address;
 mod fingerprint;
 mod ids;
 

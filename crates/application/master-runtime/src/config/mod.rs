@@ -45,8 +45,6 @@ pub struct RuntimeConfigParts {
     pub nofile_reserved: u64,
     /// Holders of a `session-active` permit.
     pub max_executing_sessions: usize,
-    /// Concurrent provider calls per profile, the `model(profile)` permits.
-    pub model_calls_per_profile: usize,
     /// Master process slots.
     pub process_slots: usize,
     /// An idle actor without subscribers is closed after this long.
@@ -109,7 +107,6 @@ impl RuntimeConfigParts {
             nofile_per_session: 9,
             nofile_reserved: 512,
             max_executing_sessions: 16,
-            model_calls_per_profile: 4,
             process_slots: 8,
             actor_idle_close: Duration::from_secs(300),
             idle_sweep: Duration::from_secs(30),
@@ -161,7 +158,6 @@ impl RuntimeConfig {
         let bounds = [
             ("max_open_sessions", parts.max_open_sessions),
             ("max_executing_sessions", parts.max_executing_sessions),
-            ("model_calls_per_profile", parts.model_calls_per_profile),
             ("process_slots", parts.process_slots),
             ("provider_cache", parts.provider_cache),
             ("trash_purge_per_tick", parts.trash_purge_per_tick),

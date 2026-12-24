@@ -301,6 +301,7 @@ pub(crate) async fn list_profiles(
     let IntentReply::Profiles {
         profiles,
         title_profile,
+        ..
     } = reply
     else {
         return Err(unexpected());

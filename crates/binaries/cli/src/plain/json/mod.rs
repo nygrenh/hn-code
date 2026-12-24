@@ -203,7 +203,7 @@ impl JsonSink {
             marks.filter(|(place, _)| place.turn == turn.id && place.index_in(turn) == index);
         for (_, mark) in marks {
             let record = match mark {
-                SummaryMark::Run(run) => (run.state != SummaryState::Running
+                SummaryMark::Run(run) => (!run.state.is_running()
                     && self.emitted.insert(Emitted::Run(run.id)))
                 .then(|| json!({ "type": "summary_failed", "run": output::summary_run(run) })),
                 SummaryMark::Root(root) => self.emitted.insert(Emitted::Root(root.id)).then(|| {

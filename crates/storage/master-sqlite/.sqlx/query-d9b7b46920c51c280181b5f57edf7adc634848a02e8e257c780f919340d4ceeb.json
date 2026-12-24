@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_servers SET requests_at_once = ?2, queue_order = ?3,\n                first_token_secs = ?4, revision = ?5\n             WHERE address = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d9b7b46920c51c280181b5f57edf7adc634848a02e8e257c780f919340d4ceeb"
+}

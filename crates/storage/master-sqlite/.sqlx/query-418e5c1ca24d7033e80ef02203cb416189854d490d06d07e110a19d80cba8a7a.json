@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO model_servers (address, queue_order, first_token_secs, revision)\n             VALUES (?1, 'to_end', 60, 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "418e5c1ca24d7033e80ef02203cb416189854d490d06d07e110a19d80cba8a7a"
+}

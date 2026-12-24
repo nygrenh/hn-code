@@ -176,8 +176,21 @@ async fn a_tool_waiting_for_the_folder_reports_waiting_for_workspace() {
         .await;
 }
 
+async fn wait_phase(live: &mut Subscription, wanted: TurnPhase) {
+    timeout(WAIT, async {
+        while let Some(item) = live.next().await.expect("item") {
+            if matches!(item, SubscriptionItem::Progress { phase, .. } if phase == wanted) {
+                return;
+            }
+        }
+        panic!("the subscription ended");
+    })
+    .await
+    .expect("phase in time");
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_round_waiting_for_its_model_slot_reports_waiting_for_resource_only_then() {
+async fn a_round_in_the_queue_of_its_model_says_so_also_to_a_client_that_comes_later() {
     let mut harness = Harness::new(vec![text_round("done")], config(|_| {})).await;
     let (handle, _exit) = harness.start().await;
     let mut live = subscribe(&handle, 0, None, DeltaMode::On).await;
@@ -185,7 +198,8 @@ async fn a_round_waiting_for_its_model_slot_reports_waiting_for_resource_only_th
     harness.wait_item(free, ItemState::is_terminal).await;
     let uncontended = phases(&mut live).await;
     assert!(uncontended.contains(&TurnPhase::WaitingForModel));
-    assert!(!uncontended.contains(&TurnPhase::WaitingForResource));
+    let queued = TurnPhase::QueuedForModel { ahead: 1 };
+    assert!(!uncontended.contains(&queued));
 
     let slots = u32::try_from(SLOTS).expect("small");
     let held = Arc::clone(&harness.resources.model)
@@ -193,16 +207,9 @@ async fn a_round_waiting_for_its_model_slot_reports_waiting_for_resource_only_th
         .await
         .expect("all model slots");
     let waiting = enqueue(&handle, "waits").await;
-    let deadline = tokio::time::Instant::now() + WAIT;
-    loop {
-        if let Ok(Some(SubscriptionItem::Progress { phase, .. })) =
-            timeout(WAIT, live.next()).await.expect("progress in time")
-            && phase == TurnPhase::WaitingForResource
-        {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-    }
+    wait_phase(&mut live, queued).await;
+    let mut later = subscribe(&handle, 0, None, DeltaMode::On).await;
+    wait_phase(&mut later, queued).await;
     drop(held);
     let row = harness.wait_item(waiting, ItemState::is_terminal).await;
     assert_eq!(row.state(), &ItemState::Succeeded);

@@ -60,13 +60,13 @@ async fn summarise_on(
     let watch = client.watch_session(session, |view| {
         let runs = &view.summaries.runs;
         let run = runs.iter().find(|run| run.item == item);
-        let ended = run.filter(|run| run.state != SummaryState::Running);
+        let ended = run.filter(|run| !run.state.is_running());
         Ok(ended.map(|run| (view.clone(), run.clone())))
     });
     let (view, run) = watch.await?;
     let root = match run.state {
         SummaryState::Written { root, .. } => view.summaries.root(root),
-        SummaryState::Running | SummaryState::Failed { .. } => None,
+        SummaryState::Running { .. } | SummaryState::Failed { .. } => None,
     };
     if json {
         output::json_line(&json!({
@@ -90,7 +90,7 @@ async fn summarise_on(
 /// How a finished run ends the process.
 fn exit(run: &SummaryView) -> Exit {
     match run.state {
-        SummaryState::Running | SummaryState::Written { .. } => Exit::Success,
+        SummaryState::Running { .. } | SummaryState::Written { .. } => Exit::Success,
         SummaryState::Failed { problem, .. } => match problem {
             SummaryProblem::Stopped => Exit::TurnStopped,
             SummaryProblem::Interrupted => Exit::TurnInterrupted,

@@ -39,6 +39,8 @@ fn routed() -> ProfileView {
         })),
         model: String::from("m"),
         base_url: Some(String::from("https://example.invalid")),
+        server: client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: ProfileParams {
             max_output_tokens: Some(100),
             ..ProfileParams::default()

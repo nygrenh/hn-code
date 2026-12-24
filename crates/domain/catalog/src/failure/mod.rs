@@ -24,6 +24,8 @@ pub enum CatalogEntity {
     Invite,
     /// Model-profile metadata.
     Profile,
+    /// A model server.
+    ModelServer,
     /// A catalog tombstone.
     Tombstone,
     /// A master-scope idempotency record.

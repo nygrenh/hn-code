@@ -26,7 +26,12 @@ pub enum TurnPhase {
     AwaitingApproval,
     /// A tool call waits for the project folder; reported by the port.
     WaitingForWorkspace,
-    /// A round waits for a master resource such as its model slot; reported by the port.
+    /// A round waits in the queue of its model server; reported by the port.
+    QueuedForModel {
+        /// Requests that must end before this one starts.
+        ahead: u32,
+    },
+    /// Other sessions use every `session-active` permit; reported by the port.
     WaitingForResource,
 }
 

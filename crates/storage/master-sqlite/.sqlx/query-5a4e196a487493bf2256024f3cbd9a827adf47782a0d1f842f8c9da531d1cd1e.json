@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO model_servers (address, requests_at_once, queue_order, first_token_secs,\n            revision)\n         VALUES (?1, ?2, ?3, ?4, ?5)\n         ON CONFLICT (address) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "5a4e196a487493bf2256024f3cbd9a827adf47782a0d1f842f8c9da531d1cd1e"
+}

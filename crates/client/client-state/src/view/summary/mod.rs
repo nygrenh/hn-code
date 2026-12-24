@@ -6,7 +6,7 @@ use std::sync::Arc;
 use id_base::{ContextRootId, ItemId, MessageId, PlanId, ProfileId, SummaryId, TurnId};
 use time_base::Timestamp;
 
-use super::codes::{FailureClass, SummaryCause};
+use super::codes::{FailureClass, SummaryCause, TurnPhase};
 use super::session::{
     Actor, ContentView, MessageOrigin, SessionView, TranscriptEntry, TurnView, UsageView,
 };
@@ -60,8 +60,13 @@ pub enum SummaryProblem {
 /// How far a run is.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SummaryState {
-    /// The model writes.
-    Running,
+    /// The model writes, or the run waits for it.
+    Running {
+        /// Latest reported phase.
+        phase: Option<TurnPhase>,
+        /// Requests before this one while it is queued for the model.
+        ahead: Option<u32>,
+    },
     /// The summary is there.
     Written {
         /// The context root that holds its text.
@@ -214,11 +219,24 @@ impl ContextPlace {
     }
 }
 
+impl SummaryState {
+    /// A run that reported nothing yet.
+    pub const STARTED: Self = Self::Running {
+        phase: None,
+        ahead: None,
+    };
+
+    /// Whether the run has not ended.
+    pub const fn is_running(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+}
+
 impl SummaryView {
     /// What the run cost; `None` while it runs.
     pub const fn spent(&self) -> Option<SummarySpent> {
         match self.state {
-            SummaryState::Running => None,
+            SummaryState::Running { .. } => None,
             SummaryState::Written { spent, .. } | SummaryState::Failed { spent, .. } => Some(spent),
         }
     }
@@ -242,7 +260,7 @@ impl SummariesView {
     pub fn running(&self) -> Option<&SummaryView> {
         self.runs
             .last()
-            .filter(|run| run.state == SummaryState::Running)
+            .filter(|run| run.state.is_running())
             .map(Arc::as_ref)
     }
 
@@ -254,7 +272,7 @@ impl SummariesView {
         let runs = self.runs.iter().map(|run| {
             let root = match run.state {
                 SummaryState::Written { root, .. } => self.root(root),
-                SummaryState::Running | SummaryState::Failed { .. } => None,
+                SummaryState::Running { .. } | SummaryState::Failed { .. } => None,
             };
             (
                 run.place,

@@ -4,7 +4,8 @@ use crate::prelude::*;
 use client_state::re_exports::TurnId;
 use client_state::view::{
     ContentView, ContextRootView, ContextSeed, MessageOrigin, RootStanding, SessionView,
-    SummaryProblem, SummaryState, SummaryView, TranscriptEntry, UserMessageView, format_usd,
+    SummaryProblem, SummaryState, SummaryView, TranscriptEntry, TurnPhase, UserMessageView,
+    format_usd,
 };
 
 use crate::tokens;
@@ -63,6 +64,17 @@ pub fn root_marker(view: &SessionView, root: &ContextRootView) -> SummaryMarker 
     SummaryMarker { title, lines }
 }
 
+/// What a running summary waits for before the model starts on it.
+pub fn summary_wait(run: &SummaryView) -> Option<Wording> {
+    match run.state {
+        SummaryState::Running {
+            phase: Some(phase @ (TurnPhase::QueuedForModel | TurnPhase::WaitingForResource)),
+            ahead,
+        } => Some(crate::turn_phase(phase, ahead)),
+        _ => None,
+    }
+}
+
 /// Marks a run that has not written anything.
 pub fn run_marker(run: &SummaryView) -> SummaryMarker {
     let SummaryState::Failed {
@@ -71,10 +83,14 @@ pub fn run_marker(run: &SummaryView) -> SummaryMarker {
     else {
         return SummaryMarker {
             title: String::from("Summarising earlier messages…"),
-            lines: run
-                .focus
-                .iter()
-                .map(|focus| format!("With attention to: {focus}"))
+            lines: summary_wait(run)
+                .map(|wait| wait.headline.into_owned())
+                .into_iter()
+                .chain(
+                    run.focus
+                        .iter()
+                        .map(|focus| format!("With attention to: {focus}")),
+                )
                 .collect(),
         };
     };

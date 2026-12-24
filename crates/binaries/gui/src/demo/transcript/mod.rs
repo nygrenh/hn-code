@@ -182,6 +182,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         admission: None,
     }];
     let running = TurnState::Running {
+        ahead: None,
         phase: None,
         round: 1,
         since: at(-1)?,

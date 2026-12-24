@@ -5,7 +5,7 @@
 )]
 use crate::prelude::*;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use agent::{FinishReason, ModelEvent};
 use session::{SessionEvent, SessionStatus, TitleSource};
@@ -14,15 +14,15 @@ use work_queue::{FailureClass, ItemState, LaneKind, StateKind, StopScope, WorkIt
 
 use super::{
     fixtures::{
-        Harness, Step, WAIT, config, device, enqueue, exit_of, hanging_round, idempotency_key,
-        text_round, wait_events,
+        Harness, SLOTS, Step, WAIT, config, device, enqueue, exit_of, hanging_round,
+        idempotency_key, text_round, wait_events,
     },
     turn::timeout_shutdown,
 };
-use crate::{SessionHandle, StopRequest};
+use crate::{ModelPurpose, SessionHandle, StopRequest, WaitedForBy};
 
 /// Waits until the title job runs and returns its item.
-async fn running_title_item(
+pub(super) async fn running_title_item(
     harness: &mut Harness,
 ) -> (SessionHandle, super::fixtures::Exit, WorkItem) {
     let (handle, exit) = harness.start().await;
@@ -203,4 +203,27 @@ async fn shutdown_interrupts_a_running_title_job_and_closes_cleanly() {
     assert_eq!(exit_of(exit).await, Ok(()));
     let row = harness.item(item.id()).await;
     assert_eq!(row.state().kind(), StateKind::Interrupted);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_title_waits_for_its_model_past_its_own_deadline() {
+    let deadline = Duration::from_secs(1);
+    let mut harness = Harness::untitled(
+        vec![text_round("reply")],
+        vec![text_round("A title")],
+        config(|parts| parts.title_deadline = deadline),
+    )
+    .await;
+    let model = Arc::clone(&harness.resources.title_model);
+    let slots = u32::try_from(SLOTS).expect("small");
+    let busy = model.acquire_many(slots).await.expect("slots");
+    let (_handle, _exit, item) = running_title_item(&mut harness).await;
+    tokio::time::sleep(deadline + deadline / 2).await;
+    drop(busy);
+    let row = harness.wait_item(item.id(), ItemState::is_terminal).await;
+    assert_eq!(row.state(), &ItemState::Succeeded);
+    let requests = harness.resources.model_requests.lock().expect("lock");
+    let title = requests.last().expect("a request");
+    assert_eq!(title.purpose, ModelPurpose::Title);
+    assert_eq!(title.waited_for_by, WaitedForBy::Nobody);
 }

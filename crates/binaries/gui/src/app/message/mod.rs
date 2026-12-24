@@ -165,6 +165,8 @@ pub(crate) enum Message {
     NewSession(crate::new_session::NewSessionMsg),
     Folder(crate::folder_pick::FolderMsg),
     Defaults(crate::defaults::DefaultsMsg),
+    /// The settings of a model server.
+    ModelServer(crate::model_servers::ServerMsg),
     /// A session's scratch files.
     Files(crate::files::FilesMsg),
     /// A project's command environment.

@@ -21,6 +21,7 @@ mod feed;
 mod fixtures;
 mod live;
 mod locks;
+mod model_waits;
 mod plans;
 mod queue;
 mod recovery;

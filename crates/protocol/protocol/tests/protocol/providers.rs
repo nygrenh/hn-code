@@ -55,6 +55,7 @@ fn profile_kinds_reject_values_past_their_bounds() {
         &ProfileList {
             profiles: vec![profile(); 129],
             title_profile: None,
+            servers: Vec::new(),
         },
         "profiles",
         TooMany,
@@ -689,4 +690,36 @@ fn a_context_window_needs_both_tokens_and_source() {
     assert_eq!(decode("null").expect("no window").context_window, None);
     decode(r#"{"tokens":8192}"#).expect_err("tokens without source");
     decode(r#"{"source":1}"#).expect_err("source without tokens");
+}
+
+#[test]
+fn only_a_queued_turn_says_how_many_are_ahead() {
+    let progress = |phase, ahead| hn_code_protocol::TurnProgress {
+        turn_id: hn_code_protocol::re_exports::TurnId::from_bytes([1; 16]),
+        phase,
+        round: 1,
+        ahead,
+    };
+    progress(hn_code_protocol::TurnPhase::QUEUED_FOR_MODEL, Some(0))
+        .validate()
+        .expect("queued");
+    progress(hn_code_protocol::TurnPhase::STREAMING, None)
+        .validate()
+        .expect("streaming");
+    rejects(
+        &progress(hn_code_protocol::TurnPhase::QUEUED_FOR_MODEL, None),
+        "ahead",
+        Malformed,
+    );
+    rejects(
+        &progress(hn_code_protocol::TurnPhase::STREAMING, Some(1)),
+        "ahead",
+        Malformed,
+    );
+    let summary = hn_code_protocol::SummaryProgress {
+        summary_id: hn_code_protocol::re_exports::SummaryId::from_bytes([1; 16]),
+        phase: hn_code_protocol::TurnPhase::QUEUED_FOR_MODEL,
+        ahead: None,
+    };
+    rejects(&summary, "ahead", Malformed);
 }

@@ -1,7 +1,7 @@
 //! Model profiles and keys (0x03xx, S3-2 §3.4). Secrets are put-only.
 use crate::prelude::*;
 
-use id_base::{IdempotencyKey, ProfileId};
+use id_base::{IdempotencyKey, ProfileId, ServerAddress};
 use serde::{Deserialize, Serialize};
 
 use crate::secret::WriteOnlySecret;
@@ -10,6 +10,7 @@ use crate::types::{
 };
 use crate::validate::{list, opt_text, text};
 
+pub use server::{ModelServerInfo, ModelServerSettingsW, ModelServerW, SetModelServer};
 pub use settings::{
     ContextWindowW, MAX_FALLBACK_MODELS, MAX_PROVIDER_SLUG, MAX_PROVIDER_SLUGS, MAX_QUANTIZATIONS,
     OpenRouterSettingsW, ProfileParamsW, ReasoningW,
@@ -18,6 +19,7 @@ pub use settings::{
 pub(crate) use settings::MAX_MODEL;
 use settings::kind_settings;
 
+mod server;
 mod settings;
 
 const MAX_BASE_URL: usize = 512;
@@ -37,6 +39,8 @@ pub struct ProfileInfo {
     pub model: String,
     /// Custom base URL, at most 512 bytes.
     pub base_url: Option<String>,
+    /// Server that gets the requests.
+    pub server: ServerAddress,
     /// Parameters.
     pub params: ProfileParamsW,
     /// OpenRouter settings; present iff `provider_kind` is `OPENROUTER`.
@@ -79,11 +83,14 @@ pub struct ProfileList {
     pub profiles: Vec<ProfileInfo>,
     /// Profile used for auto-titles.
     pub title_profile: Option<ProfileId>,
+    /// The servers of the profiles.
+    pub servers: Vec<ModelServerW>,
 }
 
 impl Validate for ProfileList {
     fn validate(&self) -> Result<(), Error> {
-        list("profiles", &self.profiles, 0, MAX_PROFILES)
+        list("profiles", &self.profiles, 0, MAX_PROFILES)?;
+        list("servers", &self.servers, 0, MAX_PROFILES)
     }
 }
 

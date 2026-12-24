@@ -15,13 +15,13 @@ pub(crate) fn openai_config(
     key: Option<&str>,
 ) -> Result<OpenAiConfig, Error> {
     let parts = profile.parts();
-    let base_url = parts.base_url.as_ref().map(|url| url.as_str().to_owned());
-    let mut config = match (key, base_url) {
-        (None, Some(url)) => OpenAiConfig::try_new_without_api_key(parts.model.as_str(), url),
+    // The address whose queue the requests join.
+    let url = profile.base_url().to_owned();
+    let model = parts.model.as_str();
+    let mut config = match (key, &parts.base_url) {
+        (None, Some(_)) => OpenAiConfig::try_new_without_api_key(model, url),
         // Keep the existing hosted-profile behavior when no key was stored.
-        (key, url) => {
-            OpenAiConfig::try_new_with_base_url(key.unwrap_or("unused"), parts.model.as_str(), url)
-        }
+        (key, _) => OpenAiConfig::try_new_with_base_url(key.unwrap_or("unused"), model, Some(url)),
     }
     .map_err(refused)?;
     let params = parts.params;

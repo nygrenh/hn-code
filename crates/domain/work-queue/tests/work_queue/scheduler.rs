@@ -179,7 +179,7 @@ fn blocked_writer_closes_the_folder_to_later_readers() {
 #[test]
 fn no_session_active_slot_admits_nothing_and_holds_nothing() {
     let queue = queue_of(&[enqueue_turn("a"), enqueue_command(), enqueue_title("title")]);
-    let empty = table_with(8, 4, 0);
+    let empty = table_with(8, 0);
     let schedule = queue.select_runnable(&[], &empty, &LaneLimits::default());
     assert!(schedule.grants().is_empty());
     assert_eq!(schedule.blocked().len(), 3);
@@ -205,7 +205,7 @@ fn execute_is_blocked_whole_when_no_process_slot_is_free() {
     )
     .unwrap();
     let queue = queue_of(&[command]);
-    let none = table_with(0, 4, 16);
+    let none = table_with(0, 16);
     let schedule = queue.select_runnable(&[], &none, &LaneLimits::default());
     assert_eq!(
         schedule.blocked()[0].on,
@@ -217,7 +217,7 @@ fn execute_is_blocked_whole_when_no_process_slot_is_free() {
 #[test]
 fn grants_of_one_pass_fit_the_table_together() {
     let queue = queue_of(&[enqueue_turn("a"), enqueue_command(), enqueue_title("title")]);
-    let mut live = table_with(8, 4, 1);
+    let mut live = table_with(8, 1);
     let schedule = queue.select_runnable(&[], &live, &LaneLimits::default());
     assert_eq!(schedule.grants().len(), 3);
     for grant in schedule.grants() {

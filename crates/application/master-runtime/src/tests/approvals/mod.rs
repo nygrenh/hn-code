@@ -37,7 +37,7 @@ async fn awaiting(runtime: &MasterRuntime, session_id: SessionId) -> ApprovalId 
     .await
 }
 
-async fn idle_after_turn(runtime: &MasterRuntime, session_id: SessionId) {
+pub(super) async fn idle_after_turn(runtime: &MasterRuntime, session_id: SessionId) {
     wait_for("an idle session after a turn", || async {
         let entry = runtime.get_session(session_id).await.ok()?;
         let summary = &entry.parts().summary;
@@ -46,13 +46,11 @@ async fn idle_after_turn(runtime: &MasterRuntime, session_id: SessionId) {
     .await;
 }
 
-/// Two titled `agent` sessions of one project sharing a profile with one model permit;
+/// Two titled `agent` sessions of one project sharing a model server that takes one
+/// request at a time;
 /// the titles keep auto-title jobs from taking scripted rounds.
 async fn two_sessions(env: &Env) -> (MasterRuntime, SessionId, SessionId) {
-    let runtime = env
-        .try_start(config(|parts| parts.model_calls_per_profile = 1))
-        .await
-        .expect("start runtime");
+    let runtime = env.start().await;
     let project = register(&runtime, env).await;
     runtime
         .set_session_defaults(catalog::SessionDefaults {
@@ -63,13 +61,24 @@ async fn two_sessions(env: &Env) -> (MasterRuntime, SessionId, SessionId) {
         .await
         .expect("defaults ask");
     let profile = add_profile(&runtime, "fake", None).await;
+    let address = profile.server().clone();
+    runtime
+        .set_model_server(catalog::SetModelServer {
+            settings: catalog::ModelServerSettings {
+                requests_at_once: Some(1_u16.try_into().expect("one")),
+                ..catalog::ModelServerSettings::for_address(&address)
+            },
+            address,
+        })
+        .await
+        .expect("one at a time");
     let profile = Some(profile.parts().profile_id);
     let first = titled(&runtime, &project, profile, "first").await;
     let second = titled(&runtime, &project, profile, "second").await;
     (runtime, first, second)
 }
 
-async fn titled(
+pub(super) async fn titled(
     runtime: &MasterRuntime,
     project: &catalog::Project,
     profile: Option<id_base::ProfileId>,
@@ -276,7 +285,6 @@ async fn more_sessions_wait_for_approval_than_may_execute_while_another_works() 
     let runtime = env
         .try_start(config(|parts| {
             parts.max_executing_sessions = 2;
-            parts.model_calls_per_profile = 1;
         }))
         .await
         .expect("start runtime");

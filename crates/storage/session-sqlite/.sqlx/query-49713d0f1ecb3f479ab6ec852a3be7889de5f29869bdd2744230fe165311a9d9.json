@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO work_item_resources (item_id, resource, mode) VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "49713d0f1ecb3f479ab6ec852a3be7889de5f29869bdd2744230fe165311a9d9"
+}

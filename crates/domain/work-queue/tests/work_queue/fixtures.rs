@@ -134,17 +134,12 @@ pub fn claim(queue: &mut WorkQueue, id: u8) {
 }
 
 pub fn table() -> ResourceTable {
-    table_with(8, 4, 16)
+    table_with(8, 16)
 }
 
-pub fn table_with(
-    max_processes: u32,
-    max_model_per_profile: u32,
-    session_active: u32,
-) -> ResourceTable {
+pub fn table_with(max_processes: u32, session_active: u32) -> ResourceTable {
     ResourceTable::new(ResourceCapacity {
         max_processes,
-        max_model_per_profile,
         session_active,
     })
 }

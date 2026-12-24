@@ -13,12 +13,13 @@ use event_records::{
     ContextSummaryStarted, SummaryFailure,
 };
 use id_base::SummaryId;
+use protocol::SummaryProgress;
 
 use super::SessionModel;
 use crate::view::{
     ContextAnchor, ContextPlace, ContextRootView, ContextSeed, FailureClass, IntegrityFailure,
     KeptMessageView, SessionChange, SummaryCause, SummaryProblem, SummarySpent, SummaryState,
-    SummaryView,
+    SummaryView, TurnPhase,
 };
 use crate::wire::events::{actor_view, content_view, usage_view};
 
@@ -51,7 +52,7 @@ impl SessionModel {
             tokens_before: body.tokens_before,
             by: actor_view(header.actor()),
             started_at: header.occurred_at(),
-            state: SummaryState::Running,
+            state: SummaryState::STARTED,
         }));
         changes.push(SessionChange::Summary(body.summary_id));
         Ok(())
@@ -153,6 +154,22 @@ impl SessionModel {
         Ok(())
     }
 
+    /// Latest phase of the running summary; one of another run is ignored.
+    pub(crate) fn apply_summary_progress(
+        &mut self,
+        progress: &SummaryProgress,
+    ) -> Option<SessionChange> {
+        let run = self.view.summaries.runs.last_mut()?;
+        if run.id != progress.summary_id || !run.state.is_running() {
+            return None;
+        }
+        Arc::make_mut(run).state = SummaryState::Running {
+            phase: Some(TurnPhase::from_code(progress.phase.get())),
+            ahead: progress.ahead,
+        };
+        Some(SessionChange::Summary(progress.summary_id))
+    }
+
     /// Ends the open run, which must be `id`.
     fn end_summary(
         &mut self,
@@ -162,7 +179,7 @@ impl SessionModel {
     ) -> Result<(), IntegrityFailure> {
         let open = self.view.summaries.runs.last_mut();
         let run = open
-            .filter(|run| run.id == id && run.state == SummaryState::Running)
+            .filter(|run| run.id == id && run.state.is_running())
             .ok_or_else(|| Self::invalid(record.record().seq().get()))?;
         Arc::make_mut(run).state = state;
         Ok(())

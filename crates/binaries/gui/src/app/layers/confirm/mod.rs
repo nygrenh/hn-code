@@ -65,6 +65,7 @@ impl App {
                 Layer::Profiles(_)
                 | Layer::ConnectForm(_)
                 | Layer::DeviceRename(_)
+                | Layer::ModelServer(_)
                 | Layer::Environment(_),
             ) => {
                 self.complete_form(parent);

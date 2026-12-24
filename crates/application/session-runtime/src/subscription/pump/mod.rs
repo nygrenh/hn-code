@@ -9,7 +9,7 @@ use crate::{
     ContextUsageView, DeltaTarget, EndReason, ResetReason, SpoolKey, Subscription,
     SubscriptionItem,
     actor::bounded_store,
-    live::{LiveMsg, MAX_DELTA_BYTES},
+    live::{LiveMsg, MAX_DELTA_BYTES, Progress, ProgressOf},
     publish::Notice,
 };
 
@@ -26,7 +26,8 @@ impl Subscription {
     /// Returns the next item, or `None` after a terminal `Reset` or `Ended`.
     ///
     /// Order: replay pages up to the registration head, `Live`, `Status`, `Usage` when known,
-    /// a `BlockSnapshot` per open block, then live events, status and usage changes, deltas.
+    /// the phase of a running turn or summary, a `BlockSnapshot` per open block, then live
+    /// events, status and usage changes, deltas.
     /// A delta never precedes its block's `BlockStarted` on this subscription and never
     /// follows its end.
     ///
@@ -70,6 +71,7 @@ impl Subscription {
         self.pending
             .extend(usage.map(|usage| SubscriptionItem::Usage(Box::new(usage))));
         let snapshot = std::mem::take(&mut self.snapshot);
+        self.pending.extend(snapshot.progress.map(progress_item));
         for block in snapshot.blocks {
             self.open.insert(block.block_id, block.upto_delta_seq);
             self.pending
@@ -149,12 +151,8 @@ impl Subscription {
         }
         match message {
             Ok(LiveMsg::Delta { block, seq, text }) => self.on_delta(block, seq, text),
-            Ok(LiveMsg::Progress { turn, round, phase }) => {
-                self.pending.push_back(SubscriptionItem::Progress {
-                    turn_id: turn,
-                    round,
-                    phase,
-                });
+            Ok(LiveMsg::Progress(progress)) => {
+                self.pending.push_back(progress_item(progress));
             }
             Ok(LiveMsg::ToolArgs {
                 tool_call,
@@ -216,13 +214,15 @@ impl Subscription {
         });
     }
 
-    /// Deltas were lost: a gap per open block, then fresh snapshots.
+    /// Deltas were lost: the current phase, a gap per open block, then fresh snapshots.
     fn gap(&mut self) {
         let Some((live, _)) = self.live.as_ref() else {
             return;
         };
         let snapshots = live.snapshots_of(self.open.keys().copied());
         let outputs = live.outputs_of(self.outputs.iter().copied());
+        self.pending
+            .extend(live.current_progress().map(progress_item));
         for block in self.open.keys() {
             self.pending.push_back(SubscriptionItem::DeltaGap {
                 target: DeltaTarget::Block(*block),
@@ -312,6 +312,18 @@ impl Subscription {
             }
             _ => {}
         }
+    }
+}
+
+fn progress_item(progress: Progress) -> SubscriptionItem {
+    let phase = progress.phase;
+    match progress.of {
+        ProgressOf::Turn(turn_id, round) => SubscriptionItem::Progress {
+            turn_id,
+            round,
+            phase,
+        },
+        ProgressOf::Summary(summary_id) => SubscriptionItem::SummaryProgress { summary_id, phase },
     }
 }
 

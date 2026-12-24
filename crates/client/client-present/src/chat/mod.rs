@@ -252,13 +252,18 @@ pub const fn remember_heading() -> &'static str {
 }
 
 /// The line under the transcript while the agent is busy.
-pub fn working(phase: Option<TurnPhase>, waiting_on_you: bool) -> Wording {
+///
+/// `ahead` requests go to the model before this one.
+pub fn working(phase: Option<TurnPhase>, ahead: Option<u32>, waiting_on_you: bool) -> Wording {
     if waiting_on_you || phase == Some(TurnPhase::AwaitingApproval) {
         return Wording::label("Waiting for you");
     }
     Wording::label(match phase {
         Some(TurnPhase::Stopping) => "Stopping…",
-        Some(TurnPhase::WaitingForWorkspace | TurnPhase::WaitingForResource) => "Waiting…",
+        Some(phase @ (TurnPhase::QueuedForModel | TurnPhase::WaitingForResource)) => {
+            return crate::turn_phase(phase, ahead);
+        }
+        Some(TurnPhase::WaitingForWorkspace) => "Waiting…",
         _ => "Working…",
     })
 }
@@ -541,13 +546,13 @@ pub(crate) mod tests {
 
     #[test]
     fn waiting_on_the_user_is_named() {
-        assert_eq!(working(None, true).headline, "Waiting for you");
+        assert_eq!(working(None, None, true).headline, "Waiting for you");
         assert_eq!(
-            working(Some(TurnPhase::Stopping), false).headline,
+            working(Some(TurnPhase::Stopping), None, false).headline,
             "Stopping…"
         );
         assert_eq!(
-            working(Some(TurnPhase::Streaming), false).headline,
+            working(Some(TurnPhase::Streaming), None, false).headline,
             "Working…"
         );
     }

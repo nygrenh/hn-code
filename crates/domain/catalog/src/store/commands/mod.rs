@@ -3,14 +3,14 @@
 //! transaction through this crate's `ensure_*` checks.
 use crate::prelude::*;
 
-use id_base::InviteId;
+use id_base::{InviteId, ServerAddress};
 
 use crate::{
     BaseUrl, CommandDigest, CredentialRef, Device, DeviceName, IdempotencyClaim,
     IdempotencyCompletion, IdempotencyOutcome, IdempotencyRef, InviteCodeHash, InviteRejection,
-    ModelName, NewDevice, PageLimit, ProfileName, ProfileParams, ProjectEnvironment, ProjectName,
-    ProviderSettings, RepoPath, Revision, RevokeOrigin, SecretState, SessionFilter, SessionSummary,
-    TitleSearchQuery,
+    ModelName, ModelServerSettings, NewDevice, PageLimit, ProfileName, ProfileParams,
+    ProjectEnvironment, ProjectName, ProviderSettings, RepoPath, Revision, RevokeOrigin,
+    SecretState, SessionFilter, SessionSummary, TitleSearchQuery,
 };
 
 /// `RegisterProject`.
@@ -355,6 +355,15 @@ pub struct RemoveProfile {
     pub by: Actor,
     /// When.
     pub at: Timestamp,
+}
+
+/// Replaces the settings of a model server; the last writer wins.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SetModelServer {
+    /// Target.
+    pub address: ServerAddress,
+    /// The new settings.
+    pub settings: ModelServerSettings,
 }
 
 /// The master-level profile selections; `None` clears one.

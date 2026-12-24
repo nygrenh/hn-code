@@ -10,12 +10,13 @@ use tokio::{sync::oneshot, time::Instant};
 use turn_engine::{TurnPorts, TurnSpec, run_turn};
 
 use crate::{
-    ResolvedModel,
-    active_slot::{ActiveGuard, TurnActive},
+    ModelPurpose, ModelRequest, ResolvedModel,
+    active_slot::ActiveGuard,
     port::{ActorTurnPort, TurnPortParts},
     project_folder::{ChangeRecorder, LazyHandle, SessionBlobSink},
     prompt::system_prompt,
     script_files::ScriptFileAccess,
+    work_slots::WorkSlots,
 };
 
 use super::{ChildReport, SessionActor, TurnChild};
@@ -46,6 +47,7 @@ impl SessionActor {
             )),
             budget: model.budget,
             config: parts.turn,
+            first_event_max: model.first_event_max,
         };
         let project = &self.ports.project;
         let handle: Arc<dyn WorkspaceHandle> = Arc::new(LazyHandle::new(
@@ -66,16 +68,19 @@ impl SessionActor {
             parts.script_files,
             self.ports.blocking.clone(),
         );
-        let active = Arc::new(TurnActive::new(self.active.clone(), share));
+        let place = self.ports.resources.model_place(ModelRequest::of_session(
+            model.server.clone(),
+            self.key.session_id,
+            ModelPurpose::Turn,
+        ));
+        let slots = Arc::new(WorkSlots::new(self.active.clone(), share, place));
         let port_parts = TurnPortParts {
-            active: Arc::clone(&active),
+            slots: Arc::clone(&slots),
             requests: self.child_tx.clone(),
             db: Arc::clone(&self.db),
             live: Arc::clone(&self.live),
             turn: running.turn_id(),
             item: running.item_id(),
-            profile: model.choice.profile_id,
-            resources: Arc::clone(&self.ports.resources),
             operations: self.ports.operations.clone(),
             folder: self.folder.clone(),
             changes: Arc::clone(&changes),
@@ -84,7 +89,6 @@ impl SessionActor {
             blobs: Arc::clone(&self.ports.blobs),
             files,
             store_deadline: parts.store_op_deadline,
-            resource_wait: parts.resource_wait_max,
         };
         let provider = Arc::clone(&model.provider);
         let tools = Arc::clone(&self.ports.tools);
@@ -113,6 +117,7 @@ impl SessionActor {
                     port: &port,
                 };
                 let report = Box::pin(run_turn(spec, ports, cancel)).await;
+                port.leave_model();
                 #[cfg(test)]
                 if hang {
                     std::future::pending::<()>().await;
@@ -142,7 +147,7 @@ impl SessionActor {
             started: Instant::now(),
             drain_deadline: None,
             stop: None,
-            _active: active,
+            _slots: slots,
         });
         self.measure_usage()
     }

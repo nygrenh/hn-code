@@ -259,6 +259,8 @@ pub enum TurnState {
     Running {
         /// Latest phase, when the master has reported one.
         phase: Option<TurnPhase>,
+        /// Requests before this one while it is queued for the model.
+        ahead: Option<u32>,
         /// Latest model round.
         round: u16,
         /// When the current phase and round were first observed.

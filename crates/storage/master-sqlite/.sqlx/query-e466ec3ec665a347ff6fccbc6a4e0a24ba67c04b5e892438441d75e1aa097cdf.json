@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT address, requests_at_once, queue_order, first_token_secs, revision\n         FROM model_servers WHERE address = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "address",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "address"
+          }
+        }
+      },
+      {
+        "name": "requests_at_once",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "requests_at_once"
+          }
+        }
+      },
+      {
+        "name": "queue_order",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "queue_order"
+          }
+        }
+      },
+      {
+        "name": "first_token_secs",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "first_token_secs"
+          }
+        }
+      },
+      {
+        "name": "revision",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [false, true, false, false, false]
+  },
+  "hash": "e466ec3ec665a347ff6fccbc6a4e0a24ba67c04b5e892438441d75e1aa097cdf"
+}

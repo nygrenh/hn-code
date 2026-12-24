@@ -235,6 +235,10 @@ open_code!(
     OutputStream { STDOUT = 1 => "stdout", STDERR = 2 => "stderr" }
 );
 open_code!(
+    /// Who goes next at a model server.
+    QueueOrderCode { TO_END = 1 => "to_end", TAKE_TURNS = 2 => "take_turns" }
+);
+open_code!(
     /// What a running turn is doing.
     TurnPhase {
         WAITING_FOR_MODEL = 1 => "waiting_for_model",
@@ -242,7 +246,8 @@ open_code!(
         RUNNING_TOOL = 3 => "running_tool",
         AWAITING_APPROVAL = 4 => "awaiting_approval",
         WAITING_FOR_WORKSPACE = 5 => "waiting_for_workspace",
-        WAITING_FOR_RESOURCE = 6 => "waiting_for_resource",
+        QUEUED_FOR_MODEL = 6 => "queued_for_model",
         STOPPING = 7 => "stopping",
+        WAITING_FOR_RESOURCE = 8 => "waiting_for_resource",
     }
 );

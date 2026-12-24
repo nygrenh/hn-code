@@ -368,6 +368,7 @@ impl SessionModel {
             phase: current,
             round,
             since,
+            ahead,
         } = &mut turn.state
         else {
             return None;
@@ -379,6 +380,7 @@ impl SessionModel {
         }
         *current = Some(phase);
         *round = progress.round;
+        *ahead = progress.ahead;
         Some(SessionChange::TurnProgress {
             turn: progress.turn_id,
             phase,

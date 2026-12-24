@@ -24,6 +24,8 @@ fn profile(master: MasterId, n: u8, name: &str) -> ProfileView {
         provider: ProviderView::OpenAi,
         model: format!("{name}-model"),
         base_url: None,
+        server: client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: ProfileParams::default(),
         has_secret: true,
         revision: 1,
@@ -41,6 +43,7 @@ fn answer_offers(app: &mut App, sent: &[(IntentId, Intent)], modes: &[Mode]) {
             Intent::Read(ReadRequest::ListProfiles(_)) => IntentReply::Profiles {
                 profiles: vec![profile(master, 1, "fast"), profile(master, 2, "deep")],
                 title_profile: None,
+                servers: Vec::new(),
             },
             Intent::Read(ReadRequest::GetMasterInfo(_)) => {
                 IntentReply::MasterInfo(Box::new(MasterInfoView {

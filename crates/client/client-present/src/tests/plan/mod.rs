@@ -147,6 +147,7 @@ fn each_standing_has_its_words() {
 
     let mut running = turn(1, None);
     running.state = TurnState::Running {
+        ahead: None,
         since: at(),
         phase: None,
         round: 1,

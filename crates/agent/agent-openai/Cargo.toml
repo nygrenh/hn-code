@@ -18,6 +18,7 @@ base = { workspace = true }
 error-base = { workspace = true }
 agent = { workspace = true }
 agent-http-base = { workspace = true }
+id-base = { workspace = true }
 json-base = { workspace = true }
 observe-base = { workspace = true }
 runtime-base = { workspace = true }
@@ -27,7 +28,6 @@ bytes = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-id-base = { workspace = true }
 tokio = { workspace = true, features = [
   "io-util",
   "macros",

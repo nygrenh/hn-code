@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE model_profiles SET server_address = 'https://api.openai.com'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "26227f908011164813d3ecc5724b39d9c19f74d1f79b40cdea7bf19062c09a59"
+}

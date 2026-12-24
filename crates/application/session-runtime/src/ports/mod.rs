@@ -1,13 +1,14 @@
 //! The ports master-runtime provides to an actor.
 use crate::prelude::*;
 
-use std::{fmt, sync::Arc};
+use std::{fmt, sync::Arc, time::Duration};
 
 use agent::{ModelProvider, ToolComposition};
 use base::BoxFuture;
 use blobs::{BlobEntry, GcReport, GcRequest};
 use exec::CommandExecutor;
 use folder::ChangeTracker;
+use id_base::ServerAddress;
 use runtime_base::BlockingPool;
 use session::{
     ModelChoice, SessionStore,
@@ -17,12 +18,14 @@ use turn_engine::ContextBudget;
 use work_queue::ResourceRequest;
 
 pub use environment::{BaselineEnvironment, CommandEnvironments};
+pub use model::{ModelFamily, ModelPlace, ModelPurpose, ModelRequest, WaitedForBy};
 pub use physical::PhysicalOperations;
 pub use project::ProjectWorkspace;
 pub use spool::{SessionSpool, SessionSpools, SpoolKey};
 pub use store_blobs::StoreBlobs;
 
 mod environment;
+mod model;
 mod physical;
 mod project;
 mod spool;
@@ -52,7 +55,7 @@ impl fmt::Debug for ResourcePermit {
     }
 }
 
-/// Master-level resources: `session-active` and `model(profile)`.
+/// Master-level resources: `session-active` and the slots of the model servers.
 ///
 /// An open, object-safe port owned by master-runtime (S3-1 §2.2, §2.4). The actor never
 /// asks for `process`: the executor's own slots bound processes (decision E-P4-1).
@@ -69,6 +72,9 @@ pub trait MasterResources: Send + Sync {
     /// [`ErrorKind::Port`] when the resource cannot be granted at all, for example
     /// during master shutdown. Nothing is held after an error.
     fn acquire(&self, request: ResourceRequest) -> BoxFuture<'_, Result<ResourcePermit, Error>>;
+
+    /// Returns a place for `request` that has not joined the queue yet.
+    fn model_place(&self, request: ModelRequest) -> Box<dyn ModelPlace>;
 }
 
 /// A resolved model for one turn.
@@ -76,6 +82,10 @@ pub trait MasterResources: Send + Sync {
 pub struct ResolvedModel {
     /// What the claim records.
     pub choice: ModelChoice,
+    /// The server its requests go to.
+    pub server: ServerAddress,
+    /// The server's limit from a sent request to its first event.
+    pub first_event_max: Duration,
     /// The provider for the turn's rounds.
     pub provider: Arc<dyn ModelProvider>,
     /// The context budget of the profile.
@@ -89,6 +99,8 @@ impl fmt::Debug for ResolvedModel {
         formatter
             .debug_struct("ResolvedModel")
             .field("choice", &self.choice)
+            .field("server", &self.server)
+            .field("first_event_max", &self.first_event_max)
             .field("budget", &self.budget)
             .field("system_bytes", &self.system.as_ref().map(String::len))
             .finish_non_exhaustive()

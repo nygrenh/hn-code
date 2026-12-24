@@ -23,7 +23,7 @@ use crate::view::{
     StopAcceptedView, StopTargetView, TitleSource, ToolEffect, ToolView, TurnOverrides,
     WorkItemDetailView, WorkItemView,
 };
-use provider::{local_models, model_page, profile_view};
+use provider::{local_models, model_page, model_server, profile_view};
 
 mod provider;
 
@@ -328,7 +328,9 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
                 .map(|profile| profile_view(master, profile))
                 .collect::<Result<_, _>>()?,
             title_profile: body.title_profile,
+            servers: body.servers.into_iter().map(model_server).collect(),
         },
+        ServerBody::ModelServerInfo(body) => IntentReply::ModelServer(model_server(body.server)),
         ServerBody::SessionDefaultsInfo(body) => IntentReply::SessionDefaults(SessionDefaults {
             mode: Mode::from_code(body.defaults.mode.get()),
             default_profile: body.defaults.default_profile,

@@ -8,11 +8,12 @@ use crate::prelude::*;
 use std::{sync::Arc, time::Duration};
 
 use agent::{ChatMessage, Effect};
+use id_base::ServerAddress;
 use runtime_base::CancellationToken;
 use serde_json::json;
 use session::{
     ToolDecision,
-    re_exports::{AttemptId, ItemId, Mode, ProfileId, ToolCallId, ToolStatus, TurnId},
+    re_exports::{AttemptId, ItemId, Mode, SessionId, ToolCallId, ToolStatus, TurnId},
 };
 use tokio::time::timeout;
 use turn_engine::{ContextBudget, TurnFact, TurnPort};
@@ -27,9 +28,10 @@ use super::super::{
 use super::{allow_writes, children, completed_at, requested, started_at, tool};
 use crate::SessionHandle;
 use crate::{
-    active_slot::{ActiveSlot, TurnActive},
+    active_slot::ActiveSlot,
     port::{ActorTurnPort, ChildMessage, ChildRequest, TurnPortParts},
     project_folder::{ChangeRecorder, FolderLock},
+    work_slots::WorkSlots,
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -152,16 +154,19 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
     );
     let slot = ActiveSlot::new(Arc::clone(&ports.resources));
     let share = slot.share().await.expect("free");
+    let place = ports.resources.model_place(crate::ModelRequest::of_session(
+        ServerAddress::of_url("http://localhost:1").expect("address"),
+        SessionId::from_bytes([4; 16]),
+        crate::ModelPurpose::Turn,
+    ));
     let port = ActorTurnPort::new(
         TurnPortParts {
-            active: Arc::new(TurnActive::new(slot, share)),
+            slots: Arc::new(WorkSlots::new(slot, share, place)),
             requests,
             db: Arc::from(harness.reader().await),
             live: Arc::new(crate::live::Live::new(16)),
             turn: TurnId::from_bytes([1; 16]),
             item: ItemId::from_bytes([1; 16]),
-            profile: ProfileId::from_bytes([4; 16]),
-            resources: ports.resources,
             operations: ports.operations,
             folder: FolderLock::new(WAIT),
             changes: Arc::new(ChangeRecorder::new(
@@ -175,7 +180,6 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
             blobs: ports.blobs,
             files,
             store_deadline: parts.store_op_deadline,
-            resource_wait: WAIT,
         },
         cancel.clone(),
     );

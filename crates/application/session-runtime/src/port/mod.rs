@@ -8,8 +8,7 @@ use crate::prelude::*;
 use std::{
     collections::BTreeMap,
     fmt,
-    future::{Future, poll_fn},
-    pin::pin,
+    future::Future,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU32, Ordering},
@@ -22,22 +21,21 @@ use event_records::Effect;
 use runtime_base::CancellationToken;
 use session::{
     ContextLimits, ContextRead, Policy, SessionDb,
-    re_exports::{ApprovalId, BlobRef, EffectSet, ItemId, ProfileId, ToolCallId, TurnId},
+    re_exports::{ApprovalId, BlobRef, EffectSet, ItemId, ToolCallId, TurnId},
 };
 use tokio::{sync::mpsc, sync::oneshot, time::timeout};
 use turn_engine::{
     ApprovalCancel, ApprovalVerdict, ContextReads, EnvironmentAnswer, ParentEnd, TurnDelta,
     TurnFact, TurnPhase, TurnPort,
 };
-use work_queue::ResourceRequest;
 
 use crate::{
-    MasterResources, ResourcePermit, SessionBlobs, SessionSpool, SessionSpools, SpoolKey,
-    active_slot::TurnActive,
+    SessionBlobs, SessionSpool, SessionSpools, SpoolKey,
     context_usage::BranchReader,
-    live::Live,
+    live::{Live, ProgressOf},
     project_folder::{ChangeRecorder, FolderGuard, FolderLock, LockMode},
     script_files::ScriptFileAccess,
+    work_slots::{WorkSlots, when_pending},
 };
 
 pub(crate) use spool::SpoolHandle;
@@ -102,8 +100,6 @@ pub(crate) struct ActorTurnPort {
     pub(crate) live: Arc<Live>,
     pub(crate) turn: TurnId,
     pub(crate) item: ItemId,
-    pub(crate) profile: ProfileId,
-    pub(crate) resources: Arc<dyn MasterResources>,
     pub(crate) operations: crate::PhysicalOperations,
     pub(crate) folder: FolderLock,
     pub(crate) changes: Arc<ChangeRecorder>,
@@ -113,16 +109,13 @@ pub(crate) struct ActorTurnPort {
     pub(crate) files: ScriptFileAccess,
     pub(crate) cancel: CancellationToken,
     pub(crate) store_deadline: Duration,
-    pub(crate) resource_wait: Duration,
     /// Reads the turn's own branch.
     branch: BranchReader,
-    /// `model(profile)`, held from `RoundStarted` to its `RoundCompleted`.
-    model_permit: Mutex<Option<ResourcePermit>>,
     /// The current round, for the wait phases this port reports.
     round: AtomicU32,
     tool: Mutex<BTreeMap<ToolCallId, ToolSlot>>,
-    /// `session-active`, given back while the turn is parked.
-    active: Arc<TurnActive>,
+    /// The model slot, held to the round's `RoundCompleted`, and `session-active`.
+    slots: Arc<WorkSlots>,
 }
 
 /// Builds an [`ActorTurnPort`]; the slots start empty.
@@ -132,8 +125,6 @@ pub(crate) struct TurnPortParts {
     pub(crate) live: Arc<Live>,
     pub(crate) turn: TurnId,
     pub(crate) item: ItemId,
-    pub(crate) profile: ProfileId,
-    pub(crate) resources: Arc<dyn MasterResources>,
     pub(crate) operations: crate::PhysicalOperations,
     pub(crate) folder: FolderLock,
     pub(crate) changes: Arc<ChangeRecorder>,
@@ -142,8 +133,7 @@ pub(crate) struct TurnPortParts {
     pub(crate) blobs: Arc<dyn SessionBlobs>,
     pub(crate) files: ScriptFileAccess,
     pub(crate) store_deadline: Duration,
-    pub(crate) resource_wait: Duration,
-    pub(crate) active: Arc<TurnActive>,
+    pub(crate) slots: Arc<WorkSlots>,
 }
 
 impl ActorTurnPort {
@@ -161,8 +151,6 @@ impl ActorTurnPort {
             live: parts.live,
             turn: parts.turn,
             item: parts.item,
-            profile: parts.profile,
-            resources: parts.resources,
             operations: parts.operations,
             folder: parts.folder,
             changes: parts.changes,
@@ -172,11 +160,9 @@ impl ActorTurnPort {
             files: parts.files,
             cancel,
             store_deadline: parts.store_deadline,
-            resource_wait: parts.resource_wait,
-            model_permit: Mutex::new(None),
             round: AtomicU32::new(0),
             tool: Mutex::new(BTreeMap::new()),
-            active: parts.active,
+            slots: parts.slots,
         }
     }
 
@@ -197,27 +183,22 @@ impl ActorTurnPort {
             .map_err(|_dropped| port_error("session actor stopped"))?
     }
 
-    /// Awaits `wait`, publishing `phase` first when it does not finish at once.
+    /// Awaits `wait`. When it does not finish at once, publishes `phase` and gives up the
+    /// place at the model server.
     async fn report_wait<F: Future>(&self, wait: F, phase: TurnPhase) -> F::Output {
-        let mut wait = pin!(wait);
-        let mut reported = false;
-        poll_fn(|context| {
-            let polled = wait.as_mut().poll(context);
-            if polled.is_pending() && !reported {
-                reported = true;
-                let round = self.round.load(Ordering::Relaxed);
-                self.live.progress(self.turn, round, phase);
-            }
-            polled
+        when_pending(wait, || {
+            self.leave_model();
+            let round = self.round.load(Ordering::Relaxed);
+            self.live
+                .progress(ProgressOf::Turn(self.turn, round), phase);
         })
         .await
     }
 
-    fn set_permit(&self, permit: Option<ResourcePermit>) {
-        *self
-            .model_permit
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = permit;
+    /// Gives up the slot and the place at the model server at once: the turn waits for something
+    /// else or has ended. The next round joins the queue again.
+    pub(crate) fn leave_model(&self) {
+        self.slots.leave_model();
     }
 
     /// Commits `fact`. A refusal after the turn was cut off yields once, so the engine
@@ -269,12 +250,12 @@ impl ContextReads for ActorTurnPort {
 
 impl agent::Hold for ActorTurnPort {
     fn give_back(&self) {
-        self.active.give_back();
+        self.slots.give_back();
     }
 
     fn take(&self) -> BoxFuture<'_, Result<(), agent::Error>> {
         Box::pin(async move {
-            let take = self.report_wait(self.active.take(), TurnPhase::WaitingForResource);
+            let take = self.report_wait(self.slots.take_active(), TurnPhase::WaitingForResource);
             take.await.map_err(|source| {
                 agent::Error::new_with_source(
                     agent::ErrorKind::Internal,
@@ -283,7 +264,8 @@ impl agent::Hold for ActorTurnPort {
                 )
             })?;
             let round = self.round.load(Ordering::Relaxed);
-            self.live.progress(self.turn, round, TurnPhase::RunningTool);
+            self.live
+                .progress(ProgressOf::Turn(self.turn, round), TurnPhase::RunningTool);
             Ok(())
         })
     }
@@ -340,30 +322,19 @@ impl TurnPort for ActorTurnPort {
     fn commit(&self, fact: TurnFact) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
         Box::pin(async move {
             match fact {
-                TurnFact::RoundStarted { round, .. } => {
+                TurnFact::RoundStarted { .. } => {
                     if self.operations.has_unresolved() {
                         return Err(port_error("physical cleanup remains unresolved"));
                     }
-                    self.round.store(round, Ordering::Relaxed);
-                    let request = ResourceRequest::model(self.profile);
-                    let acquire = self.resources.acquire(request);
-                    let waited = self.report_wait(acquire, TurnPhase::WaitingForResource);
-                    let permit = timeout(self.resource_wait, waited)
-                        .await
-                        .map_err(|_elapsed| turn_engine::Error::resource_busy())?
-                        .map_err(|source| {
-                            turn_engine::Error::port("model slot unavailable", source)
-                        })?;
-                    self.set_permit(Some(permit));
                     let committed = self.commit_fact(fact).await;
                     if committed.is_err() {
-                        self.set_permit(None);
+                        self.slots.end_request();
                     }
                     committed
                 }
                 TurnFact::RoundCompleted { .. } => {
                     let committed = self.commit_fact(fact).await;
-                    self.set_permit(None);
+                    self.slots.end_request();
                     committed
                 }
                 TurnFact::ToolCallRequested { .. } => self.request_tool(fact).await,
@@ -381,7 +352,9 @@ impl TurnPort for ActorTurnPort {
     fn delta(&self, delta: TurnDelta) {
         match delta {
             TurnDelta::Block { block, text } => self.live.delta(block, &text),
-            TurnDelta::Phase { round, phase } => self.live.progress(self.turn, round, phase),
+            TurnDelta::Phase { round, phase } => self
+                .live
+                .progress(ProgressOf::Turn(self.turn, round), phase),
             TurnDelta::ToolArgs { tool_call, json } => self.live.tool_args(tool_call, json),
             TurnDelta::ToolOutput {
                 tool_call,
@@ -392,6 +365,18 @@ impl TurnPort for ActorTurnPort {
                 .live
                 .output_at(SpoolKey::from(tool_call), stream, offset, &data),
         }
+    }
+
+    fn wait_for_model(&self, round: u32) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
+        Box::pin(async move {
+            self.round.store(round, Ordering::Relaxed);
+            let of = ProgressOf::Turn(self.turn, round);
+            let waits = |phase| self.live.progress(of, phase);
+            let granted = self.slots.next_request(&waits).await;
+            granted.map_err(|source| {
+                turn_engine::Error::port("the master takes no model requests", source)
+            })
+        })
     }
 
     fn deliver_steer(

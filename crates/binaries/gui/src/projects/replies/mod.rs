@@ -48,6 +48,7 @@ impl App {
         if self.launch_event(event)
             || self.setup_probe_event(event)
             || self.defaults_event(event)
+            || self.model_server_event(event)
             || self.environment_event(event)
             || self.wizard_event(event)
         {
@@ -227,14 +228,13 @@ impl App {
             let profiles = self.model.remote(&ReadRequest::ListProfiles(master));
             let info = self.model.remote(&ReadRequest::GetMasterInfo(master));
             if profiles.value != previous.remote(&ReadRequest::ListProfiles(master)).value
-                && let Some(IntentReply::Profiles { profiles, .. }) = profiles.value.as_deref()
+                && let Some(IntentReply::Profiles {
+                    profiles, servers, ..
+                }) = profiles.value.as_deref()
             {
-                self.catalog
-                    .offers
-                    .entry(master)
-                    .or_default()
-                    .profiles
-                    .clone_from(profiles);
+                let offers = self.catalog.offers.entry(master).or_default();
+                offers.profiles.clone_from(profiles);
+                offers.servers.clone_from(servers);
             }
             if let Some(IntentReply::MasterInfo(info)) = info.value.as_deref() {
                 let offers = self.catalog.offers.entry(master).or_default();

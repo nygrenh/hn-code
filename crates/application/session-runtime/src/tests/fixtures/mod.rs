@@ -19,6 +19,7 @@ use agent::{
 };
 use blobs_fs::{FileBlobStore, FsLimits};
 use event_records::EventBody;
+use id_base::ServerAddress;
 use runtime_base::{BlockingPool, BlockingPoolLimits, TaskOwner};
 use session::{
     ModelChoice, OpenMode, Session, SessionDb, SessionEvent, SessionKey, SessionSeed, SessionStore,
@@ -45,9 +46,9 @@ use futures_util::future::{AbortHandle, Abortable};
 
 use crate::{
     ActorConfig, ActorConfigParts, DeltaMode, EnqueueRequest, EventCursor, MasterResources,
-    ModelResolver, ProjectWorkspace, ResolvedModel, ResourcePermit, SessionActor, SessionHandle,
-    SessionPorts, StoreBlobs, SubscribeRequest, Subscription, SubscriptionItem, actor::Faults,
-    ids::OsIds,
+    ModelPlace, ModelPurpose, ModelRequest, ModelResolver, ProjectWorkspace, ResolvedModel,
+    ResourcePermit, SessionActor, SessionHandle, SessionPorts, StoreBlobs, SubscribeRequest,
+    Subscription, SubscriptionItem, actor::Faults, ids::OsIds,
 };
 
 pub(crate) use environment::{FakeEnvironments, Kept};
@@ -218,6 +219,43 @@ impl ModelProvider for FakeProvider {
 pub(crate) struct FakeResources {
     pub(crate) session_active: Arc<Semaphore>,
     pub(crate) model: Arc<Semaphore>,
+    /// The model slots of titles.
+    pub(crate) title_model: Arc<Semaphore>,
+    /// Every model request made, in order.
+    pub(crate) model_requests: Mutex<Vec<ModelRequest>>,
+    /// How often a place at the model was given up.
+    pub(crate) given_up: Arc<AtomicUsize>,
+    /// How often `session-active` was asked for.
+    pub(crate) active_requests: AtomicUsize,
+}
+
+/// A place that waits for the one semaphore of [`FakeResources`]; always one ahead.
+struct FakePlace {
+    model: Arc<Semaphore>,
+    given_up: Arc<AtomicUsize>,
+}
+
+impl ModelPlace for FakePlace {
+    fn acquire<'a>(
+        &'a self,
+        ahead: &'a (dyn Fn(u32) + Send + Sync),
+    ) -> BoxFuture<'a, Result<ResourcePermit, Error>> {
+        Box::pin(async move {
+            if let Ok(permit) = Arc::clone(&self.model).try_acquire_owned() {
+                return Ok(ResourcePermit::new(permit));
+            }
+            ahead(1);
+            let permit = Arc::clone(&self.model)
+                .acquire_owned()
+                .await
+                .map_err(|source| session_runtime_err!(Port, "semaphore closed", source))?;
+            Ok(ResourcePermit::new(permit))
+        })
+    }
+
+    fn give_up(&self) {
+        self.given_up.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 pub(crate) const SLOTS: usize = 4;
@@ -227,21 +265,46 @@ impl FakeResources {
         Self {
             session_active: Arc::new(Semaphore::new(SLOTS)),
             model: Arc::new(Semaphore::new(SLOTS)),
+            title_model: Arc::new(Semaphore::new(SLOTS)),
+            model_requests: Mutex::default(),
+            given_up: Arc::default(),
+            active_requests: AtomicUsize::new(0),
         }
     }
 
     /// Returns `true` when every permit is back.
     pub(crate) fn all_released(&self) -> bool {
-        self.session_active.available_permits() == SLOTS && self.model.available_permits() == SLOTS
+        [&self.session_active, &self.model, &self.title_model]
+            .into_iter()
+            .all(|slots| slots.available_permits() == SLOTS)
+    }
+
+    /// Waits for every permit after a crash, which aborts the tasks without joining them.
+    pub(crate) async fn released(&self) {
+        let deadline = Instant::now() + WAIT;
+        while !self.all_released() {
+            assert!(Instant::now() < deadline, "a permit is still held");
+            sleep(Duration::from_millis(5)).await;
+        }
     }
 }
 
 impl MasterResources for FakeResources {
-    fn acquire(&self, request: ResourceRequest) -> BoxFuture<'_, Result<ResourcePermit, Error>> {
-        let semaphore = match request.resource() {
-            work_queue::Resource::Model(_) => Arc::clone(&self.model),
-            _ => Arc::clone(&self.session_active),
+    fn model_place(&self, request: ModelRequest) -> Box<dyn ModelPlace> {
+        let model = match request.purpose {
+            ModelPurpose::Title => &self.title_model,
+            ModelPurpose::Turn | ModelPurpose::Summary => &self.model,
         };
+        self.model_requests.lock().expect("lock").push(request);
+        Box::new(FakePlace {
+            model: Arc::clone(model),
+            given_up: Arc::clone(&self.given_up),
+        })
+    }
+
+    fn acquire(&self, _request: ResourceRequest) -> BoxFuture<'_, Result<ResourcePermit, Error>> {
+        self.active_requests.fetch_add(1, Ordering::SeqCst);
+        let semaphore = Arc::clone(&self.session_active);
         Box::pin(async move {
             let permit = semaphore
                 .acquire_owned()
@@ -283,6 +346,8 @@ impl FakeModels {
                     provider_kind: BoundedText::new("fake").expect("fits"),
                     model: BoundedText::new(model).expect("fits"),
                 },
+                server: ServerAddress::of_url("http://localhost:1").expect("address"),
+                first_event_max: Duration::from_secs(60),
                 provider,
                 budget,
                 system: None,
@@ -575,8 +640,8 @@ impl Harness {
         (handle, exit)
     }
 
-    /// Drops every actor mid-step without its cancellation firing first, as a crash would,
-    /// then joins the tasks.
+    /// Drops every actor mid-step without its cancellation firing first, as a crash would.
+    /// Joins the actors; their child tasks are aborted and end a moment later.
     pub(crate) async fn crash(&mut self) {
         for abort in self.aborts.drain(..) {
             abort.abort();

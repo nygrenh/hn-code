@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -15,6 +15,8 @@ use agent::{
     ToolOutcome, ToolStatus, re_exports::BoxFuture,
 };
 
+use tokio::sync::Semaphore;
+
 use super::Step;
 
 /// Declares `RunProcess`, so `ask` mode waits for an approval before it runs.
@@ -22,6 +24,8 @@ use super::Step;
 pub(crate) struct ProcessTool {
     descriptor: ToolDescriptor,
     pub(crate) invoked: AtomicUsize,
+    /// Each call waits here for a permit.
+    gate: Option<Arc<Semaphore>>,
 }
 
 impl ProcessTool {
@@ -38,6 +42,14 @@ impl ProcessTool {
             )
             .expect("descriptor"),
             invoked: AtomicUsize::new(0),
+            gate: None,
+        }
+    }
+
+    pub(crate) fn gated(gate: &Arc<Semaphore>) -> Self {
+        Self {
+            gate: Some(Arc::clone(gate)),
+            ..Self::new()
         }
     }
 }
@@ -53,7 +65,12 @@ impl Tool for ProcessTool {
         _args: ToolArgs,
     ) -> BoxFuture<'a, Result<ToolOutcome, agent::Error>> {
         self.invoked.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(ToolOutcome::new(ToolStatus::Ok, "ran")) })
+        Box::pin(async {
+            if let Some(gate) = &self.gate {
+                gate.acquire().await.expect("gate").forget();
+            }
+            Ok(ToolOutcome::new(ToolStatus::Ok, "ran"))
+        })
     }
 }
 

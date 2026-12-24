@@ -2,16 +2,12 @@
 
 use hn_code_work_queue::{
     ErrorKind, Resource, ResourceKind, ResourceMode, ResourceRequest, ResourceSet,
-    admission_resources, re_exports::ProfileId,
+    admission_resources,
 };
 
 use crate::fixtures::{
     command_payload, expect_err, table, table_with, title_payload, turn_payload,
 };
-
-fn profile() -> ProfileId {
-    ProfileId::from_bytes([3; 16])
-}
 
 fn kinds_of(set: &ResourceSet) -> Vec<ResourceKind> {
     set.iter()
@@ -23,7 +19,6 @@ fn kinds_of(set: &ResourceSet) -> Vec<ResourceKind> {
 fn resource_set_iterates_in_the_fixed_global_order_whatever_the_input_order() {
     let set = ResourceSet::new([
         ResourceRequest::session_active(),
-        ResourceRequest::model(profile()),
         ResourceRequest::process(),
         ResourceRequest::folder_shared(),
     ]);
@@ -32,7 +27,6 @@ fn resource_set_iterates_in_the_fixed_global_order_whatever_the_input_order() {
         [
             ResourceKind::Folder,
             ResourceKind::Process,
-            ResourceKind::Model,
             ResourceKind::SessionActive,
         ]
     );
@@ -75,7 +69,7 @@ fn admission_gives_turns_only_session_active_and_workspace_items_the_exclusive_f
 
 #[test]
 fn failed_acquire_all_leaves_the_table_unchanged_so_nothing_is_held_while_waiting() {
-    let mut table = table_with(1, 4, 16);
+    let mut table = table_with(1, 16);
     let _holding = table
         .acquire_all(&ResourceSet::new([ResourceRequest::process()]))
         .unwrap();
@@ -123,27 +117,23 @@ fn folder_is_shared_by_readers_and_exclusive_against_everyone() {
 }
 
 #[test]
-fn counted_resources_stop_at_capacity_per_key_and_free_on_release() {
-    let other = ProfileId::from_bytes([4; 16]);
-    let model = ResourceSet::new([ResourceRequest::model(profile())]);
-    let mut table = table_with(8, 1, 16);
-    let held = table.acquire_all(&model).unwrap();
-    assert!(table.acquire_all(&model).is_err());
-    let _other = table
-        .acquire_all(&ResourceSet::new([ResourceRequest::model(other)]))
-        .unwrap();
+fn counted_resources_stop_at_capacity_and_free_on_release() {
+    let process = ResourceSet::new([ResourceRequest::process()]);
+    let mut table = table_with(1, 16);
+    let held = table.acquire_all(&process).unwrap();
+    assert!(table.acquire_all(&process).is_err());
     table.release(held);
-    assert!(table.acquire_all(&model).is_ok());
+    assert!(table.acquire_all(&process).is_ok());
 }
 
 #[test]
 fn session_active_slot_is_shared_by_a_sessions_items_and_needs_no_second_slot() {
     let session = ResourceSet::new([ResourceRequest::session_active()]);
-    let mut table = table_with(8, 4, 1);
+    let mut table = table_with(8, 1);
     let first = table.acquire_all(&session).unwrap();
     let second = table.acquire_all(&session).unwrap();
     table.release(first);
     table.release(second);
-    let mut none = table_with(8, 4, 0);
+    let mut none = table_with(8, 0);
     assert!(none.acquire_all(&session).is_err());
 }

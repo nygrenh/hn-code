@@ -115,9 +115,9 @@ pub trait ContextReads: Send + Sync {
 /// # Deadlines
 ///
 /// Each method is bounded by the actor's `store_op_deadline`, except
-/// [`Self::await_approval`], which waits as the session's policy says, and the
-/// resource waits behind [`TurnFact::RoundStarted`] and [`TurnFact::ToolCallStarted`],
-/// bounded by `resource_wait_max`.
+/// [`Self::await_approval`], which waits as the session's policy says,
+/// [`Self::wait_for_model`], which waits as long as the queue is, and the folder wait
+/// behind [`TurnFact::ToolCallStarted`], bounded by `resource_wait_max`.
 ///
 /// # Cancellation
 ///
@@ -181,13 +181,23 @@ pub trait TurnPort: ContextReads {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Port`] when the commit failed. For `RoundStarted` and
-    /// `ToolCallStarted`, [`ErrorKind::ResourceBusy`] or [`ErrorKind::WorkspaceBusy`]
-    /// when a resource wait expired; nothing is committed then.
+    /// [`ErrorKind::Port`] when the commit failed. For `ToolCallStarted`,
+    /// [`ErrorKind::WorkspaceBusy`] when the folder wait expired; nothing is committed then.
     fn commit(&self, fact: TurnFact) -> BoxFuture<'_, Result<(), Error>>;
 
     /// Offers an ephemeral update. Never blocks and cannot fail.
     fn delta(&self, delta: TurnDelta);
+
+    /// Waits until the model server takes the request of `round`. The port holds the slot
+    /// until that round's `RoundCompleted` or the end of the turn.
+    ///
+    /// The engine pauses the active budget; the wait has no deadline, and a Stop drops the
+    /// future, which leaves the queue at once.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Port`] when the server takes no more requests, as in a shutdown.
+    fn wait_for_model(&self, round: u32) -> BoxFuture<'_, Result<(), Error>>;
 
     /// The steer boundary: commits `SteerDelivered` for every pending steer item, in
     /// lane order, and returns them. Empty when none is pending.

@@ -115,6 +115,7 @@ pub fn turn(n: u8, entries: Vec<TranscriptEntry>, outcome: Option<TurnOutcome>) 
             at: at(),
         }),
         None => TurnState::Running {
+            ahead: None,
             since: at(),
             phase: None,
             round: 1,

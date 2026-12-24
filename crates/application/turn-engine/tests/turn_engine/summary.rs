@@ -114,7 +114,7 @@ impl Setting {
     async fn write(&self) -> Result<SummaryText, SummaryError> {
         let draft = self.draft().await;
         draft
-            .write(&self.provider, &self.config, &self.cancel)
+            .write(&self.provider, &self.config, FIRST_EVENT_MAX, &self.cancel)
             .await
     }
 

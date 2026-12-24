@@ -43,6 +43,7 @@ rustix = { workspace = true, features = ["std", "process"] }
 blobs-fs = { workspace = true }
 futures-util = { workspace = true }
 master-sqlite = { workspace = true }
+proptest = { workspace = true }
 session-sqlite = { workspace = true }
 tempfile = { version = "3.27.0", default-features = false }
 tokio = { workspace = true, features = [

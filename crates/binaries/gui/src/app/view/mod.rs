@@ -328,6 +328,10 @@ impl App {
                 Layer::Defaults(screen) => {
                     Some(crate::defaults::view(l, &self.defaults_props(screen)))
                 }
+                Layer::ModelServer(form) => self
+                    .layers
+                    .id_of(layer)
+                    .map(|id| crate::model_servers::view(l, id, form)),
                 Layer::Environment(page) => {
                     Some(crate::environment::view(l, &self.environment_props(page)))
                 }

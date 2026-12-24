@@ -2,7 +2,7 @@
 //! the durable completion events.
 use crate::prelude::*;
 
-use id_base::{BlockId, ToolCallId, TurnId};
+use id_base::{BlockId, SummaryId, ToolCallId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{BlockKind, MAX_INLINE_TEXT, OutputStream, TurnPhase, WireBytes};
@@ -106,6 +106,40 @@ pub struct TurnProgress {
     pub phase: TurnPhase,
     /// Tool round.
     pub round: u16,
+    /// Requests before this one; present iff `phase` is `QUEUED_FOR_MODEL`.
+    pub ahead: Option<u32>,
+}
+
+impl Validate for TurnProgress {
+    fn validate(&self) -> Result<(), Error> {
+        validate_ahead(self.phase, self.ahead)
+    }
+}
+
+/// Latest phase of a running summary (0x0807).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummaryProgress {
+    /// The run.
+    pub summary_id: SummaryId,
+    /// Phase.
+    pub phase: TurnPhase,
+    /// Requests before this one; present iff `phase` is `QUEUED_FOR_MODEL`.
+    pub ahead: Option<u32>,
+}
+
+impl Validate for SummaryProgress {
+    fn validate(&self) -> Result<(), Error> {
+        validate_ahead(self.phase, self.ahead)
+    }
+}
+
+fn validate_ahead(phase: TurnPhase, ahead: Option<u32>) -> Result<(), Error> {
+    if (phase == TurnPhase::QUEUED_FOR_MODEL) == ahead.is_some() {
+        Ok(())
+    } else {
+        Err(bound("ahead", BoundReason::Malformed))
+    }
 }
 
 /// What a `DeltaGap` refers to. Variant order is append-only.
@@ -127,7 +161,7 @@ pub struct DeltaGap {
     pub target: GapTarget,
 }
 
-no_bounds!(TurnProgress, GapTarget, DeltaGap);
+no_bounds!(GapTarget, DeltaGap);
 
 wire_body! {
     BlockSnapshot => BLOCK_SNAPSHOT,
@@ -136,4 +170,5 @@ wire_body! {
     ToolOutputDelta => TOOL_OUTPUT_DELTA,
     TurnProgress => TURN_PROGRESS,
     DeltaGap => DELTA_GAP,
+    SummaryProgress => SUMMARY_PROGRESS,
 }

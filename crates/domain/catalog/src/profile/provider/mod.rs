@@ -24,6 +24,17 @@ pub enum ProviderSettings {
     OpenRouter(OpenRouterSettings),
 }
 
+impl ProviderKind {
+    /// Returns the base URL of a profile that sets none.
+    #[must_use]
+    pub const fn usual_base_url(self) -> &'static str {
+        match self {
+            Self::OpenAi => "https://api.openai.com",
+            Self::OpenRouter => "https://openrouter.ai/api/v1",
+        }
+    }
+}
+
 impl ProviderSettings {
     /// Returns the provider kind.
     #[must_use]

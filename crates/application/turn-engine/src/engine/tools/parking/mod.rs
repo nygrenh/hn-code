@@ -1,4 +1,5 @@
-//! The one place that decides what a waiting turn holds: nothing that others need.
+//! Decides what a turn holds while its script waits: nothing that others need. The turn's own
+//! slots, and their order, are those of the port behind [`Hold`].
 #![expect(
     unused_imports,
     reason = "convention prelude import; this module uses no prelude item"

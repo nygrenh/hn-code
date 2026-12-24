@@ -55,7 +55,7 @@ While it runs, the master checks several times a second that `master.lock` at it
 
 `master.toml` holds `listen`, `endpoints` and `name`, and two optional tables over the compiled defaults of `RuntimeConfigParts::new` and `EndpointConfigParts::new`. Durations are whole seconds in keys ending in `_s`; every other key is a count, bytes or descriptors. Unknown keys, wrong types, values the `try_new` validation refuses (zero bounds or deadlines, `min_idle_ms` outside the protocol range), values beyond the binary's range caps, and inconsistent pairs stop startup with a `config` error naming `[table] key`.
 
-- `[runtime]`: `max_open_sessions`, `nofile_per_session`, `nofile_reserved`, `max_executing_sessions` (at most `max_open_sessions`), `model_calls_per_profile`, `process_slots`, `actor_idle_close_s`, `idle_sweep_s`, `restart_backoff_s` (three waits), `restart_window_s`, `actor_shutdown_deadline_s`, `store_op_deadline_s`, `janitor_interval_s`, `trash_purge_per_tick`, `blob_gc_interval_s`, `blob_gc_grace_s`, `blob_gc_sessions_per_pass`, `blob_gc_lookups_per_pass`, `blob_gc_open_deadline_s`, `catalog_ttl_s` (how long a fetched model catalogue is fresh), `catalog_fetch_timeout_s` (one catalogue fetch), `catalog_min_refresh_s` (the least time between fetches of one catalogue, refreshes and retries included), `provider_cache`, `blob_max_bytes`.
+- `[runtime]`: `max_open_sessions`, `nofile_per_session`, `nofile_reserved`, `max_executing_sessions` (at most `max_open_sessions`), `process_slots`, `actor_idle_close_s`, `idle_sweep_s`, `restart_backoff_s` (three waits), `restart_window_s`, `actor_shutdown_deadline_s`, `store_op_deadline_s`, `janitor_interval_s`, `trash_purge_per_tick`, `blob_gc_interval_s`, `blob_gc_grace_s`, `blob_gc_sessions_per_pass`, `blob_gc_lookups_per_pass`, `blob_gc_open_deadline_s`, `catalog_ttl_s` (how long a fetched model catalogue is fresh), `catalog_fetch_timeout_s` (one catalogue fetch), `catalog_min_refresh_s` (the least time between fetches of one catalogue, refreshes and retries included), `provider_cache`, `blob_max_bytes`.
 - `[endpoint]`: `max_connections`, `max_unpaired`, `max_connections_per_device` (at most `max_connections`), `handshake_deadline_s`, `min_idle_ms`, `hello_deadline_s`, `unpaired_deadline_s`, `request_deadline_s`, `write_deadline_s`, `drain_deadline_s`, `max_inflight`, `max_subscriptions`, `outbound_frames`, `outbound_bytes`, `sub_backlog_frames`, `pairing_attempts`, `pairing_window_s`, `invalid_frame_limit`, `invalid_frame_window_s`, `max_staged_uploads`, `max_staged_per_device` (at most `max_staged_uploads`), `upload_ttl_s`, `upload_sweep_period_s`.
 
 The session actor's `ActorConfig` and the tools' `FileLimits` keep their compiled defaults. The endpoint's shutdown deadline is its `drain_deadline_s` plus a fixed margin.
@@ -70,7 +70,7 @@ The session actor's `ActorConfig` and the tools' `FileLimits` keep their compile
 - the **attention feed**, derived from session status transitions (approvals waiting, turns finished or failed);
 - the **session supervisor**, which opens session actors lazily, restarts a failed one with bounded backoff (then marks it unavailable), closes idle ones and drains them on shutdown;
 - the **model catalogues** (below);
-- the master resources: counted `session-active` and `model(profile)` permits and exclusive `repo(project)` locks, all FIFO-fair. Process slots belong to the executor.
+- the master resources: counted, FIFO-fair `session-active` permits, and the queue of each [model server](#model-servers). Process slots belong to the executor.
 
 Every runtime command takes domain types and an `Actor` that the endpoint sets from the authenticated connection, never from a request body. Bounds and deadlines are `RuntimeConfig`, `ActorConfig` and `EndpointConfig` values.
 
@@ -106,12 +106,24 @@ Item states: `Queued`, `Running`, `Stopping`, then one of `Succeeded`, `Failed`,
 | ---------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `folder`         | session; shared or exclusive, writer-preferring | each tool call by effect (reads shared, writes and processes exclusive); workspace items exclusive for the whole item |
 | `process`        | master, counted                                 | `run_command`, `Execute`                                                                                              |
-| `model(profile)` | master, counted                                 | one provider round, not the whole turn                                                                                |
-| `session-active` | master, counted                                 | one permit per session, shared by its running items; a parked turn holds no share                                     |
+| `model`          | master, one queue per model server              | one provider round, not the whole turn                                                                                |
+| `session-active` | master, counted                                 | one permit per session, shared by its running items; work that waits holds no share                                   |
 
-Acquisition is all-or-nothing in that fixed order, so there is no hold-and-wait deadlock. Turns admit without `folder` and take it per tool call, so workspace items run between tool calls.
+`WorkSlots` (`hn-code-session-runtime`) holds the `model` slot and the share of `session-active` of a turn, summary or title, and fixes their order: the model first. Work that has to queue for the model gives its share back at that moment, so nothing that holds `session-active` waits for a model, and whoever has a model slot waits for `session-active` only behind work that goes on. A free model slot is taken with the share still held. Turns admit without `folder` and take it per tool call, so workspace items run between tool calls.
 
-**A wait holds nothing that others need.** `Parking` (`hn-code-turn-engine`) counts who works on a script: the script itself and each of its calls. When none of them works and at least one waits for an answer, the turn is parked. It gives back its share of `session-active` and the script's helper slot, and it holds no `model` permit, `folder` lock or `process` slot by then. After the answer it takes them again in that order, before anything else goes on. That wait has no deadline and costs no turn budget or tool deadline; Stop, shutdown and a closing session end it at once. While another call of the turn still runs, the turn is not parked. A new kind of wait goes through the same type.
+**A wait holds nothing that others need.** `Parking` (`hn-code-turn-engine`) counts who works on a script: the script itself and each of its calls. When none of them works and at least one waits for an answer, the turn is parked. It gives back its share of `session-active`, its `model` slot and the script's helper slot, and it holds no `folder` lock or `process` slot by then. After the answer it takes `session-active` and then the helper slot again; the next round asks for the model. This happens before anything else goes on. That wait has no deadline and costs no turn budget or tool deadline; Stop, shutdown and a closing session end it at once. While another call of the turn still runs, the turn is not parked. A new kind of wait goes through the same type.
+
+### Model servers
+
+A model server is the `scheme://host[:port]` that a profile's requests go to (`ServerAddress`). It is a row of its own in `master.db` with its settings (`ModelServerSettings` in `hn-code-catalog`): requests at once, the order of the queue and the time limit to the first token. Profiles with one address share it, whatever their model or key. A server on a private address starts with one request at a time and a long first-token limit, because it reads a long prompt slowly. A hosted service starts without a limit, because it limits its callers itself. `ListProfiles` returns the servers, `SetModelServer` replaces the settings of one.
+
+`ModelScheduler` in `hn-code-master-runtime` holds one queue per server for turns, summaries and titles of every session. The rule is one comparison of ranks:
+
+- A request ranks by when its session joined the queue. One that nobody waits for (a title) ranks as if it had joined some minutes later, so it goes last and is still never starved.
+- **To the end** (the default): a session keeps its rank until its turn ends, and between two requests also its slot. A tool that runs longer than a few seconds lends the slot, and the session is the first to get one when it comes back. A wait for an approval or the folder gives rank and slot up at once.
+- **Take turns**: a session joins again for each request.
+
+A running request is never interrupted, also not by a lower limit. Time in the queue counts against no deadline and no budget, and Stop ends the wait at once. While work waits, `TurnProgress` or `SummaryProgress` carries the phase `queued_for_model` and how many requests go before it, for every subscriber. With a model slot but no free `session-active` permit the phase is `waiting_for_resource`.
 
 ### Turns, tools and approvals
 

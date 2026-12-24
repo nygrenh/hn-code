@@ -14,7 +14,8 @@ use observe_base::tracing::debug;
 
 use crate::args::{
     BranchCommand, Cli, Command, DefaultsCommand, DevicesCommand, InvitesCommand, MastersCommand,
-    ModelsCommand, PolicyCommand, ProfilesCommand, ProjectsCommand, SessionsCommand, TitleCommand,
+    ModelsCommand, PolicyCommand, ProfilesCommand, ProjectsCommand, ServersCommand,
+    SessionsCommand, TitleCommand,
 };
 use crate::client::Client;
 use crate::config::Settings;
@@ -35,6 +36,7 @@ pub(crate) mod profiles;
 pub(crate) mod projects;
 pub(crate) mod queue;
 mod scripts;
+mod servers;
 mod sessions;
 mod setup;
 mod summaries;
@@ -273,6 +275,10 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         Some(Command::Defaults(DefaultsCommand::Set(args))) => {
             defaults::set(settings, wanted, args, json).await
         }
+        Some(Command::Servers(ServersCommand::Ls)) => servers::list(settings, wanted, json).await,
+        Some(Command::Servers(ServersCommand::Set(args))) => {
+            servers::set(settings, wanted, args, json).await
+        }
         Some(Command::Models(ModelsCommand::Ls(args))) => {
             models::list(settings, wanted, args, json).await
         }
@@ -405,6 +411,7 @@ pub(crate) async fn resolve_session(
         | IntentReply::SessionDetail(..)
         | IntentReply::Profiles { .. }
         | IntentReply::SessionDefaults(..)
+        | IntentReply::ModelServer(..)
         | IntentReply::ProjectEnvironment(..)
         | IntentReply::EnvironmentSource(..)
         | IntentReply::MasterInfo(..)

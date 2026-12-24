@@ -52,6 +52,7 @@ mod layouts;
 mod live;
 mod logo;
 mod model;
+mod model_servers;
 mod new_session;
 mod palette;
 mod perf;

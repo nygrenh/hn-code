@@ -88,7 +88,7 @@ fn model_and_duration(turn: &TurnView, active_ms: u64) -> String {
 
 pub(super) fn working(l: Ctx, status: WorkStatus) -> Element<'static, Message> {
     let waiting = status.waiting_on.is_some();
-    let wording = client_present::working(status.phase, waiting);
+    let wording = client_present::working(status.phase, status.ahead, waiting);
     working_line(l, &wording.headline, waiting)
 }
 

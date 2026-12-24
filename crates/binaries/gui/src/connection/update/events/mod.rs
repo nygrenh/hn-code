@@ -287,6 +287,7 @@ impl App {
                 | IntentReply::SessionDetail(..)
                 | IntentReply::Profiles { .. }
                 | IntentReply::SessionDefaults(..)
+                | IntentReply::ModelServer(..)
                 | IntentReply::ProjectEnvironment(..)
                 | IntentReply::EnvironmentSource(..)
                 | IntentReply::MasterInfo(..)

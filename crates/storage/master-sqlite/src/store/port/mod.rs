@@ -8,15 +8,16 @@ use catalog::{
     ClearEnvironment, CreateSessionBegin, CreateSessionFinish, CredentialRef, DeleteSessionBegin,
     DeleteSessionFinish, Device, Error, FeedChange, FeedCursor, FeedPosition, FeedRead,
     IdempotencyRecord, IdempotencyRef, IdempotentWrite, IndexUpdate, IndexUpdateOutcome, Invite,
-    MasterMetadata, MasterProfileSelection, MasterStore, ModelProfile, NewInvite, NewMaster, Page,
-    PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project, ProjectEnvironment,
-    PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
-    RemoveProfile, RenameDevice, RepoPath, RetiredCredential, RevokeDevice, SaveEnvironment,
-    SessionAvailability, SessionDefaults, SessionFilter, SessionIndexEntry, SessionPageCursor,
-    SetProfileCredential, TitleSearch, Tombstone, TombstoneFloor, TombstoneRetention,
-    UnarchiveProject, UnarchiveSession, UpdateProfile, UpdateProject,
+    MasterMetadata, MasterProfileSelection, MasterStore, ModelProfile, ModelServer, NewInvite,
+    NewMaster, Page, PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project,
+    ProjectEnvironment, PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome,
+    RegisterProject, RemoveProfile, RenameDevice, RepoPath, RetiredCredential, RevokeDevice,
+    SaveEnvironment, SessionAvailability, SessionDefaults, SessionFilter, SessionIndexEntry,
+    SessionPageCursor, SetModelServer, SetProfileCredential, TitleSearch, Tombstone,
+    TombstoneFloor, TombstoneRetention, UnarchiveProject, UnarchiveSession, UpdateProfile,
+    UpdateProject,
 };
-use id_base::{DeviceId, InviteId, ProfileId, ProjectId, SessionId};
+use id_base::{DeviceId, InviteId, ProfileId, ProjectId, ServerAddress, SessionId};
 
 impl MasterStore for SqliteMasterStore {
     fn initialize_master(&self, new: NewMaster) -> BoxFuture<'_, Result<MasterMetadata, Error>> {
@@ -395,6 +396,24 @@ impl MasterStore for SqliteMasterStore {
 
     fn get_profile(&self, profile_id: ProfileId) -> BoxFuture<'_, Result<ModelProfile, Error>> {
         Box::pin(self.get_profile(profile_id))
+    }
+
+    fn get_model_server(
+        &self,
+        address: ServerAddress,
+    ) -> BoxFuture<'_, Result<ModelServer, Error>> {
+        Box::pin(self.get_model_server(address))
+    }
+
+    fn list_model_servers(&self) -> BoxFuture<'_, Result<Vec<ModelServer>, Error>> {
+        Box::pin(self.list_model_servers())
+    }
+
+    fn set_model_server(
+        &self,
+        command: SetModelServer,
+    ) -> BoxFuture<'_, Result<ModelServer, Error>> {
+        Box::pin(self.set_model_server(command))
     }
 
     fn list_profiles(&self, limit: PageLimit) -> BoxFuture<'_, Result<Vec<ProfileListing>, Error>> {

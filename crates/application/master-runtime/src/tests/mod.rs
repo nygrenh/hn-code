@@ -29,4 +29,5 @@ mod readouts;
 mod resources;
 mod scratch;
 mod sessions;
+mod slots;
 mod startup;

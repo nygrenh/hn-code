@@ -16,7 +16,10 @@ use tokio::{
 use turn_engine::{SummaryDraft, SummaryError, SummaryPlan, SummaryText};
 use work_queue::{FailureClass, WorkItem};
 
-use crate::{ResolvedModel, active_slot::ActiveGuard};
+use crate::{
+    ModelPurpose, ModelRequest, ResolvedModel, active_slot::ActiveGuard, live::ProgressOf,
+    work_slots::WorkSlots,
+};
 
 use super::{
     SessionActor, millis, now,
@@ -42,7 +45,8 @@ pub(super) struct SummaryChild {
     report: Option<oneshot::Receiver<Report>>,
     started: Instant,
     stop: Option<StopOrigin>,
-    _active: ActiveGuard,
+    // Held until the end is recorded, unless the summary waits.
+    _slots: Arc<WorkSlots>,
 }
 
 type Report = Result<SummaryText, SummaryError>;
@@ -174,12 +178,21 @@ impl SessionActor {
         share: ActiveGuard,
     ) -> Result<(), Error> {
         let parts = self.config.parts();
+        let place = self.ports.resources.model_place(ModelRequest::of_session(
+            model.server.clone(),
+            self.key.session_id,
+            ModelPurpose::Summary,
+        ));
+        let slots = Arc::new(WorkSlots::new(self.active.clone(), share, place));
+        let run = self.session.state().open_summary();
+        let run = run.ok_or_else(|| session_runtime_err!(Internal, "no summary was started"))?;
         let job = Job {
             draft,
             model,
             config: parts.turn,
-            resources: Arc::clone(&self.ports.resources),
-            resource_wait: parts.resource_wait_max,
+            slots: Arc::clone(&slots),
+            live: Arc::clone(&self.live),
+            of: ProgressOf::Summary(run.summary_id),
         };
         let (report_tx, report_rx) = oneshot::channel();
         let mut owner = TaskOwner::with_parent("session-summary", NonZeroUsize::MIN, &self.token);
@@ -196,7 +209,7 @@ impl SessionActor {
             report: Some(report_rx),
             started: Instant::now(),
             stop: None,
-            _active: share,
+            _slots: slots,
         });
         Ok(())
     }
@@ -241,7 +254,9 @@ impl SessionActor {
             .session
             .finish_summary(child.item, result, child.stop, now()?, &mut self.ids)
             .map_err(|source| Error::session(source, "summary end planning failed"))?;
-        self.commit(planned).await.map(drop)
+        self.commit(planned).await?;
+        self.live.end_progress();
+        Ok(())
     }
 
     /// Stores a long text as a blob before the root names it.

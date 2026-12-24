@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::{
     fmt,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Weak},
 };
 
 use work_queue::ResourceRequest;
@@ -53,39 +53,5 @@ impl ActiveSlot {
 impl fmt::Debug for ActiveSlot {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("ActiveSlot").finish_non_exhaustive()
-    }
-}
-
-/// The running turn's share, which it gives back while it is parked.
-#[derive(Debug)]
-pub(crate) struct TurnActive {
-    slot: ActiveSlot,
-    share: Mutex<Option<ActiveGuard>>,
-}
-
-impl TurnActive {
-    pub(crate) fn new(slot: ActiveSlot, share: ActiveGuard) -> Self {
-        Self {
-            slot,
-            share: Mutex::new(Some(share)),
-        }
-    }
-
-    fn held(&self) -> MutexGuard<'_, Option<ActiveGuard>> {
-        self.share.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn give_back(&self) {
-        *self.held() = None;
-    }
-
-    /// As [`ActiveSlot::share`]; returns at once while the turn holds its share.
-    pub(crate) async fn take(&self) -> Result<(), Error> {
-        if self.held().is_some() {
-            return Ok(());
-        }
-        let share = self.slot.share().await?;
-        *self.held() = Some(share);
-        Ok(())
     }
 }

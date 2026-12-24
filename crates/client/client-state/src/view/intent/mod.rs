@@ -6,6 +6,7 @@ use std::fmt;
 use event_records::re_exports::BlobDigest;
 use id_base::{IdempotencyKey, ItemId, MasterId, ProfileId, ProjectId, SessionId};
 
+use super::catalog::ModelServerView;
 use super::connection::PairingTicket;
 use super::environment::EnvironmentChange;
 use super::models::ModelsQuery;
@@ -289,6 +290,14 @@ pub enum Intent {
         /// The new defaults.
         defaults: SessionDefaults,
     },
+    /// Replaces the settings of a model server; answered with [`IntentReply::ModelServer`].
+    /// Absolute, so never queued or replayed.
+    SetModelServer {
+        /// The master.
+        master: MasterId,
+        /// The server with its new settings.
+        server: ModelServerView,
+    },
     /// Changes a project's command environment; answered with
     /// [`IntentReply::ProjectEnvironment`]. Never queued or replayed: each change is an
     /// approval of the state the user saw.
@@ -387,6 +396,11 @@ impl fmt::Debug for Intent {
                 .field("master", master)
                 .field("defaults", defaults)
                 .finish(),
+            Self::SetModelServer { master, server } => formatter
+                .debug_struct("SetModelServer")
+                .field("master", master)
+                .field("server", server)
+                .finish(),
             Self::ChangeEnvironment { project, change } => formatter
                 .debug_struct("ChangeEnvironment")
                 .field("project", project)
@@ -467,9 +481,9 @@ impl Intent {
             | Self::SubscribeAttention(master)
             | Self::UnsubscribeAttention(master) => *master,
             Self::Pair { master, .. } | Self::ResolveConflict { master, .. } => *master,
-            Self::ProbeLocalModels { master, .. } | Self::SetSessionDefaults { master, .. } => {
-                *master
-            }
+            Self::ProbeLocalModels { master, .. }
+            | Self::SetSessionDefaults { master, .. }
+            | Self::SetModelServer { master, .. } => *master,
             Self::ChangeEnvironment { project, .. } => project.master(),
             Self::Mutate(mutation) | Self::MutateKeyed { mutation, .. } => mutation.master(),
             Self::Read(read) => read.master(),

@@ -116,12 +116,22 @@ CREATE TABLE invites (
 ) STRICT;
 CREATE INDEX invites_open ON invites(expires_at) WHERE state = 'open';
 
+-- What the profiles with one address share. The address is the origin of their base URL.
+CREATE TABLE model_servers (
+  address          TEXT PRIMARY KEY CHECK (length(CAST(address AS BLOB)) <= 267 AND (address GLOB 'https://?*' OR address GLOB 'http://?*')),
+  requests_at_once INTEGER NULL CHECK (requests_at_once BETWEEN 1 AND 65535),
+  queue_order      TEXT NOT NULL CHECK (queue_order IN ('to_end','take_turns')),
+  first_token_secs INTEGER NOT NULL CHECK (first_token_secs BETWEEN 1 AND 86400),
+  revision         INTEGER NOT NULL CHECK (revision >= 1)
+) STRICT;
+
 CREATE TABLE model_profiles (
   profile_id            BLOB PRIMARY KEY CHECK (length(profile_id) = 16),
   name                  TEXT NOT NULL UNIQUE CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 64),
   provider_kind         TEXT NOT NULL CHECK (provider_kind IN ('openai','openrouter')),
   model                 TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 128),
   base_url              TEXT NULL CHECK (base_url IS NULL OR (length(base_url) <= 2048 AND (base_url GLOB 'https://*' OR base_url GLOB 'http://*'))),
+  server_address        TEXT NOT NULL REFERENCES model_servers(address) ON DELETE RESTRICT,
   max_output_tokens     INTEGER NULL CHECK (max_output_tokens IS NULL OR max_output_tokens BETWEEN 1 AND 1048576),
   context_window_tokens INTEGER NULL CHECK (context_window_tokens IS NULL OR context_window_tokens BETWEEN 1 AND 16777216),
   context_window_source TEXT NULL CHECK (context_window_source IN ('user','catalogue','server')),
@@ -148,6 +158,7 @@ CREATE TABLE model_profiles (
   CHECK ((created_by_kind IS 'device') = (created_by_device IS NOT NULL)),
   CHECK ((updated_by_kind IS 'device') = (updated_by_device IS NOT NULL))
 ) STRICT;
+CREATE INDEX model_profiles_by_server ON model_profiles(server_address);
 
 -- OpenRouter settings. The composite key admits only OpenRouter profiles; that every
 -- OpenRouter profile has a row is enforced by the store and checked on read.

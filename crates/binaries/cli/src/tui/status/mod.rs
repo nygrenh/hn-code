@@ -92,12 +92,16 @@ pub(crate) fn session_parts(
     if let Some(work) = WorkStatus::of(view) {
         let phase = work.phase.map_or_else(
             || session_status(SessionStatus::Running).headline(Case::Lower),
-            |phase| turn_phase(phase).headline(Case::Lower),
+            |phase| turn_phase(phase, work.ahead).headline(Case::Lower),
         );
         parts.push(format!("{phase} ({})", clock.when(now, work.since)));
     } else if let Some(run) = view.summaries.running() {
         let since = clock.when(now, run.started_at);
-        parts.push(format!("summarising earlier messages ({since})"));
+        let wait = client_present::summary_wait(run);
+        let wait = wait.map_or_else(String::new, |wait| {
+            format!(": {}", wait.headline(Case::Lower))
+        });
+        parts.push(format!("summarising earlier messages{wait} ({since})"));
     } else {
         parts.push(session_status(view.status).headline(Case::Lower));
     }

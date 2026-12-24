@@ -33,6 +33,7 @@ pub(crate) use plans::{PlansCommand, PlansShow};
 pub(crate) use queue::{
     QueueArgs, QueueCancel, QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer,
 };
+pub(crate) use servers::{ServersCommand, ServersSet};
 pub(crate) use setup::SetupArgs;
 pub(crate) use work::{ApprovalsArgs, ApproveArgs, CallsArgs, DenyArgs, ExecArgs, ScriptsArgs};
 
@@ -44,6 +45,7 @@ mod pairing;
 mod plans;
 mod profiles;
 mod queue;
+mod servers;
 mod setup;
 mod work;
 
@@ -72,6 +74,9 @@ pub(crate) enum Command {
     /// Model profiles of a master.
     #[command(subcommand)]
     Profiles(ProfilesCommand),
+    /// Model servers: how many requests each gets at the same time and who goes next.
+    #[command(subcommand)]
+    Servers(ServersCommand),
     /// What new sessions start with: mode, model and what runs without asking.
     #[command(subcommand)]
     Defaults(DefaultsCommand),
@@ -152,7 +157,7 @@ impl Command {
             Self::Profiles(command) => {
                 !matches!(command, ProfilesCommand::Ls | ProfilesCommand::Check(_))
             }
-            Self::Defaults(_) => false,
+            Self::Defaults(_) | Self::Servers(_) => false,
             Self::Plans(command) => !matches!(command, PlansCommand::Show(_)),
             Self::Queue(queue) => !matches!(queue.command, None | Some(QueueCommand::Ls(_))),
             Self::Branch(command) => matches!(command, BranchCommand::Switch(_)),

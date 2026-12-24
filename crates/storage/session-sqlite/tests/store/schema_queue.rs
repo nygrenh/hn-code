@@ -60,8 +60,8 @@ table_row!(StopTargetRow,
     { stop: Vec<u8>, target: Vec<u8>, prior: String, result: String });
 
 table_row!(ResourceRow,
-    "INSERT INTO work_item_resources (item_id, resource, resource_key, mode) VALUES (?1, ?2, ?3, ?4)",
-    { id: Vec<u8>, resource: String, key: String, mode: String });
+    "INSERT INTO work_item_resources (item_id, resource, mode) VALUES (?1, ?2, ?3)",
+    { id: Vec<u8>, resource: String, mode: String });
 
 table_row!(ChangeRow,
     "INSERT INTO queue_changes (change_seq, item_id, change, item_revision, by_kind, by_device, at)
@@ -366,11 +366,9 @@ async fn other_payload_checks_refuse_bad_rows() {
     assert_violations!(&db, ResourceRow {
         id: vec![1; 16],
         resource: "folder".to_owned(),
-        key: String::new(),
         mode: "shared".to_owned(),
     }, [
         "resource" => |row| row.resource = "gpu".to_owned(),
-        "key too long" => |row| row.key = "x".repeat(65),
         "mode" => |row| row.mode = "lent".to_owned(),
     ]);
 }

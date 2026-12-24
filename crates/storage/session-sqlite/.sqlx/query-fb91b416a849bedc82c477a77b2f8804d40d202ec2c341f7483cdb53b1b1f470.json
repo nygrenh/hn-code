@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT resource, resource_key, mode FROM work_item_resources WHERE item_id = ?1",
+  "query": "SELECT resource, mode FROM work_item_resources WHERE item_id = ?1",
   "describe": {
     "columns": [
       {
@@ -15,19 +15,8 @@
         }
       },
       {
-        "name": "resource_key",
-        "ordinal": 1,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "work_item_resources",
-            "name": "resource_key"
-          }
-        }
-      },
-      {
         "name": "mode",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -40,7 +29,7 @@
     "parameters": {
       "Right": 1
     },
-    "nullable": [false, false, false]
+    "nullable": [false, false]
   },
-  "hash": "c082b85abc0e25f099fa4c184bd916255a66700f47e89a3e0acdff7668630bbb"
+  "hash": "fb91b416a849bedc82c477a77b2f8804d40d202ec2c341f7483cdb53b1b1f470"
 }

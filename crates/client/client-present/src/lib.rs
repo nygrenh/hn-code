@@ -70,6 +70,7 @@ pub use script::{
     script_counts, script_line, script_source, script_title, source_in, source_start,
     source_unavailable, steer_pending, title_in, waiting_ahead, waiting_for_approval,
 };
+pub use server::{first_token_limit, model_server_settings, queue_order, requests_at_once};
 pub use setup::{
     LaunchStep, StartBlock, address_label, change_model, checking_key, choose_another_folder,
     choose_folder, folder_fact, folder_picker_title, folder_remote, key_help, key_refused,
@@ -87,8 +88,8 @@ pub use summary::{
     KEPT_HEADING, SummariseText, SummaryMarker, kept_word_for_word, no_summary, redo_effect,
     redo_label, redo_unavailable, root_changed, root_marker, root_text, run_marker, session_cost,
     summarise_effect, summarise_label, summarise_running, summarise_text, summary_author,
-    summary_hide, summary_problem, summary_refusal, summary_show, summary_stop, summary_waits,
-    undo_effect, undo_label, undo_unavailable,
+    summary_hide, summary_problem, summary_refusal, summary_show, summary_stop, summary_wait,
+    summary_waits, undo_effect, undo_label, undo_unavailable,
 };
 pub use wording::{Case, NextStep, Wording};
 
@@ -110,6 +111,7 @@ mod provider;
 mod queue;
 mod scratch;
 mod script;
+mod server;
 mod setup;
 mod status;
 mod summary;

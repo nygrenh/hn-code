@@ -1,20 +1,27 @@
 //! `hn-code-client-runtime` against this endpoint for summaries: write one, undo it, bring it
 //! back, and be told why one is refused.
 
+use std::sync::Arc;
+
 use client_runtime::re_exports::{
     ClientConfig,
     view::{
         ContextChoice, Delivery, DeltaPreference, FailureClass, FollowMode, Intent, IntentReply,
-        ItemKind, ItemState, Mutation, Q, SessionStatus, SummaryState, TurnOverrides, TurnState,
-        UsageFreshness,
+        ItemKind, ItemState, ModelServerSettings, ModelServerView, Mutation, Q, QueueOrder,
+        SessionStatus, SummaryState, TurnOverrides, TurnPhase, TurnState, UsageFreshness,
     },
 };
-use id_base::{ContextRootId, SessionId};
-use protocol::{ClientBody, EnqueueSelectContextRoot, NotFoundEntity, SelectContextRootItem};
+use id_base::{ContextRootId, ServerAddress, SessionId};
+use protocol::{
+    ClientBody, EnqueueSelectContextRoot, NotFoundEntity, SelectContextRootItem, ServerBody,
+    WireCodec,
+};
+use tokio::sync::Semaphore;
 
 use crate::{
+    client::Client,
     e2e::{Connected, completed, session_view},
-    fixture::{Master, bounded, text_round},
+    fixture::{Master, Step, bounded, text_round},
     key,
 };
 
@@ -131,6 +138,78 @@ async fn a_client_summarises_undoes_and_restores() {
         );
         session_view(&mut connected.handle, shown, |view| {
             view.status == SessionStatus::Idle
+        })
+        .await;
+        connected.stop().await;
+        master.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_summary_in_the_queue_of_its_model_says_how_many_are_ahead() {
+    bounded(async {
+        let master = Master::start().await;
+        let provider = &master.factory.provider;
+        let mut connected = Connected::start(&master, ClientConfig::default()).await;
+        let shown = connected.session(&master).await;
+        let open = Intent::OpenSession {
+            session: shown,
+            deltas: DeltaPreference::On,
+            follow: FollowMode::Live,
+        };
+        connected.handle.intent(open).unwrap();
+        for (turns, text) in ["tidy up", "go on"].into_iter().enumerate() {
+            provider.push(text_round(&"x".repeat(6_000)));
+            talk(&mut connected, shown, text, turns + 1).await;
+        }
+        let address = ServerAddress::of_url("https://api.openai.com").unwrap();
+        let one = Intent::SetModelServer {
+            master: shown.master(),
+            server: ModelServerView {
+                address,
+                settings: ModelServerSettings {
+                    requests_at_once: Some(1),
+                    order: QueueOrder::ToEnd,
+                    first_token_secs: 60,
+                },
+            },
+        };
+        let one = connected.handle.intent(one).unwrap();
+        completed(&mut connected.events, one).await;
+
+        let gate = Arc::new(Semaphore::new(0));
+        let mut held = vec![Step::Gate(Arc::clone(&gate))];
+        held.extend(text_round("elsewhere"));
+        let sent = provider.user_texts().len();
+        provider.push(held);
+        provider.push(text_round(SUMMARY));
+        let mut other = Client::paired(&master, WireCodec::Json).await;
+        let busy = crate::session(&master, &mut other).await;
+        let sending = other.request(crate::turn(busy, "hello")).await;
+        assert!(matches!(sending, ServerBody::Enqueued(_)), "{sending:?}");
+        while provider.user_texts().len() == sent {
+            tokio::task::yield_now().await;
+        }
+        let summarise = Mutation::Summarise {
+            session: shown,
+            focus: None,
+        };
+        mutate(&mut connected, summarise).await;
+        let queued = SummaryState::Running {
+            phase: Some(TurnPhase::QueuedForModel),
+            ahead: Some(1),
+        };
+        session_view(&mut connected.handle, shown, |view| {
+            view.summaries
+                .running()
+                .is_some_and(|run| run.state == queued)
+        })
+        .await;
+        gate.add_permits(1);
+        session_view(&mut connected.handle, shown, |view| {
+            let last = view.summaries.runs.last();
+            last.is_some_and(|run| matches!(run.state, SummaryState::Written { .. }))
         })
         .await;
         connected.stop().await;

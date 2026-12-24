@@ -9,8 +9,8 @@ use client_state::re_exports::{
 };
 use client_state::view::{
     BlockKind, BlockState, BlockView, BranchPosition, ContentView, ContextSeed, MessageOrigin,
-    OpenBlock, PlanView, Q, SessionView, SummaryMark, SummaryState, ToolCallState, ToolCallView,
-    TranscriptEntry, TurnFinish, TurnState, TurnView, UserMessageView, WorkspaceActionState,
+    OpenBlock, PlanView, Q, SessionView, SummaryMark, ToolCallState, ToolCallView, TranscriptEntry,
+    TurnFinish, TurnState, TurnView, UserMessageView, WorkspaceActionState,
 };
 
 use id_base::{ContextRootId, PlanId, SummaryId};
@@ -77,7 +77,7 @@ impl Item<'_> {
             Self::User(..) | Self::TurnEnd(..) | Self::Plan(..) | Self::Work(..) => true,
             Self::Block(block) => !matches!(block.state, BlockState::Open(_)),
             Self::Tool(call) => matches!(call.state, ToolCallState::Completed(_)),
-            Self::Summary(_, SummaryMark::Run(run)) => !matches!(run.state, SummaryState::Running),
+            Self::Summary(_, SummaryMark::Run(run)) => !run.state.is_running(),
             Self::Summary(_, SummaryMark::Root(_)) => true,
         }
     }

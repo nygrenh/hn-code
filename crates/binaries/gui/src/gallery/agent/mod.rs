@@ -244,10 +244,18 @@ fn working<'a>(ctx: Ctx) -> Element<'a, Message> {
         ctx,
         "Working",
         [
-            line(client_present::working(None, false), false),
-            line(client_present::working(None, true), true),
+            line(client_present::working(None, None, false), false),
+            line(client_present::working(None, None, true), true),
             line(
-                client_present::working(Some(client_state::view::TurnPhase::Stopping), false),
+                client_present::working(Some(client_state::view::TurnPhase::Stopping), None, false),
+                false,
+            ),
+            line(
+                client_present::working(
+                    Some(client_state::view::TurnPhase::QueuedForModel),
+                    Some(2),
+                    false,
+                ),
                 false,
             ),
         ],

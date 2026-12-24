@@ -69,9 +69,10 @@ pub use handle::{
 };
 pub use live::OutputChunk;
 pub use ports::{
-    BaselineEnvironment, CommandEnvironments, MasterResources, ModelResolver, PhysicalOperations,
-    ProjectWorkspace, ResolvedModel, ResourcePermit, SessionBlobs, SessionPorts, SessionSpool,
-    SessionSpools, SpoolKey, StoreBlobs,
+    BaselineEnvironment, CommandEnvironments, MasterResources, ModelFamily, ModelPlace,
+    ModelPurpose, ModelRequest, ModelResolver, PhysicalOperations, ProjectWorkspace, ResolvedModel,
+    ResourcePermit, SessionBlobs, SessionPorts, SessionSpool, SessionSpools, SpoolKey, StoreBlobs,
+    WaitedForBy,
 };
 pub use publish::{
     ApprovalNotice, IndexUpdate, IndexWatch, StatusView, StatusWatch, TurnEndNotice, WaitingPlan,
@@ -101,6 +102,7 @@ mod publish;
 mod queue_feed;
 mod script_files;
 mod subscription;
+mod work_slots;
 
 pub mod prelude;
 pub mod re_exports;

@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fmt,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use agent::ModelProvider;
@@ -18,7 +19,7 @@ use session_runtime::{
     re_exports::{ASSUMED_BYTES_PER_TOKEN, ContextBudget, WindowSource},
 };
 
-use crate::shared::Shared;
+use crate::{resources::Resources, shared::Shared};
 
 pub use local::{LocalModelsReport, LocalModelsStatus};
 
@@ -35,6 +36,7 @@ const MAX_REPLY_RESERVE: u64 = 32 * 1024;
 /// Resolves profiles to providers for session actors.
 pub(crate) struct Resolver {
     shared: Arc<Shared>,
+    resources: Arc<Resources>,
     cache: Mutex<Cache>,
 }
 
@@ -54,9 +56,10 @@ impl fmt::Debug for Resolver {
 }
 
 impl Resolver {
-    pub(crate) fn new(shared: Arc<Shared>) -> Self {
+    pub(crate) fn new(shared: Arc<Shared>, resources: Arc<Resources>) -> Self {
         Self {
             shared,
+            resources,
             cache: Mutex::new(Cache::default()),
         }
     }
@@ -100,6 +103,14 @@ impl Resolver {
         let Some(provider) = self.provider(&profile).await? else {
             return Ok(None);
         };
+        let address = profile.server().clone();
+        let server = shared
+            .call(
+                shared.store().get_model_server(address),
+                "model server read failed",
+            )
+            .await?;
+        self.resources.models().configure(&server);
         let parts = profile.parts();
         let choice = ModelChoice {
             profile_id,
@@ -119,6 +130,8 @@ impl Resolver {
         let budget = context_budget(parts.params);
         Ok(Some(ResolvedModel {
             choice,
+            first_event_max: Duration::from_secs(server.settings.first_token.get().into()),
+            server: server.address,
             provider,
             budget,
             system: None,

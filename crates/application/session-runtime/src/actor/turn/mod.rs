@@ -17,9 +17,7 @@ use work_queue::{
 };
 
 use crate::{
-    ResolvedModel,
-    active_slot::{ActiveGuard, TurnActive},
-    project_folder::FolderGuard,
+    ResolvedModel, active_slot::ActiveGuard, project_folder::FolderGuard, work_slots::WorkSlots,
 };
 
 use super::{SessionActor, now, summary::SummaryStart};
@@ -60,8 +58,8 @@ pub(super) struct TurnChild {
     started: Instant,
     pub(super) drain_deadline: Option<Instant>,
     pub(super) stop: Option<StopOrigin>,
-    // Held until the end is recorded, unless the turn is parked.
-    _active: Arc<TurnActive>,
+    // Held until the end is recorded, unless the turn waits.
+    _slots: Arc<WorkSlots>,
 }
 
 /// What the turn's child returns.
@@ -145,7 +143,6 @@ impl SessionActor {
     fn runnable_turn(&self) -> Option<WorkItem> {
         let table = ResourceTable::new(ResourceCapacity {
             max_processes: 1,
-            max_model_per_profile: 1,
             session_active: 1,
         });
         let queue = self.session.queue();

@@ -234,6 +234,7 @@ impl App {
             Message::NewSession(m) => return self.new_session_update(m),
             Message::Folder(m) => return self.folder_update(m),
             Message::Defaults(m) => return self.defaults_update(m),
+            Message::ModelServer(m) => return self.model_server_update(m),
             Message::Environment(m) => return self.environment_update(m),
             Message::Files(m) => return self.files_update(m),
             Message::RuntimeStopped => {
@@ -242,6 +243,7 @@ impl App {
                 self.device_runtime_stopped();
                 self.wizard_runtime_stopped();
                 self.launch_runtime_stopped();
+                self.model_server_runtime_stopped();
                 self.environment_runtime_stopped();
                 self.files_missed();
                 self.live_update(Message::RuntimeStopped);

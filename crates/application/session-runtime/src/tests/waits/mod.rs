@@ -5,7 +5,10 @@
 )]
 use crate::prelude::*;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use agent::Effect;
 use serde_json::json;
@@ -21,8 +24,8 @@ use super::{
     approval::{approve, pending_approval},
     children::tool,
     fixtures::{
-        Act, DRAIN, Exit, Harness, SLOTS, WAIT, config, device, enqueue, events, exit_of, finished,
-        script_round, subscribe, text_round, tool_round,
+        Act, DRAIN, Exit, FakeTool, Harness, SLOTS, WAIT, config, device, enqueue, events, exit_of,
+        finished, script_round, subscribe, text_round, tool_round,
     },
     stop::stop,
     turn::timeout_shutdown,
@@ -44,7 +47,7 @@ async fn asking(
 }
 
 /// Takes every `session-active` permit, which needs the parked turn to have returned its own.
-async fn occupy(harness: &Harness) -> OwnedSemaphorePermit {
+pub(super) async fn occupy(harness: &Harness) -> OwnedSemaphorePermit {
     let slots = Arc::clone(&harness.resources.session_active);
     let all = u32::try_from(SLOTS).expect("small");
     timeout(WAIT, slots.acquire_many_owned(all))
@@ -145,6 +148,25 @@ async fn a_turn_keeps_its_permit_while_another_of_its_calls_works() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_crash_during_a_call_gives_the_permit_back() {
+    let gate = Act::Gate(Arc::new(Semaphore::new(0)));
+    let read = Arc::new(FakeTool::new("read", Effect::ReadWorkspace.into(), gate));
+    let scripts = vec![script_round("look", json!([["read", "{}"]]))];
+    let mut harness = Harness::new(scripts, config(|_| {})).await;
+    harness.with_tools(vec![Arc::<FakeTool>::clone(&read)]);
+    let (handle, _exit) = harness.start().await;
+    enqueue(&handle, "look").await;
+    let deadline = Instant::now() + WAIT;
+    while read.invoked.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the call never ran");
+        sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!harness.resources.all_released());
+    harness.crash().await;
+    harness.resources.released().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn standing_in_line_after_an_answer_costs_no_budget_and_starts_nothing() {
     let budget = Duration::from_millis(1500);
     let limits = config(|parts| {
@@ -193,12 +215,14 @@ async fn a_shutdown_and_a_crash_in_line_interrupt_the_turn_and_hold_nothing() {
             Box::pin(approved_in_line(config(|_| {}))).await;
         if crash {
             harness.crash().await;
+            drop(others);
+            harness.resources.released().await;
         } else {
             timeout_shutdown(&handle).await;
             exit_of(exit).await.expect("clean exit");
+            drop(others);
+            assert!(harness.resources.all_released());
         }
-        drop(others);
-        assert!(harness.resources.all_released(), "crash: {crash}");
         let (handle, _exit) = harness.start().await;
         let row = harness.item(item).await;
         assert_eq!(row.state().kind(), StateKind::Interrupted, "crash: {crash}");

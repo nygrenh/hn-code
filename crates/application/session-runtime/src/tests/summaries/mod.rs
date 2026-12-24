@@ -34,7 +34,7 @@ mod undo;
 pub(super) const SUMMARY: &str = "## Goal\nTidy.\n## What the user asked for\nTidying.\n## Decisions\nNone\n\
 ## State of the work\nHalf done.\n## Files\na.rs\n## Open steps\nThe rest.\n## Useful results\nNone";
 
-fn long_round(name: &str) -> Vec<Step> {
+pub(super) fn long_round(name: &str) -> Vec<Step> {
     text_round(&format!("{name} {}", "x".repeat(6_000)))
 }
 
@@ -56,7 +56,7 @@ async fn run(harness: &Harness, handle: &SessionHandle, text: &str) -> TurnId {
     turn_of(&events(handle).await, item).turn_id
 }
 
-async fn summarise(handle: &SessionHandle, focus: Option<&str>) -> ItemId {
+pub(super) async fn summarise(handle: &SessionHandle, focus: Option<&str>) -> ItemId {
     let focus = focus.map(|focus| SummaryFocus::new(focus).expect("fits"));
     let command = turn_lane(TurnPayload::Summarise { focus });
     try_submit(handle, command).await.expect("queued")

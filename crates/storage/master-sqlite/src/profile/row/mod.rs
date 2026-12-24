@@ -12,6 +12,7 @@ use id_base::ProfileId;
 use crate::{
     columns::{actor_from, bytes_from, int_from, time_from},
     error::corrupt,
+    server::address_from,
 };
 
 use super::ENTITY;
@@ -37,6 +38,7 @@ pub(super) struct ProfileRow {
     pub(super) reasoning_mode: String,
     pub(super) revision: i64,
     pub(super) secret_state: String,
+    pub(super) server_address: String,
     pub(super) temperature_milli: Option<i64>,
     pub(super) updated_at: i64,
     pub(super) updated_by_device: Option<Vec<u8>>,
@@ -133,7 +135,8 @@ impl ProfileRow {
             },
         };
         let profile_id = ProfileId::from_bytes(bytes_from(self.profile_id, ENTITY, "profile_id")?);
-        ModelProfile::from_parts(ModelProfileParts {
+        let server = address_from(&self.server_address, ENTITY, "server_address")?;
+        let profile = ModelProfile::from_parts(ModelProfileParts {
             profile_id,
             name: ProfileName::try_from(self.name).stored(ENTITY, "name")?,
             provider,
@@ -161,7 +164,12 @@ impl ProfileRow {
             revision: Revision::try_from(self.revision).stored(ENTITY, "revision")?,
             change_seq: ChangeSeq::try_from(self.change_seq).stored(ENTITY, "change_seq")?,
         })
-        .stored(ENTITY, "profile")
+        .stored(ENTITY, "profile")?;
+        if *profile.server() == server {
+            Ok(profile)
+        } else {
+            Err(corrupt(ENTITY, "server_address"))
+        }
     }
 }
 

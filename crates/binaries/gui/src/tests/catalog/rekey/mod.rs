@@ -35,6 +35,8 @@ fn profile(master: MasterId) -> ProfileView {
         provider: ProviderView::OpenAi,
         model: "gpt-test".into(),
         base_url: None,
+        server: client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: ProfileParams::default(),
         has_secret: false,
         revision: 1,

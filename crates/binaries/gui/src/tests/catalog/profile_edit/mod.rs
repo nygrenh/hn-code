@@ -28,6 +28,8 @@ fn listed(master: MasterId) -> ProfileView {
         provider: ProviderView::OpenRouter(Box::new(expected_routing())),
         model: "anthropic/claude-x".into(),
         base_url: Some("https://proxy.example/api".into()),
+        server: client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: expected_params(),
         has_secret: true,
         revision: 4,

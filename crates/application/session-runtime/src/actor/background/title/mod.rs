@@ -12,12 +12,16 @@ use futures_util::StreamExt;
 use runtime_base::CancellationToken;
 use session::{
     SessionDb,
-    re_exports::{BlockKind, Content, ProfileId, TurnId},
+    re_exports::{BlockKind, Content, ProfileId, SessionId, TurnId},
 };
-use tokio::time::{Instant, timeout, timeout_at};
-use work_queue::{FailureClass, ResourceRequest, Title};
+use tokio::time::timeout;
+use work_queue::{FailureClass, Title};
 
-use crate::{MasterResources, ModelResolver};
+use crate::{
+    MasterResources, ModelPurpose, ModelRequest, ModelResolver, ResolvedModel,
+    active_slot::{ActiveGuard, ActiveSlot},
+    work_slots::WorkSlots,
+};
 
 use super::MAX_TITLE_BYTES;
 
@@ -45,28 +49,31 @@ pub(in crate::actor) struct TitleJob {
     pub(in crate::actor) db: Arc<dyn SessionDb>,
     pub(in crate::actor) models: Arc<dyn ModelResolver>,
     pub(in crate::actor) resources: Arc<dyn MasterResources>,
+    pub(in crate::actor) active: ActiveSlot,
+    pub(in crate::actor) session: SessionId,
     pub(in crate::actor) default_profile: Option<ProfileId>,
     pub(in crate::actor) from_turn: TurnId,
     pub(in crate::actor) store_deadline: Duration,
-    pub(in crate::actor) resource_wait: Duration,
+    /// From the slot at the model server to the title.
     pub(in crate::actor) deadline: Duration,
 }
 
 impl TitleJob {
-    /// Runs within `deadline`; cancellation ends it at once with a failure the actor
-    /// replaces by `Stopped` for a Stop.
-    pub(in crate::actor) async fn run(self, cancel: CancellationToken) -> TitleReport {
-        let end = Instant::now() + self.deadline;
+    /// Waits for the model as long as the queue is, then asks it within `deadline`. Cancellation
+    /// ends the job at once with a failure the actor replaces by `Stopped` for a Stop.
+    pub(in crate::actor) async fn run(
+        self,
+        share: ActiveGuard,
+        cancel: CancellationToken,
+    ) -> TitleReport {
         tokio::select! {
             biased;
             () = cancel.cancelled() => TitleReport::Failed(FailureClass::Internal, "title job cancelled"),
-            report = timeout_at(end, self.title(&cancel)) => report.unwrap_or(
-                TitleReport::Failed(FailureClass::ProviderTimeout, "title generation timed out"),
-            ),
+            report = self.title(share, &cancel) => report,
         }
     }
 
-    async fn title(&self, cancel: &CancellationToken) -> TitleReport {
+    async fn title(&self, share: ActiveGuard, cancel: &CancellationToken) -> TitleReport {
         let Some(text) = self.turn_text().await else {
             return TitleReport::Failed(FailureClass::Internal, "the turn to title is unreadable");
         };
@@ -87,11 +94,30 @@ impl TitleJob {
                 );
             }
         };
-        let model = ResourceRequest::model(resolved.choice.profile_id);
-        let Ok(Ok(_permit)) = timeout(self.resource_wait, self.resources.acquire(model)).await
-        else {
-            return TitleReport::Failed(FailureClass::ResourceBusy, "the model stayed busy");
+        let server = resolved.server.clone();
+        let request = ModelRequest::of_session(server, self.session, ModelPurpose::Title);
+        let place = self.resources.model_place(request);
+        let slots = WorkSlots::new(self.active.clone(), share, place);
+        let Ok(()) = slots.next_request(&|_phase| {}).await else {
+            return TitleReport::Failed(
+                FailureClass::ResourceBusy,
+                "the master takes no model requests",
+            );
         };
+        timeout(self.deadline, self.ask(&resolved, text, cancel))
+            .await
+            .unwrap_or(TitleReport::Failed(
+                FailureClass::ProviderTimeout,
+                "title generation timed out",
+            ))
+    }
+
+    async fn ask(
+        &self,
+        resolved: &ResolvedModel,
+        text: String,
+        cancel: &CancellationToken,
+    ) -> TitleReport {
         let request = ChatRequest::try_new(ChatRequestParts {
             call: ModelCallRef::new(self.from_turn, 1),
             system: Some(TITLE_PROMPT.to_owned()),

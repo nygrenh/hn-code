@@ -110,6 +110,7 @@ async fn profile_names(
             | IntentReply::Sessions { .. }
             | IntentReply::SessionDetail(..)
             | IntentReply::SessionDefaults(..)
+            | IntentReply::ModelServer(..)
             | IntentReply::ProjectEnvironment(..)
             | IntentReply::EnvironmentSource(..)
             | IntentReply::MasterInfo(..)

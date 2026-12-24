@@ -398,6 +398,7 @@ fn status_and_progress_are_shown_as_received() {
     harness.push(
         sub,
         ServerBody::TurnProgress(TurnProgress {
+            ahead: None,
             turn_id: TURN,
             phase: TurnPhase::STREAMING,
             round: 2,
@@ -664,6 +665,7 @@ fn work_status_keeps_the_phase_timestamp_until_the_phase_or_round_changes() {
         harness.push(
             sub,
             ServerBody::TurnProgress(TurnProgress {
+                ahead: (phase == TurnPhase::QUEUED_FOR_MODEL).then_some(2),
                 turn_id: TURN,
                 phase,
                 round,
@@ -678,6 +680,10 @@ fn work_status_keeps_the_phase_timestamp_until_the_phase_or_round_changes() {
     assert_eq!(first.since.unix_millis(), 100);
     let next_round = send_progress(&mut harness, 300, TurnPhase::STREAMING, 2);
     assert_eq!(next_round.since.unix_millis(), 300);
+    let queued = send_progress(&mut harness, 350, TurnPhase::QUEUED_FOR_MODEL, 2);
+    assert_eq!(queued.ahead, Some(2));
+    let running = send_progress(&mut harness, 360, TurnPhase::STREAMING, 2);
+    assert_eq!(running.ahead, None);
     let unknown = send_progress(&mut harness, 400, TurnPhase::new(99), 2);
     assert_eq!(unknown.since.unix_millis(), 400);
     assert_eq!(

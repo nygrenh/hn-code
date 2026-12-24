@@ -95,7 +95,7 @@ proptest! {
                 resources: ResourceSet::new([wait_request(*request)]),
             })
             .collect();
-        let table = table_with(processes, 4, session_slots);
+        let table = table_with(processes, session_slots);
         let limits = LaneLimits { max_background_per_session: max_background };
         let schedule = select_runnable(&rows, &waits, &table, &limits);
 
@@ -169,7 +169,7 @@ proptest! {
         session_slots in 1_u32..2,
     ) {
         let mut queue = empty_queue();
-        let mut table = table_with(8, 4, session_slots);
+        let mut table = table_with(8, session_slots);
         let mut holdings: HashMap<ItemId, Holding> = HashMap::new();
         let mut enqueued: BTreeMap<Lane, Vec<ItemId>> = BTreeMap::new();
         let mut claimed: BTreeMap<Lane, Vec<ItemId>> = BTreeMap::new();

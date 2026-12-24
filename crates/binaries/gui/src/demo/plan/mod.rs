@@ -111,6 +111,7 @@ pub(crate) fn planned(
         Stage::Proposing => {
             if let Some(turn) = turns.first_mut() {
                 turn.state = TurnState::Running {
+                    ahead: None,
                     since: at(-3)?,
                     phase: None,
                     round: 1,

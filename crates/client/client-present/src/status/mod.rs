@@ -45,15 +45,22 @@ pub const fn item_state(state: ItemState) -> Wording {
     })
 }
 
-/// The current phase of a response.
-pub const fn turn_phase(phase: TurnPhase) -> Wording {
+/// The current phase of a response; `ahead` requests go to the model before it.
+pub fn turn_phase(phase: TurnPhase, ahead: Option<u32>) -> Wording {
+    if let (TurnPhase::QueuedForModel, Some(ahead @ 1..)) = (phase, ahead) {
+        return Wording {
+            headline: format!("Waiting for the model, {ahead} ahead").into(),
+            detail: None,
+            next: None,
+        };
+    }
     Wording::label(match phase {
-        TurnPhase::WaitingForModel => "Waiting for the model",
+        TurnPhase::WaitingForModel | TurnPhase::QueuedForModel => "Waiting for the model",
         TurnPhase::Streaming => "Writing a response",
         TurnPhase::RunningTool => "Using a tool",
         TurnPhase::AwaitingApproval => "Waiting for approval",
         TurnPhase::WaitingForWorkspace => "Waiting for the workspace",
-        TurnPhase::WaitingForResource => "Waiting for a shared resource",
+        TurnPhase::WaitingForResource => "Waiting for other sessions",
         TurnPhase::Stopping => "Stopping",
         TurnPhase::Unknown(_) => "Working",
     })
@@ -63,10 +70,12 @@ pub const fn turn_phase(phase: TurnPhase) -> Wording {
 /// so it can apply its own clock and timezone policy.
 pub fn work_status(work: WorkStatus, observed: &str) -> Wording {
     let label = if work.waiting_on.is_some() {
-        turn_phase(TurnPhase::AwaitingApproval)
+        turn_phase(TurnPhase::AwaitingApproval, None)
     } else {
-        work.phase
-            .map_or_else(|| Wording::label("Working"), turn_phase)
+        work.phase.map_or_else(
+            || Wording::label("Working"),
+            |phase| turn_phase(phase, work.ahead),
+        )
     };
     let time = if work.phase.is_some() {
         format!("Phase observed {observed}")

@@ -68,6 +68,8 @@ fn app(dark: bool) -> App {
         model: "qwen4-35b-a3b".into(),
         provider: ProviderView::OpenAi,
         base_url: None,
+        server: client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: ProfileParams::default(),
         has_secret: true,
         revision: 1,

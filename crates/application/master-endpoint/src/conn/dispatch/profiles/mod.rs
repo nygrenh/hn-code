@@ -4,8 +4,9 @@ use crate::prelude::*;
 use master_runtime::{LocalModelsStatus, ModelPageCursor};
 use protocol::{
     AddProfile, Kind, ListLocalModels, ListModels, LocalModelListStatus, LocalModelW, LocalModels,
-    MAX_MODEL_PAGE, ProbeLocalModels, ProbedLocalModels, ProfileList, ProfileRemoved,
-    ProfileUpdated, RemoveProfile, ServerBody, SetProfileSecret, UpdateProfile, WireError,
+    MAX_MODEL_PAGE, ModelServerInfo, ProbeLocalModels, ProbedLocalModels, ProfileList,
+    ProfileRemoved, ProfileUpdated, RemoveProfile, ServerBody, SetModelServer, SetProfileSecret,
+    UpdateProfile, WireError,
 };
 
 use super::{failed, fits, limit};
@@ -30,6 +31,13 @@ pub(super) async fn list(conn: &Conn) -> Result<ServerBody, WireError> {
             .map(|listing| outbound::profile_info(&listing.profile, listing.used_by_sessions))
             .collect(),
         title_profile: runtime.title_profile().await.map_err(&failed)?,
+        servers: runtime
+            .list_model_servers()
+            .await
+            .map_err(&failed)?
+            .into_iter()
+            .map(outbound::model_server)
+            .collect(),
     }))
 }
 
@@ -73,6 +81,19 @@ pub(super) async fn set_secret(
         .await
         .map_err(failed(conn, Kind::SET_PROFILE_SECRET))?;
     Ok(updated(&outcome.value, outcome.replayed))
+}
+
+pub(super) async fn set_server(conn: &Conn, body: SetModelServer) -> Result<ServerBody, WireError> {
+    let command = inbound::set_model_server(body)?;
+    let server = conn
+        .shared
+        .runtime
+        .set_model_server(command)
+        .await
+        .map_err(failed(conn, Kind::SET_MODEL_SERVER))?;
+    Ok(ServerBody::ModelServerInfo(ModelServerInfo {
+        server: outbound::model_server(server),
+    }))
 }
 
 pub(super) async fn remove(conn: &Conn, body: &RemoveProfile) -> Result<ServerBody, WireError> {

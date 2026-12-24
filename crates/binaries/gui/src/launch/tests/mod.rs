@@ -94,6 +94,8 @@ fn a_new_user_launch_runs_profile_project_defaults_session_in_order() {
         model: "qwen".into(),
         provider: ProviderView::OpenAi,
         base_url: None,
+        server: client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: ProfileParams::default(),
         has_secret: true,
         revision: 1,

@@ -5,13 +5,16 @@ use crate::prelude::*;
 use crate::ui::Spacing;
 
 use client_state::re_exports::MasterId;
-use client_state::view::{LocalModelListStatus, ProfileView, ProviderKind};
+use client_state::view::{LocalModelListStatus, ModelServerView, ProfileView, ProviderKind};
 use iced::Element;
 use iced::widget::{column, text};
 
 use crate::app::{App, LayerId, Message};
 use crate::icons::Icon;
-use crate::ui::{Action, ActionBar, ActionKind, ActionState, Ctx, EmptyState, Line, ListRow, Tip};
+use crate::model_servers::ServerMsg;
+use crate::ui::{
+    Action, ActionBar, ActionKind, ActionState, Ctx, EmptyState, Line, ListRow, Tip, section,
+};
 
 use super::super::ProfilesMsg;
 use super::msg;
@@ -123,6 +126,34 @@ fn profile_line<'a>(
     crate::app::layers::item_gate(body.into(), format!("profile:{master}:{id}"))
 }
 
+/// A model server with what it takes and the profiles that use it.
+fn server_line<'a>(
+    app: &'a App,
+    l: Ctx,
+    owner: LayerId,
+    master: MasterId,
+    server: &'a ModelServerView,
+    profiles: &'a [ProfileView],
+) -> Element<'a, Message> {
+    let open = ServerMsg::Open(owner, master, server.address.clone());
+    let change = app.sink.is_some().then(|| {
+        Action::new(
+            "Change",
+            ActionKind::Secondary,
+            ActionState::Enabled(Message::ModelServer(open)),
+        )
+    });
+    let users: Vec<_> = profiles
+        .iter()
+        .filter(|profile| profile.server == server.address)
+        .map(|profile| client_present::profile_name(&profile.name))
+        .collect();
+    let row = ListRow::new(l, server.address.as_str(), change)
+        .meta(client_present::model_server_settings(&server.settings))
+        .badge(format!("Used by {}", users.join(", ")));
+    crate::app::layers::item_gate(row.into(), format!("server:{master}:{}", server.address))
+}
+
 pub(super) fn list<'a>(app: &'a App, l: Ctx, owner: LayerId) -> Element<'a, Message> {
     let mut col = column![].spacing(l.space(Spacing::Sm));
     for master in &app.model.masters {
@@ -173,6 +204,15 @@ pub(super) fn list<'a>(app: &'a App, l: Ctx, owner: LayerId) -> Element<'a, Mess
             )
             .view(l, body),
         );
+        let servers = offer
+            .map(|offer| offer.servers.as_slice())
+            .unwrap_or_default();
+        if !servers.is_empty() {
+            let rows = servers
+                .iter()
+                .map(|server| server_line(app, l, owner, master.id, server, profiles));
+            col = col.push(section(l, "Model servers", column(rows)));
+        }
     }
     col.into()
 }

@@ -10,8 +10,9 @@ use std::sync::Arc;
 use observe_base::tracing::debug;
 use protocol::{
     ContextUsagePush, Corr, DeltaGap, EndReason, Follow, GapTarget, Kind, MAX_BODY, ResetReason,
-    ServerBody, SessionEvents, SessionStatusPush, SubHead, SubId, SubscribeSession, ToolArgsDelta,
-    ToolOutputDelta, TurnPhase, TurnProgress, WireBytes, WireCodec, WireEvent,
+    ServerBody, SessionEvents, SessionStatusPush, SubHead, SubId, SubscribeSession,
+    SummaryProgress, ToolArgsDelta, ToolOutputDelta, TurnPhase, TurnProgress, WireBytes, WireCodec,
+    WireEvent,
 };
 use session_runtime::{DeltaTarget, SubscriptionItem, re_exports::EncodedRecord};
 
@@ -203,31 +204,28 @@ impl Pump {
                 round,
                 phase,
             } => {
+                let (phase, ahead) = wire_phase(phase);
                 let progress = TurnProgress {
                     turn_id,
-                    phase: match phase {
-                        session_runtime::re_exports::TurnPhase::WaitingForModel => {
-                            TurnPhase::WAITING_FOR_MODEL
-                        }
-                        session_runtime::re_exports::TurnPhase::Streaming => TurnPhase::STREAMING,
-                        session_runtime::re_exports::TurnPhase::RunningTool => {
-                            TurnPhase::RUNNING_TOOL
-                        }
-                        session_runtime::re_exports::TurnPhase::AwaitingApproval => {
-                            TurnPhase::AWAITING_APPROVAL
-                        }
-                        session_runtime::re_exports::TurnPhase::WaitingForWorkspace => {
-                            TurnPhase::WAITING_FOR_WORKSPACE
-                        }
-                        session_runtime::re_exports::TurnPhase::WaitingForResource => {
-                            TurnPhase::WAITING_FOR_RESOURCE
-                        }
-                    },
+                    phase,
                     round: u16::try_from(round).unwrap_or(u16::MAX),
+                    ahead,
                 };
                 self.state(
                     StateKey::Progress(turn_id),
                     ServerBody::TurnProgress(progress),
+                )
+            }
+            SubscriptionItem::SummaryProgress { summary_id, phase } => {
+                let (phase, ahead) = wire_phase(phase);
+                let progress = SummaryProgress {
+                    summary_id,
+                    phase,
+                    ahead,
+                };
+                self.state(
+                    StateKey::SummaryProgress(summary_id),
+                    ServerBody::SummaryProgress(progress),
                 )
             }
             SubscriptionItem::DeltaGap {
@@ -403,4 +401,19 @@ fn estimate(codec: WireCodec, event: &WireEvent) -> usize {
         WireCodec::Postcard => record.saturating_add(48),
         WireCodec::Json => record.saturating_mul(4).div_ceil(3).saturating_add(200),
     }
+}
+
+/// The wire phase, and the requests before a queued one.
+const fn wire_phase(phase: session_runtime::re_exports::TurnPhase) -> (TurnPhase, Option<u32>) {
+    use session_runtime::re_exports::TurnPhase as Runtime;
+    let phase = match phase {
+        Runtime::QueuedForModel { ahead } => return (TurnPhase::QUEUED_FOR_MODEL, Some(ahead)),
+        Runtime::WaitingForModel => TurnPhase::WAITING_FOR_MODEL,
+        Runtime::Streaming => TurnPhase::STREAMING,
+        Runtime::RunningTool => TurnPhase::RUNNING_TOOL,
+        Runtime::AwaitingApproval => TurnPhase::AWAITING_APPROVAL,
+        Runtime::WaitingForWorkspace => TurnPhase::WAITING_FOR_WORKSPACE,
+        Runtime::WaitingForResource => TurnPhase::WAITING_FOR_RESOURCE,
+    };
+    (phase, None)
 }

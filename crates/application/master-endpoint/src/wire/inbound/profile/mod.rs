@@ -3,13 +3,15 @@
 use crate::prelude::*;
 
 use catalog::{
-    BaseUrl, ContextWindow, ModelName, ProfileName, ProfileParams, ProviderKind, ProviderSettings,
-    ReasoningBudgetTokens, ReasoningConfig, ReasoningEffort, ReasoningVisibility, WindowSource,
+    BaseUrl, ContextWindow, FirstTokenSecs, ModelName, ModelServerSettings, ProfileName,
+    ProfileParams, ProviderKind, ProviderSettings, QueueOrder, ReasoningBudgetTokens,
+    ReasoningConfig, ReasoningEffort, ReasoningVisibility, RequestsAtOnce, SetModelServer,
+    WindowSource,
 };
 use master_runtime::{AddProfile, UpdateProfile};
 use protocol::{
-    BaseUrlChoice, ContextWindowW, ProviderKindCode, ReasoningLevel, ReasoningModeCode,
-    ReasoningVisibilityCode, WindowSourceCode, WireError,
+    BaseUrlChoice, ContextWindowW, ProviderKindCode, QueueOrderCode, ReasoningLevel,
+    ReasoningModeCode, ReasoningVisibilityCode, WindowSourceCode, WireError,
 };
 
 use super::{check, revision};
@@ -48,6 +50,30 @@ pub(crate) fn add_profile(body: protocol::AddProfile) -> Result<AddProfile, Wire
             .transpose()?,
         params: profile_params(body.params)?,
         secret,
+    })
+}
+
+pub(crate) fn set_model_server(
+    body: protocol::SetModelServer,
+) -> Result<SetModelServer, WireError> {
+    let settings = body.server.settings;
+    Ok(SetModelServer {
+        address: body.server.address,
+        settings: ModelServerSettings {
+            requests_at_once: settings
+                .requests_at_once
+                .map(|requests| check("requests_at_once", RequestsAtOnce::try_from(requests)))
+                .transpose()?,
+            order: match settings.order {
+                QueueOrderCode::TO_END => QueueOrder::ToEnd,
+                QueueOrderCode::TAKE_TURNS => QueueOrder::TakeTurns,
+                _ => return Err(malformed_request("order")),
+            },
+            first_token: check(
+                "first_token_secs",
+                FirstTokenSecs::try_from(settings.first_token_secs),
+            )?,
+        },
     })
 }
 

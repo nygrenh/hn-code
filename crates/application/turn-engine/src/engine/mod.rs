@@ -40,6 +40,8 @@ pub struct TurnSpec {
     pub budget: ContextBudget,
     /// Deadlines and bounds.
     pub config: TurnConfig,
+    /// The model server's limit from a sent request to its first event.
+    pub first_event_max: Duration,
 }
 
 impl fmt::Debug for TurnSpec {
@@ -52,6 +54,7 @@ impl fmt::Debug for TurnSpec {
             .field("system_bytes", &self.system.as_ref().map(String::len))
             .field("budget", &self.budget)
             .field("config", &self.config)
+            .field("first_event_max", &self.first_event_max)
             .finish()
     }
 }
@@ -80,8 +83,8 @@ impl fmt::Debug for TurnPorts<'_> {
 
 /// Runs one claimed turn to its [`Outcome`]; the actor then commits the completion.
 ///
-/// Every failure is an outcome, so this cannot fail. Order per round: the steer
-/// boundary, the context read, `RoundStarted` acked, the provider stream, then each
+/// Every failure is an outcome, so this cannot fail. Order per round: the queue of
+/// the model server, the steer boundary, the context read, `RoundStarted` acked, the provider stream, then each
 /// model parent in order. Each script admits concurrent governed native children.
 /// Per child: registry and callable check, policy decision,
 /// `ToolCallRequested`, an approval wait if needed, `ToolCallStarted` acked before the
@@ -90,10 +93,10 @@ impl fmt::Debug for TurnPorts<'_> {
 ///
 /// # Deadlines
 ///
-/// Enforces `provider_first_event`, `provider_idle` and `provider_call_max` per round,
+/// Enforces `first_event_max`, then `provider_idle` and `provider_call_max` per round,
 /// each tool's deadline (its requested or default deadline, capped by
 /// `tool_deadline_max`) plus `tool_kill_grace`, `turn_active_budget` excluding
-/// approval waits. An approval wait holds no tool deadline.
+/// approval waits and the queue of the model server. An approval wait holds no tool deadline.
 /// Store, approval and resource waits are the port's.
 ///
 /// # Cancellation
@@ -180,6 +183,8 @@ impl<'a> Run<'a> {
     async fn drive(&mut self) -> Result<LoopEnd, Halt> {
         loop {
             let round = self.rounds.saturating_add(1);
+            // First, so that the request holds every message that came during the wait.
+            self.queue_for_model(round).await?;
             let delivered = self.guard(self.ports.port.deliver_steer(round)).await?;
             self.delivered.extend(delivered);
             let request = self.next_request(round).await?;
@@ -200,6 +205,22 @@ impl<'a> Run<'a> {
             }
             self.run_tools(round, ended.calls).await?;
         }
+    }
+
+    /// Waits for the model server; the time counts against nothing and only a Stop ends it.
+    async fn queue_for_model(&mut self, round: u32) -> Result<(), Halt> {
+        let joined = Instant::now();
+        let waited = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => Err(Halt::Stop),
+            waited = self.ports.port.wait_for_model(round) => {
+                waited.map_err(|error| Halt::from_error(error, &self.cancel))
+            }
+        };
+        let queued = joined.elapsed();
+        self.budget_deadline += queued;
+        self.paused += queued;
+        waited
     }
 
     async fn next_request(&mut self, round: u32) -> Result<ChatRequest, Halt> {

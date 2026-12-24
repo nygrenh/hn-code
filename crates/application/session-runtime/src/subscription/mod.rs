@@ -14,7 +14,7 @@ use std::{
 
 use session::{
     SessionDb,
-    re_exports::{BlockId, BlockKind, EncodedRecord, EventHash, ToolCallId, TurnId},
+    re_exports::{BlockId, BlockKind, EncodedRecord, EventHash, SummaryId, ToolCallId, TurnId},
 };
 use tokio::sync::{broadcast, watch};
 use turn_engine::TurnPhase;
@@ -143,6 +143,13 @@ pub enum SubscriptionItem {
         /// The phase.
         phase: TurnPhase,
     },
+    /// The running summary's phase.
+    SummaryProgress {
+        /// The run.
+        summary_id: SummaryId,
+        /// The phase.
+        phase: TurnPhase,
+    },
     /// Argument text of a call not yet requested durably.
     ToolArgs {
         /// The call its `ToolCallRequested` will carry.
@@ -198,6 +205,10 @@ impl fmt::Debug for SubscriptionItem {
             Self::Progress { round, phase, .. } => formatter
                 .debug_struct("Progress")
                 .field("round", round)
+                .field("phase", phase)
+                .finish_non_exhaustive(),
+            Self::SummaryProgress { phase, .. } => formatter
+                .debug_struct("SummaryProgress")
                 .field("phase", phase)
                 .finish_non_exhaustive(),
             Self::ToolArgs {

@@ -310,6 +310,21 @@ Routing flags apply only to `openrouter` profiles and are refused for `openai`. 
 
 `profiles ls` prints `id  name  kind/model  (key set|no key)`, plus the fallbacks of an OpenRouter profile. With `--json`, `ls`, `add` and `update` print each profile as `{"id", "name", "provider_kind", "model", "base_url", "context_window_tokens", "context_window_source", "max_output_tokens", "temperature_milli", "reasoning", "reasoning_budget_tokens", "reasoning_visibility", "openrouter", "has_secret", "revision"}`. `context_window_source` says where the window size came from: `user`, `catalogue` or `server`; both window fields are `null` when the size is unknown. `reasoning` is `default`, `off`, an effort or `budget`; `reasoning_visibility` is `shown` or `hidden`. `openrouter` is `null` for other kinds, else the routing settings: `fallback_models`, `order`, `only`, `ignore`, `allow_fallbacks`, `require_parameters`, `data_collection`, `zdr`, `quantizations`, `sort`, `sort_partition`, `max_prompt_usd_per_mtok`, `max_completion_usd_per_mtok`, `min_throughput_tps`, `max_latency_ms` (unset settings are `null` or empty).
 
+## Model servers
+
+```text
+hn-code servers ls
+hn-code servers set <address> [--requests-at-once <n> | --no-limit] [--order to-end|take-turns] [--first-token <seconds>]
+```
+
+Every profile sends its requests to a model server. All sessions and profiles that use the same server wait in one queue, also for summaries and titles. A server on your own computer or network gets one request at a time until you change it; a hosted service has no limit here.
+
+- `--requests-at-once`: how many requests the server gets at the same time. `--no-limit` removes the limit.
+- `--order to-end`: one response finishes before the next starts. While a tool runs long, others go ahead. `take-turns`: a response goes to the back of the queue after each step.
+- `--first-token`: how long a started request may take to the first word. Time in the queue does not count.
+
+`<address>` may be the profile's whole base URL. A new limit or order holds at once and never interrupts a running request; the time limit holds from the next response. With `--json` a server is `server`, `requests_at_once` (`null` for no limit), `order` (`to_end` or `take_turns`), `first_token_secs` and `profiles`.
+
 ## Models
 
 ```text
@@ -600,7 +615,7 @@ In the queue panel, `↑`/`k` and `↓`/`j` select an item, `K`/`J` move it up o
 
 The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|default` and `/model <profile name or id>|default`; `/mode` and `/model` apply to the next turn only. `/plan` is short for `/mode plan`. `/context` prints how much of the model's space is used and by what; the status line shows it as `space 41%`. When the oldest messages no longer fit and the model does not read them, both say so.
 
-`/summarise` lets the model summarise the older messages and read the summary instead of them; words after it say what the summary should pay attention to. While it is written the status line says so, and Esc or `/stop` stops it. A marker in the scrollback then says from where the model reads the summary. `/summary` prints the text and what the model still reads word for word. `/summary undo` lets the model read the older messages again, and `/summary redo` takes that back, until the next message is sent.
+`/summarise` lets the model summarise the older messages and read the summary instead of them; words after it say what the summary should pay attention to. While it is written or waits for the model the status line says so, and Esc or `/stop` stops it. A marker in the scrollback then says from where the model reads the summary. `/summary` prints the text and what the model still reads word for word. `/summary undo` lets the model read the older messages again, and `/summary redo` takes that back, until the next message is sent.
 
 `/files` lists the session's scratch folder, and `/files <path>` lists a folder in it or prints a file. A long folder or file is printed in parts: the last line says how much was shown, and `/more` prints the next part. They print into the scrollback, so the terminal's own scrolling and search work on them. When a plan names a file as `$HN_CODE_SCRATCH/<path>` or by its absolute path, the line below the plan gives the command that opens it.
 

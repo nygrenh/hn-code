@@ -14,5 +14,6 @@ mod openrouter_schema;
 mod profile;
 mod project;
 mod schema;
+mod server;
 mod session;
 mod support;

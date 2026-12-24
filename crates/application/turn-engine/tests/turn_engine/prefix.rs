@@ -463,7 +463,7 @@ impl Session {
         provider.caps = caps;
         let cancel = CancellationToken::new();
         let config = TurnConfig::default();
-        let written = draft.write(&provider, &config, &cancel);
+        let written = draft.write(&provider, &config, FIRST_EVENT_MAX, &cancel);
         let Ok(written) = written.await else { return };
         if written.method == SummaryMethod::Whole {
             let request = provider.requests().remove(0);

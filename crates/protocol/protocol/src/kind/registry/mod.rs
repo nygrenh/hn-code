@@ -119,6 +119,8 @@ kinds! {
     LOCAL_MODELS = 0x030E, "LocalModels", ServerToClient, RESP, None, Encoded;
     PROBE_LOCAL_MODELS = 0x030F, "ProbeLocalModels", ClientToServer, REQ, Some(Kind::PROBED_LOCAL_MODELS), Bounded;
     PROBED_LOCAL_MODELS = 0x0310, "ProbedLocalModels", ServerToClient, RESP, None, Encoded;
+    SET_MODEL_SERVER = 0x0311, "SetModelServer", ClientToServer, REQ, Some(Kind::MODEL_SERVER_INFO), Bounded;
+    MODEL_SERVER_INFO = 0x0312, "ModelServerInfo", ServerToClient, RESP, None, Bounded;
 
     ENQUEUE_TURN = 0x0401, "EnqueueTurn", ClientToServer, REQ, Some(Kind::ENQUEUED), Bounded;
     ENQUEUED = 0x0402, "Enqueued", ServerToClient, RESP, None, Bounded;
@@ -185,6 +187,7 @@ kinds! {
     TOOL_OUTPUT_DELTA = 0x0804, "ToolOutputDelta", ServerToClient, EPHEMERAL, None, Bounded;
     TURN_PROGRESS = 0x0805, "TurnProgress", ServerToClient, STATE, None, Bounded;
     DELTA_GAP = 0x0806, "DeltaGap", ServerToClient, CONTROL, None, Bounded;
+    SUMMARY_PROGRESS = 0x0807, "SummaryProgress", ServerToClient, STATE, None, Bounded;
 
     READ_BLOB = 0x0901, "ReadBlob", ClientToServer, REQ, Some(Kind::BLOB_CHUNK), Bounded;
     BLOB_CHUNK = 0x0902, "BlobChunk", ServerToClient, RESP, None, Bounded;

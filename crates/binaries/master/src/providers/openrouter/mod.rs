@@ -29,10 +29,10 @@ pub(crate) fn openrouter_config(
     key: &str,
 ) -> Result<OpenRouterConfig, Error> {
     let parts = profile.parts();
-    let mut config = OpenRouterConfig::try_new(key, parts.model.as_str()).map_err(refused)?;
-    if let Some(base_url) = &parts.base_url {
-        config = config.with_base_url(base_url.as_str()).map_err(refused)?;
-    }
+    // The address whose queue the requests join.
+    let mut config = OpenRouterConfig::try_new(key, parts.model.as_str())
+        .and_then(|config| config.with_base_url(profile.base_url()))
+        .map_err(refused)?;
     let fallbacks = settings
         .fallback_models()
         .as_slice()

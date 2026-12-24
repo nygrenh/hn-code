@@ -16,7 +16,7 @@ use std::{
 use tokio::sync::Notify;
 
 use exec::OutputStream;
-use session::re_exports::{BlockId, BlockKind, ToolCallId, TurnId};
+use session::re_exports::{BlockId, BlockKind, SummaryId, ToolCallId, TurnId};
 use tokio::sync::broadcast;
 use turn_engine::TurnPhase;
 
@@ -48,12 +48,8 @@ pub(crate) enum LiveMsg {
         seq: u32,
         text: String,
     },
-    /// The running turn's phase.
-    Progress {
-        turn: TurnId,
-        round: u32,
-        phase: TurnPhase,
-    },
+    /// The phase of the running turn or summary.
+    Progress(Progress),
     /// Argument text of a call not yet requested; `seq` is contiguous per call from 1.
     ToolArgs {
         tool_call: ToolCallId,
@@ -64,9 +60,24 @@ pub(crate) enum LiveMsg {
     Output(OutputChunk),
 }
 
-/// What a subscriber starts from: open blocks and running outputs.
+/// What holds the turn lane: a turn in a round, or a summary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProgressOf {
+    Turn(TurnId, u32),
+    Summary(SummaryId),
+}
+
+/// What the running turn or summary does now.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Progress {
+    pub(crate) of: ProgressOf,
+    pub(crate) phase: TurnPhase,
+}
+
+/// What a subscriber starts from: the current phase, open blocks and running outputs.
 #[derive(Debug, Default)]
 pub(crate) struct LiveSnapshot {
+    pub(crate) progress: Option<Progress>,
     pub(crate) blocks: Vec<BlockSnapshot>,
     pub(crate) outputs: Vec<OutputChunk>,
 }
@@ -84,6 +95,7 @@ struct Buffer {
 
 #[derive(Debug)]
 struct Inner {
+    progress: Option<Progress>,
     blocks: BTreeMap<BlockId, Buffer>,
     outputs: BTreeMap<SpoolKey, Output>,
     args: BTreeMap<ToolCallId, u32>,
@@ -103,6 +115,7 @@ impl Live {
         let (tx, _) = broadcast::channel(capacity);
         Self {
             inner: Mutex::new(Inner {
+                progress: None,
                 blocks: BTreeMap::new(),
                 outputs: BTreeMap::new(),
                 args: BTreeMap::new(),
@@ -201,6 +214,7 @@ impl Live {
     /// Drops the turn's buffers: the turn ended. Outputs of other keys stay.
     pub(crate) fn clear(&self, keep: Option<SpoolKey>) {
         let mut inner = self.lock();
+        inner.progress = None;
         inner.blocks.clear();
         inner.args.clear();
         inner.outputs.retain(|key, _| Some(*key) == keep);
@@ -237,13 +251,25 @@ impl Live {
         }
     }
 
-    /// Publishes the running turn's phase.
-    pub(crate) fn progress(&self, turn: TurnId, round: u32, phase: TurnPhase) {
-        let inner = self.lock();
-        let _no_receivers = inner.tx.send(LiveMsg::Progress { turn, round, phase });
+    /// Forgets the phase of a summary that ended.
+    pub(crate) fn end_progress(&self) {
+        self.lock().progress = None;
     }
 
-    /// Snapshots every open block and running output and subscribes, atomically.
+    /// Publishes the phase of the running turn or summary.
+    pub(crate) fn progress(&self, of: ProgressOf, phase: TurnPhase) {
+        let progress = Progress { of, phase };
+        let mut inner = self.lock();
+        inner.progress = Some(progress);
+        let _no_receivers = inner.tx.send(LiveMsg::Progress(progress));
+    }
+
+    /// Returns what the running turn or summary does now.
+    pub(crate) fn current_progress(&self) -> Option<Progress> {
+        self.lock().progress
+    }
+
+    /// Snapshots the phase, every open block and running output and subscribes, atomically.
     pub(crate) fn subscribe(&self) -> (LiveSnapshot, broadcast::Receiver<LiveMsg>) {
         let inner = self.lock();
         let blocks = inner
@@ -256,7 +282,12 @@ impl Live {
             .iter()
             .flat_map(|(key, output)| output.snapshot(key.as_tool_call(), MAX_DELTA_BYTES))
             .collect();
-        (LiveSnapshot { blocks, outputs }, inner.tx.subscribe())
+        let snapshot = LiveSnapshot {
+            progress: inner.progress,
+            blocks,
+            outputs,
+        };
+        (snapshot, inner.tx.subscribe())
     }
 
     /// Snapshots the running outputs among `calls`, for a gap resync.

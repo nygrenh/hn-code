@@ -23,8 +23,9 @@ pub(crate) use commands::{
     ProfilesCheck, ProfilesCommand, ProfilesUpdate, ProjectArg, ProjectsAdd, ProjectsCommand,
     ProjectsLs, ProjectsRename, ProviderArg, QueueArgs, QueueCancel, QueueCommand, QueueEdit,
     QueueLs, QueueMoveArgs, QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs, RoutingArgs,
-    ScriptsArgs, SendArgs, SessionsCommand, SessionsDelete, SessionsFiles, SessionsLs, SessionsNew,
-    SessionsRename, SessionsSearch, SessionsSummarise, SetupArgs, StopArgs, Switch, TitleCommand,
+    ScriptsArgs, SendArgs, ServersCommand, ServersSet, SessionsCommand, SessionsDelete,
+    SessionsFiles, SessionsLs, SessionsNew, SessionsRename, SessionsSearch, SessionsSummarise,
+    SetupArgs, StopArgs, Switch, TitleCommand,
 };
 
 mod commands;

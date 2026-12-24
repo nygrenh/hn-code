@@ -11,6 +11,7 @@ use crate::defaults::Defaults;
 use crate::environment::EnvironmentPage;
 use crate::files::FilesPage;
 use crate::folder_pick::FolderPicker;
+use crate::model_servers::ServerForm;
 use crate::new_session::NewSession;
 use crate::palette::PaletteState;
 use crate::profiles::ProfileForm;
@@ -51,6 +52,7 @@ pub(crate) enum Layer {
     FolderPicker(Box<FolderPicker>),
     NewSession(Box<NewSession>),
     Defaults(Box<Defaults>),
+    ModelServer(Box<ServerForm>),
     Environment(Box<EnvironmentPage>),
     Files(Box<FilesPage>),
     ConnectForm(Box<AddForm>),
@@ -564,6 +566,16 @@ surface!(
     [defaults_mut],
     set_defaults,
     take_defaults,
+    child
+);
+
+surface!(
+    ModelServer,
+    ServerForm,
+    [],
+    [model_server_mut],
+    set_model_server,
+    take_model_server,
     child
 );
 

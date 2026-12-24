@@ -258,6 +258,7 @@ pub fn client_bodies() -> Vec<ClientBody> {
             secret: Some(WriteOnlySecret::new(vec![0xFF; MAX_SECRET])),
         }
         .into(),
+        SetModelServer { server: server() }.into(),
         EnqueueTurn {
             session_id: sid(),
             idempotency_key: key(),

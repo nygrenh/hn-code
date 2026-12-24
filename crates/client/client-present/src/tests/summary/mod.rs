@@ -12,7 +12,7 @@ use client_state::view::{
     Actor, ContentView, ContextAnchor, ContextPlace, ContextRootView, ContextSeed, CostView,
     FailureClass, ItemKind, ItemState, KeptMessageView, LaneKind, MessageOrigin, Q, SessionView,
     SummaryCause, SummaryProblem, SummarySpent, SummaryState, SummaryView, TranscriptEntry,
-    UsageView, UserMessageView, WorkItemView,
+    TurnPhase, UsageView, UserMessageView, WorkItemView,
 };
 use id_base::{ContextRootId, SummaryId};
 use time_base::Timestamp;
@@ -153,7 +153,16 @@ fn a_marker_says_who_wrote_what_the_model_reads_and_what_stays() {
 
 #[test]
 fn a_run_that_wrote_nothing_says_that_nothing_was_removed_and_what_to_do() {
-    let running = run_marker(&run(SummaryState::Running));
+    let mut queued = run(SummaryState::Running {
+        phase: Some(TurnPhase::QueuedForModel),
+        ahead: Some(2),
+    });
+    queued.focus = None;
+    assert_eq!(
+        run_marker(&queued).lines,
+        ["Waiting for the model, 2 ahead"]
+    );
+    let running = run_marker(&run(SummaryState::STARTED));
     assert!(running.title.starts_with("Summarising"));
     assert_eq!(running.lines, ["With attention to: the parser"]);
     let class = SummaryProblem::Model(FailureClass::ProviderAuth);

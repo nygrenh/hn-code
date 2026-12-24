@@ -30,6 +30,7 @@ mod master;
 mod page;
 mod profile;
 mod project;
+mod server;
 mod session;
 mod store;
 

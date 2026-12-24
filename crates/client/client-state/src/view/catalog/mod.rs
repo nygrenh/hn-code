@@ -18,8 +18,8 @@ use super::session::{Actor, BlobRefView};
 use super::tool::DiffSummaryView;
 
 pub use profile::{
-    ContextWindow, ModelTarget, OpenRouterView, ProfileParams, ProfileView, ProviderView,
-    ReasoningChoice,
+    ContextWindow, ModelServerSettings, ModelServerView, ModelTarget, OpenRouterView,
+    ProfileParams, ProfileView, ProviderView, ReasoningChoice,
 };
 
 mod profile;

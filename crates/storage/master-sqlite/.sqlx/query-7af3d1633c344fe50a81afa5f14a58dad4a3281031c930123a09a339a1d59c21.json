@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT address, requests_at_once, queue_order, first_token_secs, revision\n             FROM model_servers\n             WHERE address IN (SELECT server_address FROM model_profiles) ORDER BY address",
+  "describe": {
+    "columns": [
+      {
+        "name": "address",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "address"
+          }
+        }
+      },
+      {
+        "name": "requests_at_once",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "requests_at_once"
+          }
+        }
+      },
+      {
+        "name": "queue_order",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "queue_order"
+          }
+        }
+      },
+      {
+        "name": "first_token_secs",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "first_token_secs"
+          }
+        }
+      },
+      {
+        "name": "revision",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "model_servers",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false, true, false, false, false]
+  },
+  "hash": "7af3d1633c344fe50a81afa5f14a58dad4a3281031c930123a09a339a1d59c21"
+}

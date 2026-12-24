@@ -1,7 +1,10 @@
 //! Model profiles and provider model catalogues.
 use crate::prelude::*;
 
-use catalog::{Actor, BaseUrl, ModelProfile, PageLimit, ProfileListing, ProviderKind};
+use catalog::{
+    Actor, BaseUrl, ModelProfile, ModelServer, PageLimit, ProfileListing, ProviderKind,
+    SetModelServer,
+};
 use id_base::{IdempotencyKey, ProfileId};
 use key_store::WriteOnlySecret;
 
@@ -119,6 +122,41 @@ impl MasterRuntime {
     /// Never panics.
     pub async fn list_profiles(&self, limit: PageLimit) -> Result<Vec<ProfileListing>, Error> {
         profiles::list_profiles(&self.shared, limit).await
+    }
+
+    /// Lists the model servers that profiles use, by address.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog`, `Timeout`.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn list_model_servers(&self) -> Result<Vec<ModelServer>, Error> {
+        profiles::list_model_servers(&self.shared).await
+    }
+
+    /// Replaces the settings of a model server; the last writer wins. Limit and order hold at
+    /// once for its queue, running requests go on, and the first-token limit holds from the
+    /// next turn.
+    ///
+    /// # Errors
+    ///
+    /// `Catalog` with `NotFound{ModelServer}` when no profile ever used the address, `Timeout`.
+    ///
+    /// # Cancellation
+    ///
+    /// One transaction. After a drop during its commit the settings may be stored; the queue
+    /// then takes them with the next turn.
+    ///
+    /// # Panics
+    ///
+    /// Never panics.
+    pub async fn set_model_server(&self, command: SetModelServer) -> Result<ModelServer, Error> {
+        let server = profiles::set_model_server(&self.shared, command).await?;
+        self.resources.models().configure(&server);
+        Ok(server)
     }
 
     /// Lists the live models at a saved profile's supported local endpoint.

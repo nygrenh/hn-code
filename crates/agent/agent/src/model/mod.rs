@@ -241,7 +241,7 @@ pub trait ModelProvider: Send + Sync {
     /// # Deadlines
     ///
     /// None are enforced here. The caller bounds each poll by
-    /// `provider_first_event` or `provider_idle`, and the whole round by
+    /// `first_event_max` or `provider_idle`, and the whole round by
     /// `provider_call_max`, and drops the stream on expiry.
     ///
     /// # Cancellation

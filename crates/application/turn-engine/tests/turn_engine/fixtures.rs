@@ -563,6 +563,8 @@ pub struct Steer {
 
 #[derive(Default)]
 pub struct PortState {
+    /// How long each round waits for its model.
+    pub model_wait: Duration,
     pub facts: Vec<TurnFact>,
     pub deltas: Vec<TurnDelta>,
     pub older: Vec<BranchTurn>,
@@ -877,6 +879,13 @@ impl TurnPort for FakePort {
         self
     }
 
+    fn wait_for_model(&self, _round: u32) -> BoxFuture<'_, Result<(), Error>> {
+        let wait = self.state.lock().expect("lock").model_wait;
+        Box::pin(async move {
+            tokio::time::sleep(wait).await;
+            Ok(())
+        })
+    }
     fn open_script(
         &self,
         _: ToolCallId,
@@ -1247,6 +1256,9 @@ pub fn config(change: impl FnOnce(&mut TurnConfigParts)) -> TurnConfig {
     TurnConfig::try_new(parts).expect("valid config")
 }
 
+/// The first-event limit of [`spec`].
+pub const FIRST_EVENT_MAX: Duration = Duration::from_secs(60);
+
 pub fn spec(mode: Mode, config: TurnConfig) -> TurnSpec {
     TurnSpec {
         session_id: SESSION,
@@ -1255,6 +1267,7 @@ pub fn spec(mode: Mode, config: TurnConfig) -> TurnSpec {
         system: Some("be brief".to_owned()),
         budget: ContextBudget::default(),
         config,
+        first_event_max: FIRST_EVENT_MAX,
     }
 }
 

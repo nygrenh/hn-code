@@ -1,11 +1,11 @@
 //! Model profiles: parameters, reasoning and per-provider settings.
 use crate::prelude::*;
 
-use id_base::ProfileId;
+use id_base::{ProfileId, ServerAddress};
 
 use super::super::codes::{
-    DataCollection, FallbackPolicy, ParameterPolicy, ProviderKind, Quantization, ReasoningLevel,
-    ReasoningVisibility, Retention, SortBy, SortPartition, WindowSource,
+    DataCollection, FallbackPolicy, ParameterPolicy, ProviderKind, Quantization, QueueOrder,
+    ReasoningLevel, ReasoningVisibility, Retention, SortBy, SortPartition, WindowSource,
 };
 use super::super::money::CostView;
 
@@ -32,6 +32,26 @@ pub struct ContextWindow {
     pub tokens: u32,
     /// Where the size came from.
     pub source: WindowSource,
+}
+
+/// What a model server takes and who goes next.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ModelServerSettings {
+    /// Requests at once, at least 1; `None` sets no limit.
+    pub requests_at_once: Option<u16>,
+    /// Order of the queue.
+    pub order: QueueOrder,
+    /// Seconds a started request may take to its first token.
+    pub first_token_secs: u32,
+}
+
+/// A model server; its requests wait in one queue, whichever profile they use.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelServerView {
+    /// Its address.
+    pub address: ServerAddress,
+    /// Its settings.
+    pub settings: ModelServerSettings,
 }
 
 /// The model a profile runs and the address that serves it.
@@ -177,6 +197,8 @@ pub struct ProfileView {
     pub model: String,
     /// Custom base URL.
     pub base_url: Option<String>,
+    /// Server that gets the requests.
+    pub server: ServerAddress,
     /// Parameters.
     pub params: ProfileParams,
     /// Whether a secret is stored.

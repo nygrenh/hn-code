@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO model_profiles (profile_id, name, provider_kind, model, base_url,\n                max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,\n                reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,\n                secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,\n                updated_by_device, updated_at, revision, change_seq, context_window_source,\n                server_address)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,\n                ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 24
+    },
+    "nullable": []
+  },
+  "hash": "2ffb274da50504478eeddff6d0905d6146bd8344f6b32fcb9d88c993f04a969b"
+}

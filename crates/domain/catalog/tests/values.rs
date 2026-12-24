@@ -189,10 +189,10 @@ fn base_url_requires_http_scheme_and_a_host() {
     }
     assert_invalid!(
         BaseUrl,
-        format!("https://{}", long(2041)).as_str(),
+        format!("https://h/{}", long(2039)).as_str(),
         "base_url"
     );
-    BaseUrl::try_from(format!("https://{}", long(2040))).expect("url at the upper bound");
+    BaseUrl::try_from(format!("https://h/{}", long(2038))).expect("url at the upper bound");
     BaseUrl::try_from("http://localhost:1234").expect("http url");
 }
 

@@ -16,6 +16,7 @@ use crate::{
     idempotency::record_write,
     master::{load as load_master, take_seq},
     page::list_count,
+    server::ensure_server,
 };
 
 use row::{ParamColumns, ProfileRow};
@@ -35,6 +36,7 @@ macro_rules! select_profiles {
                 reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,
                 secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,
                 updated_by_device, updated_at, revision, change_seq, context_window_source,
+                server_address,
                 (SELECT COUNT(*) FROM sessions
                    WHERE sessions.default_profile_id = model_profiles.profile_id)
                    AS "used_by_sessions!: i64"
@@ -63,7 +65,7 @@ impl SqliteMasterStore {
         record_write(&mut tx, &write).await?;
         let change_seq = take_seq(&mut tx).await?;
         // Rejects kind rules as Invalid before the row exists; dropping tx rolls back.
-        ModelProfile::from_parts(ModelProfileParts {
+        let profile = ModelProfile::from_parts(ModelProfileParts {
             profile_id: command.profile_id,
             name: command.name.clone(),
             provider: command.provider.clone(),
@@ -78,6 +80,7 @@ impl SqliteMasterStore {
             revision: Revision::MIN,
             change_seq,
         })?;
+        ensure_server(&mut tx, profile.server()).await?;
         let seq = change_seq.get();
         let by = ActorColumns::from(command.by);
         let at = command.at.unix_millis();
@@ -88,14 +91,16 @@ impl SqliteMasterStore {
         let provider_kind_arg = command.provider.kind().as_str();
         let model_arg = command.model.as_str();
         let base_url_arg = command.base_url.as_ref().map(BaseUrl::as_str);
+        let server_arg = profile.server().as_str();
         sqlx::query!(
             "INSERT INTO model_profiles (profile_id, name, provider_kind, model, base_url,
                 max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,
                 reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,
                 secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,
-                updated_by_device, updated_at, revision, change_seq, context_window_source)
+                updated_by_device, updated_at, revision, change_seq, context_window_source,
+                server_address)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                ?15, ?16, ?17, 1, ?18, ?19)",
+                ?15, ?16, ?17, 1, ?18, ?19, ?20)",
             profile_id_arg,
             name_arg,
             provider_kind_arg,
@@ -115,6 +120,7 @@ impl SqliteMasterStore {
             at,
             seq,
             params.context_window_source,
+            server_arg,
         )
         .execute(&mut *tx)
         .await
@@ -544,6 +550,7 @@ fn secret_columns(secret: &SecretState) -> (Option<&str>, &'static str) {
 }
 
 async fn store_changes(conn: &mut SqliteConnection, profile: &ModelProfile) -> StoreResult<()> {
+    ensure_server(conn, profile.server()).await?;
     let parts = profile.parts();
     let params = ParamColumns::from(parts.params);
     let (credential, secret_state) = secret_columns(&parts.secret);
@@ -555,13 +562,14 @@ async fn store_changes(conn: &mut SqliteConnection, profile: &ModelProfile) -> S
     let name_arg = parts.name.as_str();
     let model_arg = parts.model.as_str();
     let base_url_arg = parts.base_url.as_ref().map(BaseUrl::as_str);
+    let server_arg = profile.server().as_str();
     sqlx::query!(
         "UPDATE model_profiles SET name = ?2, model = ?3, base_url = ?4, max_output_tokens = ?5,
             context_window_tokens = ?6, temperature_milli = ?7, reasoning_mode = ?8,
             reasoning_effort = ?9, reasoning_budget = ?10, reasoning_hidden = ?11,
             credential_ref = ?12, secret_state = ?13, updated_by_kind = ?14,
             updated_by_device = ?15, updated_at = ?16, revision = ?17, change_seq = ?18,
-            context_window_source = ?19
+            context_window_source = ?19, server_address = ?20
          WHERE profile_id = ?1",
         profile_id_arg,
         name_arg,
@@ -582,6 +590,7 @@ async fn store_changes(conn: &mut SqliteConnection, profile: &ModelProfile) -> S
         revision,
         change_seq,
         params.context_window_source,
+        server_arg,
     )
     .execute(conn)
     .await

@@ -274,6 +274,7 @@ pub fn profile() -> ProfileInfo {
         provider_kind: ProviderKindCode::OPENROUTER,
         model: s(128),
         base_url: Some(s(512)),
+        server: address(),
         params: params(),
         openrouter: Some(openrouter()),
         has_secret: HasSecret::Yes,
@@ -282,6 +283,22 @@ pub fn profile() -> ProfileInfo {
         updated_by: actor(),
         updated_at_ms: ms(),
         ext: ext(),
+    }
+}
+
+/// The longest server address.
+pub fn address() -> ServerAddress {
+    ServerAddress::of_url(&format!("https://{}:65534", s(253))).expect("server address")
+}
+
+pub fn server() -> ModelServerW {
+    ModelServerW {
+        address: address(),
+        settings: ModelServerSettingsW {
+            requests_at_once: Some(u16::MAX),
+            order: QueueOrderCode::new(u16::MAX),
+            first_token_secs: u32::MAX,
+        },
     }
 }
 

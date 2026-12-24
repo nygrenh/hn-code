@@ -61,6 +61,8 @@ pub(crate) fn respond(corr: Corr, body: &ClientBody) -> Option<Vec<(Corr, SubId,
                 provider_kind: ProviderKindCode::OPENROUTER,
                 model: update.model.clone().unwrap_or_else(|| String::from("m")),
                 base_url: None,
+                server: protocol::re_exports::ServerAddress::of_url("http://localhost:1")
+                    .expect("server"),
                 params: update.params.unwrap_or_default(),
                 openrouter: Some(update.openrouter.clone().unwrap_or_default()),
                 has_secret: HasSecret::Yes,

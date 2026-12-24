@@ -314,6 +314,9 @@ impl MasterState {
             ServerBody::TurnProgress(progress) => {
                 changes.extend(model.apply_progress(&progress, ctx.clock.now().ok()));
             }
+            ServerBody::SummaryProgress(progress) => {
+                changes.extend(model.apply_summary_progress(&progress));
+            }
             ServerBody::ToolOutputDelta(delta) => match model.apply_tool_output(&delta) {
                 Ok(change) => changes.extend(change),
                 Err(UnknownCall(call)) => unknown_call = (!model.is_ahead(call)).then_some(call),

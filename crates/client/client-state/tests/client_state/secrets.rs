@@ -147,6 +147,8 @@ fn profile_info() -> ProfileInfo {
         provider_kind: ProviderKindCode::OPENAI,
         model: String::from("m"),
         base_url: None,
+        server: hn_code_client_state::re_exports::ServerAddress::of_url("http://localhost:1")
+            .expect("server"),
         params: ProfileParamsW::default(),
         openrouter: None,
         has_secret: HasSecret::Yes,

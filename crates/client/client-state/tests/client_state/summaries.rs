@@ -9,10 +9,10 @@ use event_records::{
 use hn_code_client_state::view::{
     ContentView, ContextAnchor, ContextChoice, ContextPlace, ContextSeed as Seed, CostView,
     FailureClass, IntegrityFault, Mutation, ProjectionState, RootStanding, SessionChange,
-    SessionView, SummaryCause, SummaryMark, SummaryProblem, SummaryState,
+    SessionView, SummaryCause, SummaryMark, SummaryProblem, SummaryState, TurnPhase,
 };
 use id_base::{ContextRootId, ItemId, MessageId, ProfileId, SummaryId, TurnId};
-use protocol::{ClientBody, ServerBody, SessionEvents, SubId};
+use protocol::{ClientBody, ServerBody, SessionEvents, SubId, SummaryProgress};
 
 use crate::common::{Chain, Harness, SESSION, master, qsession, session_changes, turn_started};
 
@@ -371,4 +371,52 @@ fn the_changes_are_sent_as_work_for_the_turn_lane() {
     });
     assert!(matches!(&sent.1, ClientBody::EnqueueSelectContextRoot(it)
         if it.item.turn_id == SECOND && it.item.context_root_id == Some(root(1))));
+}
+
+#[test]
+fn a_running_summary_shows_its_latest_phase_and_ignores_that_of_another_run() {
+    let mut script = Script::new();
+    script.send(started(1, None));
+    let mut report = |id, phase, ahead| {
+        let progress = SummaryProgress {
+            summary_id: run(id),
+            phase,
+            ahead,
+        };
+        let sub = script.sub;
+        script
+            .harness
+            .push(sub, ServerBody::SummaryProgress(progress));
+        script.view().summaries.runs[0].state.clone()
+    };
+    let queued = SummaryState::Running {
+        phase: Some(TurnPhase::QueuedForModel),
+        ahead: Some(2),
+    };
+    assert_eq!(
+        report(1, protocol::TurnPhase::QUEUED_FOR_MODEL, Some(2)),
+        queued
+    );
+    assert_eq!(
+        report(2, protocol::TurnPhase::WAITING_FOR_MODEL, None),
+        queued
+    );
+    let writes = SummaryState::Running {
+        phase: Some(TurnPhase::WaitingForModel),
+        ahead: None,
+    };
+    assert_eq!(
+        report(1, protocol::TurnPhase::WAITING_FOR_MODEL, None),
+        writes
+    );
+    script.send(created(1, None, 5));
+    let late = SummaryProgress {
+        summary_id: run(1),
+        phase: protocol::TurnPhase::WAITING_FOR_MODEL,
+        ahead: None,
+    };
+    script
+        .harness
+        .push(script.sub, ServerBody::SummaryProgress(late));
+    assert!(script.view().summaries.running().is_none());
 }

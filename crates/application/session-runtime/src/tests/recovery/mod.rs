@@ -29,6 +29,7 @@ async fn crash_after_claim_reopens_as_interrupted_without_rerunning() {
         .wait_item(item, |state| state == &ItemState::Running)
         .await;
     harness.crash().await;
+    harness.resources.released().await;
     // The crash may land before or after the first provider call.
     let calls = harness.provider.calls();
     let (handle, _exit) = harness.start().await;

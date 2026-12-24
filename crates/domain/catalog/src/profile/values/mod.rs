@@ -1,6 +1,8 @@
 //! Validated model-profile values.
 use crate::prelude::*;
 
+use id_base::ServerAddress;
+
 const CREDENTIAL_PREFIX: &str = "provider-";
 const PROFILE_ID_HEX_LEN: usize = 32;
 const CREDENTIAL_VERSION_HEX_LEN: usize = 16;
@@ -115,14 +117,12 @@ impl CredentialRef {
 }
 
 fn check_base_url(value: &str) -> Result<(), Error> {
-    let host = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"));
-    match host {
-        Some(host) if !host.is_empty() => Ok(()),
-        _ => Err(catalog_err!(
+    match ServerAddress::of_url(value) {
+        Ok(_address) => Ok(()),
+        Err(error) => Err(catalog_err!(
             Invalid { field: "base_url" },
-            "base url is not an http or https url"
+            "base url is not an http or https url with a host",
+            error
         )),
     }
 }

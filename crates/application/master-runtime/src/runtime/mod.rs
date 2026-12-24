@@ -157,17 +157,14 @@ impl MasterRuntime {
             invite_codes: InviteCodes::default(),
             readers: Default::default(),
         });
-        let resources = Arc::new(Resources::new(
-            parts.max_executing_sessions,
-            parts.model_calls_per_profile,
-        ));
+        let resources = Arc::new(Resources::new(parts.max_executing_sessions));
         let deletions = Arc::new(Deletions::default());
         let reconciled = startup::reconcile(&shared, &deletions).await?;
         let removed = startup::remove_orphan_secrets(&shared).await?;
         if removed > 0 {
             info!(removed, "orphan provider secrets removed");
         }
-        let models = Arc::new(Resolver::new(Arc::clone(&shared)));
+        let models = Arc::new(Resolver::new(Arc::clone(&shared), Arc::clone(&resources)));
         let catalogs = Catalogs::new(&shared.ports.catalogs, shared.config.catalog_timing());
         let (catalog_actor, catalog) = CatalogActor::new(Arc::clone(&shared));
         let mut catalog_owner = TaskOwner::new("catalog", NonZeroUsize::MIN);

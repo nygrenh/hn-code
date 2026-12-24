@@ -42,7 +42,7 @@ const MAX_STREAM_BYTES: usize = 512 * 1024 * 1024;
 /// # Deadlines
 ///
 /// The adapter sets no HTTP timeout, because a long reply is legitimate. The
-/// caller enforces `provider_first_event` and `provider_idle` around each poll
+/// caller enforces `first_event_max` and `provider_idle` around each poll
 /// and `provider_call_max` around the round, then drops the stream. Keep-alive
 /// comments produce no event, so they do not satisfy `provider_idle`.
 ///

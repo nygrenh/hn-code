@@ -29,7 +29,7 @@
 //! let item = ItemId::from_bytes([2; 16]);
 //! queue.apply([queue.enqueue(item, &command, by)?]);
 //!
-//! let table = ResourceTable::new(ResourceCapacity { max_processes: 8, max_model_per_profile: 4, session_active: 1 });
+//! let table = ResourceTable::new(ResourceCapacity { max_processes: 8, session_active: 1 });
 //! let schedule = queue.select_runnable(&[], &table, &LaneLimits::default());
 //! assert_eq!(schedule.runnable_items().collect::<Vec<_>>(), [item]);
 //! # Ok(())

@@ -41,6 +41,7 @@ mod fixture;
 mod handshake;
 mod heartbeat;
 mod lifecycle;
+mod model_servers;
 mod models;
 mod plans;
 mod profiles;

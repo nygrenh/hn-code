@@ -19,6 +19,7 @@ fn no_profiles(app: &mut crate::app::App) {
         Ok(IntentReply::Profiles {
             profiles: vec![],
             title_profile: None,
+            servers: Vec::new(),
         }),
     );
 }

@@ -183,11 +183,10 @@ CREATE TABLE stop_targets (
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE work_item_resources (
-  item_id      BLOB NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
-  resource     TEXT NOT NULL CHECK (resource IN ('folder','process','model','session_active')),
-  resource_key TEXT NOT NULL CHECK (length(resource_key) <= 64),
-  mode         TEXT NOT NULL CHECK (mode IN ('shared','exclusive','counted')),
-  PRIMARY KEY (item_id, resource, resource_key)
+  item_id  BLOB NOT NULL REFERENCES work_items(item_id) ON DELETE CASCADE,
+  resource TEXT NOT NULL CHECK (resource IN ('folder','process','session_active')),
+  mode     TEXT NOT NULL CHECK (mode IN ('shared','exclusive','counted')),
+  PRIMARY KEY (item_id, resource)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE queue_changes (

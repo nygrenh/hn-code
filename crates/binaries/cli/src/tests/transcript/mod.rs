@@ -62,6 +62,7 @@ pub(crate) fn finished(outcome: TurnOutcome) -> TurnState {
 
 pub(crate) fn running() -> TurnState {
     TurnState::Running {
+        ahead: None,
         since: epoch(),
         phase: None,
         round: 1,

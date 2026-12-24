@@ -143,6 +143,10 @@ view_code!(
     }
 );
 view_code!(
+    /// Who goes next at a model server.
+    QueueOrder { ToEnd = 1 => "to_end", TakeTurns = 2 => "take_turns" }
+);
+view_code!(
     /// What a running turn is doing.
     TurnPhase {
         WaitingForModel = 1 => "waiting_for_model",
@@ -150,8 +154,9 @@ view_code!(
         RunningTool = 3 => "running_tool",
         AwaitingApproval = 4 => "awaiting_approval",
         WaitingForWorkspace = 5 => "waiting_for_workspace",
-        WaitingForResource = 6 => "waiting_for_resource",
+        QueuedForModel = 6 => "queued_for_model",
         Stopping = 7 => "stopping",
+        WaitingForResource = 8 => "waiting_for_resource",
     }
 );
 view_code!(

@@ -611,6 +611,7 @@ fn catalog_entity(entity: CatalogEntity) -> NotFoundEntity {
         CatalogEntity::Device => NotFoundEntity::DEVICE,
         CatalogEntity::Invite => NotFoundEntity::INVITE,
         CatalogEntity::Profile => NotFoundEntity::PROFILE,
+        CatalogEntity::ModelServer => NotFoundEntity::MODEL_SERVER,
         CatalogEntity::Environment => NotFoundEntity::ENVIRONMENT,
         CatalogEntity::Master | CatalogEntity::Idempotency => NotFoundEntity::new(0),
     }

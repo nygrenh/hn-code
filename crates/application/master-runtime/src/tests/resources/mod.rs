@@ -2,7 +2,7 @@
 //! commands running in the project folder.
 use crate::prelude::*;
 
-use id_base::{ItemId, ProfileId, SessionId};
+use id_base::{ItemId, SessionId};
 use session_runtime::{EnqueueRequest, MasterResources};
 use tokio::time::timeout;
 use work_queue::{
@@ -13,28 +13,23 @@ use work_queue::{
 use super::fixtures::{Env, WAIT, create, key, register, shutdown, wait_for};
 use crate::resources::Resources;
 
-fn profile() -> ProfileId {
-    ProfileId::random().expect("entropy")
-}
-
 #[tokio::test]
 async fn closing_refuses_waiters_and_processes_are_never_a_master_resource() {
-    let resources = Resources::new(1, 1);
-    let one = profile();
+    let resources = Resources::new(1);
     let held = resources
-        .acquire(ResourceRequest::model(one))
+        .acquire(ResourceRequest::session_active())
         .await
         .expect("holder");
-    let waiter = resources.acquire(ResourceRequest::model(one));
+    let waiter = resources.acquire(ResourceRequest::session_active());
     resources.close();
     let refused = timeout(WAIT, waiter).await.expect("the waiter wakes");
     refused.expect_err("the waiter is refused");
     assert!(
         resources
-            .acquire(ResourceRequest::model(profile()))
+            .acquire(ResourceRequest::session_active())
             .await
             .is_err(),
-        "a semaphore created after close refuses too"
+        "a later request is refused too"
     );
     let process = ResourceRequest::new(Resource::Process, ResourceMode::Counted).expect("counted");
     let refused = resources.acquire(process).await.expect_err("not granted");

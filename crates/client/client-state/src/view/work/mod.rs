@@ -13,6 +13,8 @@ pub struct WorkStatus {
     pub turn: TurnId,
     /// Latest reported phase.
     pub phase: Option<TurnPhase>,
+    /// Requests before this one while it is queued for the model.
+    pub ahead: Option<u32>,
     /// Latest reported model round.
     pub round: u16,
     /// When this phase and round were first observed.
@@ -24,16 +26,20 @@ pub struct WorkStatus {
 impl WorkStatus {
     /// Finds the current running turn and its oldest unanswered approval.
     pub fn of(session: &SessionView) -> Option<Self> {
-        let (turn, phase, round, since) = session.turns.iter().rev().find_map(|turn| match turn
-            .state
-        {
-            TurnState::Running {
-                phase,
-                round,
-                since,
-            } => Some((turn, phase, round, since)),
-            TurnState::Finished(_) => None,
-        })?;
+        let (turn, phase, ahead, round, since) =
+            session
+                .turns
+                .iter()
+                .rev()
+                .find_map(|turn| match turn.state {
+                    TurnState::Running {
+                        phase,
+                        ahead,
+                        round,
+                        since,
+                    } => Some((turn, phase, ahead, round, since)),
+                    TurnState::Finished(_) => None,
+                })?;
         let waiting_on = session
             .pending_approvals()
             .find(|(owner, ..)| owner.id == turn.id)
@@ -41,6 +47,7 @@ impl WorkStatus {
         Some(Self {
             turn: turn.id,
             phase,
+            ahead,
             round,
             since,
             waiting_on,

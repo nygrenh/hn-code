@@ -38,7 +38,6 @@ pub(super) struct BackgroundJob {
     pub(super) stop: Option<StopOrigin>,
     /// The title when the job started; a rename meanwhile wins over the result.
     title_at_claim: Title,
-    _active: ActiveGuard,
 }
 
 /// Resolves with the job's report; `None` when it ended without one.
@@ -134,17 +133,18 @@ impl SessionActor {
             db: Arc::clone(&self.db),
             models: Arc::clone(&self.ports.models),
             resources: Arc::clone(&self.ports.resources),
+            active: self.active.clone(),
+            session: self.key.session_id,
             default_profile: self.session.state().policy().default_profile(),
             from_turn,
             store_deadline: parts.store_op_deadline,
-            resource_wait: parts.resource_wait_max,
             deadline: parts.title_deadline,
         };
         let (report_tx, report_rx) = oneshot::channel();
         let mut owner = TaskOwner::with_parent("background-job", NonZeroUsize::MIN, &self.token);
         owner
             .spawn("title", move |cancel| async move {
-                let report = job.run(cancel).await;
+                let report = job.run(share, cancel).await;
                 let _gone = report_tx.send(report);
                 Ok::<(), Infallible>(())
             })
@@ -154,7 +154,6 @@ impl SessionActor {
             owner,
             report: Some(report_rx),
             stop: None,
-            _active: share,
             title_at_claim: self.session.state().title().clone(),
         });
         Ok(())

@@ -2,15 +2,15 @@
 use crate::prelude::*;
 
 use base::BoxFuture;
-use id_base::InviteId;
+use id_base::{InviteId, ServerAddress};
 
 use crate::{
     ArchivedFilter, AttentionEntry, BootEpoch, CredentialRef, Device, FeedChange, FeedCursor,
     FeedPosition, FeedRead, IdempotencyRecord, IdempotencyRef, IdempotentWrite, IndexUpdate,
-    IndexUpdateOutcome, Invite, MasterMetadata, ModelProfile, NewInvite, NewMaster, Page,
-    PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project, ProjectEnvironment,
-    RepoPath, SessionAvailability, SessionDefaults, SessionFilter, SessionIndexEntry,
-    SessionPageCursor, Tombstone, TombstoneFloor, TombstoneRetention,
+    IndexUpdateOutcome, Invite, MasterMetadata, ModelProfile, ModelServer, NewInvite, NewMaster,
+    Page, PageLimit, PendingIdempotency, PendingResolution, ProfileListing, Project,
+    ProjectEnvironment, RepoPath, SessionAvailability, SessionDefaults, SessionFilter,
+    SessionIndexEntry, SessionPageCursor, Tombstone, TombstoneFloor, TombstoneRetention,
 };
 
 pub use commands::{
@@ -18,7 +18,7 @@ pub use commands::{
     BeginProfileCredentialReplacement, CancelInvite, ClearEnvironment, CreateSessionBegin,
     CreateSessionFinish, DeleteSessionBegin, DeleteSessionFinish, MasterProfileSelection,
     PublishProfileCredentialReplacement, RedeemInvite, RedeemOutcome, RegisterProject,
-    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SaveEnvironment,
+    RemoveProfile, RenameDevice, RetiredCredential, RevokeDevice, SaveEnvironment, SetModelServer,
     SetProfileCredential, TitleSearch, UnarchiveProject, UnarchiveSession, UpdateProfile,
     UpdateProject,
 };
@@ -640,6 +640,31 @@ pub trait MasterStore: Send + Sync {
     ///
     /// Only the common errors.
     fn list_profiles(&self, limit: PageLimit) -> BoxFuture<'_, Result<Vec<ProfileListing>, Error>>;
+
+    /// Reads a model server.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` on `ModelServer` when no profile ever used the address.
+    fn get_model_server(&self, address: ServerAddress)
+    -> BoxFuture<'_, Result<ModelServer, Error>>;
+
+    /// Lists the servers that profiles use, by address.
+    ///
+    /// # Errors
+    ///
+    /// Only the common errors.
+    fn list_model_servers(&self) -> BoxFuture<'_, Result<Vec<ModelServer>, Error>>;
+
+    /// Replaces the settings of a server and counts its revision up. Equal settings change nothing.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` on `ModelServer` when no profile ever used the address.
+    fn set_model_server(
+        &self,
+        command: SetModelServer,
+    ) -> BoxFuture<'_, Result<ModelServer, Error>>;
 
     /// Returns every referenced credential, so reconcile can delete orphan secrets.
     /// This read is deliberately unpaged: a truncated list would delete live secrets.

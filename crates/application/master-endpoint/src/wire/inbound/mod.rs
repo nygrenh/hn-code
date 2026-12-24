@@ -33,7 +33,8 @@ pub(crate) use environment::{activate_environment, capture_environment, configur
 pub(crate) use models::{MODEL_TOKEN_LEN, ModelsRequest, list_models};
 pub(crate) use plan::respond_plan;
 pub(crate) use profile::{
-    add_profile, probe_local_models, provider_kind, provider_secret, update_profile,
+    add_profile, probe_local_models, provider_kind, provider_secret, set_model_server,
+    update_profile,
 };
 pub(crate) use script::{approval_before, child_cursor, script_cursor};
 pub(crate) use work::{

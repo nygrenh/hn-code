@@ -5,45 +5,62 @@
 )]
 use crate::prelude::*;
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use runtime_base::CancellationToken;
 use session::{
     SummaryFailure, SummaryMethod,
     re_exports::{FailureMessage, Usage},
 };
-use tokio::time::timeout;
-use turn_engine::{SummaryDraft, SummaryError, TurnConfig};
-use work_queue::{FailureClass, ResourceRequest};
+use turn_engine::{SummaryDraft, SummaryError, TurnConfig, TurnPhase};
+use work_queue::FailureClass;
 
-use crate::{MasterResources, ResolvedModel};
+use crate::{
+    ResolvedModel,
+    live::{Live, ProgressOf},
+    work_slots::WorkSlots,
+};
 
 /// What the writer runs with; moved into its task.
 pub(super) struct Job {
     pub(super) draft: SummaryDraft,
     pub(super) model: ResolvedModel,
     pub(super) config: TurnConfig,
-    pub(super) resources: Arc<dyn MasterResources>,
-    pub(super) resource_wait: Duration,
+    pub(super) slots: Arc<WorkSlots>,
+    pub(super) live: Arc<Live>,
+    /// The run, for the phases this job reports.
+    pub(super) of: ProgressOf,
 }
 
 impl Job {
-    /// Waits at most `resource_wait` for the model; cancellation ends the wait or the open
-    /// request, and the failure is `Stopped`.
+    /// Waits for the model as long as the queue is and keeps it to the end of the summary.
+    /// Cancellation ends the wait or the open request, and the failure is `Stopped`.
     pub(super) async fn run(self, cancel: CancellationToken) -> super::Report {
-        let request = ResourceRequest::model(self.model.choice.profile_id);
-        let permit = tokio::select! {
+        let waits = |phase| self.live.progress(self.of, phase);
+        let granted = tokio::select! {
             biased;
-            () = cancel.cancelled() => return Err(unpaid(SummaryFailure::Stopped, None)),
-            permit = timeout(self.resource_wait, self.resources.acquire(request)) => permit,
+            () = cancel.cancelled() => Err(unpaid(SummaryFailure::Stopped, None)),
+            granted = self.slots.next_request(&waits) => granted.map_err(|_closed| {
+                let busy = SummaryFailure::Model(FailureClass::ResourceBusy);
+                unpaid(busy, Some("the master takes no model requests"))
+            }),
         };
-        let Ok(Ok(_permit)) = permit else {
-            let busy = SummaryFailure::Model(FailureClass::ResourceBusy);
-            return Err(unpaid(busy, Some("the model stayed busy")));
+        let report = match granted {
+            Ok(()) => {
+                waits(TurnPhase::WaitingForModel);
+                self.draft
+                    .write(
+                        &*self.model.provider,
+                        &self.config,
+                        self.model.first_event_max,
+                        &cancel,
+                    )
+                    .await
+            }
+            Err(unpaid) => Err(unpaid),
         };
-        self.draft
-            .write(&*self.model.provider, &self.config, &cancel)
-            .await
+        self.slots.leave_model();
+        report
     }
 }
 

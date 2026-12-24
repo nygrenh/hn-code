@@ -195,6 +195,7 @@ impl SessionModel {
             submitted_by: actor_view(header.actor()),
             started_at: header.occurred_at(),
             state: TurnState::Running {
+                ahead: None,
                 phase: None,
                 round: 0,
                 since: header.occurred_at(),

@@ -5,7 +5,10 @@
 )]
 use crate::prelude::*;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use agent::{Effect, EffectSet};
 use session::{
@@ -88,6 +91,14 @@ async fn two_responders_first_writer_wins_and_the_late_one_sees_the_outcome() {
         handle.status().current().status,
         session::SessionStatus::AwaitingApproval
     );
+    // A turn that waits for a person holds no place at the model server.
+    timeout(WAIT, async {
+        while harness.resources.given_up.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the place is given up");
     let first = timeout(WAIT, handle.respond_approval(approve(approval, device())))
         .await
         .expect("in time")

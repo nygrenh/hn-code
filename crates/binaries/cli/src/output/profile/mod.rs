@@ -57,6 +57,7 @@ pub(crate) fn profile(profile: &ProfileView) -> Value {
         "provider_kind": profile.provider.kind().wire_name(),
         "model": profile.model,
         "base_url": profile.base_url,
+        "server": profile.server.as_str(),
         "context_window_tokens": params.context_window.map(|window| window.tokens),
         "context_window_source": params.context_window.map(|window| window.source.wire_name()),
         "max_output_tokens": params.max_output_tokens,

@@ -311,6 +311,7 @@ impl Client {
             | Intent::ResolveConflict { .. } => None,
             Intent::ProbeLocalModels { .. }
             | Intent::SetSessionDefaults { .. }
+            | Intent::SetModelServer { .. }
             | Intent::ChangeEnvironment { .. } => None,
         };
         self.outcome(intent)
@@ -348,6 +349,7 @@ impl Client {
             | Intent::ResolveConflict { .. }) => other,
             other @ (Intent::ProbeLocalModels { .. }
             | Intent::SetSessionDefaults { .. }
+            | Intent::SetModelServer { .. }
             | Intent::ChangeEnvironment { .. }) => other,
         };
         debug!(?intent, "sending");

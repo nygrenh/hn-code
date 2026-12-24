@@ -95,7 +95,7 @@ pub(crate) fn summarised(
         latency_ms: 9_000,
     };
     let state = match stage {
-        Stage::Running => SummaryState::Running,
+        Stage::Running => SummaryState::STARTED,
         Stage::Failed(problem) => SummaryState::Failed {
             problem: *problem,
             message: None,

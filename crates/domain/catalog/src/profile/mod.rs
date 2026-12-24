@@ -2,6 +2,8 @@
 //! this module can hold one.
 use crate::prelude::*;
 
+use id_base::ServerAddress;
+
 use crate::{Precondition, Revision, UpdateProfile};
 
 pub use openrouter::{
@@ -82,6 +84,7 @@ pub struct ModelProfileParts {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelProfile {
     parts: ModelProfileParts,
+    server: ServerAddress,
 }
 
 /// What references a profile; each reference blocks removal.
@@ -111,8 +114,8 @@ impl ModelProfile {
     ///
     /// Returns [`ErrorKind::Corrupt`] when the credential reference names another
     /// profile's key; [`ErrorKind::Invalid`] on `reasoning` when the kind does not
-    /// support the reasoning settings, and on `fallback_models` when a fallback is
-    /// the primary model.
+    /// support the reasoning settings, on `fallback_models` when a fallback is the
+    /// primary model, and on `base_url` when it names no server.
     pub fn from_parts(parts: ModelProfileParts) -> Result<Self, Error> {
         if let SecretState::Set(credential) = &parts.secret
             && !credential.belongs_to(parts.profile_id)
@@ -126,7 +129,14 @@ impl ModelProfile {
             ));
         }
         rules::check_provider(&parts)?;
-        Ok(Self { parts })
+        let server = ServerAddress::of_url(base_url(&parts)).map_err(|error| {
+            catalog_err!(
+                Invalid { field: "base_url" },
+                "base url names no server",
+                error
+            )
+        })?;
+        Ok(Self { parts, server })
     }
 
     /// Applies `update`'s changes and revalidates. The caller checks the revision
@@ -177,6 +187,18 @@ impl ModelProfile {
         self.parts
     }
 
+    /// Returns the base URL requests go to: the profile's own or the usual one of its kind.
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        base_url(&self.parts)
+    }
+
+    /// Returns the model server that [`Self::base_url`] reaches.
+    #[must_use]
+    pub const fn server(&self) -> &ServerAddress {
+        &self.server
+    }
+
     /// Returns whether a secret is configured; the only secret fact clients see.
     #[must_use]
     pub const fn has_secret(&self) -> bool {
@@ -200,6 +222,13 @@ impl ModelProfile {
         }
         Ok(())
     }
+}
+
+fn base_url(parts: &ModelProfileParts) -> &str {
+    parts
+        .base_url
+        .as_ref()
+        .map_or(parts.provider.kind().usual_base_url(), BaseUrl::as_str)
 }
 
 impl ProfileUsage {

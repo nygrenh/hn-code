@@ -70,6 +70,12 @@ impl MasterState {
                 });
                 self.send_once(ctx, id, master, body);
             }
+            Intent::SetModelServer { master, server } => {
+                let body = ClientBody::SetModelServer(protocol::SetModelServer {
+                    server: crate::wire::intent_out::wire_server(server),
+                });
+                self.send_once(ctx, id, master, body);
+            }
             Intent::ChangeEnvironment { project, change } => {
                 let body = crate::wire::environment::change_body(*project.id(), change);
                 self.send_once(ctx, id, project.master(), body);

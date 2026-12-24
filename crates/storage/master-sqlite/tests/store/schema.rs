@@ -89,12 +89,22 @@ struct InviteRow {
 }
 
 #[derive(Clone)]
+struct ServerRow {
+    address: String,
+    requests: Option<i64>,
+    order: String,
+    first_token: i64,
+    revision: i64,
+}
+
+#[derive(Clone)]
 struct ProfileRow {
     id: Vec<u8>,
     name: String,
     provider: String,
     model: String,
     base_url: Option<String>,
+    server: String,
     max_output: Option<i64>,
     context_window: Option<i64>,
     window_source: Option<String>,
@@ -345,6 +355,34 @@ impl InviteRow {
     }
 }
 
+impl ServerRow {
+    fn base() -> Self {
+        Self {
+            address: "https://host.example".to_owned(),
+            requests: Some(1),
+            order: "to_end".to_owned(),
+            first_token: 60,
+            revision: 1,
+        }
+    }
+
+    async fn insert(&self, conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+        sqlx::query!(
+            "INSERT INTO model_servers (address, requests_at_once, queue_order, first_token_secs,
+                revision)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            self.address,
+            self.requests,
+            self.order,
+            self.first_token,
+            self.revision,
+        )
+        .execute(conn)
+        .await
+        .map(|_| ())
+    }
+}
+
 impl ProfileRow {
     fn base() -> Self {
         Self {
@@ -353,6 +391,7 @@ impl ProfileRow {
             provider: "openai".to_owned(),
             model: "gpt".to_owned(),
             base_url: None,
+            server: "https://api.openai.com".to_owned(),
             max_output: None,
             context_window: None,
             window_source: None,
@@ -376,13 +415,21 @@ impl ProfileRow {
 
     async fn insert(&self, conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
         sqlx::query!(
+            "INSERT OR IGNORE INTO model_servers (address, queue_order, first_token_secs, revision)
+             VALUES (?1, 'to_end', 60, 1)",
+            self.server,
+        )
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query!(
             "INSERT INTO model_profiles (profile_id, name, provider_kind, model, base_url,
                 max_output_tokens, context_window_tokens, temperature_milli, reasoning_mode,
                 reasoning_effort, reasoning_budget, reasoning_hidden, credential_ref,
                 secret_state, created_by_kind, created_by_device, created_at, updated_by_kind,
-                updated_by_device, updated_at, revision, change_seq, context_window_source)
+                updated_by_device, updated_at, revision, change_seq, context_window_source,
+                server_address)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                ?18, ?19, ?20, ?21, ?22, ?23)",
+                ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
             self.id,
             self.name,
             self.provider,
@@ -406,6 +453,7 @@ impl ProfileRow {
             self.revision,
             self.seq,
             self.window_source,
+            self.server,
         )
         .execute(conn)
         .await
@@ -746,6 +794,23 @@ async fn invite_checks_refuse_each_violation() {
         "time without used" => |row| row.used_at = Some(1),
         "device without used" => |row| row.used_device = Some(vec![1; 32]),
         "exhausted with attempts" => |row| row.state = "exhausted".to_owned(),
+    ]);
+}
+
+#[tokio::test]
+async fn model_server_checks_refuse_each_violation() {
+    let fixture = Fixture::empty().await;
+    let db = raw(&fixture).await;
+    assert_violations!(db, ServerRow::base(), [
+        "scheme" => |row| row.address = "ftp://host".to_owned(),
+        "no host" => |row| row.address = "https://".to_owned(),
+        "long address" => |row| row.address = format!("https://{}", "x".repeat(260)),
+        "requests below" => |row| row.requests = Some(0),
+        "requests above" => |row| row.requests = Some(65_536),
+        "order" => |row| row.order = "random".to_owned(),
+        "first token below" => |row| row.first_token = 0,
+        "first token above" => |row| row.first_token = 86_401,
+        "revision" => |row| row.revision = 0,
     ]);
 }
 

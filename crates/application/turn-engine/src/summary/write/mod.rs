@@ -1,6 +1,8 @@
 //! The run of a summary: whole, up to the anchor, or in parts.
 use crate::prelude::*;
 
+use std::time::Duration;
+
 use agent::{
     ChatMessage, ChatRequest, ChatRequestParts, MAX_CHAT_REQUEST_BYTES, ModelCallRef, ModelProvider,
 };
@@ -16,7 +18,7 @@ use crate::{ASSUMED_BYTES_PER_TOKEN, TurnConfig, engine::Halt};
 use super::{
     SummaryDraft, SummaryError, SummaryText,
     instruction::{Instruction, Unusable},
-    reply::{Spent, ask},
+    reply::{Limits, Spent, ask},
 };
 
 /// Most parts a conversation is read in.
@@ -39,9 +41,8 @@ impl From<Halt> for End {
 struct Writer<'a> {
     draft: &'a SummaryDraft,
     provider: &'a dyn ModelProvider,
-    config: &'a TurnConfig,
+    limits: Limits,
     cancel: &'a CancellationToken,
-    deadline: Instant,
     spent: Spent,
     method: SummaryMethod,
 }
@@ -56,21 +57,27 @@ impl SummaryDraft {
     ///
     /// # Deadlines and cancellation
     ///
-    /// Each request has the deadlines of a round, and all together `summary_max`. When `cancel`
+    /// Each request has the deadlines of a round, with `first_event_max` up to its first event,
+    /// and all together `summary_max` from this call. When `cancel`
     /// fires, the open request ends and the failure is `Stopped`. Nothing is stored here, so
     /// dropping the future only loses the answer.
     pub async fn write(
         &self,
         provider: &dyn ModelProvider,
         config: &TurnConfig,
+        first_event_max: Duration,
         cancel: &CancellationToken,
     ) -> Result<SummaryText, SummaryError> {
         let mut writer = Writer {
             draft: self,
             provider,
-            config,
+            limits: Limits {
+                first_event_max,
+                idle: config.parts().provider_idle,
+                call_max: config.parts().provider_call_max,
+                deadline: Instant::now() + config.parts().summary_max,
+            },
             cancel,
-            deadline: Instant::now() + config.parts().summary_max,
             spent: Spent::default(),
             method: SummaryMethod::Whole,
         };
@@ -208,8 +215,7 @@ impl Writer<'_> {
             let answer = ask(
                 self.provider,
                 request,
-                self.config.parts(),
-                self.deadline,
+                self.limits,
                 self.cancel,
                 &mut self.spent,
             )

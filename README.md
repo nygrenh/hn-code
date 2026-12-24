@@ -90,6 +90,7 @@ hn-code send --session <id> "fix the failing test" # queue a turn; --wait waits 
 hn-code approvals                                  # pending approvals of every session
 hn-code approve <session> <approval>
 hn-code defaults show                              # what new sessions start with
+hn-code servers ls                                 # model servers: requests at once and the queue
 hn-code follow --session <id>                      # print the transcript as it commits
 ```
 

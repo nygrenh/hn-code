@@ -90,7 +90,7 @@ fn run<'a>(
     let view = cx.plans.view;
     let runs = &view.summaries.runs;
     let button = match run.state {
-        SummaryState::Running => {
+        SummaryState::Running { .. } => {
             let press = ActionState::Enabled(CommandId::Stop.press());
             let stop = Action::new(client_present::summary_stop(), ActionKind::Secondary, press);
             Some(stop.icon(Icon::Square))

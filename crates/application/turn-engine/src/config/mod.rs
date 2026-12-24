@@ -14,21 +14,19 @@ const MAX_BUDGET_BYTES: usize = u32::MAX as usize >> 1;
 /// The unvalidated values of a [`TurnConfig`]; [`Default`] holds the S3-1 defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TurnConfigParts {
-    /// Request sent to first stream event.
-    pub provider_first_event: Duration,
     /// Gap between stream events.
     pub provider_idle: Duration,
-    /// One provider round.
+    /// One provider round after its first event.
     pub provider_call_max: Duration,
     /// Upper bound on any tool's declared deadline.
     pub tool_deadline_max: Duration,
     /// Time a tool gets past its deadline before its future is dropped.
     pub tool_kill_grace: Duration,
-    /// All requests of one summary together, beside the turn's own time.
+    /// All requests of one summary together, without the wait for the model.
     pub summary_max: Duration,
-    /// Turn time excluding approval waits.
+    /// Turn time excluding approval waits and the queue of the model server.
     pub turn_active_budget: Duration,
-    /// Wait for the folder, process or model; enforced behind the port.
+    /// Wait for the folder; enforced behind the port.
     pub resource_wait_max: Duration,
     /// From a Stop to the engine's return.
     pub stop_drain_deadline: Duration,
@@ -45,7 +43,6 @@ pub struct TurnConfigParts {
 impl Default for TurnConfigParts {
     fn default() -> Self {
         Self {
-            provider_first_event: Duration::from_secs(60),
             provider_idle: Duration::from_secs(120),
             provider_call_max: Duration::from_secs(15 * MINUTE),
             summary_max: Duration::from_secs(30 * MINUTE),
@@ -76,7 +73,6 @@ impl TurnConfig {
     /// below its largest single charge. No side effects.
     pub fn try_new(parts: TurnConfigParts) -> Result<Self, Error> {
         let deadlines = [
-            ("provider_first_event", parts.provider_first_event),
             ("provider_idle", parts.provider_idle),
             ("provider_call_max", parts.provider_call_max),
             ("summary_max", parts.summary_max),

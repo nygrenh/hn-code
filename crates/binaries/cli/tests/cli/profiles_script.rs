@@ -18,6 +18,11 @@ pub(crate) const ROUTED_REVISION: u32 = 2;
 /// Catalogue models in upstream order; pages hold at most two.
 pub(crate) const MODELS: [&str; 3] = ["openai/gpt-5", "anthropic/claude", "google/gemini"];
 
+/// The model server of every profile here.
+pub(crate) fn server() -> protocol::re_exports::ServerAddress {
+    protocol::re_exports::ServerAddress::of_url("http://localhost:1").expect("server")
+}
+
 fn profile(has_secret: bool) -> ProfileInfo {
     ProfileInfo {
         profile_id: PROFILE,
@@ -25,6 +30,7 @@ fn profile(has_secret: bool) -> ProfileInfo {
         provider_kind: ProviderKindCode::OPENAI,
         model: String::from("gpt"),
         base_url: None,
+        server: server(),
         params: ProfileParamsW::default(),
         openrouter: None,
         has_secret: if has_secret {
@@ -189,7 +195,15 @@ pub(crate) fn respond(shared: &Shared, corr: Corr, body: &ClientBody) -> Option<
         ClientBody::ListProfiles(_) => ServerBody::ProfileList(ProfileList {
             profiles: vec![profile(true), routed()],
             title_profile: None,
+            servers: vec![shared.server.lock().unwrap().clone()],
         }),
+        ClientBody::SetModelServer(set) => {
+            note(shared, Seen::SetServer(set.server.clone()));
+            shared.server.lock().unwrap().clone_from(&set.server);
+            ServerBody::ModelServerInfo(protocol::ModelServerInfo {
+                server: set.server.clone(),
+            })
+        }
         ClientBody::GetSessionDefaults(_) => {
             ServerBody::SessionDefaultsInfo(protocol::SessionDefaultsInfo {
                 defaults: *shared.defaults.lock().unwrap(),

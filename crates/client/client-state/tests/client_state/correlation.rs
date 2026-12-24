@@ -85,6 +85,7 @@ fn wrong_kind_for_corr_fails_the_ticket_table() {
             ServerBody::ProfileList(ProfileList {
                 profiles: Vec::new(),
                 title_profile: None,
+                servers: Vec::new(),
             }),
             "ProfileList",
         ),
@@ -324,6 +325,7 @@ fn a_matching_reply_completes_the_read() {
         ServerBody::ProfileList(ProfileList {
             profiles: Vec::new(),
             title_profile: None,
+            servers: Vec::new(),
         }),
     );
     assert_eq!(
@@ -331,6 +333,7 @@ fn a_matching_reply_completes_the_read() {
         [&IntentStatus::Completed(IntentReply::Profiles {
             profiles: Vec::new(),
             title_profile: None,
+            servers: Vec::new(),
         })]
     );
 }

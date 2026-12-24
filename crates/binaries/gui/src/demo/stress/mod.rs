@@ -115,6 +115,7 @@ fn exchange(n: u32, spec: Spec) -> Result<TurnView, Error> {
         }
         entries.push(block(n, BlockKind::Text, 2, open));
         let running = TurnState::Running {
+            ahead: None,
             phase: None,
             round: 1,
             since: at(-1)?,
