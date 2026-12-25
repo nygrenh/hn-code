@@ -20,5 +20,9 @@ sqlx = { workspace = true, features = [
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
+object = { version = "0.39.1", default-features = false, features = [
+  "elf",
+  "read_core",
+] }
 tempfile = { version = "3.27.0", default-features = false }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

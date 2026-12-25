@@ -2738,6 +2738,7 @@ name = "hn-code-storage-base"
 version = "0.1.0"
 dependencies = [
  "hn-code-error-base",
+ "object",
  "sqlx",
  "tempfile",
  "tokio",

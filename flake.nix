@@ -84,6 +84,7 @@
           cargoSource = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
+              ./.cargo/config.toml
               ./Cargo.lock
               ./Cargo.toml
               ./crates

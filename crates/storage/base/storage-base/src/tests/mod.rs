@@ -242,3 +242,22 @@ fn application_id_rejects_zero_and_keeps_other_values() {
     assert_eq!(ApplicationId::new(0), None);
     assert_eq!(ApplicationId::new(7).map(ApplicationId::get), Some(7));
 }
+
+/// SQLite cannot report this flag, so check which libc call the linked library imports.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn bundled_sqlite_commits_with_fdatasync() {
+    use object::{Object, ObjectSymbol};
+
+    let binary = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    let file = object::File::parse(&*binary).unwrap();
+    let imports = |name| {
+        file.dynamic_symbols()
+            .any(|symbol| symbol.is_undefined() && symbol.name() == Ok(name))
+    };
+    assert!(
+        !imports("fsync"),
+        "sqlite was built without the LIBSQLITE3_FLAGS of .cargo/config.toml"
+    );
+    assert!(imports("fdatasync"), "sqlite is not linked in");
+}
