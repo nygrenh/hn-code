@@ -8,7 +8,7 @@ use crate::{
 use agent::{ModelCallRef, ReplayFormat};
 use agent_http_base::{
     SseDecoder, read_bounded_body,
-    reqwest::{Client, Response, header, redirect},
+    reqwest::{Client, Response, header, redirect, retry},
     retry_after, until_cancelled,
 };
 use base::BoxStream;
@@ -85,10 +85,11 @@ impl fmt::Debug for OpenRouterProvider {
     }
 }
 
-/// Builds a client that never follows redirects.
+/// Builds a client that never follows redirects or repeats a request.
 pub(crate) fn build_client() -> Result<Client, Error> {
     Client::builder()
         .redirect(redirect::Policy::none())
+        .retry(retry::never())
         .build()
         .map_err(|error| agent_openrouter_err!(ClientBuild, "failed to build HTTP client", error))
 }

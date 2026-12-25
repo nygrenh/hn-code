@@ -17,7 +17,7 @@ use httpmock::{Method::GET, MockServer};
 use std::{error::Error as StdError, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, TcpSocket, TcpStream},
     task::JoinHandle,
     time::{Instant, timeout},
 };
@@ -133,11 +133,25 @@ async fn body_cut_by_the_peer_is_a_transport_error_with_source() {
     timeout(FIXTURE_TIMEOUT, server).await.unwrap().unwrap();
 }
 
+/// An address that refuses connections, its port taken while the streams live.
+async fn refusing_address() -> (std::net::SocketAddr, [TcpStream; 2]) {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socket = TcpSocket::new_v4().unwrap();
+    // Bound before connecting, so no other connect can share the port.
+    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let connect = socket.connect(peer.local_addr().unwrap());
+    let held = timeout(FIXTURE_TIMEOUT, connect).await.unwrap().unwrap();
+    let accepted = timeout(FIXTURE_TIMEOUT, peer.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    (held.local_addr().unwrap(), [held, accepted.0])
+}
+
 #[tokio::test]
 async fn connection_refused_is_a_transport_error_with_source() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    drop(listener);
+    let (address, _held) = refusing_address().await;
+    let url = format!("http://{address}/");
     let failure = timeout(FIXTURE_TIMEOUT, Client::new().get(url).send())
         .await
         .unwrap()

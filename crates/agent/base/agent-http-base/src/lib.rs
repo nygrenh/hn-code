@@ -34,7 +34,7 @@ pub use sse::{MAX_SSE_EVENT_BYTES, SseDecoder};
 /// Upstream `reqwest` items the adapters use; adding one is an API decision.
 pub mod reqwest {
     pub use ::reqwest::{
-        Client, Error, RequestBuilder, Response, StatusCode, Url, header, redirect,
+        Client, Error, RequestBuilder, Response, StatusCode, Url, header, redirect, retry,
     };
 }
 

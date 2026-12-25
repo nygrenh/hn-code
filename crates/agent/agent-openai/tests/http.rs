@@ -27,7 +27,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpSocket, TcpStream},
     time::timeout,
 };
 
@@ -442,11 +442,25 @@ async fn a_redirect_is_not_followed_and_is_an_invalid_response() {
     assert_eq!(mock.calls_async().await, 1);
 }
 
+/// An address that refuses connections, its port taken while the streams live.
+async fn refusing_address() -> (std::net::SocketAddr, [TcpStream; 2]) {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socket = TcpSocket::new_v4().unwrap();
+    // Bound before connecting, so no other connect can share the port.
+    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let connect = socket.connect(peer.local_addr().unwrap());
+    let held = timeout(FIXTURE_TIMEOUT, connect).await.unwrap().unwrap();
+    let accepted = timeout(FIXTURE_TIMEOUT, peer.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    (held.local_addr().unwrap(), [held, accepted.0])
+}
+
 #[tokio::test]
 async fn connection_failure_is_transport_and_keeps_its_source() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    let (address, _held) = refusing_address().await;
+    let base_url = format!("http://{address}");
     let mut items = run(&provider(base_url), request()).await;
     let error = items.remove(0).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Transport);
@@ -663,9 +677,8 @@ async fn errors_never_contain_the_key_or_provider_text() {
 
 #[tokio::test]
 async fn connection_errors_never_contain_the_key() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    let (address, _held) = refusing_address().await;
+    let base_url = format!("http://{address}");
     let mut items = run(&provider(base_url), request()).await;
     let error = items.remove(0).unwrap_err();
     assert!(!format!("{error} {error:?}").contains(SECRET));

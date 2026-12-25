@@ -30,11 +30,29 @@ fn identifies_tls_urls_only_by_the_tls_scheme() {
     assert!(!is_tls_url("ws://example.test/socket"));
 }
 
+/// An address that refuses connections, its port taken while the streams live.
+async fn refusing_address() -> (std::net::SocketAddr, [tokio::net::TcpStream; 2]) {
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("loopback");
+    let socket = tokio::net::TcpSocket::new_v4().expect("loopback");
+    // Bound before connecting, so no other connect can share the port.
+    socket.bind(([127, 0, 0, 1], 0).into()).expect("loopback");
+    let connect = socket.connect(peer.local_addr().expect("loopback"));
+    let held = tokio::time::timeout(Duration::from_secs(5), connect)
+        .await
+        .expect("deadline")
+        .expect("loopback");
+    let accepted = tokio::time::timeout(Duration::from_secs(5), peer.accept())
+        .await
+        .expect("deadline")
+        .expect("loopback");
+    (held.local_addr().expect("loopback"), [held, accepted.0])
+}
+
 #[tokio::test]
 async fn connect_to_a_closed_port_fails_with_connect_error() {
-    let server = ServerTransport::bind("127.0.0.1:0").await.expect("bind");
-    let address = server.local_addr().expect("local address");
-    drop(server);
+    let (address, _held) = refusing_address().await;
     let error = ClientTransport::connect_until(&format!("ws://{address}"), deadline())
         .await
         .unwrap_err();

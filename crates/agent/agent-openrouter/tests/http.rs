@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use std::{error::Error as StdError, io, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpSocket, TcpStream},
     time::timeout,
 };
 
@@ -289,11 +289,24 @@ async fn a_redirect_is_not_followed() {
     assert_eq!(target.calls_async().await, 0);
 }
 
+/// An address that refuses connections, its port taken while the streams live.
+async fn refusing_address() -> (std::net::SocketAddr, [TcpStream; 2]) {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socket = TcpSocket::new_v4().unwrap();
+    // Bound before connecting, so no other connect can share the port.
+    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let connect = socket.connect(peer.local_addr().unwrap());
+    let held = timeout(FIXTURE_TIMEOUT, connect).await.unwrap().unwrap();
+    let accepted = timeout(FIXTURE_TIMEOUT, peer.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    (held.local_addr().unwrap(), [held, accepted.0])
+}
+
 #[tokio::test]
 async fn connection_failure_is_transport_with_a_source() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
+    let (address, _held) = refusing_address().await;
     let provider = provider(&format!("http://{address}"));
     let items = collect(provider.stream(request(), CancellationToken::new())).await;
     let error = items.into_iter().next().unwrap().unwrap_err();

@@ -8,7 +8,7 @@ use crate::{
 use agent::ModelCallRef;
 use agent_http_base::{
     SseDecoder, read_bounded_body,
-    reqwest::{self, Client, RequestBuilder, Response, header, redirect},
+    reqwest::{self, Client, RequestBuilder, Response, header, redirect, retry},
     retry_after,
 };
 use base::{BoxFuture, BoxStream};
@@ -122,7 +122,10 @@ pub fn model_provider(config: OpenAiConfig) -> Result<Arc<dyn ModelProvider>, Er
 }
 
 fn http_client(loopback: bool) -> Result<Client, Error> {
-    let builder = Client::builder().redirect(redirect::Policy::none());
+    // A repeated request could be billed twice.
+    let builder = Client::builder()
+        .redirect(redirect::Policy::none())
+        .retry(retry::never());
     let builder = if loopback {
         builder.no_proxy()
     } else {
