@@ -4,11 +4,13 @@ use crate::prelude::*;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Instant;
 
-use client_present::PlanChoice;
-use client_state::re_exports::{ApprovalId, TurnId};
+use client_present::{ChoiceCard, ChoiceStep, PlanChoice};
+use client_state::re_exports::{ApprovalId, ItemId, SummaryChoiceId, TurnId};
 use client_state::view::{
     AllowRule, ApprovalDecision, ConflictResolution, Delivery, IntentId, QueueView, SessionView,
+    SummaryWriter,
 };
 use id_base::PlanId;
 use tokio::sync::{mpsc, oneshot};
@@ -27,6 +29,14 @@ pub(crate) struct PendingApproval {
     pub(crate) rule: Option<AllowRule>,
 }
 
+/// The question which model writes a summary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct QuestionShown {
+    pub(crate) card: ChoiceCard,
+    /// The device that answered it, when it is not this one.
+    pub(crate) other: Option<String>,
+}
+
 /// What the event loop tells the render thread.
 #[derive(Debug)]
 pub(crate) enum RenderMsg {
@@ -43,6 +53,8 @@ pub(crate) enum RenderMsg {
     Approval(Option<PendingApproval>),
     /// The plan to ask about, if any.
     Plan(Option<PlanRequest>),
+    /// The question which model writes a summary, if one waits.
+    Choice(Option<Box<QuestionShown>>),
     /// Moves the keys to the plan's question.
     FocusPlan,
     Status(Option<String>),
@@ -66,6 +78,8 @@ pub(crate) enum RenderMsg {
     Conflict(IntentId, String),
     /// The change no longer waits for an answer.
     ConflictSettled(IntentId),
+    /// The time of [`UiEvent::WakeAt`] came.
+    Wake,
 }
 
 /// What the render thread tells the event loop.
@@ -104,11 +118,22 @@ pub(crate) enum UiEvent {
         turn: TurnId,
         text: String,
     },
+    /// Chooses who writes the summary that `choice` asks about.
+    AnswerChoice {
+        choice: SummaryChoiceId,
+        writer: SummaryWriter,
+    },
+    /// Takes the request back that waits for an answer.
+    RemoveRequest(ItemId),
+    /// Reads again what each answer means.
+    RereadChoice,
     Resolve {
         intent: IntentId,
         resolution: ConflictResolution,
     },
     Notice(String),
+    /// Send [`RenderMsg::Wake`] then, so that a question shows that its keys count.
+    WakeAt(Instant),
     Stop,
     Quit,
 }
@@ -122,8 +147,12 @@ pub(crate) struct Shown {
     editing: Option<TurnId>,
     /// Conflicted changes waiting for an answer, oldest first.
     conflicts: VecDeque<(IntentId, String)>,
+    /// Asked in the same place while no conflict waits.
+    question: Option<Box<QuestionShown>>,
     /// Set by a suspend; the resize sent on resume clears it.
     suspended: bool,
+    /// A wake is on its way.
+    waking: bool,
 }
 
 /// Runs until `messages` closes or the user quits, then erases the live region.
@@ -159,6 +188,14 @@ pub(crate) fn render_loop<B: TerminalBackend>(
         }
         if !shown.suspended {
             draw(&mut terminal, &shown)?;
+        }
+        if !shown.waking
+            && let Some(at) = terminal.opens_at()
+        {
+            shown.waking = true;
+            match events.blocking_send(UiEvent::WakeAt(at)) {
+                Ok(()) | Err(_) => {}
+            }
         }
     }
     finish(terminal)
@@ -225,18 +262,78 @@ fn plan_event<B: TerminalBackend>(
     }
 }
 
-/// Shows the oldest waiting conflict, or none.
-fn show_conflict<B: TerminalBackend>(terminal: &mut InlineTerminal<B>, shown: &Shown) {
-    let prompt = shown.conflicts.front().map(|(_, text)| {
+/// Shows the oldest waiting conflict, else the question which model writes a summary.
+fn show_choice<B: TerminalBackend>(terminal: &mut InlineTerminal<B>, shown: &Shown) {
+    let conflict = shown.conflicts.front().map(|(_, text)| {
         ChoicePrompt::new(text)
             .with_choice('r', "rebase on the current item")
             .with_choice('d', "discard the change")
     });
-    terminal.set_choice(prompt);
+    let question = || shown.question.as_deref().map(question_prompt);
+    terminal.set_choice(conflict.or_else(question));
 }
 
-/// Where keys go: the approval prompt, then a conflict, then a plan the user moved to, then
-/// the calls panel, then a focused queue panel, then the composer.
+const fn writer_key(writer: SummaryWriter) -> char {
+    match writer {
+        SummaryWriter::Old => 'o',
+        SummaryWriter::New | SummaryWriter::Unknown(_) => 'n',
+    }
+}
+
+/// The question with a key for everything that can be done about it now.
+pub(crate) fn question_prompt(shown: &QuestionShown) -> ChoicePrompt {
+    let QuestionShown { card, other } = shown;
+    let detail = crate::output::choice_text(card, other.as_deref());
+    let mut prompt = ChoicePrompt::new(&card.title()).with_detail(&detail.join("\n"));
+    for answer in card.answers().iter().filter(|answer| answer.usable) {
+        prompt = prompt.with_choice(writer_key(answer.writer), &answer.label);
+    }
+    if card.removable() {
+        prompt = prompt.with_choice('d', &lower(client_present::choice_remove()));
+    }
+    if card.rereadable() {
+        prompt = prompt.with_choice('r', &lower(client_present::choice_reread()));
+    }
+    prompt
+}
+
+fn lower(label: &str) -> String {
+    client_present::Case::Lower.apply(label)
+}
+
+/// What `key` does about the question; an answer cannot be given twice.
+fn question_event<B: TerminalBackend>(
+    terminal: &mut InlineTerminal<B>,
+    shown: &mut Shown,
+    key: char,
+) -> Option<UiEvent> {
+    let card = &mut shown.question.as_mut()?.card;
+    let event = match key {
+        'd' => UiEvent::RemoveRequest(card.question.as_ref()?.item),
+        'r' => UiEvent::RereadChoice,
+        _ => {
+            let writers = [SummaryWriter::Old, SummaryWriter::New];
+            let writer = writers
+                .into_iter()
+                .find(|writer| writer_key(*writer) == key)?;
+            UiEvent::AnswerChoice {
+                choice: card.id,
+                writer: card.usable(writer)?.writer,
+            }
+        }
+    };
+    // Until the event loop knows more.
+    match key {
+        'r' => card.step = ChoiceStep::Reading,
+        'd' => card.removing(),
+        _ => card.answering(),
+    }
+    show_choice(terminal, shown);
+    Some(event)
+}
+
+/// Where keys go: the approval prompt, then a conflict, then a panel the user opened, then the
+/// question which model writes a summary, then a plan the user moved to, then the composer.
 fn on_key<B: TerminalBackend>(
     terminal: &mut InlineTerminal<B>,
     shown: &mut Shown,
@@ -246,13 +343,17 @@ fn on_key<B: TerminalBackend>(
         let action = terminal.prompt_key(PromptKey::Key(key));
         return answer(shown, action);
     }
-    if let Some(choice) = terminal.choice() {
-        let resolution = match choice.apply(&key)? {
+    let panel = terminal.calls().is_some() || queue_focused(terminal);
+    if terminal.choice().is_some() && (!shown.conflicts.is_empty() || !panel) {
+        let picked = terminal.choice_key(&key)?;
+        let Some((intent, _)) = shown.conflicts.pop_front() else {
+            return question_event(terminal, shown, picked);
+        };
+        let resolution = match picked {
             'r' => ConflictResolution::Rebase,
             _ => ConflictResolution::Discard,
         };
-        let (intent, _) = shown.conflicts.pop_front()?;
-        show_conflict(terminal, shown);
+        show_choice(terminal, shown);
         return Some(UiEvent::Resolve { intent, resolution });
     }
     if planning(terminal) {
@@ -302,7 +403,12 @@ pub(crate) fn apply<B: TerminalBackend>(
             let action = terminal.plan_key(PromptKey::Key(ComposerKey::Submit));
             plan_event(terminal, action)
         }
-        RenderMsg::Submit(_) if terminal.choice().is_some() || calls || panel_focused => None,
+        RenderMsg::Submit(_) if calls || panel_focused => None,
+        RenderMsg::Submit(_) if terminal.choice().is_some() => {
+            // Enter picks nothing, but the keyboard is not quiet.
+            terminal.choice_key(&ComposerKey::Submit);
+            None
+        }
         RenderMsg::Submit(delivery) => match terminal.composer_mut().apply(ComposerKey::Submit) {
             ComposerAction::Submitted(text) => Some(match shown.editing.take() {
                 Some(turn) => UiEvent::EditResend { turn, text },
@@ -382,17 +488,24 @@ pub(crate) fn apply<B: TerminalBackend>(
             {
                 shown.conflicts.push_back((intent, text));
             }
-            show_conflict(terminal, shown);
+            show_choice(terminal, shown);
             None
         }
         RenderMsg::ConflictSettled(intent) => {
             shown.conflicts.retain(|(waiting, _)| *waiting != intent);
-            show_conflict(terminal, shown);
+            show_choice(terminal, shown);
             None
         }
         RenderMsg::Approval(approval) => {
             terminal.set_approval(approval.as_ref().map(|pending| pending.request.clone()));
             shown.approval = approval;
+            None
+        }
+        RenderMsg::Choice(question) => {
+            if shown.question != question {
+                shown.question = question;
+                show_choice(terminal, shown);
+            }
             None
         }
         RenderMsg::Plan(request) => {
@@ -418,6 +531,10 @@ pub(crate) fn apply<B: TerminalBackend>(
         RenderMsg::Eof => None,
         RenderMsg::View(next) => {
             shown.view = next;
+            None
+        }
+        RenderMsg::Wake => {
+            shown.waking = false;
             None
         }
         RenderMsg::Status(status) => {

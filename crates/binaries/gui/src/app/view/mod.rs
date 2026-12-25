@@ -107,7 +107,9 @@ impl App {
             Pane::Activity => {
                 let approvals = approvals::count(&self.model);
                 let plans = crate::plans::count(&self.model);
-                (approvals + plans, approvals::waiting_text(approvals, plans))
+                let choices = crate::choices::count(&self.model);
+                let text = approvals::waiting_text(approvals, plans, choices);
+                (approvals + plans + choices, text)
             }
             Pane::Queue => {
                 let n = queue::attention(self.model.queue(self.active?)?);

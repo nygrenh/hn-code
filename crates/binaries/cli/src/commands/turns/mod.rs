@@ -5,7 +5,7 @@ use std::io::Read;
 
 use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
-use client_state::re_exports::{ProfileId, SessionId};
+use client_state::re_exports::{ProfileId, SessionId, SummaryChoiceId};
 use client_state::view::{
     BlockKind, BlockState, ClientEvent, ContentView, Delivery, DeltaPreference, FailureClass,
     FollowMode, Intent, IntentReply, Mutation, Q, ReadRequest, SessionView, StopRequest, SyncState,
@@ -13,6 +13,7 @@ use client_state::view::{
 };
 use serde_json::json;
 
+use super::choices::{meet, met};
 use super::{connect, resolve_session, unexpected};
 use crate::args::{FollowArgs, SendArgs, StopArgs};
 use crate::client::{Client, blocking};
@@ -69,7 +70,7 @@ async fn send_on(
 }
 
 /// Queues a turn-creating change; with `wait`, prints the new turn as it
-/// commits and exits with its outcome. The session must already be open when
+/// commits and exits with its outcome, or prints the question it waits for. The session must already be open when
 /// `wait` is set.
 ///
 /// # Errors
@@ -97,23 +98,40 @@ pub(crate) async fn enqueue_turn(
     }
     let item_id = *item.id.id();
     let mut sink = PlainSink::new();
-    let (finish, turn, profile) = client
-        .watch_session(session, |view| {
-            let own = only_item(view, item_id);
-            if !json {
-                for line in sink.lines(Some(&own)) {
-                    output::line(&line)?;
+    let mut known = None;
+    let (finish, turn, profile) = loop {
+        let watched = client
+            .watch_session(session, |view| {
+                let own = only_item(view, item_id);
+                if !json {
+                    for line in sink.lines(Some(&own)) {
+                        output::line(&line)?;
+                    }
                 }
+                let ended = finished_turn(view, item_id).map(|(turn, finish)| {
+                    Watched::Ended((
+                        finish.clone(),
+                        turn_json(view, (turn, finish), &reply_text(&own)),
+                        turn.profile,
+                    ))
+                });
+                Ok(ended.or_else(|| met(view, known).map(Watched::Asked)))
+            })
+            .await?;
+        match watched {
+            Watched::Ended(ended) => break ended,
+            Watched::Asked(choice) => {
+                let mut fields = summary.clone();
+                if let Some(fields) = fields.as_object_mut() {
+                    fields.insert(String::from("turn"), serde_json::Value::Null);
+                }
+                if meet(client, session, choice, json.then_some(fields)).await? {
+                    return Ok(Exit::ChoiceNeeded);
+                }
+                known = Some(choice);
             }
-            Ok(finished_turn(view, item_id).map(|(turn, finish)| {
-                (
-                    finish.clone(),
-                    turn_json(view, (turn, finish), &reply_text(&own)),
-                    turn.profile,
-                )
-            }))
-        })
-        .await?;
+        }
+    };
     if json {
         output::json_line(&json!({
             "item": summary.get("item"),
@@ -126,6 +144,13 @@ pub(crate) async fn enqueue_turn(
         output::note(&auth_hint(name.as_deref()))?;
     }
     Ok(Exit::of_turn(finish.outcome))
+}
+
+/// What a waiting command saw first.
+enum Watched<T> {
+    Ended(T),
+    /// A person has to answer this question before the request goes on.
+    Asked(SummaryChoiceId),
 }
 
 /// Names the profile whose key the provider rejected, when the master lists it.

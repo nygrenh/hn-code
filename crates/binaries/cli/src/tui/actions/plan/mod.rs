@@ -45,7 +45,7 @@ impl Ui<'_> {
     }
 
     /// The paired devices as last read.
-    fn devices(&self) -> Vec<DeviceInfoView> {
+    pub(super) fn devices(&self) -> Vec<DeviceInfoView> {
         let read = ReadRequest::ListDevices(self.master);
         let listed = self.client.handle().snapshot().remote(&read).value;
         match listed.as_deref() {

@@ -10,6 +10,7 @@ use client_state::view::{
 };
 use serde_json::json;
 
+use super::choices::{meet, met};
 use super::history::loaded_view;
 use super::{connect, stored_text, unexpected};
 use crate::args::SessionsSummarise;
@@ -56,7 +57,9 @@ async fn summarise_on(
 ) -> Result<Exit, Error> {
     loaded_view(client, session).await?;
     let ask = Mutation::Summarise { session, focus };
-    let (item, replayed) = enqueue(client, session, ask).await?;
+    let Some((item, replayed)) = enqueue(client, session, ask, json).await? else {
+        return Ok(Exit::ChoiceNeeded);
+    };
     let watch = client.watch_session(session, |view| {
         let runs = &view.summaries.runs;
         let run = runs.iter().find(|run| run.item == item);
@@ -102,7 +105,8 @@ fn exit(run: &SummaryView) -> Exit {
     }
 }
 
-/// Sends `mutation` and waits until its item is over or its run has begun.
+/// Sends `mutation` and waits until its item is over or its run has begun. `None` when it waits
+/// for an answer first; the question was printed.
 ///
 /// # Errors
 ///
@@ -111,7 +115,8 @@ async fn enqueue(
     client: &mut Client,
     session: Q<SessionId>,
     mutation: Mutation,
-) -> Result<(ItemId, bool), Error> {
+    json: bool,
+) -> Result<Option<(ItemId, bool)>, Error> {
     // Followed before the change is sent, so its end cannot be missed.
     let queue = Intent::OpenQueue {
         session,
@@ -129,6 +134,7 @@ async fn enqueue(
         return Err(unexpected());
     };
     let mut item = detail.item;
+    let mut known = None;
     while !item.state.is_over() {
         let snapshot = client.handle().snapshot();
         let row = snapshot.queue(session).and_then(|queue| queue.row(id));
@@ -140,10 +146,20 @@ async fn enqueue(
         if snapshot.session(session).is_some_and(|view| began(view)) {
             break;
         }
+        if let Some(choice) = snapshot.session(session).and_then(|view| met(view, known)) {
+            let fields = json.then(
+                || json!({ "item": output::item(&item), "replayed": output::replayed(replayed) }),
+            );
+            if meet(client, session, choice, fields).await? {
+                return Ok(None);
+            }
+            known = Some(choice);
+            continue;
+        }
         client.next_update().await?;
     }
     refused(&item)?;
-    Ok((id, output::replayed(replayed)))
+    Ok(Some((id, output::replayed(replayed))))
 }
 
 /// Turns a refused or withdrawn item into an error.
@@ -262,7 +278,9 @@ async fn change_on(
         turn: choice.turn,
         root: choice.root,
     };
-    let (item, replayed) = enqueue(client, session, select).await?;
+    let Some((item, replayed)) = enqueue(client, session, select, json).await? else {
+        return Ok(Exit::ChoiceNeeded);
+    };
     if json {
         output::json_line(&json!({
             "item": item.to_string(),

@@ -2,6 +2,7 @@
 use crate::prelude::*;
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use client_state::view::{ApprovalDecision, RuleMatcher};
 use tokio::sync::mpsc;
@@ -107,7 +108,17 @@ fn json_sink_emits_the_approval_request_then_the_tool_call() {
 
 /// A terminal that records every byte written.
 #[derive(Clone, Debug, Default)]
-struct Recorder(Arc<Mutex<Vec<u8>>>);
+struct Recorder(Arc<Mutex<Vec<u8>>>, Clock);
+
+/// The render thread's time, which moves only when told.
+#[derive(Clone, Debug)]
+struct Clock(Arc<Mutex<Instant>>);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Instant::now())))
+    }
+}
 
 impl Recorder {
     fn text(&self) -> String {
@@ -140,6 +151,8 @@ type Spawned = (
 fn spawn(options: InlineOptions) -> Spawned {
     let recorder = Recorder::default();
     let terminal = InlineTerminal::new(recorder.clone(), options).unwrap();
+    let clock = recorder.1.clone();
+    let terminal = terminal.with_clock(move || *clock.0.lock().unwrap());
     let (render, messages) = mpsc::channel(64);
     let (events, ui_events) = mpsc::channel(8);
     let thread = std::thread::spawn(move || render_loop(terminal, messages, &events));
@@ -158,6 +171,8 @@ fn render_thread_answers_the_prompt_with_the_shown_rule_and_a_deny_reason() {
         .blocking_send(RenderMsg::Approval(Some(pending.clone())))
         .unwrap();
     wait_for(&recorder, "? allow run_command [run a command]");
+    quiet_moment(&recorder, &render, &mut ui_events);
+    wait_for(&recorder, "  a approve   d deny");
     // Keys go to the prompt, not the composer.
     render
         .blocking_send(RenderMsg::Key(ComposerKey::Char('x')))
@@ -180,11 +195,12 @@ fn render_thread_answers_the_prompt_with_the_shown_rule_and_a_deny_reason() {
         RuleMatcher::ArgvPrefix(vec![String::from("cargo")])
     );
     // A new prompt for the same approval after the answer: deny with a reason.
-    let mut messages = vec![
-        RenderMsg::Approval(None),
-        RenderMsg::Approval(Some(pending)),
-        RenderMsg::Key(ComposerKey::Char('d')),
-    ];
+    render.blocking_send(RenderMsg::Approval(None)).unwrap();
+    render
+        .blocking_send(RenderMsg::Approval(Some(pending)))
+        .unwrap();
+    quiet_moment(&recorder, &render, &mut ui_events);
+    let mut messages = vec![RenderMsg::Key(ComposerKey::Char('d'))];
     messages.extend(
         "flaky"
             .chars()
@@ -219,6 +235,19 @@ fn render_thread_answers_the_prompt_with_the_shown_rule_and_a_deny_reason() {
         written.contains("r approve and remember run_command:run_process:argv=cargo"),
         "rule shown"
     );
+}
+
+/// Does what the event loop does when the render thread asks to be woken.
+fn quiet_moment(
+    recorder: &Recorder,
+    render: &mpsc::Sender<RenderMsg>,
+    ui_events: &mut mpsc::Receiver<UiEvent>,
+) {
+    let Some(UiEvent::WakeAt(at)) = ui_events.blocking_recv() else {
+        panic!("a new question asks for a later draw");
+    };
+    *recorder.1.0.lock().unwrap() = at;
+    render.blocking_send(RenderMsg::Wake).unwrap();
 }
 
 /// Waits, bounded, until `needle` was drawn.

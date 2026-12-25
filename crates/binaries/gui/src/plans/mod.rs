@@ -44,7 +44,7 @@ pub(crate) fn note_id((session, plan): Key) -> String {
 }
 
 /// The name of the device that acted, when it is not this one.
-fn other_device(model: &Model, master: MasterId, by: Option<Actor>) -> Option<String> {
+pub(crate) fn other_device(model: &Model, master: MasterId, by: Option<Actor>) -> Option<String> {
     match by? {
         Actor::Device(device) if model.own_device(master) != Some(device) => {
             Some(model.device_label(master, device))

@@ -5,6 +5,7 @@ use crate::approval::ApprovalPrompt;
 use crate::choice::ChoicePrompt;
 use crate::composer::Composer;
 use crate::plan::PlanPrompt;
+use crate::quiet::Answers;
 
 /// What owns the input rows: the composer, or an approval prompt in its place.
 #[derive(Clone, Copy, Debug)]
@@ -12,23 +13,23 @@ pub enum Focus<'a> {
     /// The message composer.
     Composer(&'a Composer),
     /// An approval prompt, which takes the composer's focus.
-    Prompt(&'a ApprovalPrompt),
+    Prompt(&'a ApprovalPrompt, Answers),
     /// A plan's question: above the composer, or in its place once it has the keys.
     Plan(&'a PlanPrompt, &'a Composer),
     /// A one-key question, such as the conflict prompt.
-    Choice(&'a ChoicePrompt),
+    Choice(&'a ChoicePrompt, Answers),
 }
 
 impl Focus<'_> {
     fn wanted_rows(self, width: u16) -> usize {
         match self {
             Self::Composer(composer) => composer.wanted_rows(width),
-            Self::Prompt(prompt) => prompt.wanted_rows(width),
+            Self::Prompt(prompt, answers) => prompt.wanted_rows(width, answers),
             Self::Plan(plan, _) if plan.focused() => plan.wanted_rows(width),
             Self::Plan(plan, composer) => {
                 plan.banner(width, usize::MAX).len() + composer.wanted_rows(width)
             }
-            Self::Choice(choice) => choice.wanted_rows(width),
+            Self::Choice(choice, answers) => choice.wanted_rows(width, answers),
         }
     }
 
@@ -38,7 +39,7 @@ impl Focus<'_> {
                 let (rows, cursor) = composer.layout(width, rows);
                 (rows, Some(cursor))
             }
-            Self::Prompt(prompt) => prompt.layout(width, rows),
+            Self::Prompt(prompt, answers) => prompt.layout(width, rows, answers),
             Self::Plan(plan, _) if plan.focused() => plan.layout(width, rows),
             Self::Plan(plan, composer) => {
                 // The input comes first when the terminal is too small for both.
@@ -50,7 +51,7 @@ impl Focus<'_> {
                 above.extend(input);
                 (above, Some(cursor))
             }
-            Self::Choice(choice) => (choice.layout(width, rows), None),
+            Self::Choice(choice, answers) => (choice.layout(width, rows, answers), None),
         }
     }
 }

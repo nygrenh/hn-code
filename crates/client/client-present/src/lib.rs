@@ -13,7 +13,12 @@ pub use chat::{
     row_line, session_model, thinking, tool_change, tool_kind, tool_line, tool_request,
     tool_result, tool_subject, tool_verb, turn_changes, working,
 };
-pub use choice::{choice_closed, choice_reason, choice_waiting};
+pub use choice::{
+    ActionNews, ChoiceAnswer, ChoiceCard, ChoiceStep, ChoiceWatch, EndedQuestion, choice_answer,
+    choice_ask, choice_card, choice_closed, choice_ended, choice_open, choice_reason,
+    choice_remove, choice_reread, choice_size, choice_taken, choice_target, choice_unsent,
+    choice_waiting,
+};
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use context::{
     UsageDetail, UsageSummary, context_advice, context_bar, context_details, context_left_out,

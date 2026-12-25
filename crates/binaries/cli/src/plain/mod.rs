@@ -8,9 +8,10 @@ use crate::prelude::*;
 
 use std::collections::HashSet;
 
-use client_state::re_exports::{ApprovalId, ItemId, ToolOrigin, TurnId};
+use client_state::re_exports::{ApprovalId, ItemId, SummaryChoiceId, ToolOrigin, TurnId};
 use client_state::view::{
-    ApprovalView, ContentView, DiffSummaryView, SessionView, ToolCallView, TurnState, TurnView,
+    ApprovalView, ChoiceQuestion, ChoicesView, ContentView, DiffSummaryView, SessionView,
+    ToolCallView, TurnState, TurnView,
 };
 use id_base::PlanId;
 use tui_inline::{Committer, WrapWidth};
@@ -32,6 +33,8 @@ pub(crate) struct PlainSink {
     prompted: HashSet<ApprovalId>,
     /// The plan whose answers were printed last.
     asked: Option<PlanId>,
+    /// The question which model writes a summary that was printed last.
+    choice: Option<SummaryChoiceId>,
 }
 
 impl PlainSink {
@@ -61,6 +64,13 @@ impl PlainSink {
             {
                 lines.push(plan_line(view, plan.id));
             }
+            if let Some(choice) = client_present::choice_open(view)
+                && self.choice != Some(choice)
+                && let Some(asked) = view.choices.get(choice)
+            {
+                self.choice = Some(choice);
+                lines.push(choice_line(view, &asked.question));
+            }
         }
         lines
     }
@@ -72,6 +82,17 @@ fn plan_line(view: &SessionView, plan: PlanId) -> String {
     format!(
         "{}: `hn-code plans accept {plan} --session {session} --start here|fresh` or `hn-code plans reject {plan} --session {session}`",
         client_present::plan_ready()
+    )
+}
+
+/// Says that a summary has to be written first and how to see and answer the question.
+fn choice_line(view: &SessionView, question: &ChoiceQuestion) -> String {
+    let session = view.session.id();
+    let why = client_present::choice_reason(&question.new.model);
+    let why = tui_inline::sanitize(&why);
+    format!(
+        "{}. {why}: `hn-code sessions summary-choice show {session}` prints what each answer means",
+        client_present::choice_waiting()
     )
 }
 
@@ -177,6 +198,8 @@ pub(crate) fn only_item(view: &SessionView, item: ItemId) -> SessionView {
         .map(|turn| turn.id)
         .collect();
     view.active_path.retain(|turn| turns.contains(turn));
+    // The command prints a question it waits for itself.
+    view.choices = ChoicesView::default();
     view
 }
 

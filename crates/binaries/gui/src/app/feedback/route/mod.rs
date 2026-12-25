@@ -103,7 +103,7 @@ pub(crate) fn route(event: &Event, viewer: &Viewer, _model: &Model) -> Delivery 
             }
         },
         Event::Hint(_) | Event::Refused(..) => card(Urgency::Passing, Severity::Warning),
-        Event::Undo(_) => card(Urgency::Passing, Severity::Info),
+        Event::Undo(_) | Event::ChoiceEnded(..) => card(Urgency::Passing, Severity::Info),
     }
 }
 

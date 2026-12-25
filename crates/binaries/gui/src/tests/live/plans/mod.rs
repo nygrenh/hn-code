@@ -161,7 +161,10 @@ fn a_plan_waiting_elsewhere_marks_its_session_and_can_be_reached() {
     drop(app.update(Message::Snapshot(Arc::new(model))));
     assert!(app.plans.is_ready(other.id));
     assert_eq!(crate::plans::count(&app.model), 1);
-    assert_eq!(crate::approvals::waiting_text(2, 1), "2 approvals, 1 plan");
+    assert_eq!(
+        crate::approvals::waiting_text(2, 1, 0),
+        "2 approvals, 1 plan"
+    );
     drop(app.run_command(crate::app::CommandId::NextApproval));
     assert_eq!(app.active, Some(other.id));
 }

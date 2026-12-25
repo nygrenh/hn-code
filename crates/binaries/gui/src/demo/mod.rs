@@ -20,6 +20,8 @@ pub(crate) use tools::show_sample;
 pub(crate) use tools::stored;
 use transcript::transcript;
 
+#[cfg(test)]
+pub(crate) mod choice;
 pub(crate) mod environment;
 #[cfg(test)]
 pub(crate) mod plan;

@@ -49,6 +49,8 @@ fn shown(rows: u16, cols: u16, request: ApprovalRequest) -> (Vt, InlineTerminal<
     vt.feed(b"$ hn-code\r\n");
     let mut ui = terminal(&vt);
     ui.set_approval(Some(request));
+    // Once to show it, once more after the wait.
+    ui.draw(None).unwrap();
     ui.draw(None).unwrap();
     (vt, ui)
 }
@@ -185,6 +187,7 @@ fn nobody_approves_a_change_that_is_still_being_read() {
         ChangeState::Unreadable,
     ] {
         ui.set_approval(Some(request().with_change(state)));
+        ui.draw(None).unwrap();
         ui.draw(None).unwrap();
         expect(&vt, &["a approve   d deny   r approve and remember"]);
         expect_none(&vt, "Reading the change…");

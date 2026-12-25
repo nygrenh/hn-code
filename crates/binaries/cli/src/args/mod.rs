@@ -14,18 +14,18 @@ use client_state::view::Mode;
 #[cfg(test)]
 pub(crate) use commands::usd_per_mtok;
 pub(crate) use commands::{
-    ApprovalsArgs, ApproveArgs, BranchCommand, BranchList, BranchSwitch, CallsArgs, Command,
-    DefaultsCommand, DefaultsSet, DenyArgs, DeviceArg, DevicesCommand, DevicesRename,
-    EditResendArgs, EnvActivate, EnvCapture, EnvCommand, EnvConfigure, EnvShow, ExecArgs,
-    FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke, MasterCommand, MasterStart,
-    MasterTarget, MastersAdd, MastersCommand, MastersRm, MastersSet, ModelsCommand, ModelsLs,
-    OverrideArgs, ParamArgs, PlansCommand, PlansShow, PolicyCommand, PolicySet, ProfilesAdd,
-    ProfilesCheck, ProfilesCommand, ProfilesUpdate, ProjectArg, ProjectsAdd, ProjectsCommand,
-    ProjectsLs, ProjectsRename, ProviderArg, QueueArgs, QueueCancel, QueueCommand, QueueEdit,
-    QueueLs, QueueMoveArgs, QueueSteer, ReasoningArg, RegenerateArgs, RetryArgs, RoutingArgs,
-    ScriptsArgs, SendArgs, ServersCommand, ServersSet, SessionsCommand, SessionsDelete,
-    SessionsFiles, SessionsLs, SessionsNew, SessionsRename, SessionsSearch, SessionsSummarise,
-    SetupArgs, StopArgs, Switch, TitleCommand,
+    ApprovalsArgs, ApproveArgs, BranchCommand, BranchList, BranchSwitch, CallsArgs,
+    ChoiceAnswerArgs, ChoiceCommand, Command, DefaultsCommand, DefaultsSet, DenyArgs, DeviceArg,
+    DevicesCommand, DevicesRename, EditResendArgs, EnvActivate, EnvCapture, EnvCommand,
+    EnvConfigure, EnvShow, ExecArgs, FollowArgs, InvitesCommand, InvitesCreate, InvitesRevoke,
+    MasterCommand, MasterStart, MasterTarget, MastersAdd, MastersCommand, MastersRm, MastersSet,
+    ModelsCommand, ModelsLs, OverrideArgs, ParamArgs, PlansCommand, PlansShow, PolicyCommand,
+    PolicySet, ProfilesAdd, ProfilesCheck, ProfilesCommand, ProfilesUpdate, ProjectArg,
+    ProjectsAdd, ProjectsCommand, ProjectsLs, ProjectsRename, ProviderArg, QueueArgs, QueueCancel,
+    QueueCommand, QueueEdit, QueueLs, QueueMoveArgs, QueueSteer, ReasoningArg, RegenerateArgs,
+    RetryArgs, RoutingArgs, ScriptsArgs, SendArgs, ServersCommand, ServersSet, SessionsCommand,
+    SessionsDelete, SessionsFiles, SessionsLs, SessionsNew, SessionsRename, SessionsSearch,
+    SessionsSummarise, SetupArgs, StopArgs, Switch, TitleCommand,
 };
 
 mod commands;

@@ -45,6 +45,8 @@ pub(crate) struct Options {
     pub(crate) plan: Option<crate::plans_script::Stage>,
     /// Script a session that can be summarised, and what comes of it.
     pub(crate) summaries: Option<crate::summaries_script::Writes>,
+    /// Script a request that waits for the choice of who writes a summary.
+    pub(crate) choice: Option<crate::choices_script::Stage>,
     /// The project's command environment at first.
     pub(crate) environment: Environment,
 }
@@ -60,6 +62,7 @@ impl Default for Options {
             scripts: false,
             plan: None,
             summaries: None,
+            choice: None,
             environment: Environment::default(),
         }
     }

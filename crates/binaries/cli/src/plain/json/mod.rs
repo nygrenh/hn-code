@@ -5,7 +5,9 @@ use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 use client_present::{ToolKind, tool_kind};
-use client_state::re_exports::{ApprovalId, BlockId, ItemId, MessageId, ToolCallId, TurnId};
+use client_state::re_exports::{
+    ApprovalId, BlockId, ItemId, MessageId, SummaryChoiceId, ToolCallId, TurnId,
+};
 use client_state::view::{
     ApprovalCardState, ApprovalView, BlockState, BlockView, ContentView, OpenBlock, SessionView,
     SummaryMark, SummaryState, ToolCallState, ToolCallView, ToolStatus, TranscriptEntry, TurnState,
@@ -31,6 +33,8 @@ enum Emitted {
     Plan(PlanId),
     Run(SummaryId),
     Root(ContextRootId),
+    Choice(SummaryChoiceId),
+    ChoiceEnd(SummaryChoiceId),
 }
 
 /// Final transcript units as NDJSON records, each exactly once.
@@ -85,7 +89,27 @@ impl JsonSink {
                 records.push(approval_record(turn, call, approval));
             }
         }
+        self.choices(view, &mut records);
         records
+    }
+
+    /// The question which model writes a summary when it waits, and again when it ended.
+    fn choices(&mut self, view: &SessionView, records: &mut Vec<Value>) {
+        let open = client_present::choice_open(view);
+        for asked in &view.choices.all {
+            let id = asked.question.id;
+            let new = if asked.ended.is_some() {
+                self.emitted.contains(&Emitted::Choice(id))
+                    && self.emitted.insert(Emitted::ChoiceEnd(id))
+            } else {
+                open == Some(id) && self.emitted.insert(Emitted::Choice(id))
+            };
+            if new {
+                let end = asked.ended.map(|ended| ended.end);
+                let choice = output::choice_record(&asked.question, end);
+                records.push(json!({ "type": "summary_choice", "choice": choice }));
+            }
+        }
     }
 
     /// Stops at the first unit still streaming, so records keep transcript order.

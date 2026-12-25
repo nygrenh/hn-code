@@ -352,6 +352,17 @@ fn toolbar<'a>(app: &'a App, l: Ctx, width: f32) -> Element<'a, Message> {
 
 /// The pane body for the active session.
 pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
+    match app.active.zip(crate::choices::waiting(app)) {
+        // A long question needs to know how much room there is.
+        Some(asked) => {
+            responsive(move |size| pane(app, l, question(app, l, &asked, size.height))).into()
+        }
+        None => pane(app, l, composer(app, l)),
+    }
+}
+
+/// The conversation above `input`, the message field or what stands in its place.
+fn pane<'a>(app: &'a App, l: Ctx, input: Element<'a, Message>) -> Element<'a, Message> {
     let main = match app.active {
         None if app.no_master() => container(
             column![
@@ -426,7 +437,7 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
     column![
         main,
         container(pending).center_x(Fill),
-        container(gate(composer(app, l), app.layers.inline().is_none()))
+        container(gate(input, app.layers.inline().is_none()))
             .center_x(Fill)
             .padding(iced::padding::bottom(l.space(match l.size {
                 SizeClass::Compact => Spacing::Sm,
@@ -434,4 +445,21 @@ pub(crate) fn view<'a>(app: &'a App, l: Ctx) -> Element<'a, Message> {
             })))
     ]
     .into()
+}
+
+/// The question which model writes a summary, in at most its share of `height`.
+fn question<'a>(
+    app: &App,
+    l: Ctx,
+    asked: &(
+        client_state::view::Q<client_state::re_exports::SessionId>,
+        client_present::ChoiceCard,
+    ),
+    height: f32,
+) -> Element<'a, Message> {
+    let cap = height * theme::QUESTION_SHARE;
+    container(crate::choices::card(app, l, asked.0, &asked.1, cap))
+        .max_width(l.extent(Extent::Column))
+        .padding(iced::padding::horizontal(l.space(gutter(l))))
+        .into()
 }

@@ -154,6 +154,7 @@ fn the_approval_prompt_replaces_the_composer_and_shows_the_rule() {
         ApprovalRequest::new(&card).with_remember("run_command:run_process:argv=cargo".to_owned());
     ui.set_approval(Some(request));
     ui.draw(Some(&waiting)).unwrap();
+    ui.draw(Some(&waiting)).unwrap();
     let screen = vt.screen();
     assert_eq!(has(&screen, "  awaiting approval"), 1, "{screen:#?}");
     assert_eq!(
@@ -265,6 +266,7 @@ fn prompt_keys_choose_approve_remember_deny_and_back() {
 fn the_same_approval_keeps_its_prompt_state_and_a_new_one_resets_it() {
     let (_vt, mut ui) = started(10, 60);
     ui.set_approval(Some(ApprovalRequest::new(&approval(1))));
+    ui.draw(None).unwrap();
     ui.prompt_key(PromptKey::Key(ComposerKey::Char('d')));
     ui.set_approval(Some(ApprovalRequest::new(&approval(1))));
     assert!(
@@ -401,6 +403,7 @@ fn a_script_approval_shows_its_place_its_line_and_the_missing_arguments() {
     };
     card.args = Some(diff().blob);
     ui.set_approval(Some(request(&card).with_args_state(ArgsState::Unavailable)));
+    ui.draw(None).unwrap();
     ui.draw(None).unwrap();
     let screen = vt.screen();
     for text in [

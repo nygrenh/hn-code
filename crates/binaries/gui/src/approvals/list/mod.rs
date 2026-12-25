@@ -26,11 +26,17 @@ pub(crate) fn badge_text(n: usize) -> String {
     }
 }
 
-/// What waits in Activity: `2 approvals, 1 plan`.
-pub(crate) fn waiting_text(approvals: usize, plans: usize) -> String {
+/// What waits in Activity: `2 approvals, 1 plan, 1 question`.
+pub(crate) fn waiting_text(approvals: usize, plans: usize, questions: usize) -> String {
     let plans = (plans > 0).then(|| client_present::plural(plans as u64, "plan", "plans"));
+    let questions =
+        (questions > 0).then(|| client_present::plural(questions as u64, "question", "questions"));
     let approvals = (approvals > 0).then(|| badge_text(approvals));
-    let words: Vec<_> = approvals.into_iter().chain(plans).collect();
+    let words: Vec<_> = approvals
+        .into_iter()
+        .chain(plans)
+        .chain(questions)
+        .collect();
     words.join(", ")
 }
 

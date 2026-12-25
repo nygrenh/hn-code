@@ -1,5 +1,6 @@
 //! Transcript builders and helpers.
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use client_state::re_exports::{
     ApprovalId, AttemptId, BlobDigest, BlockId, ItemId, MasterId, MessageId, SessionId, Timestamp,
@@ -14,12 +15,38 @@ use client_state::view::{
     TurnView, UsageView, UserMessageView, WorkspaceActionResult, WorkspaceActionState,
     WorkspaceActionView, WorkspaceOutcome,
 };
-use hn_code_tui_inline::{InlineOptions, InlineTerminal};
+use hn_code_tui_inline::{InlineOptions, InlineTerminal, QUIET};
 
 pub use crate::vt::Vt;
 
 pub fn terminal(vt: &Vt) -> InlineTerminal<Vt> {
-    InlineTerminal::new(vt.clone(), InlineOptions::new()).unwrap()
+    let terminal = InlineTerminal::new(vt.clone(), InlineOptions::new()).unwrap();
+    let clock = Clock::default();
+    terminal.with_clock(move || {
+        clock.advance(QUIET);
+        clock.now()
+    })
+}
+
+/// A clock that moves only when told; the one of [`terminal`] moves on with every look, so a
+/// question takes keys once it was drawn.
+#[derive(Clone, Debug)]
+pub struct Clock(Arc<Mutex<Instant>>);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Instant::now())))
+    }
+}
+
+impl Clock {
+    pub fn now(&self) -> Instant {
+        *self.0.lock().unwrap()
+    }
+
+    pub fn advance(&self, by: Duration) {
+        *self.0.lock().unwrap() += by;
+    }
 }
 
 // ---- transcript builders ----

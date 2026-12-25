@@ -14,6 +14,7 @@ mod guard;
 mod plans;
 mod properties;
 mod queue;
+mod quiet;
 mod scenarios;
 mod summaries;
 mod tools;

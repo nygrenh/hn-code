@@ -11,6 +11,7 @@ use iced_tiny_skia::graphics::Viewport;
 use crate::ui::shadowed;
 mod change;
 mod chat;
+mod choices;
 mod composer;
 mod files;
 mod gallery;

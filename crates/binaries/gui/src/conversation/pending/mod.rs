@@ -25,10 +25,21 @@ pub(crate) fn waiting(app: &App, session: Q<SessionId>) -> Vec<Waiting> {
     let Some(view) = app.model.queue(session) else {
         return Vec::new();
     };
+    let asked = app.model.transcript(session).and_then(|view| {
+        let choice = client_present::choice_open(view)?;
+        let item = view.choices.get(choice)?.question.item;
+        Some(Q::new(session.master(), item))
+    });
     crate::queue::lanes(view)
         .into_iter()
         .flat_map(|lane| lane.rows)
         .filter_map(|row| {
+            if asked.is_some() && row.item == asked {
+                return Some(Waiting {
+                    text: row.preview,
+                    state: client_present::choice_waiting().to_owned(),
+                });
+            }
             // A summary waits only for the response before it.
             if row.kind == Some(ItemKind::Summarise) && row.shown == Shown::Item(ItemState::Queued)
             {

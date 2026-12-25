@@ -9,6 +9,8 @@
 
 mod calls;
 mod calls_script;
+mod choices;
+mod choices_script;
 mod common;
 mod connect;
 mod defaults;

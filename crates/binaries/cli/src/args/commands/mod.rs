@@ -22,6 +22,7 @@ pub(crate) use profiles::{
     ProfilesUpdate, ProviderArg, ReasoningArg, RoutingArgs,
 };
 
+pub(crate) use choices::{ChoiceAnswerArgs, ChoiceCommand};
 pub(crate) use defaults::{DefaultsCommand, DefaultsSet};
 pub(crate) use environment::{EnvActivate, EnvCapture, EnvCommand, EnvConfigure, EnvShow};
 pub(crate) use history::{
@@ -37,6 +38,7 @@ pub(crate) use servers::{ServersCommand, ServersSet};
 pub(crate) use setup::SetupArgs;
 pub(crate) use work::{ApprovalsArgs, ApproveArgs, CallsArgs, DenyArgs, ExecArgs, ScriptsArgs};
 
+mod choices;
 mod defaults;
 mod environment;
 mod history;
@@ -147,6 +149,7 @@ impl Command {
                     | SessionsCommand::Show(_)
                     | SessionsCommand::Context(_)
                     | SessionsCommand::Summary(_)
+                    | SessionsCommand::SummaryChoice(ChoiceCommand::Show(_))
                     | SessionsCommand::Files(_)
                     | SessionsCommand::Search(_)
             ),
@@ -196,6 +199,9 @@ pub(crate) enum SessionsCommand {
     UndoSummary(SessionArg),
     /// Use an undone summary again.
     RedoSummary(SessionArg),
+    /// The question which model summarises a conversation that does not fit the next one.
+    #[command(subcommand)]
+    SummaryChoice(ChoiceCommand),
     /// List a session's scratch folder, or write one of its files to stdout.
     Files(SessionsFiles),
     /// Rename a session.

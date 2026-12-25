@@ -148,6 +148,8 @@ pub(crate) enum Message {
     Plan(PlanMsg),
     /// Asks for a summary, or a marker event.
     Summary(crate::summaries::SummaryMsg),
+    /// The question which model writes a summary.
+    Choice(crate::choices::ChoiceMsg),
     /// Opens or closes the details of the used space.
     ContextDetails(bool),
     /// A script card event.

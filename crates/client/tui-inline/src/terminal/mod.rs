@@ -1,6 +1,8 @@
 //! The inline UI: committer, live region and composer over one backend.
 use crate::prelude::*;
 
+use std::time::Instant;
+
 use client_state::view::SessionView;
 
 use crate::approval::{ApprovalPrompt, ApprovalRequest, PromptAction, PromptKey};
@@ -8,11 +10,12 @@ use crate::backend::TerminalBackend;
 use crate::calls::CallsPanel;
 use crate::choice::ChoicePrompt;
 use crate::committer::Committer;
-use crate::composer::Composer;
+use crate::composer::{Composer, ComposerKey};
 use crate::guard::RESTORE_SEQUENCE;
 use crate::live::{Focus, LiveRegion};
 use crate::plan::{PlanAction, PlanPrompt, PlanRequest};
 use crate::queue::QueuePanel;
+use crate::quiet::{Answers, Hold, Subject, Typing};
 use crate::screen::Screen;
 use crate::text::wrap_rows;
 
@@ -94,6 +97,9 @@ pub struct InlineTerminal<B: TerminalBackend> {
     queue: Option<QueuePanel>,
     calls: Option<CallsPanel>,
     notices: Vec<Row>,
+    /// The wait of the question that has the keys.
+    hold: Option<Hold>,
+    clock: Box<dyn Fn() -> Instant + Send>,
     finished: bool,
 }
 
@@ -118,8 +124,74 @@ impl<B: TerminalBackend> InlineTerminal<B> {
             queue: None,
             calls: None,
             notices: Vec::new(),
+            hold: None,
+            clock: Box::new(Instant::now),
             finished: false,
         })
+    }
+
+    /// Reads the time from `clock` instead of the system.
+    #[must_use]
+    pub fn with_clock(mut self, clock: impl Fn() -> Instant + Send + 'static) -> Self {
+        self.clock = Box::new(clock);
+        self
+    }
+
+    /// What the keys would answer now.
+    fn subject(&self) -> Option<Subject> {
+        if let Some(prompt) = &self.prompt {
+            let request = prompt.request();
+            return Some(Subject::Approval {
+                id: request.approval(),
+                readable: !request.unseen(),
+            });
+        }
+        self.choice.clone().map(|prompt| Subject::Choice {
+            prompt,
+            panel: self.panel_open(),
+        })
+    }
+
+    fn panel_open(&self) -> bool {
+        self.calls.is_some() || self.queue.as_ref().is_some_and(QueuePanel::focused)
+    }
+
+    /// Starts the wait over when another question has the keys.
+    fn follow_question(&mut self) {
+        let plan = self.plan.as_ref().filter(|plan| plan.focused());
+        let writing = plan.is_none_or(PlanPrompt::editing_note) && !self.panel_open();
+        let typing = if writing {
+            Typing::Kept
+        } else {
+            Typing::Dropped
+        };
+        self.hold = Hold::follow(self.hold.take(), self.subject(), typing);
+    }
+
+    /// Where `key` goes when the question does not take keys yet. Text goes on to what was
+    /// being written; Enter sends nothing.
+    fn hold_key(&mut self, key: &ComposerKey) -> Option<Typing> {
+        self.follow_question();
+        let typing = self.hold.as_mut()?.press((self.clock)())?;
+        if typing == Typing::Kept && *key != ComposerKey::Submit {
+            match self.plan.as_mut().filter(|plan| plan.editing_note()) {
+                Some(plan) => {
+                    plan.apply(PromptKey::Key(key.clone()));
+                }
+                None => {
+                    self.composer.apply(key.clone());
+                }
+            }
+        }
+        Some(typing)
+    }
+
+    /// When the question on screen takes keys, if none is pressed before; draw again then.
+    pub fn opens_at(&self) -> Option<Instant> {
+        let answerable =
+            self.prompt.is_some() || self.choice.as_ref().is_some_and(ChoicePrompt::has_choices);
+        let hold = self.hold.as_ref().filter(|_| answerable)?;
+        hold.opens_at()
     }
 
     /// The input composer.
@@ -143,6 +215,7 @@ impl<B: TerminalBackend> InlineTerminal<B> {
             }
             (request, slot) => *slot = request.map(ApprovalPrompt::new),
         }
+        self.follow_question();
     }
 
     /// The approval prompt, while one is shown.
@@ -152,7 +225,17 @@ impl<B: TerminalBackend> InlineTerminal<B> {
 
     /// Applies `key` to the approval prompt; [`PromptAction::Unhandled`] when
     /// none is shown or the prompt does not use the key.
+    ///
+    /// Until the keyboard was quiet for [`QUIET`](crate::QUIET) no key answers: text goes on
+    /// to what was being written when the prompt appeared.
     pub fn prompt_key(&mut self, key: PromptKey) -> PromptAction {
+        if self.prompt.is_some()
+            && let PromptKey::Key(key) = &key
+            && let Some(typing) = self.hold_key(key)
+        {
+            let browsing = self.prompt.as_mut().filter(|_| typing == Typing::Dropped);
+            return browsing.map_or(PromptAction::Edited, |prompt| prompt.browse(key));
+        }
         self.prompt
             .as_mut()
             .map_or(PromptAction::Unhandled, |prompt| prompt.apply(key))
@@ -162,6 +245,16 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     /// prompt takes precedence while both are set.
     pub fn set_choice(&mut self, choice: Option<ChoicePrompt>) {
         self.choice = choice;
+        self.follow_question();
+    }
+
+    /// The choice `key` picks in the one-key question, which waits for a quiet keyboard as
+    /// [`Self::prompt_key`] does.
+    pub fn choice_key(&mut self, key: &ComposerKey) -> Option<char> {
+        if self.choice.is_none() || self.hold_key(key).is_some() {
+            return None;
+        }
+        self.choice.as_ref()?.apply(key)
     }
 
     /// The one-key question, while one is set.
@@ -293,12 +386,16 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     /// printed and are never repeated; the next draw repaints the live region.
     pub fn draw(&mut self, view: Option<&SessionView>) -> Result<(), Error> {
         let size = self.size();
+        self.follow_question();
+        let now = (self.clock)();
+        let hold = self.hold.as_mut();
+        let answers = hold.map_or(Answers::Now, |hold| hold.answers(now));
         if let Some(prompt) = &mut self.prompt {
-            prompt.settle(size.cols(), size.max_live_rows());
+            prompt.settle(size.cols(), size.max_live_rows(), answers);
         }
         let focus = match (&self.prompt, &self.choice, &self.plan) {
-            (Some(prompt), ..) => Focus::Prompt(prompt),
-            (None, Some(choice), _) => Focus::Choice(choice),
+            (Some(prompt), ..) => Focus::Prompt(prompt, answers),
+            (None, Some(choice), _) => Focus::Choice(choice, answers),
             (None, None, Some(plan)) => Focus::Plan(plan, &self.composer),
             (None, None, None) => Focus::Composer(&self.composer),
         };
@@ -316,12 +413,18 @@ impl<B: TerminalBackend> InlineTerminal<B> {
         let (clear, mut history, tail) = advance.into_parts();
         history.splice(0..0, std::mem::take(&mut self.notices));
         let frame = self.live.layout_panel(size, &tail, &panel, focus);
-        let Some(bytes) = self.screen.paint(clear, &history, &frame) else {
-            return Ok(());
-        };
-        self.backend.write_frame(bytes.as_bytes()).inspect_err(|_| {
-            self.screen.invalidate();
-        })
+        if let Some(bytes) = self.screen.paint(clear, &history, &frame) {
+            self.backend
+                .write_frame(bytes.as_bytes())
+                .inspect_err(|_| {
+                    self.screen.invalidate();
+                })?;
+        }
+        // Writing may have taken long, and only now can the question be read.
+        if let Some(hold) = &mut self.hold {
+            hold.seen((self.clock)());
+        }
+        Ok(())
     }
 
     /// Erases the live region before the process stops (Ctrl-Z); the next draw
@@ -331,6 +434,9 @@ impl<B: TerminalBackend> InlineTerminal<B> {
     ///
     /// [`ErrorKind::Io`] when the write fails; the live region may stay visible.
     pub fn suspend(&mut self) -> Result<(), Error> {
+        if let Some(hold) = &mut self.hold {
+            hold.hide();
+        }
         let mut bytes = self.screen.erase();
         bytes.push_str(RESTORE_SEQUENCE);
         self.backend.write_frame(bytes.as_bytes())

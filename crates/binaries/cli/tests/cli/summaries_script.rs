@@ -18,7 +18,7 @@ use crate::fake::{Commit, Reply, Shared};
 use crate::script::{ITEM, PROJECT, TURN, item, link_chain};
 
 pub(crate) const TEXT: &str = "## Goal\nA parser.";
-const ASKED: ItemId = ItemId::from_bytes([70; 16]);
+pub(crate) const ASKED: ItemId = ItemId::from_bytes([70; 16]);
 const RUN: SummaryId = SummaryId::from_bytes([71; 16]);
 const ROOT: ContextRootId = ContextRootId::from_bytes([72; 16]);
 pub(crate) const REFUSAL: &str = "There is nothing new to summarise. Try again later.";
@@ -35,13 +35,13 @@ pub(crate) enum Writes {
 #[derive(Debug, Default)]
 pub(crate) struct Session {
     events: Vec<EventBody>,
-    follower: Option<SubId>,
+    pub(crate) follower: Option<SubId>,
     /// The last item asked for.
     asked: Option<WorkItemSummary>,
     pub(crate) focus: Vec<Option<String>>,
 }
 
-fn base(shared: &Shared) -> Vec<EventBody> {
+pub(crate) fn base(shared: &Shared) -> Vec<EventBody> {
     let ext = ExtList::empty;
     vec![
         SessionCreated {
@@ -106,7 +106,7 @@ fn usage() -> Usage {
     }
 }
 
-fn written(focus: Option<&str>, writes: Writes) -> [EventBody; 2] {
+pub(crate) fn written(focus: Option<&str>, writes: Writes) -> [EventBody; 2] {
     let started = ContextSummaryStarted {
         summary_id: RUN,
         item_id: ASKED,
@@ -161,7 +161,7 @@ fn written(focus: Option<&str>, writes: Writes) -> [EventBody; 2] {
     [started.into(), ended]
 }
 
-fn asked(kind: ItemKind, refusal: Option<&str>) -> WorkItemSummary {
+pub(crate) fn asked(kind: ItemKind, refusal: Option<&str>) -> WorkItemSummary {
     let mut asked = item();
     asked.item_id = ASKED;
     asked.kind = kind;

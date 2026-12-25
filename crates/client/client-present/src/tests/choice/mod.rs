@@ -13,7 +13,9 @@ use client_state::view::{
 
 use crate::choice_closed;
 
-fn question() -> ChoiceQuestion {
+mod card;
+
+pub(super) fn question() -> ChoiceQuestion {
     let model = |byte, model: &str| ChoiceModelView {
         profile: ProfileId::from_bytes([byte; 16]),
         provider_kind: String::from("openrouter"),

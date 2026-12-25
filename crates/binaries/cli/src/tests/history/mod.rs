@@ -2,14 +2,15 @@
 //! and `follow --stream` deltas.
 use crate::prelude::*;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use client_state::re_exports::{ProfileId, TurnId};
 use client_state::view::{
     ConflictResolution, Delivery, IntentId, Mode, SessionView, TurnOutcome, TurnOverrides,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use tui_inline::{ComposerKey, InlineOptions, InlineTerminal, TermSize, TerminalBackend};
+use tui_inline::{ComposerKey, InlineOptions, InlineTerminal, QUIET, TermSize, TerminalBackend};
 
 use super::transcript::{FIRST, TURN, completed, finished, open, running, view};
 use crate::plain::JsonSink;
@@ -142,7 +143,25 @@ impl TerminalBackend for Blank {
 }
 
 pub(crate) fn terminal() -> InlineTerminal<Blank> {
-    InlineTerminal::new(Blank, InlineOptions::new()).unwrap()
+    let terminal = InlineTerminal::new(Blank, InlineOptions::new()).unwrap();
+    // Every look at the clock is a quiet moment later.
+    let now = Mutex::new(Instant::now());
+    terminal.with_clock(move || {
+        let mut now = now.lock().unwrap();
+        *now += QUIET;
+        *now
+    })
+}
+
+/// Applies `message` and draws, as the render thread does.
+pub(crate) fn step(
+    terminal: &mut InlineTerminal<Blank>,
+    shown: &mut Shown,
+    message: RenderMsg,
+) -> Option<UiEvent> {
+    let event = apply(terminal, shown, message).unwrap();
+    terminal.draw(None).unwrap();
+    event
 }
 
 #[test]
@@ -151,29 +170,29 @@ fn a_conflict_prompt_takes_keys_until_answered_then_the_next_one_shows() {
     let mut shown = Shown::default();
     for (n, text) in [(1, "first"), (2, "second")] {
         let message = RenderMsg::Conflict(IntentId::new(n), text.to_owned());
-        assert!(apply(&mut terminal, &mut shown, message).unwrap().is_none());
+        assert!(step(&mut terminal, &mut shown, message).is_none());
     }
     assert_eq!(
         terminal.choice().map(|choice| choice.question()),
         Some("first")
     );
-    let ignored = apply(
+    let ignored = step(
         &mut terminal,
         &mut shown,
         RenderMsg::Key(ComposerKey::Char('x')),
     );
-    assert!(ignored.unwrap().is_none());
+    assert!(ignored.is_none());
     assert!(
         terminal.composer().is_empty(),
         "keys do not reach the composer"
     );
-    let rebased = apply(
+    let rebased = step(
         &mut terminal,
         &mut shown,
         RenderMsg::Key(ComposerKey::Char('r')),
     );
     assert!(matches!(
-        rebased.unwrap(),
+        rebased,
         Some(UiEvent::Resolve { intent, resolution: ConflictResolution::Rebase }) if intent == IntentId::new(1)
     ));
     assert_eq!(
@@ -181,7 +200,7 @@ fn a_conflict_prompt_takes_keys_until_answered_then_the_next_one_shows() {
         Some("second")
     );
     let settled = RenderMsg::ConflictSettled(IntentId::new(2));
-    apply(&mut terminal, &mut shown, settled).unwrap();
+    step(&mut terminal, &mut shown, settled);
     assert!(
         terminal.choice().is_none(),
         "a settled change no longer asks"

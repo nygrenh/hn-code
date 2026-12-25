@@ -152,12 +152,19 @@ impl App {
             || super::count(&self.model) > 0
     }
 
-    /// Moves the keyboard to what waits for the user: approvals first, then a plan.
+    /// Moves the keyboard to what waits for the user: approvals first, then a
+    /// question in another session, then a plan.
     pub(super) fn next_waiting(&mut self) -> Task<Message> {
         if self.waiting_plan().is_some() && !self.approval_waits() {
             return self.next_plan();
         }
-        self.next_approval().unwrap_or_else(|| self.next_plan())
+        if let Some(task) = self.next_approval() {
+            return task;
+        }
+        match self.choice_elsewhere() {
+            Some(session) => self.update(Message::SelectSession(session)),
+            None => self.next_plan(),
+        }
     }
 
     /// Whether the open session asks for an approval, which comes before its plan.

@@ -37,6 +37,8 @@ pub(crate) enum Event {
     Request(RequestFailure),
     /// A master took a request and then refused it, with the reason.
     Refused(Q<SessionId>, Wording),
+    /// The question that was on screen ended without this window.
+    ChoiceEnded(Q<SessionId>, Wording),
     /// The app itself has trouble.
     App(AppTrouble),
     /// An action was refused for a reason the user can fix.
@@ -126,7 +128,7 @@ impl Event {
             Self::Master(master, _) => Some(*master),
             Self::Store(master, _) => *master,
             Self::Request(request) => request.master,
-            Self::Refused(session, _) => Some(session.master()),
+            Self::Refused(session, _) | Self::ChoiceEnded(session, _) => Some(session.master()),
             Self::Local(_) | Self::App(_) | Self::Hint(_) | Self::Undo(_) => None,
         }
     }
@@ -155,7 +157,7 @@ impl Event {
                 Wording::label(local.operation.title()).with_detail(local.source.to_string())
             }
             Self::Request(request) => request.wording(),
-            Self::Refused(_, wording) => wording.clone(),
+            Self::Refused(_, wording) | Self::ChoiceEnded(_, wording) => wording.clone(),
             Self::App(trouble) => trouble.wording(),
             Self::Hint(Hint::UndoUnavailable) => Wording::label("Undo is no longer available"),
             Self::Undo(offer) => plain(offer.label.clone()),

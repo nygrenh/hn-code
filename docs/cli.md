@@ -348,6 +348,8 @@ hn-code sessions summarise <session> [--focus <text>]
 hn-code sessions summary <session>
 hn-code sessions undo-summary <session>
 hn-code sessions redo-summary <session>
+hn-code sessions summary-choice show <session>
+hn-code sessions summary-choice answer <session> old|new [--choice <id>]
 hn-code sessions files <session> [<path>]
 hn-code sessions rename <session> <title>
 hn-code sessions archive <session>
@@ -370,6 +372,10 @@ When a master cannot be reached, `sessions ls` lists the sessions cached in `cli
 `context` prints how much of the model's space the conversation uses: the share, what uses it, what is left and what is kept for the reply. A number that rests on an estimate says "about". Without a known window size there is no share. With `--json` it prints `{"context": …}` with `used_tokens`, `exact`, `window` (`tokens`, `source`, `used_percent`; `null` when unknown), `level` (`plenty`, `near`, `due`, `full` or `unknown`), `reply_reserve_tokens`, `cached_tokens`, `reads_from_turn` and `parts`; `context` is `null` until the master has measured it. When the oldest messages no longer fit, the model does not read them: the text says so and what to do, and `reads_from_turn` names the first turn that is still read (`null` when all are).
 
 `summarise` lets the session's model summarise the older messages, and from then on it reads the summary instead of them. The history stays. `--focus` says what the summary should pay attention to. The command waits until the summary is written; Ctrl-C ends the wait, not the summary, which `hn-code stop` ends. It exits 8 when none could be written, 9 when it was stopped and 10 when it was interrupted; nothing is removed then. It exits 5 with the reason when there is nothing to summarise. `summary` prints the summary, who wrote it and which messages the model still reads word for word. `undo-summary` lets the model read the older messages again, and `redo-summary` takes that back, until the next message is sent. With `--json`, `summarise` prints `{"run", "root", "session_cost_usd", "replayed"}` and `summary` prints `{"root": …}` with the `text`; `root` is `null` when there is none.
+
+When you switch to a model that cannot read the whole conversation, the conversation must be summarised before your next message is sent, and hn-code asks which of the two models writes the summary. The message waits until you answer. `summary-choice show` prints the question: both sizes, and for each model where it sends the conversation, in how many parts, and the most it can cost, or why it cannot be used. `summary-choice answer` takes `old` for the previous model or `new` for the new one; `--choice` answers only that question. `queue cancel` removes the waiting message instead, which withdraws the question. The first answer from any client wins: a later one exits 12 and names the device that answered. A model that cannot be used exits 5 with the reason. With `--json`, `show` prints `{"choice": …}`, which is `null` when nothing is asked. It has the `state` (`waiting`, `answered` or `withdrawn`), `item`, `conversation_tokens`, `limit_tokens`, and `old` and `new`, whose `now` says what choosing them means; its `max_cost_usd` is `null` when the price is not known. `answer` prints `{"choice", "answer", "replayed"}`.
+
+`hn-code send --wait` and `sessions summarise` cannot go on without the answer. They print the question and exit 14; the message keeps waiting. With `--json`, the question is in `summary_choice`.
 
 `files` reads the session's scratch folder, where the model's scripts keep temporary files. Without a path, or with the path of a folder, it lists all entries: name, kind, size and time of the last change. With the path of a file it writes the file to stdout:
 
@@ -444,6 +450,8 @@ hn-code follow --session <id> [--replay-only | --stream]
 With `--json`, each finished turn prints a `turn_finished` record with its `outcome`, `failure_class`, `cut`, `message`, `provider_detail` (the provider's own error text, untrusted and only for quoting) and `rounds`, and its usage summed over the rounds: `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` (what the provider billed, an exact USD decimal string, `null` when unreported), `upstream_cost_usd` (what the upstream provider charged, when a router reports it) and `served_model` (set only when the model that served the last round differs from the requested one, for example an OpenRouter fallback). `session_cost_usd` is what the whole session cost when the record was printed, summaries and all branches included. The inline TUI shows the same usage as a dim line under the finished turn, with the session's cost at the end.
 
 A summary prints a `summary` record at the place from where the model reads it. Its `root` has the `text`, `kept_messages`, the `run` that wrote it and `standing` (`in_use`, `replaced` or `undone`). A summary that was not written prints `summary_failed` with its `run`, whose `problem` says why.
+
+The question which model writes a summary prints a `summary_choice` record when it is asked and again when it is answered or withdrawn. Its `choice` is what `sessions summary-choice show` prints, with `now` always `null`.
 
 A turn whose last reply was cut off has the outcome `cut_off` and a `cut` object; `cut` is `null` for every other outcome. Its `reason` is `output_limit` or `content_filter`. For an output limit it also has `output_tokens`, `reasoning_tokens`, `limit` (`profile`, `context_window`, `provider` or `unknown`: whose limit it was) and `limit_tokens` (`null` when not known). What the reply wrote is kept, nothing is retried, and the next message continues the conversation.
 
@@ -576,6 +584,7 @@ hn-code exec <session> [--cwd <dir>] [--timeout-s <seconds>] [--wait] -- <argv>.
 | 11   | `approve`/`deny`: the approval was already resolved                                                                                     |
 | 12   | conflict: nothing changed (see below)                                                                                                   |
 | 13   | `--wait`: the turn's last reply was cut off, by an output limit or the content filter                                                   |
+| 14   | a question waits for your answer: which model writes the summary (`sessions summary-choice`)                                            |
 | 130  | interrupted by Ctrl-C                                                                                                                   |
 
 Exit 12 covers every refused precondition and lost race:
@@ -587,6 +596,7 @@ Exit 12 covers every refused precondition and lost race:
 - `invites create` rerun with the key of an invite that was used, expired or revoked (`invite_consumed`);
 - `projects env` changes against an older revision, a capture while another runs, or an environment that is stale or not kept;
 - an answer to a plan that was already answered, was replaced or cannot start now;
+- an answer to `summary-choice` that came too late: it was already answered, or the question was withdrawn;
 - any other precondition the master refused, such as archiving a busy session.
 
 With `--json`, failures print `{"error": {"kind", "message", "exit_code"}}` on stderr; exit 12 has kind `conflict`.
@@ -619,7 +629,9 @@ The composer also takes `/stop`, `/quit` (or `/exit`), `/mode ask|plan|agent|def
 
 `/files` lists the session's scratch folder, and `/files <path>` lists a folder in it or prints a file. A long folder or file is printed in parts: the last line says how much was shown, and `/more` prints the next part. They print into the scrollback, so the terminal's own scrolling and search work on them. When a plan names a file as `$HN_CODE_SCRATCH/<path>` or by its absolute path, the line below the plan gives the command that opens it.
 
-While an approval waits, a prompt takes the composer's place:
+While an approval waits, a prompt takes the composer's place. The keys of this prompt, of the question about a summary and of a queue conflict count only after you have pressed nothing for a second since it appeared; what you type before that stays in your message.
+
+The keys of an approval:
 
 - `a` or `y`: approve. Neither these nor `r` work while the proposed change is still being read.
 - `r`: approve and remember the suggested allow-rule shown in the hint (only when one is offered).
@@ -637,7 +649,16 @@ A plan is printed in full to the scrollback, and a question above the message fi
 - `a`: add or edit a note for the model; Enter or Esc keeps it and goes back.
 - Tab or Esc goes back to the message field, and so does any other letter. Enter answers nothing.
 
-The terminal bell rings when a session awaits approval, when a plan is ready and when a turn finishes or fails. `--no-bell` or `HN_CODE_NO_BELL` turns it off.
+When the conversation does not fit the new model, the question which model writes the summary takes the composer's place. It says where each model sends the conversation and what that can cost:
+
+- `o`: the previous model writes it.
+- `n`: the new model writes it.
+- `d`: remove the waiting message instead.
+- `r`: check again, when a model cannot be used or the answers could not be read.
+
+A model that cannot be used has no key. When another device answers first, a line says which one and what it chose.
+
+The terminal bell rings when a session awaits approval, when a plan or the question about a summary waits and when a turn finishes or fails. `--no-bell` or `HN_CODE_NO_BELL` turns it off.
 
 ## GUI
 

@@ -15,6 +15,7 @@ use crate::persist::UiState;
 
 mod approvals;
 mod attention;
+mod choices;
 pub(super) mod delivery;
 mod files;
 mod intents;

@@ -227,6 +227,7 @@ impl App {
             Message::Choices(message) => return self.choices_update(message),
             Message::Confirm(message) => return self.confirm_update(message),
             Message::Catalog(m) => return self.catalog_update(m),
+            Message::Choice(m) => self.choice_update(m),
             Message::Queue(m) => return self.queue_update(m),
             Message::Settings(m) => self.settings_update(m),
             Message::Profiles(m) => return self.profiles_update(m),
@@ -289,6 +290,7 @@ impl App {
                 self.approvals_sync();
                 self.plans.sync(&self.model);
                 self.summaries_sync();
+                self.choice_sync(&previous);
                 self.scroll.stick();
             }
             Message::Started(result) => {
@@ -313,6 +315,7 @@ impl App {
                 self.open_active();
                 self.approvals_sync();
                 self.summaries_sync();
+                self.choice_follow();
             }
             Message::ToggleProject(p) => {
                 if !self.collapsed.remove(&p) {

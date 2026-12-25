@@ -12,6 +12,7 @@ use crate::prelude::*;
 mod approval;
 mod args;
 mod calls;
+mod choices;
 mod exit;
 mod history;
 mod invite;

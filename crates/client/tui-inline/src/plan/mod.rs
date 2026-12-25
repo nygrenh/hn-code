@@ -147,6 +147,11 @@ impl PlanPrompt {
         self.keys != Keys::Composer
     }
 
+    /// Whether the note is being written.
+    pub(crate) fn editing_note(&self) -> bool {
+        self.keys == Keys::Note
+    }
+
     /// Moves the keys here, unless an answer is on its way.
     pub const fn focus(&mut self) {
         if self.request.sending.is_none() {

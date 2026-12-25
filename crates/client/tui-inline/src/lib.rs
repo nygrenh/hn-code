@@ -26,6 +26,7 @@ pub use guard::{CrosstermModes, TerminalGuard, TerminalModes, restore_terminal};
 pub use live::{Focus, LiveFrame, LiveRegion};
 pub use plan::{PlanAction, PlanPrompt, PlanRequest, put_aside};
 pub use queue::{QueueAction, QueuePanel};
+pub use quiet::{Answers, QUIET};
 pub use terminal::{BellPolicy, InlineOptions, InlineTerminal, ResizePolicy};
 pub use text::{Row, RowStyle, WrapWidth, sanitize, wrap};
 
@@ -41,6 +42,7 @@ mod guard;
 mod live;
 mod plan;
 mod queue;
+mod quiet;
 mod screen;
 mod spill;
 mod summary;

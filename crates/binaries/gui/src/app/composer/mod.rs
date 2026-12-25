@@ -16,7 +16,16 @@ use super::{App, Link};
 impl App {
     /// Whether the composer text can be sent to the active session.
     pub(crate) fn can_send(&self) -> bool {
-        self.sink.is_some() && self.active.is_some() && !self.input.text().trim().is_empty()
+        self.sink.is_some()
+            && self.active.is_some()
+            && !self.choice_covers()
+            && !self.input.text().trim().is_empty()
+    }
+
+    /// Whether a question stands in place of the message field, which keeps its draft.
+    pub(crate) fn choice_covers(&self) -> bool {
+        let view = self.active.and_then(|id| self.model.transcript(id));
+        view.is_some_and(|view| client_present::choice_open(view).is_some())
     }
 
     /// Whether the active session has work a stop would reach.

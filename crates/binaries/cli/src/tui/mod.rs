@@ -8,6 +8,7 @@ use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use client_present::ChoiceWatch;
 use client_runtime::RuntimeEvent;
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ApprovalId, SessionId, Timestamp};
@@ -189,6 +190,7 @@ async fn interactive(
         selected: None,
         reopened: None,
         asked: None,
+        question: ChoiceWatch::default(),
         args: None,
         calls: None,
         files: None,
@@ -197,6 +199,7 @@ async fn interactive(
         next: TurnOverrides::default(),
         guard: Some(guard),
         clock,
+        wake: None,
     };
     let looped = ui.event_loop(&mut ui_events).await;
     let Ui { render, guard, .. } = ui;
@@ -252,6 +255,8 @@ struct Ui<'a> {
     reopened: Option<PlanId>,
     /// The plan last asked about; a decision on it is reported.
     asked: Option<PlanId>,
+    /// The question which model writes a summary.
+    question: ChoiceWatch,
     /// The exact arguments of the prompt's approval.
     args: Option<args::ArgsRead>,
     /// The open calls panel.
@@ -266,6 +271,8 @@ struct Ui<'a> {
     next: TurnOverrides,
     guard: Option<TerminalGuard<CrosstermModes>>,
     clock: status::Clock,
+    /// When the render thread wants to draw again.
+    wake: Option<tokio::time::Instant>,
 }
 
 impl Ui<'_> {
@@ -282,6 +289,7 @@ impl Ui<'_> {
         refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut dirty = true;
         loop {
+            let wake = self.wake;
             tokio::select! {
                 ui = ui_events.recv() => match ui {
                     Some(UiEvent::Quit) | None => return Ok(()),
@@ -318,6 +326,10 @@ impl Ui<'_> {
                 _ = clock.tick() => {
                     self.clock = status::Clock::sample().await;
                     dirty = true;
+                }
+                () = tokio::time::sleep_until(wake.unwrap_or_else(tokio::time::Instant::now)), if wake.is_some() => {
+                    self.wake = None;
+                    self.send(RenderMsg::Wake).await?;
                 }
                 _ = refresh.tick(), if self.calls.is_some() => dirty = true,
                 _ = frame.tick(), if dirty => {
@@ -381,7 +393,7 @@ impl Ui<'_> {
             self.on_files(*id, status).await?;
             self.on_summaries(*id, status).await?;
         }
-        if let ClientEvent::Intent { id, status, .. } = event
+        if let ClientEvent::Intent { id, status, action } = event
             && self.pending.contains(id)
         {
             if matches!(status, IntentStatus::Completed(_) | IntentStatus::Failed(_)) {
@@ -408,6 +420,11 @@ impl Ui<'_> {
                 IntentStatus::Failed(IntentFailure::PlanRefused(refusal)) => {
                     self.pending.remove(id);
                     self.plan_refused(*refusal).await?;
+                }
+                IntentStatus::Failed(IntentFailure::ChoiceClosed(end)) => {
+                    self.pending.remove(id);
+                    self.choice_refused(*end, action.as_deref().copied())
+                        .await?;
                 }
                 IntentStatus::Failed(failure) => {
                     self.pending.remove(id);
@@ -513,10 +530,15 @@ impl Ui<'_> {
         let queue = snapshot.queue(self.session).cloned();
         self.follow_summaries(view.as_deref(), queue.as_deref())
             .await?;
+        let question = match view.as_deref() {
+            Some(view) => self.follow_choice(view, &snapshot).await?,
+            None => None,
+        };
         self.send(RenderMsg::View(view)).await?;
         self.send(RenderMsg::Queue(queue)).await?;
         self.send(RenderMsg::Calls(calls)).await?;
         self.send(RenderMsg::Approval(approval)).await?;
+        self.send(RenderMsg::Choice(question.map(Box::new))).await?;
         self.send(RenderMsg::Plan(plan)).await?;
         self.send(RenderMsg::Status(Some(line))).await
     }

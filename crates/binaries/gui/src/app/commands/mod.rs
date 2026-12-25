@@ -427,9 +427,9 @@ impl App {
                 Glyph(Icon::Check),
                 Sessions,
                 client_present::next_waiting().into(),
-                "Move to the next call or plan that waits for you".into(),
+                "Move to the next call, plan or question that waits for you".into(),
                 available(
-                    self.has_approvals() || self.has_plans(),
+                    self.has_approvals() || self.has_plans() || self.choice_elsewhere().is_some(),
                     "Nothing waits for you",
                 ),
             ),
@@ -438,7 +438,14 @@ impl App {
                 Sessions,
                 "Send message".into(),
                 String::new(),
-                available(self.can_send(), "Write a message and connect to a session"),
+                available(
+                    self.can_send(),
+                    if self.choice_covers() {
+                        "Choose who writes the summary first"
+                    } else {
+                        "Write a message and connect to a session"
+                    },
+                ),
             ),
             Stop => (
                 Glyph(Icon::Square),

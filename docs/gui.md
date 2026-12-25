@@ -41,17 +41,17 @@ Panes are moved by dragging their headers, resized by dragging the dividers, and
 
 `Ctrl` is `Cmd` on macOS.
 
-| Keys                    | Action                            |
-| ----------------------- | --------------------------------- |
-| `Ctrl K`                | open or close the command palette |
-| `Ctrl B`                | show or hide the sidebar          |
-| `Ctrl T`                | switch between light and dark     |
-| `Ctrl ,`                | open or close settings            |
-| `Ctrl .`                | stop the running work             |
-| `Ctrl J`                | go to the next approval or plan   |
-| `Alt Shift` + arrow     | move the focused pane             |
-| `Escape`                | close the topmost overlay         |
-| `Enter` / `Shift Enter` | in the composer: send / new line  |
+| Keys                    | Action                                    |
+| ----------------------- | ----------------------------------------- |
+| `Ctrl K`                | open or close the command palette         |
+| `Ctrl B`                | show or hide the sidebar                  |
+| `Ctrl T`                | switch between light and dark             |
+| `Ctrl ,`                | open or close settings                    |
+| `Ctrl .`                | stop the running work                     |
+| `Ctrl J`                | go to the next approval, plan or question |
+| `Alt Shift` + arrow     | move the focused pane                     |
+| `Escape`                | close the topmost overlay                 |
+| `Enter` / `Shift Enter` | in the composer: send / new line          |
 
 ### The prompt logo
 
@@ -241,15 +241,23 @@ While it is written, a box at the end of the conversation says so, also how many
 
 If no summary could be written, the box says why, that nothing was removed, and offers **Try again**. If there was nothing to summarise, a card says so; nothing was sent to the model and nothing changed.
 
+### Which model writes the summary
+
+When you switch to a model that cannot read the whole conversation, it must be summarised before your next message is sent. A card then takes the place of the message field and asks which of the two models writes the summary. It shows how long the conversation is and how much the new model can read. Under each model it says where the conversation is sent, in how many parts, and the most it can cost, or that the price is not known. No answer is suggested. A model that cannot be used is disabled and the card says why; after you fixed that, such as a missing API key, **Check again** reads it anew.
+
+Your message waits and is not sent until you answer. **Remove the request** takes it back, which also withdraws the question. A draft you were writing is kept and comes back with the message field.
+
+The first answer from any client wins. If another device answers, or the question is withdrawn, the card goes away and a notification says what happened. When the connection drops while you answer, the card says that the answer waits to be sent or confirmed.
+
 ## Approvals
 
-A tool call that needs approval shows a card inline in the transcript, with a question such as "Let hn-code edit this file?" and what it would touch. The badge in the top bar counts approvals and plans waiting on any master and opens Activity.
+A tool call that needs approval shows a card inline in the transcript, with a question such as "Let hn-code edit this file?" and what it would touch. The badge in the top bar counts approvals, plans and questions waiting on any master and opens Activity.
 
 - **Allow once**.
 - **Allow for this session** adds a session allow-rule. It appears when a rule can be suggested; its tooltip names the rule. A second step, **Don't ask again this session for:**, offers plain choices, narrowest first: **Commands starting with…** (you type the start of the command) or **Every command**, and **Files matching…** or **Every file change** for edits. A call that cannot be narrowed safely starts on the narrow choice with its field empty, so "allow everything" is never the default.
 - **Don't allow** asks for an optional reason, which is passed to the model.
 
-Calls inside a script ask one by one under the script's row, each with the source line it comes from. A few cards show at a time, with **Previous** and **Next** for the rest, and **Next waiting for you** (`Ctrl J`) moves through them and then to waiting plans. **Deny all from this script** refuses every waiting call. Any denial ends the script; what it already did stays done.
+Calls inside a script ask one by one under the script's row, each with the source line it comes from. A few cards show at a time, with **Previous** and **Next** for the rest, and **Next waiting for you** (`Ctrl J`) moves through them and then to a question in another session and to waiting plans. **Deny all from this script** refuses every waiting call. Any denial ends the script; what it already did stays done.
 
 When a request is too large for the card, the card reads the complete arguments first, and allowing stays disabled until they are shown. If they cannot be read you can still refuse.
 
@@ -259,7 +267,7 @@ The first answer from any client wins; a card answered elsewhere shows who resol
 
 What the GUI tells you depends on where it can say it. Each fact appears in exactly one of three ways: inline where it happens, as a quiet signal that follows state, or as a card.
 
-**Activity pane.** It lists what needs you (approvals, plans, failed turns, interrupted work) above earlier items, across every master. Each entry can **Open session** or **Copy details**; an approval can be answered right there with **Approve** or **Deny**.
+**Activity pane.** It lists what needs you (approvals, plans, questions, failed turns, interrupted work) above earlier items, across every master. Each entry can **Open session** or **Copy details**; an approval can be answered right there with **Approve** or **Deny**.
 
 **Inline.** A failure of something you just did is shown at that thing, never as a card:
 
@@ -273,17 +281,17 @@ What the GUI tells you depends on where it can say it. Each fact appears in exac
 **Ambient signals.** These follow state, appear and disappear on their own, and never move the layout:
 
 - The sidebar marks a session that finished while you were elsewhere with a quiet dot, no word; opening the session clears it. Working, needs you, a plan that waits (**Plan ready for you**) and failed keep their dot and word.
-- The pane toggles in the header carry a count while their pane is closed: approvals and plans waiting on **Activity**, items needing attention on **Queue**.
+- The pane toggles in the header carry a count while their pane is closed: approvals, plans and questions waiting on **Activity**, items needing attention on **Queue**.
 - The left of the status line shows at most one persistent fact, such as **Changes held in memory** or that the folder is shared with another session.
 
 **Cards.** Cards float in a lane at the bottom right, over the content; they never move panes, and only the cards take clicks. The lane holds a few cards at once; the rest sit behind a **+N more** chip that expands it, and **Show fewer** folds it again. A card has a headline, an optional detail, at most one follow-up button (such as **Open**, **Undo** or **Open Masters**), and a ✕ to dismiss. **Copy** appears only on cards with technical detail. Repeats of the same fact are one card with a count (`×3`) instead of a stack.
 
 - _Passing_ cards expire on their own: undo offers last for the undo window, other information a few seconds, trouble somewhat longer.
-- _Sticky_ cards stay until the cause is gone or you dismiss them: an approval or a plan waiting (also gone once answered anywhere, or once you open its session), a master that needs pairing or whose key changed, a local store that failed, a stopped background task.
+- _Sticky_ cards stay until the cause is gone or you dismiss them: an approval, a plan or a question waiting (also gone once answered anywhere, or once you open its session), a master that needs pairing or whose key changed, a local store that failed, a stopped background task.
 - A card is not shown for something you are already looking at: the window is focused and the session's conversation (or the open Masters dialog) is on screen. If it becomes visible later, the card is withdrawn.
-- Approvals and plans waiting appear as a sticky card when unseen; a failed turn as a passing error card when unseen; a finished turn never as a card, only as the sidebar dot and an Activity entry. Interrupted work becomes a card only when it may have changed files.
+- Approvals, plans and questions waiting appear as a sticky card when unseen; a failed turn as a passing error card when unseen; a finished turn never as a card, only as the sidebar dot and an Activity entry. Interrupted work becomes a card only when it may have changed files.
 
-**Desktop notifications.** The **Desktop notifications** setting is **When the window is in the background** (the default) or **Off**. In the background, approvals waiting, plans waiting, finished turns and failed turns send an OS notification; nothing else does. On Linux this uses `notify-send`; where it is missing, nothing is sent. A session's new notification replaces its previous one. Finished and failed turns notify at most once per session every 30 seconds; approvals and plans are never held back. Regaining focus does not retract notifications already shown.
+**Desktop notifications.** The **Desktop notifications** setting is **When the window is in the background** (the default) or **Off**. In the background, approvals, plans and questions waiting, finished turns and failed turns send an OS notification; nothing else does. On Linux this uses `notify-send`; where it is missing, nothing is sent. A session's new notification replaces its previous one. Finished and failed turns notify at most once per session every 30 seconds; approvals, plans and questions are never held back. Regaining focus does not retract notifications already shown.
 
 The gallery (`hn-code-gui --gallery`) shows every card kind under **Notification lane**.
 

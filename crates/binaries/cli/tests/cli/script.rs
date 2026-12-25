@@ -68,6 +68,11 @@ pub(crate) fn respond(
     {
         return replies;
     }
+    if let Some(stage) = shared.options.choice
+        && let Some(replies) = crate::choices_script::respond(shared, stage, (corr, sub), body)
+    {
+        return replies;
+    }
     if let Some(writes) = shared.options.summaries
         && let Some(replies) = crate::summaries_script::respond(shared, writes, (corr, sub), body)
     {

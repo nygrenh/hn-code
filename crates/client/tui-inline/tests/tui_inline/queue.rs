@@ -314,6 +314,7 @@ fn the_conflict_prompt_replaces_the_composer_and_takes_only_its_keys() {
     assert_eq!(prompt.apply(&ComposerKey::Submit), None);
     ui.set_choice(Some(prompt));
     ui.draw(None).unwrap();
+    ui.draw(None).unwrap();
     assert_eq!(
         &vt.screen()[..3],
         [
@@ -329,4 +330,38 @@ fn the_conflict_prompt_replaces_the_composer_and_takes_only_its_keys() {
     ui.set_choice(None);
     ui.draw(None).unwrap();
     assert_eq!(&vt.screen()[..2], ["idle", "›"]);
+}
+
+#[test]
+fn a_question_with_detail_keeps_its_choices_when_there_is_little_room() {
+    let prompt = || {
+        ChoicePrompt::new("Which model?")
+            .with_detail("one\ntwo\nthree\nfour\nfive\nsix\nseven")
+            .with_choice('o', "old")
+            .with_choice('n', "new")
+    };
+    let vt = Vt::new(20, 50);
+    let mut ui = terminal(&vt);
+    ui.set_choice(Some(prompt()));
+    ui.draw(None).unwrap();
+    ui.draw(None).unwrap();
+    let screen = vt.screen();
+    assert_eq!(&screen[..3], ["! Which model?", "  one", "  two"]);
+    assert_eq!(screen[8], "  o old   n new");
+
+    let vt = Vt::new(6, 50);
+    let mut ui = terminal(&vt);
+    ui.set_choice(Some(prompt()));
+    ui.draw(None).unwrap();
+    ui.draw(None).unwrap();
+    let screen = vt.screen();
+    assert_eq!(screen[0], "! Which model?");
+    let at = |wanted: &str| screen.iter().position(|row| row == wanted);
+    let cut = at("  Make the window larger to read the rest.").unwrap();
+    assert_eq!(at("  o old   n new"), Some(cut + 1));
+
+    let state = ChoicePrompt::new("Which model?").with_detail("Sending your answer");
+    ui.set_choice(Some(state));
+    ui.draw(None).unwrap();
+    assert_eq!(vt.screen()[1], "  Sending your answer");
 }

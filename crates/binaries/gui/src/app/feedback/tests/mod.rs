@@ -404,6 +404,7 @@ fn routing_table_for_everything_else() {
             | Event::App(_)
             | Event::Hint(_)
             | Event::Refused(..)
+            | Event::ChoiceEnded(..)
             | Event::Undo(_) => Passing,
         };
         assert_eq!(urgency(&event), expected, "{event:?}");

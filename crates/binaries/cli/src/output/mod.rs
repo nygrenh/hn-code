@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::approval::format_rule;
 use crate::commands::approvals::Full;
 
+pub(crate) use choice::{choice_record, choice_text, summary_choice};
 pub(crate) use context::{context, context_lines};
 pub(crate) use environment::{environment, environment_source, environment_text};
 pub(crate) use files::{plain_json, scratch_entry, scratch_file, scratch_lines};
@@ -27,6 +28,7 @@ pub(crate) use plan::{plan, plan_decision};
 pub(crate) use profile::{profile, profile_text};
 pub(crate) use summary::{context_root, marker_lines, summary_lines, summary_run};
 
+mod choice;
 mod context;
 mod environment;
 mod files;

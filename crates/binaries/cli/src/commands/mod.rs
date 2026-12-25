@@ -22,6 +22,7 @@ use crate::config::Settings;
 
 pub(crate) mod approvals;
 mod catalog;
+pub(crate) mod choices;
 mod defaults;
 pub(crate) mod devices;
 mod environment;
@@ -187,6 +188,9 @@ async fn dispatch(settings: &Settings, cli: Cli) -> Result<Exit, Error> {
         }
         Some(Command::Sessions(SessionsCommand::Summary(args))) => {
             summaries::show(settings, wanted, args.session, json).await
+        }
+        Some(Command::Sessions(SessionsCommand::SummaryChoice(command))) => {
+            choices::run(settings, wanted, command, json).await
         }
         Some(Command::Sessions(SessionsCommand::UndoSummary(args))) => {
             let change = summaries::Change::Undo;

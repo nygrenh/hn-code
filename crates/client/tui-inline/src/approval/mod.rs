@@ -11,6 +11,7 @@ use client_state::re_exports::ApprovalId;
 use client_state::view::{ApprovalView, ToolEffect, json_str_field};
 
 use crate::composer::{Composer, ComposerAction, ComposerKey};
+use crate::quiet::Answers;
 use crate::text::{prefixed_rows, sanitize};
 
 pub use change::ChangeState;
@@ -159,7 +160,7 @@ impl ApprovalRequest {
     }
 
     /// Whether the change is still being read; nobody approves what they have not seen.
-    fn unseen(&self) -> bool {
+    pub(crate) fn unseen(&self) -> bool {
         self.shown_proposal()
             .is_some_and(|proposal| proposal.diff().is_none())
     }
@@ -318,8 +319,8 @@ impl ApprovalPrompt {
     }
 
     /// Applies the movement the keys asked for, now that the size is known.
-    pub(crate) fn settle(&mut self, width: u16, max_rows: usize) {
-        let room = self.diff_room(width, max_rows);
+    pub(crate) fn settle(&mut self, width: u16, max_rows: usize, answers: Answers) {
+        let room = self.diff_room(width, max_rows, answers);
         let diff = self.request.shown_proposal().and_then(Proposal::diff);
         if let Some(diff) = diff {
             let wrap = WrapWidth::Columns(width);
@@ -340,6 +341,18 @@ impl ApprovalPrompt {
     /// Whether an answer was chosen.
     pub const fn sent(&self) -> bool {
         matches!(self.stage, Stage::Sent)
+    }
+
+    /// Applies a key that cannot answer: it moves a diff or shows the next request.
+    pub(crate) fn browse(&mut self, key: &ComposerKey) -> PromptAction {
+        let next = *key == ComposerKey::Char('\t') && self.request.queue.is_some();
+        if next {
+            return PromptAction::Next;
+        }
+        if self.stage == Stage::Choosing {
+            self.scroll.apply(key);
+        }
+        PromptAction::Edited
     }
 
     /// Applies one key.
@@ -394,8 +407,8 @@ impl ApprovalPrompt {
     }
 
     /// Rows wanted at `width`.
-    pub(crate) fn wanted_rows(&self, width: u16) -> usize {
-        self.layout(width, usize::MAX).0.len()
+    pub(crate) fn wanted_rows(&self, width: u16, answers: Answers) -> usize {
+        self.layout(width, usize::MAX, answers).0.len()
     }
 
     fn question(&self) -> String {
@@ -442,7 +455,7 @@ impl ApprovalPrompt {
         rows
     }
 
-    fn hints(&self, wrap: WrapWidth) -> Vec<Row> {
+    fn hints(&self, wrap: WrapWidth, answers: Answers) -> Vec<Row> {
         let request = &self.request;
         let hint = match &self.stage {
             Stage::Choosing => {
@@ -464,7 +477,7 @@ impl ApprovalPrompt {
                     hint.push_str(&format!("   x {all}"));
                 }
                 hint.push_str("   Esc stop");
-                hint
+                answers.mark(hint)
             }
             Stage::Reason(_) => String::from("Enter deny   Esc back"),
             Stage::Sent => String::from("answer sent"),
@@ -473,16 +486,21 @@ impl ApprovalPrompt {
     }
 
     /// Rows left for the diff between the question and the hints.
-    fn diff_room(&self, width: u16, max_rows: usize) -> usize {
+    fn diff_room(&self, width: u16, max_rows: usize, answers: Answers) -> usize {
         let wrap = WrapWidth::Columns(width);
         max_rows
             .saturating_sub(self.head(wrap, max_rows).len())
-            .saturating_sub(self.hints(wrap).len())
+            .saturating_sub(self.hints(wrap, answers).len())
     }
 
     /// Rows within `max_rows` (at least one) and the cursor, when the reason
     /// editor shows one. The question row is kept, then the hints; a diff gets what is left.
-    pub(crate) fn layout(&self, width: u16, max_rows: usize) -> (Vec<Row>, Option<(usize, usize)>) {
+    pub(crate) fn layout(
+        &self,
+        width: u16,
+        max_rows: usize,
+        answers: Answers,
+    ) -> (Vec<Row>, Option<(usize, usize)>) {
         let wrap = WrapWidth::Columns(width);
         let request = &self.request;
         if max_rows == 1 && matches!(self.stage, Stage::Choosing) && request.unseen() {
@@ -500,11 +518,11 @@ impl ApprovalPrompt {
                 rows.extend(input);
             }
         } else if let Some(diff) = request.shown_proposal().and_then(Proposal::diff) {
-            let room = self.diff_room(width, max_rows);
+            let room = self.diff_room(width, max_rows, answers);
             rows.extend(change::rows(diff, self.scroll, wrap, room));
         }
         let left = max_rows.saturating_sub(rows.len());
-        let mut hints = self.hints(wrap);
+        let mut hints = self.hints(wrap, answers);
         hints.truncate(left);
         rows.extend(hints);
         if rows.is_empty() {

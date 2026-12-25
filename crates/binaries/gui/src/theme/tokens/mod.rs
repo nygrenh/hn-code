@@ -15,6 +15,8 @@ pub(crate) const CODE_FONT: f32 = 12.5;
 pub(crate) const HAIRLINE: f32 = 1.0;
 /// Share of the usual transcript overscan built while the window is slow.
 pub(crate) const SLOW_OVERSCAN: f32 = 0.5;
+/// Most of the conversation pane that a question in place of the message field may take.
+pub(crate) const QUESTION_SHARE: f32 = 0.75;
 /// Average glyph width as a share of the text size.
 pub(crate) const GLYPH_ADVANCE: f32 = 0.5;
 /// Width of the keyboard focus ring; not scaled.

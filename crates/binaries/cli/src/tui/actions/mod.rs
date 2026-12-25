@@ -15,6 +15,7 @@ use super::render::{RenderMsg, UiEvent};
 use super::{Ui, attention};
 
 mod calls;
+pub(crate) mod choice;
 mod files;
 pub(crate) mod plan;
 pub(crate) mod summary;
@@ -44,6 +45,12 @@ impl Ui<'_> {
             } => self.answer_plan(plan, leaf, choice, &note).await?,
             UiEvent::LeftPlan => {
                 self.reopened = None;
+                self.paint().await?;
+            }
+            UiEvent::AnswerChoice { choice, writer } => self.answer_choice(choice, writer).await?,
+            UiEvent::RemoveRequest(item) => self.remove_request(item).await?,
+            UiEvent::RereadChoice => {
+                self.question.again();
                 self.paint().await?;
             }
             UiEvent::DenyScript(approval) => self.deny_script(approval).await?,
@@ -86,6 +93,7 @@ impl Ui<'_> {
                 }
             }
             UiEvent::Notice(text) => self.send(RenderMsg::Notice(text)).await?,
+            UiEvent::WakeAt(at) => self.wake = Some(at.into()),
             UiEvent::Quit => return Ok(false),
         }
         Ok(true)

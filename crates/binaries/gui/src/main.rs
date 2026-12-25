@@ -72,6 +72,7 @@ mod ui;
 mod units;
 mod wizard;
 
+mod choices;
 mod summaries;
 #[cfg(test)]
 mod tests;
