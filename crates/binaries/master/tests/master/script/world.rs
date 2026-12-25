@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::provider::Provider;
 use crate::{
-    common::{Dirs, MASTER_EXE, MasterProcess, Run, free_address, helper_exe},
+    common::{Dirs, MASTER_EXE, MasterProcess, Run, helper_exe},
     e2e::pair,
     tools::{git_repo, text},
 };
@@ -48,7 +48,8 @@ impl World {
     pub(crate) async fn in_dirs(dirs: Dirs, exe: &Path, defaults: Defaults) -> Self {
         helper_exe();
         let model = Provider::start().await;
-        let listen = free_address();
+        // Kept for `restart`, so the paired endpoint stays valid.
+        let listen = loopback_base::free_address().unwrap().to_string();
         let master = dirs.start_exe_on(exe, "master", &listen).await;
         let paired = pair(&dirs).await;
         assert_eq!(paired.code, 0, "{paired:?}");

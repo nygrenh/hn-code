@@ -170,6 +170,9 @@ package = "hn-code-storage-base"
 [workspace.dependencies.transport-base]
 path = "crates/transport/base/transport-base"
 package = "hn-code-transport-base"
+[workspace.dependencies.loopback-base]
+path = "crates/transport/base/loopback-base"
+package = "hn-code-loopback-base"
 [workspace.dependencies.process-base]
 path = "crates/binaries/base/process-base"
 package = "hn-code-process-base"

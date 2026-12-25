@@ -97,7 +97,9 @@ impl Drop for FakeMaster {
 impl FakeMaster {
     pub(crate) async fn start(options: Options) -> Self {
         let key = crypto::generate_noise_keypair().unwrap();
-        let listener = ServerTransport::bind("127.0.0.1:0").await.unwrap();
+        // Once stopped, the address stays unanswered.
+        let address = loopback_base::free_address().unwrap().to_string();
+        let listener = ServerTransport::bind(&address).await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
         let shared = Arc::new(Shared {
             key,

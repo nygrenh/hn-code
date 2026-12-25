@@ -27,6 +27,7 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
 client-cache-sqlite = { workspace = true }
+loopback-base = { workspace = true }
 transport-server = { workspace = true }
 tokio = { workspace = true, features = [
   "macros",

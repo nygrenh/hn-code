@@ -325,9 +325,3 @@ pub(crate) fn repo(dirs: &Dirs) -> PathBuf {
     std::fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/trunk\n").unwrap();
     repo
 }
-
-/// A loopback address whose port was free a moment ago.
-pub(crate) fn free_address() -> String {
-    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    probe.local_addr().unwrap().to_string()
-}

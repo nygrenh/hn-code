@@ -50,6 +50,20 @@ async fn status(data: &Path) -> LocalMasterStatus {
     blocking(move || master().status(&data).unwrap()).await
 }
 
+/// The address a starting master prints once it has bound and published it.
+async fn announced(dirs: &Dirs) -> String {
+    let deadline = Instant::now() + START_BOUND;
+    loop {
+        let logs = dirs.logs();
+        let rest = logs.split_once("hn-code-master listening on ws://");
+        if let Some((address, _)) = rest.and_then(|(_, rest)| rest.split_once(' ')) {
+            return address.to_owned();
+        }
+        assert!(Instant::now() < deadline, "no address: {logs}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn background_start_status_restart_and_stop_reuse_one_port() {
     let dirs = Dirs::new();
@@ -159,8 +173,8 @@ async fn a_too_long_data_directory_fails_fast_with_a_human_message() {
 #[tokio::test(flavor = "multi_thread")]
 async fn status_reports_the_address_the_master_really_bound() {
     let dirs = Dirs::new();
-    let address = crate::common::free_address();
-    let master = dirs.start_master_on("status-bound", &address).await;
+    let master = dirs.start_master("status-bound").await;
+    let address = announced(&dirs).await;
     let status = dirs.master(&["status", "--porcelain"]).await;
     assert!(
         status.stdout.contains(&format!("listen={address}")),

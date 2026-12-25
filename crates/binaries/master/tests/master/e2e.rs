@@ -3,7 +3,7 @@
 
 use httpmock::{Method::POST, MockServer};
 
-use crate::common::{Dirs, MASTER_EXE, Run, cli_exe, free_address, repo};
+use crate::common::{Dirs, MASTER_EXE, Run, cli_exe, repo};
 
 const API_KEY: &str = "sk-e2e-very-secret-key";
 const REPLY: &str = "Hello from the mock model.";
@@ -73,7 +73,7 @@ async fn pair_project_session_streamed_turn_follow_stop_and_shutdown() {
         .await;
     let dirs = Dirs::new();
     // A fixed port, so the paired endpoint stays valid across the restart below.
-    let listen = free_address();
+    let listen = loopback_base::free_address().unwrap().to_string();
     let master = dirs.start_master_on("master", &listen).await;
 
     let paired = pair(&dirs).await;

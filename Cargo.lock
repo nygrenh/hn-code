@@ -2125,6 +2125,7 @@ dependencies = [
  "hn-code-event-records",
  "hn-code-id-base",
  "hn-code-key-store",
+ "hn-code-loopback-base",
  "hn-code-observe-base",
  "hn-code-process-base",
  "hn-code-protocol",
@@ -2184,6 +2185,7 @@ dependencies = [
  "hn-code-error-base",
  "hn-code-id-base",
  "hn-code-key-store",
+ "hn-code-loopback-base",
  "hn-code-protocol",
  "hn-code-runtime-base",
  "hn-code-secure-channel",
@@ -2429,6 +2431,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hn-code-loopback-base"
+version = "0.1.0"
+
+[[package]]
 name = "hn-code-master"
 version = "0.1.0"
 dependencies = [
@@ -2449,6 +2455,7 @@ dependencies = [
  "hn-code-folder-git",
  "hn-code-id-base",
  "hn-code-key-store",
+ "hn-code-loopback-base",
  "hn-code-master-endpoint",
  "hn-code-master-runtime",
  "hn-code-master-sqlite",

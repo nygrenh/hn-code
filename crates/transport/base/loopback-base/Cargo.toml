@@ -1,0 +1,10 @@
+[package]
+name = "hn-code-loopback-base"
+version.workspace = true
+edition.workspace = true
+publish = false
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
