@@ -14,7 +14,7 @@ use tui_inline::ComposerKey;
 
 use super::history::{step, terminal};
 use crate::tui::actions::choice::ended_text;
-use crate::tui::render::{QuestionShown, RenderMsg, Shown, UiEvent, apply};
+use crate::tui::render::{QuestionShown, RenderMsg, Shown, UiEvent, apply, question_prompt};
 
 const CHOICE: SummaryChoiceId = SummaryChoiceId::from_bytes([1; 16]);
 const REQUEST: ItemId = ItemId::from_bytes([2; 16]);
@@ -71,7 +71,7 @@ fn key(ch: char) -> RenderMsg {
 
 #[test]
 fn each_key_does_one_thing_and_only_once() {
-    for pressed in ['o', 'n', 'd'] {
+    for pressed in ['o', 'n', 'k', 'd'] {
         let mut terminal = terminal();
         let mut shown = Shown::default();
         let mut send = |message| step(&mut terminal, &mut shown, message);
@@ -87,10 +87,13 @@ fn each_key_does_one_thing_and_only_once() {
             ('n', Some(UiEvent::AnswerChoice { choice, writer })) => {
                 assert_eq!((choice, writer), (CHOICE, SummaryWriter::New));
             }
+            ('k', Some(UiEvent::UseOldModel { item, profile })) => {
+                assert_eq!((item, profile), (REQUEST, question().old.profile));
+            }
             ('d', Some(UiEvent::RemoveRequest(item))) => assert_eq!(item, REQUEST),
             (_, event) => panic!("{pressed}: {event:?}"),
         }
-        for again in ['o', 'n', 'd'] {
+        for again in ['o', 'n', 'k', 'd'] {
             assert!(send(key(again)).is_none(), "one answer only");
         }
         assert!(terminal.composer().is_empty());
@@ -104,7 +107,7 @@ fn a_model_that_cannot_be_used_has_no_key() {
     let mut send = |message| step(&mut terminal, &mut shown, message);
     let missing = WriterOutlook::Unusable(ModelUnusable::SecretMissing);
     send(message(card(missing)));
-    assert!(send(key('o')).is_none());
+    assert!(send(key('o')).is_none() && send(key('k')).is_none());
     assert!(matches!(send(key('r')), Some(UiEvent::RereadChoice)));
     send(message(card(ready())));
     assert!(matches!(send(key('o')), Some(UiEvent::AnswerChoice { .. })));
@@ -121,7 +124,7 @@ fn an_answer_on_its_way_keeps_the_place_and_offers_nothing() {
     let mut sent = card(ready());
     sent.answering();
     step(&mut terminal, &mut shown, message(sent));
-    for ch in ['o', 'n', 'd', 'r'] {
+    for ch in ['o', 'n', 'k', 'd', 'r'] {
         assert!(step(&mut terminal, &mut shown, key(ch)).is_none());
     }
     let title = terminal.choice().map(|choice| choice.question().to_owned());
@@ -171,13 +174,62 @@ fn a_message_being_typed_when_the_question_appears_is_no_answer() {
     let mut send = |message| apply(&mut terminal, &mut shown, message).unwrap();
     send(key('g'));
     assert!(send(message(card(ready()))).is_none());
-    for ch in "o on".chars() {
+    for ch in "o onk".chars() {
         assert!(send(key(ch)).is_none(), "{ch}");
     }
     assert!(send(RenderMsg::Submit(Delivery::NextTurn)).is_none());
-    assert_eq!(terminal.composer().text(), "go on");
+    assert_eq!(terminal.composer().text(), "go onk");
     terminal.draw(None).unwrap();
     let answer = apply(&mut terminal, &mut shown, key('o')).unwrap();
     assert!(matches!(answer, Some(UiEvent::AnswerChoice { .. })));
-    assert_eq!(terminal.composer().text(), "go on");
+    assert_eq!(terminal.composer().text(), "go onk");
+}
+
+#[test]
+fn a_request_for_a_summary_has_no_message_for_the_previous_model() {
+    let request = |work| {
+        ChoiceCard::of(&SummaryChoiceView {
+            question: question(),
+            standing: ChoiceStanding::Open {
+                work,
+                old: ready(),
+                new: ready(),
+            },
+        })
+    };
+    for (work, instead, remove) in [
+        (ChoiceWork::Message, true, "remove the message"),
+        (ChoiceWork::Summary, false, "remove the request"),
+    ] {
+        let shown = QuestionShown {
+            card: request(work),
+            other: None,
+        };
+        let prompt = format!("{:?}", question_prompt(&shown));
+        let offer = prompt.contains("use large for this message instead");
+        assert_eq!(offer, instead, "{prompt}");
+        assert!(prompt.contains(remove), "{prompt}");
+        let mut terminal = terminal();
+        let mut state = Shown::default();
+        step(&mut terminal, &mut state, message(shown.card));
+        let pressed = step(&mut terminal, &mut state, key('k'));
+        assert_eq!(pressed.is_some(), instead);
+    }
+}
+
+#[test]
+fn the_change_to_the_previous_model_keeps_the_place_until_the_question_ends() {
+    let mut terminal = terminal();
+    let mut shown = Shown::default();
+    let mut send = |message| step(&mut terminal, &mut shown, message);
+    send(message(card(ready())));
+    assert!(send(key('k')).is_some());
+    let mut taken = card(ready());
+    taken.step = ChoiceStep::Taken("The previous model answers this message");
+    send(message(taken));
+    for ch in ['o', 'n', 'k', 'd', 'r'] {
+        assert!(send(key(ch)).is_none(), "{ch}");
+    }
+    send(RenderMsg::Choice(None));
+    assert!(terminal.choice().is_none());
 }

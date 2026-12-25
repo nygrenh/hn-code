@@ -6,7 +6,8 @@
 use crate::prelude::*;
 
 use client_state::view::{
-    ContextSeed, ContextUsage, SessionView, TokenBasis, UsageFreshness, UsageLevel, UsageWindow,
+    ContextSeed, ContextUsage, SessionView, SummaryHold, TokenBasis, UsageFreshness, UsageLevel,
+    UsageWindow,
 };
 
 use crate::{Case, window_source};
@@ -104,7 +105,16 @@ fn known(usage: &ContextUsage, percent: u16) -> (String, String, Option<&'static
         TokenBasis::Estimated | TokenBasis::Unknown(_) => "About ",
     };
     let used = format!("{about}{percent}% used");
-    let left = format!("{} tokens left", counted(usage, left(usage).unwrap_or(0)));
+    let left = left(usage).unwrap_or(0);
+    let room = if left == 0 { "full" } else { "almost full" };
+    let left = format!("{} tokens left", counted(usage, left));
+    if held(usage) {
+        return (
+            format!("{used}, automatic summaries wait until it is full"),
+            format!("space {percent}% ! summaries paused"),
+            Some("!"),
+        );
+    }
     match usage.level {
         UsageLevel::Plenty | UsageLevel::Unknown(_) => (used, format!("space {percent}%"), None),
         UsageLevel::Near => (
@@ -113,8 +123,8 @@ fn known(usage: &ContextUsage, percent: u16) -> (String, String, Option<&'static
             Some("!"),
         ),
         UsageLevel::Due => (
-            format!("{used}, almost full, {left}"),
-            format!("space {percent}% ! almost full"),
+            format!("{used}, {room}, {left}"),
+            format!("space {percent}% ! {room}"),
             Some("!"),
         ),
         UsageLevel::Full => (
@@ -123,6 +133,11 @@ fn known(usage: &ContextUsage, percent: u16) -> (String, String, Option<&'static
             Some("x"),
         ),
     }
+}
+
+/// Whether an undone summary keeps the next one from being written although space runs low.
+fn held(usage: &ContextUsage) -> bool {
+    usage.hold == SummaryHold::UntilFull && usage.level == UsageLevel::Near
 }
 
 /// Tokens a request may still use; `None` while the window size is unknown.
@@ -201,24 +216,36 @@ pub fn context_details(usage: &ContextUsage, view: Option<&SessionView>) -> Vec<
 }
 
 /// What the level means and what to do about it; `None` while there is plenty.
-pub fn context_advice(usage: &ContextUsage) -> Option<&'static str> {
+pub fn context_advice(usage: &ContextUsage) -> Option<String> {
     if let UsageWindow::Known { tokens, .. } = usage.window
         && usage.reply_reserve >= tokens / 2
     {
-        return Some("The reply limit takes half of the window. Lower it in the model profile.");
+        let advice = "The reply limit takes half of the window. Lower it in the model profile.";
+        return Some(advice.to_owned());
     }
     if matches!(usage.window, UsageWindow::Unknown { .. }) {
-        return Some("Set the window size in the model profile to see how much is left.");
+        let advice = "Set the window size in the model profile to see how much is left.";
+        return Some(advice.to_owned());
     }
-    match usage.level {
-        UsageLevel::Plenty | UsageLevel::Near | UsageLevel::Unknown(_) => None,
-        UsageLevel::Due => {
-            Some("The model summarises the older messages before its next response, to free space.")
-        }
-        UsageLevel::Full => Some(
-            "A summary would not free enough space. Choose a model with more space, or start a new session.",
+    let more = format!("about {} more tokens", tokens(usage.until_summary));
+    Some(match (usage.level, usage.hold) {
+        (UsageLevel::Full, _) => String::from(
+            "The next response may not fit, and a summary would not free enough space. Choose a model with more space, or start a new session.",
         ),
-    }
+        (UsageLevel::Due, _) => String::from(
+            "The model summarises the older messages before its next response, to free space.",
+        ),
+        (_, SummaryHold::UntilFull) => format!(
+            "The older messages were brought back, so the next automatic summary waits until the space is full, after {more}. You can ask for one at any time."
+        ),
+        (_, SummaryHold::Until(_)) => {
+            format!("The last automatic summary failed. The next one is tried after {more}.")
+        }
+        (UsageLevel::Near, SummaryHold::None) => {
+            format!("The model summarises the older messages by itself after {more}.")
+        }
+        (UsageLevel::Plenty | UsageLevel::Unknown(_), SummaryHold::None) => return None,
+    })
 }
 
 /// `[########------------]`: the share as plain characters.

@@ -3,19 +3,23 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
-use client_state::re_exports::{DeviceId, ServerAddress, SummaryChoiceId};
+use client_state::re_exports::{DeviceId, ProfileId, ServerAddress, SummaryChoiceId};
 use client_state::view::{
     ActionOutcome, Actor, ChoiceEnd, ChoiceEvidence, ChoiceStanding, ChoiceView, ChoiceWork,
-    CostView, EndedChoice, Fetch, IntentFailure, IntentId, IntentReply, ModelUnusable,
-    MutationKind, PendingState, PendingView, ReadRequest, Remote, RemoteSource, SessionView,
-    SummaryChoiceView, SummaryCost, SummaryForecast, SummaryMethod, SummaryWriter, SyncState,
-    Target, WithdrawnReason, WriterOutlook,
+    CostView, EndedChoice, Fetch, IntentFailure, IntentId, IntentReply, ItemKind, ItemState,
+    LaneKind, Mode, ModelUnusable, Mutation, MutationKind, PendingState, PendingView, Q,
+    QueueEntry, QueueItemRow, QueueLane, QueueView, ReadRequest, Remote, RemoteSource, RpcCode,
+    RpcFailure, RpcFailureDetail, SessionView, SummaryChoiceView, SummaryCost, SummaryForecast,
+    SummaryMethod, SummaryWriter, SyncState, Target, TurnOverrides, WithdrawnReason, WorkItemView,
+    WriterOutlook,
 };
 use time_base::Timestamp;
 
 use super::super::plan::view;
 use super::question;
-use crate::{ActionNews, ChoiceCard, ChoiceStep, ChoiceWatch, choice_answer, choice_card};
+use crate::{
+    ActionNews, ChoiceCard, ChoiceStep, ChoiceWatch, choice_answer, choice_card, use_profile,
+};
 
 fn ready(url: &str, method: SummaryMethod, requests: u16, cost: SummaryCost) -> WriterOutlook {
     WriterOutlook::Ready {
@@ -88,7 +92,7 @@ fn asked(ended: Option<ChoiceEnd>) -> Arc<ChoiceView> {
 }
 
 fn card(view: &SessionView, held: &Remote<Arc<IntentReply>>) -> Option<ChoiceCard> {
-    choice_card(view, |_| held.clone(), |_| ActionNews::default())
+    choice_card(view, None, |_| held.clone(), |_| ActionNews::default())
 }
 
 #[test]
@@ -260,7 +264,7 @@ fn an_answer_on_its_way_hides_the_buttons_until_it_is_settled() {
             },
             _ => ActionNews::default(),
         };
-        choice_card(&view, |_| held.clone(), news).expect("it waits")
+        choice_card(&view, None, |_| held.clone(), news).expect("it waits")
     };
     let state = |card: ChoiceCard| card.state(None).unwrap_or_default();
     let sending = step(Some(PendingState::InFlight), None);
@@ -298,7 +302,7 @@ fn removing_the_request_is_followed_like_an_answer() {
             },
             _ => ActionNews::default(),
         };
-        choice_card(&view, |_| held.clone(), news)
+        choice_card(&view, None, |_| held.clone(), news)
             .expect("it waits")
             .step
     };
@@ -350,6 +354,7 @@ fn a_message_can_go_to_the_previous_model_instead() {
     };
     let sending = choice_card(
         &view,
+        None,
         |_| read(Some(open()), Fetch::Idle),
         |target| match target {
             Target::Queue(_) => ActionNews {
@@ -361,6 +366,160 @@ fn a_message_can_go_to_the_previous_model_instead() {
     );
     let step = sending.expect("it waits").step;
     assert_eq!(step, ChoiceStep::Sending("Changing the message"));
+}
+
+/// The queue with the waiting message, which goes to `profile`.
+fn queue(profile: Option<ProfileId>) -> QueueView {
+    let session = waiting().session;
+    let at = Timestamp::from_unix_millis(0).expect("the epoch");
+    let message = WorkItemView {
+        id: Q::new(session.master(), question().item),
+        lane: LaneKind::Turn,
+        lane_key: None,
+        kind: ItemKind::Turn,
+        position: 0,
+        state: ItemState::Queued,
+        failure_class: None,
+        effects: None,
+        outcome_message: None,
+        ended_by: None,
+        revision: 7,
+        delivery: None,
+        overrides: Some(TurnOverrides {
+            profile,
+            mode: Some(Mode::Ask),
+        }),
+        preview: String::from("and now?"),
+        turn: None,
+        retry_of: None,
+        submitted_by: Actor::Master,
+        submitted_at: at,
+        last_edited_by: None,
+        updated_at: at,
+    };
+    QueueView {
+        session,
+        loaded: true,
+        sync: SyncState::Live,
+        change_seq: 1,
+        lanes: vec![QueueLane {
+            kind: LaneKind::Turn,
+            key: None,
+            entries: vec![QueueEntry::Item(Box::new(QueueItemRow {
+                item: message,
+                pending: Vec::new(),
+                conflicts: Vec::new(),
+            }))],
+        }],
+    }
+}
+
+/// An action on the waiting message that ended with `result`.
+fn ended(kind: MutationKind, result: Result<(), IntentFailure>) -> ActionOutcome {
+    ActionOutcome {
+        intent: IntentId::new(1),
+        kind,
+        result,
+    }
+}
+
+fn about_message<'a>(outcome: &'a ActionOutcome) -> impl Fn(Target) -> ActionNews<'a> {
+    move |target| ActionNews {
+        pending: None,
+        outcome: matches!(target, Target::Queue(_)).then_some(outcome),
+    }
+}
+
+#[test]
+fn only_the_model_of_the_message_changes() {
+    let queue = queue(None);
+    let row = queue.row(question().item).expect("it waits");
+    let old = question().old.profile;
+    let change = use_profile(queue.session, &row.item, old);
+    let wanted = Mutation::SetQueueItemOptions {
+        session: queue.session,
+        item: question().item,
+        expected_revision: 7,
+        delivery: None,
+        overrides: Some(TurnOverrides {
+            profile: Some(old),
+            mode: Some(Mode::Ask),
+        }),
+    };
+    assert_eq!(change, wanted);
+}
+
+#[test]
+fn after_the_change_was_taken_the_question_does_not_come_back() {
+    let view = waiting();
+    let old = question().old.profile;
+    let held = read(Some(open()), Fetch::Idle);
+    let step = |queue: &QueueView, outcome: &ActionOutcome| {
+        let card = choice_card(&view, Some(queue), |_| held.clone(), about_message(outcome));
+        card.expect("the event is still to come")
+    };
+    let kind = MutationKind::SetQueueItemOptions;
+    let taken = step(&queue(Some(old)), &ended(kind, Ok(())));
+    assert_eq!(
+        taken.state(None).as_deref(),
+        Some("The previous model answers this message")
+    );
+    assert!(taken.answers().is_empty() && !taken.removable());
+    // Another change of the message, such as its place, leaves the question open.
+    let other = step(&queue(None), &ended(kind, Ok(())));
+    assert_eq!(other.answers().len(), 2);
+    // A refused one says why.
+    let failed = step(&queue(None), &ended(kind, Err(IntentFailure::Timeout)));
+    assert!(failed.problem.is_some());
+    assert_eq!(failed.answers().len(), 2);
+}
+
+#[test]
+fn a_change_that_lost_against_a_newer_one_can_be_made_again() {
+    let view = waiting();
+    let failure = RpcFailure {
+        code: RpcCode::PreconditionFailed,
+        message: String::new(),
+        detail: RpcFailureDetail::None,
+        retry_after_ms: None,
+    };
+    let pending = PendingView {
+        intent: IntentId::new(1),
+        kind: MutationKind::SetQueueItemOptions,
+        state: PendingState::Conflict(failure),
+    };
+    let news = |target| ActionNews {
+        pending: matches!(target, Target::Queue(_)).then_some(&pending),
+        outcome: None,
+    };
+    let held = read(Some(open()), Fetch::Idle);
+    let card = choice_card(&view, Some(&queue(None)), |_| held.clone(), news).expect("it waits");
+    assert_eq!(card.answers().len(), 2);
+    let problem = card.problem.expect("a reason");
+    assert_eq!(problem.headline, "The change conflicts with a newer one");
+}
+
+#[test]
+fn an_own_change_of_the_model_is_not_told_as_news() {
+    let old = question().old.profile;
+    let held = |_: &ReadRequest| read(Some(open()), Fetch::Idle);
+    let told = |queue: &QueueView, outcome: &ActionOutcome, reason| {
+        let mut view = waiting();
+        view.choices.all = vec![asked(None)];
+        let mut watch = ChoiceWatch::default();
+        watch.next(&view, held);
+        view.choices.all = vec![asked(Some(ChoiceEnd::Withdrawn(reason)))];
+        let news = about_message(outcome);
+        watch.ended(&view, None, Some(queue), news).is_some()
+    };
+    let done = ended(MutationKind::SetQueueItemOptions, Ok(()));
+    let changed = WithdrawnReason::ModelChanged;
+    assert!(!told(&queue(Some(old)), &done, changed));
+    // It ended for something else, or by the change of another client.
+    assert!(told(&queue(Some(old)), &done, WithdrawnReason::FitsNow));
+    assert!(told(&queue(None), &done, changed));
+    let none = ended(MutationKind::ReplaceQueueItem, Ok(()));
+    assert!(told(&queue(Some(old)), &none, changed));
 }
 
 #[test]
@@ -416,7 +575,7 @@ fn an_end_from_elsewhere_is_told_once_and_an_own_one_not_again() {
         view.choices.all = vec![asked(None)];
         let mut watch = ChoiceWatch::default();
         watch.next(&view, held);
-        assert_eq!(watch.ended(&view, Some(own), quiet), None);
+        assert_eq!(watch.ended(&view, Some(own), None, quiet), None);
         (view, watch)
     };
 
@@ -424,13 +583,13 @@ fn an_end_from_elsewhere_is_told_once_and_an_own_one_not_again() {
     let end = answered(DeviceId::from_bytes([9; 32]));
     view.choices.waiting = None;
     view.choices.all = vec![asked(Some(end))];
-    let told = watch.ended(&view, Some(own), quiet).expect("news");
+    let told = watch.ended(&view, Some(own), None, quiet).expect("news");
     assert_eq!((told.end, told.question), (end, question()));
-    assert_eq!(watch.ended(&view, Some(own), quiet), None);
+    assert_eq!(watch.ended(&view, Some(own), None, quiet), None);
 
     let (_, mut watch) = shown();
     view.choices.all = vec![asked(Some(answered(own)))];
-    assert_eq!(watch.ended(&view, Some(own), quiet), None);
+    assert_eq!(watch.ended(&view, Some(own), None, quiet), None);
 
     // The refusal of this device's late answer already says who was first.
     let (_, mut watch) = shown();
@@ -444,7 +603,7 @@ fn an_end_from_elsewhere_is_told_once_and_an_own_one_not_again() {
         pending: None,
         outcome: matches!(target, Target::SummaryChoice(_)).then_some(&refused),
     };
-    assert_eq!(watch.ended(&view, Some(own), news), None);
+    assert_eq!(watch.ended(&view, Some(own), None, news), None);
 }
 
 #[test]

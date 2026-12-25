@@ -22,7 +22,7 @@ pub(crate) use profiles::{
     ProfilesUpdate, ProviderArg, ReasoningArg, RoutingArgs,
 };
 
-pub(crate) use choices::{ChoiceAnswerArgs, ChoiceCommand};
+pub(crate) use choices::{AnswerArg, ChoiceAnswerArgs, ChoiceCommand};
 pub(crate) use defaults::{DefaultsCommand, DefaultsSet};
 pub(crate) use environment::{EnvActivate, EnvCapture, EnvCommand, EnvConfigure, EnvShow};
 pub(crate) use history::{

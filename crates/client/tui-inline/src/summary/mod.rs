@@ -12,7 +12,7 @@ const UNDER: (&str, &str) = ("  ", "  ");
 /// The marker, and for a root what reads it and takes it back.
 pub(crate) fn mark_rows(view: &SessionView, mark: &SummaryMark<'_>, width: WrapWidth) -> Vec<Row> {
     let marker = match mark {
-        SummaryMark::Run(run) => run_marker(run),
+        SummaryMark::Run(run) => run_marker(view, run),
         SummaryMark::Root(root) => root_marker(view, root),
     };
     let mut rows = wrap_rows(&format!("─ {}", marker.title), width, RowStyle::Accent);

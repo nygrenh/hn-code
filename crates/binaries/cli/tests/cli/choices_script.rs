@@ -7,11 +7,12 @@ use event_records::{
 };
 use protocol::{
     Archived, Availability, ChoiceEvidenceCode, ChoiceModelW, ChoiceWorkCode, ClientBody, Corr,
-    ItemKind, ItemState, ItemStateW, Kind, Live, ModelUnusableCode, PreconditionCurrent, Replayed,
-    ServerBody, SessionEvents, SessionFlags, SessionStatus, SessionStatusPush, SubHead, SubId,
+    ItemKind, ItemState, ItemStateW, Kind, Live, Mode, ModelUnusableCode, Page,
+    PreconditionCurrent, QueueItemEdited, QueuePage, Replayed, ServerBody, SessionEvents,
+    SessionFlags, SessionStatus, SessionStatusPush, SetQueueItemOptions, SubHead, SubId,
     Subscribed, SummariseItem, SummaryChoiceInfo, SummaryChoiceResponded, SummaryChoiceStateW,
-    SummaryCostW, SummaryForecastW, SummaryMethodCode, SummaryWriterCode, WireActor, WireError,
-    WorkItemDetail, WorkItemPayload, WriterOutlookW,
+    SummaryCostW, SummaryForecastW, SummaryMethodCode, SummaryWriterCode, TurnOverrides, WireActor,
+    WireError, WorkItemDetail, WorkItemPayload, WriterOutlookW,
 };
 
 use crate::fake::{Commit, Reply, Shared};
@@ -28,6 +29,8 @@ pub(crate) enum Stage {
     KeyMissing,
     /// Another device answers just before this one.
     Raced,
+    /// A request for a summary waits, not a message.
+    Request,
     /// It is answered while a waiting command reads it, and the summary is written.
     Settled,
 }
@@ -57,7 +60,7 @@ fn events(shared: &Shared) -> Vec<EventBody> {
     events
 }
 
-fn info(stage: Stage) -> SummaryChoiceInfo {
+fn info(stage: Stage, answered: bool) -> SummaryChoiceInfo {
     let model = |byte, name: &str| ChoiceModelW {
         profile_id: ProfileId::from_bytes([byte; 16]),
         provider_kind: String::from("openrouter"),
@@ -74,28 +77,38 @@ fn info(stage: Stage) -> SummaryChoiceInfo {
         },
     };
     let state = match stage {
+        Stage::Raced if answered => SummaryChoiceStateW::Answered {
+            writer: SummaryWriterCode::NEW,
+            by: WireActor::Device(WINNER),
+        },
         Stage::Settled => SummaryChoiceStateW::Answered {
             writer: SummaryWriterCode::OLD,
             by: WireActor::Device(WINNER),
         },
-        Stage::Waiting | Stage::KeyMissing | Stage::Raced => SummaryChoiceStateW::Open {
-            work: ChoiceWorkCode::MESSAGE,
-            old: if stage == Stage::KeyMissing {
-                WriterOutlookW::Unusable {
-                    reason: ModelUnusableCode::SECRET_MISSING,
-                    model: None,
-                }
-            } else {
-                let cost = SummaryCostW::UpTo(630_000_000_000);
-                ready("https://openrouter.ai", SummaryMethodCode::WHOLE, 1, cost)
-            },
-            new: ready(
-                "http://localhost:8080",
-                SummaryMethodCode::TRANSCRIPT,
-                9,
-                SummaryCostW::NoCharge,
-            ),
-        },
+        Stage::Waiting | Stage::KeyMissing | Stage::Raced | Stage::Request => {
+            SummaryChoiceStateW::Open {
+                work: if stage == Stage::Request {
+                    ChoiceWorkCode::SUMMARY
+                } else {
+                    ChoiceWorkCode::MESSAGE
+                },
+                old: if stage == Stage::KeyMissing {
+                    WriterOutlookW::Unusable {
+                        reason: ModelUnusableCode::SECRET_MISSING,
+                        model: None,
+                    }
+                } else {
+                    let cost = SummaryCostW::UpTo(630_000_000_000);
+                    ready("https://openrouter.ai", SummaryMethodCode::WHOLE, 1, cost)
+                },
+                new: ready(
+                    "http://localhost:8080",
+                    SummaryMethodCode::TRANSCRIPT,
+                    9,
+                    SummaryCostW::NoCharge,
+                ),
+            }
+        }
     };
     SummaryChoiceInfo {
         choice_id: CHOICE,
@@ -118,6 +131,29 @@ fn queued(kind: ItemKind) -> protocol::WorkItemSummary {
         outcome: None,
     };
     item
+}
+
+/// Gives the waiting message to another model; it came too late when the question was answered.
+fn change_model(shared: &Shared, stage: Stage, change: &SetQueueItemOptions) -> ServerBody {
+    let mut item = queued(ItemKind::TURN);
+    assert_eq!((change.item_id, change.delivery), (ASKED, None));
+    assert_eq!(change.expected_revision, item.revision);
+    let overrides = change.overrides.expect("the overrides change");
+    assert_eq!(overrides.profile, Some(ProfileId::from_bytes([1; 16])));
+    assert_eq!(overrides.mode, Some(Mode::ASK), "it is kept");
+    if stage == Stage::Raced {
+        shared.summaries.lock().unwrap().answered = true;
+        item.state.state = ItemState::RUNNING;
+        let current = PreconditionCurrent::ItemState(item.state);
+        return crate::queue_script::precondition(&current, "the item is not queued any more");
+    }
+    item.revision += 1;
+    item.overrides = Some(overrides);
+    ServerBody::QueueItemEdited(QueueItemEdited {
+        item,
+        queue_change_seq: 7,
+        replayed: Replayed::No,
+    })
 }
 
 fn respond_choice(
@@ -178,10 +214,24 @@ pub(crate) fn respond(
             attempts: Vec::new(),
             linked: Vec::new(),
         })),
+        ClientBody::ListQueue(_) => {
+            let mut message = queued(ItemKind::TURN);
+            message.overrides = Some(TurnOverrides {
+                profile: None,
+                mode: Some(Mode::ASK),
+            });
+            reply(ServerBody::QueuePage(QueuePage {
+                items: vec![message],
+                queue_change_seq: 6,
+                page: Page::Last,
+            }))
+        }
+        ClientBody::SetQueueItemOptions(change) => reply(change_model(shared, stage, change)),
         ClientBody::RespondSummaryChoice(answer) => reply(respond_choice(shared, stage, answer)),
         ClientBody::ReadSummaryChoice(read) => {
             assert_eq!(read.choice_id, CHOICE);
-            let mut replies = reply(ServerBody::SummaryChoiceInfo(info(stage)))?;
+            let answered = shared.summaries.lock().unwrap().answered;
+            let mut replies = reply(ServerBody::SummaryChoiceInfo(info(stage, answered)))?;
             let follower = shared.summaries.lock().unwrap().follower;
             if let Some(follower) = follower.filter(|_| stage == Stage::Settled) {
                 let mut all = events(shared);

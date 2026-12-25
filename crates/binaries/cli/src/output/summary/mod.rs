@@ -88,6 +88,7 @@ pub(crate) fn summary_run(run: &SummaryView) -> Value {
     json!({
         "id": run.id.to_string(),
         "item": run.item.to_string(),
+        "cause": run.cause.wire_name(),
         "state": state,
         "problem": problem,
         "message": message,

@@ -6,9 +6,10 @@ use std::sync::Arc;
 use client_present::SummariseText;
 use client_state::re_exports::{ItemId, ProfileId, Timestamp, TurnId};
 use client_state::view::{
-    Actor, ContentView, ContextAnchor, ContextPlace, ContextRootView, ContextSeed, CostView,
-    SessionStatus, SessionView, SummaryCause, SummarySpent, SummaryState, SummaryView, TurnOutcome,
-    TurnPhase, UsageView,
+    Actor, ContentView, ContextAnchor, ContextPlace, ContextRootView, ContextSeed, ContextUsage,
+    CostView, SessionStatus, SessionView, SummaryCause, SummaryHold, SummarySpent, SummaryState,
+    SummaryView, TokenBasis, TurnOutcome, TurnPhase, TurnState, UsageLevel, UsageParts, UsageView,
+    UsageWindow,
 };
 use id_base::{ContextRootId, SummaryId};
 
@@ -140,6 +141,32 @@ fn the_status_line_says_that_a_summary_is_written_and_how_to_stop_it() {
 }
 
 #[test]
+fn a_summary_between_two_steps_of_a_response_is_in_the_status_line() {
+    let mut view = talk(SummaryState::Running {
+        phase: Some(TurnPhase::QueuedForModel),
+        ahead: Some(2),
+    });
+    let turn = Arc::make_mut(&mut view.turns[0]);
+    turn.state = TurnState::Running {
+        phase: Some(TurnPhase::RunningTool),
+        ahead: None,
+        round: 1,
+        since: Timestamp::UNIX_EPOCH,
+    };
+    view.status = SessionStatus::Running;
+    let run = Arc::make_mut(&mut view.summaries.runs[0]);
+    run.place.before_round = Some(2);
+    let parts = session_parts(&view, false, Clock::UTC, None).join("   ");
+    let wanted = "summarising earlier messages: waiting for the model, 2 ahead (";
+    assert!(parts.contains(wanted), "{parts}");
+    assert!(!parts.contains("using a tool"), "{parts}");
+    assert!(parts.ends_with("Esc stop"), "{parts}");
+    Arc::make_mut(&mut view.summaries.runs[0]).state = SummaryState::STARTED;
+    let parts = session_parts(&view, false, Clock::UTC, None).join("   ");
+    assert!(parts.contains("summarising earlier messages ("), "{parts}");
+}
+
+#[test]
 fn json_has_one_record_of_a_summary_and_the_cost_of_the_session() {
     let mut sink = JsonSink::new();
     let running = sink.records(&talk(SummaryState::STARTED));
@@ -154,6 +181,7 @@ fn json_has_one_record_of_a_summary_and_the_cost_of_the_session() {
     );
     assert_eq!(root["standing"], "in_use");
     assert_eq!(root["run"]["model"], "gpt-6");
+    assert_eq!(root["run"]["cause"], "command");
     assert_eq!(root["run"]["usage"]["cost_usd"], "0.03");
     assert!(sink.records(&undone()).is_empty());
     let whole = JsonSink::new().records(&written());
@@ -161,4 +189,47 @@ fn json_has_one_record_of_a_summary_and_the_cost_of_the_session() {
         .iter()
         .find(|record| record["type"] == "turn_finished");
     assert_eq!(turn.expect("it ended")["session_cost_usd"], "0.03");
+}
+
+#[test]
+fn json_says_until_when_automatic_summaries_wait() {
+    let mut usage = ContextUsage {
+        window: UsageWindow::Unknown { assumed: 128_000 },
+        used: 90_000,
+        basis: TokenBasis::Adjusted,
+        input_limit: 112_000,
+        reply_reserve: 16_000,
+        summary_reserve: 14_000,
+        hold: SummaryHold::None,
+        summary_at: 98_000,
+        until_summary: 8_000,
+        level: UsageLevel::Near,
+        cached: None,
+        parts: UsageParts {
+            instructions: 6_000,
+            root: 0,
+            conversation: 75_000,
+            latest_results: 9_000,
+        },
+        head_seq: 1,
+        leaf: None,
+        root: None,
+        profile: ProfileId::from_bytes([1; 16]),
+        model: String::from("gpt-6"),
+    };
+    let said = |usage: &ContextUsage| crate::output::context(usage);
+    assert_eq!(said(&usage)["summary_at_tokens"], 98_000);
+    assert!(said(&usage)["summary_hold"].is_null());
+    usage.hold = SummaryHold::UntilFull;
+    let hold = &said(&usage)["summary_hold"];
+    assert_eq!(
+        (&hold["after"], &hold["until_tokens"]),
+        (&"undone".into(), &112_000.into())
+    );
+    usage.hold = SummaryHold::Until(101_000);
+    let hold = &said(&usage)["summary_hold"];
+    assert_eq!(
+        (&hold["after"], &hold["until_tokens"]),
+        (&"failed".into(), &101_000.into())
+    );
 }

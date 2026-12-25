@@ -5,14 +5,17 @@ use std::sync::Arc;
 
 use client_state::re_exports::DeviceId;
 use client_state::view::{
-    ActionOutcome, Actor, ChoiceEnd, ChoiceStanding, IntentFailure, IntentId, IntentReply,
-    MutationKind, PendingState, PendingView, ReadRequest, SummaryChoiceView, SummaryWriter,
-    WriterOutlook,
+    ActionOutcome, Actor, ChoiceEnd, ChoiceStanding, ChoiceWork, IntentFailure, IntentId,
+    IntentReply, ItemState, MutationKind, PendingState, PendingView, Q, ReadRequest,
+    SummaryChoiceView, SummaryWriter, Target, TurnOverrides, WriterOutlook,
 };
 
 use crate::app::{App, Message};
-use crate::demo::choice::{NO_KEY, asked, choice_id, hosted, local, read};
+use crate::demo::choice::{
+    NO_KEY, REQUEST, asked, choice_id, hosted, local, question, read, read_for,
+};
 use crate::model::Model;
+use crate::tests::live::queue::{entry, item, queue_view, show as show_queue};
 
 use super::plans::{expect, expect_none, show, showing, texts};
 
@@ -186,4 +189,55 @@ fn the_message_field_comes_back_when_the_question_ends() {
         &["Already answered on another device: qwen3-32b writes the summary"],
     );
     assert_eq!(app.input.text().trim(), "half a thought");
+}
+
+const INSTEAD: &str = "Use openai/gpt-6 for this message instead";
+
+/// A message waits in the queue, for which `profile` was chosen if any.
+fn message(old: WriterOutlook, profile: Option<client_state::re_exports::ProfileId>) -> App {
+    let mut app = answered(read_for(ChoiceWork::Message, 1, old, local().unwrap()));
+    let session = app.active.unwrap();
+    let mut waits = item(session, 1, ItemState::Queued, 3);
+    waits.id = Q::new(session.master(), REQUEST);
+    waits.overrides = Some(TurnOverrides {
+        profile,
+        mode: None,
+    });
+    show_queue(&mut app, queue_view(session, vec![entry(waits)]));
+    app
+}
+
+#[test]
+fn a_message_can_go_to_the_previous_model_instead() {
+    let seen = texts(
+        &mut message(hosted(Some(63)).unwrap(), None),
+        "choice-message",
+    );
+    expect(&seen, &ANSWERS);
+    let wanted = "Your message is waiting and has not been sent.";
+    expect(&seen, &[wanted, INSTEAD, "Remove the message"]);
+    let seen = texts(&mut message(NO_KEY, None), "choice-message-unusable");
+    expect_none(&seen, &[INSTEAD]);
+    expect(&seen, &["Check again", "Remove the message"]);
+    // A request for a summary has no message to give away.
+    let seen = texts(&mut open(hosted(Some(63)).unwrap()), "choice");
+    expect_none(&seen, &[INSTEAD]);
+}
+
+#[test]
+fn a_taken_change_never_shows_the_question_again() {
+    let old = question(1, client_state::re_exports::TurnId::from_bytes([1; 16])).old;
+    let mut app = message(hosted(Some(63)).unwrap(), Some(old.profile));
+    let target = Target::Queue(Q::new(app.active.unwrap().master(), REQUEST));
+    let outcome = ActionOutcome {
+        intent: IntentId::new(1),
+        kind: MutationKind::SetQueueItemOptions,
+        result: Ok(()),
+    };
+    let model = Arc::make_mut(&mut app.model);
+    model.test_outcomes.insert(target, outcome);
+    let seen = texts(&mut app, "choice-changed");
+    expect(&seen, &["The previous model answers this message"]);
+    expect_none(&seen, &ANSWERS);
+    expect_none(&seen, &[INSTEAD, "Remove the message"]);
 }

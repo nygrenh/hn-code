@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use client_state::re_exports::TurnId;
 use client_state::view::{
-    ContentView, ContextRootView, ContextSeed, RootStanding, SessionView, SummaryCause,
+    ChoiceEnd, ContentView, ContextRootView, ContextSeed, RootStanding, SessionView, SummaryCause,
     SummaryProblem, SummaryState, SummaryView, TranscriptEntry, TurnPhase, UserMessageView,
     format_usd,
 };
@@ -57,6 +57,7 @@ pub fn root_marker(view: &SessionView, root: &ContextRootView) -> SummaryMarker 
         }
     };
     let mut lines = vec![effect.to_owned()];
+    lines.extend(run.and_then(|run| reason(view, run)).map(str::to_owned));
     lines.extend(run.map(|run| {
         let before = format!("About {} tokens before", tokens(run.tokens_before));
         spent(run).map_or_else(|| before.clone(), |spent| format!("{before}, {spent}"))
@@ -75,17 +76,33 @@ pub fn summary_wait(run: &SummaryView) -> Option<Wording> {
     }
 }
 
+/// Why a summary that no person asked for was started.
+fn reason(view: &SessionView, run: &SummaryView) -> Option<&'static str> {
+    let chosen = view.choices.all.iter().any(|choice| {
+        let end = choice.ended.map(|ended| ended.end);
+        choice.question.item == run.item && matches!(end, Some(ChoiceEnd::Answered { .. }))
+    });
+    match run.cause {
+        // Whoever chose the writer knows why.
+        _ if chosen => None,
+        SummaryCause::Automatic => Some("Little of the model's space was left."),
+        SummaryCause::Overflow => Some("The model refused the conversation as too long."),
+        SummaryCause::Command | SummaryCause::Unknown(_) => None,
+    }
+}
+
 /// Marks a run that has not written anything.
-pub fn run_marker(run: &SummaryView) -> SummaryMarker {
+pub fn run_marker(view: &SessionView, run: &SummaryView) -> SummaryMarker {
+    let reason = reason(view, run).map(str::to_owned);
     let SummaryState::Failed {
         problem, message, ..
     } = &run.state
     else {
         return SummaryMarker {
             title: String::from("Summarising earlier messages…"),
-            lines: summary_wait(run)
-                .map(|wait| wait.headline.into_owned())
+            lines: reason
                 .into_iter()
+                .chain(summary_wait(run).map(|wait| wait.headline.into_owned()))
                 .chain(
                     run.focus
                         .iter()
@@ -97,29 +114,25 @@ pub fn run_marker(run: &SummaryView) -> SummaryMarker {
     if *problem == SummaryProblem::Stopped {
         return SummaryMarker {
             title: String::from("The summary was stopped. Nothing was removed."),
-            lines: spent(run)
-                .map(|spent| format!("It {spent}"))
+            lines: reason
                 .into_iter()
+                .chain(spent(run).map(|spent| format!("It {spent}")))
                 .collect(),
         };
     }
     let wording = summary_problem(*problem, Some(run.profile));
     let sentence = |text: &str| format!("{}.", text.trim_end_matches('.'));
-    let mut lines = vec![sentence(&wording.headline)];
+    let mut lines: Vec<_> = reason.into_iter().collect();
+    lines.push(sentence(&wording.headline));
     lines.extend(wording.detail.map(|detail| sentence(&detail)));
     let message = message.as_deref().map(str::trim);
     let message = message.filter(|text| !text.is_empty()).map(sentence);
     lines.extend(message.filter(|text| !lines.contains(text)));
     let advice = match run.cause {
         // Its response ended with it.
-        SummaryCause::Automatic | SummaryCause::Overflow
-            if *problem == SummaryProblem::Interrupted =>
-        {
-            None
-        }
-        SummaryCause::Automatic | SummaryCause::Overflow => {
-            Some("The response goes on without it while there is space.")
-        }
+        SummaryCause::Overflow => None,
+        SummaryCause::Automatic if *problem == SummaryProblem::Interrupted => None,
+        SummaryCause::Automatic => Some("The response goes on without it while there is space."),
         SummaryCause::Command | SummaryCause::Unknown(_) => advice(*problem, wording.next),
     };
     lines.extend(advice.map(str::to_owned));
@@ -248,10 +261,10 @@ pub const fn undo_label(seed: &ContextSeed) -> &'static str {
 pub const fn undo_effect(seed: &ContextSeed) -> &'static str {
     match seed {
         ContextSeed::Plan => {
-            "The model reads the conversation before the plan again. Nothing is deleted."
+            "The model reads the conversation before the plan again. Nothing is deleted. Automatic summaries wait until the space is full."
         }
         ContextSeed::Summary { .. } => {
-            "The model reads the older messages again. The summary is not deleted."
+            "The model reads the older messages again. The summary is not deleted. Automatic summaries wait until the space is full."
         }
     }
 }

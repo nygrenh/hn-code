@@ -90,10 +90,12 @@ pub(crate) fn session_parts(
 ) -> Vec<String> {
     let mut parts = vec![session_name(&view.title).to_owned()];
     if let Some(work) = WorkStatus::of(view) {
-        let phase = work.phase.map_or_else(
-            || session_status(SessionStatus::Running).headline(Case::Lower),
-            |phase| turn_phase(phase, work.ahead).headline(Case::Lower),
-        );
+        let phase = match (work.summary, work.phase) {
+            (Some(_), _) => client_present::working_now(work).headline(Case::Lower),
+            (None, Some(phase)) => turn_phase(phase, work.ahead).headline(Case::Lower),
+            (None, None) => session_status(SessionStatus::Running).headline(Case::Lower),
+        };
+        let phase = phase.trim_end_matches('…');
         parts.push(format!("{phase} ({})", clock.when(now, work.since)));
     } else if let Some(run) = view.summaries.running() {
         let since = clock.when(now, run.started_at);

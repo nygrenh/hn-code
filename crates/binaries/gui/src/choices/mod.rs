@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 use client_present::{ActionNews, ChoiceCard};
-use client_state::re_exports::{ItemId, SessionId, SummaryChoiceId};
+use client_state::re_exports::{ItemId, ProfileId, SessionId, SummaryChoiceId};
 use client_state::view::{AttentionState, Q, SummaryWriter, Target};
 
 use crate::app::App;
@@ -19,6 +19,8 @@ mod update;
 pub(crate) enum ChoiceMsg {
     /// Chooses who writes.
     Answer(Q<SessionId>, SummaryChoiceId, SummaryWriter),
+    /// Has this profile answer the waiting message, which then needs no summary.
+    UseOldModel(Q<SessionId>, ItemId, ProfileId),
     /// Takes the waiting request back.
     Remove(Q<SessionId>, ItemId),
     /// Reads again what each answer means.
@@ -38,6 +40,7 @@ pub(crate) fn waiting(app: &App) -> Option<ChoiceCard> {
     let view = app.model.transcript(app.active?)?;
     client_present::choice_card(
         view,
+        app.model.queue(view.session),
         |read| app.model.remote(read),
         |target| news(&app.model, target),
     )

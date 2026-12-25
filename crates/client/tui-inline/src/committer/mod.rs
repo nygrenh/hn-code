@@ -1,7 +1,7 @@
 //! Moves final transcript rows into scrollback exactly once.
 use crate::prelude::*;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use client_present::{Case, block_abort_reason, bytes, files_changed, provider_quote, turn_ending};
 use client_state::re_exports::{
@@ -177,7 +177,7 @@ impl Committer {
         width: WrapWidth,
         live_budget: usize,
     ) -> Advance {
-        let items = view.map(items).unwrap_or_default();
+        let items = self.settled(view.map(items).unwrap_or_default());
         let session = view.map(|view| view.session);
         let switched = self.force_replay || session != self.session;
         let branched = !switched && !self.follows(&items);
@@ -248,6 +248,26 @@ impl Committer {
             }
         }
         running
+    }
+
+    /// `items` with every summary where it was printed, or below what was printed before it: a
+    /// message can be there first, although the summary stands above it.
+    fn settled<'a>(&self, items: Vec<Item<'a>>) -> Vec<Item<'a>> {
+        let mut rest: VecDeque<_> = items.iter().copied().collect();
+        let mut settled = Vec::with_capacity(items.len());
+        for key in &self.committed {
+            let at = rest.iter().position(|item| item.key() == *key);
+            let passed = at.map(|at| rest.iter().take(at));
+            let only_marks =
+                passed.is_some_and(|mut it| it.all(|item| matches!(item, Item::Summary(..))));
+            match at.filter(|_| only_marks).and_then(|at| rest.remove(at)) {
+                Some(item) => settled.push(item),
+                // Another branch.
+                None => return items,
+            }
+        }
+        settled.extend(rest);
+        settled
     }
 
     /// Whether `items` continues what was printed: same committed prefix, and a

@@ -148,7 +148,7 @@ In the composer, a model chip and a mode chip (**How hn-code works**) override t
 
 Beside the model chip, a small ring with a number says how much of the model's space the next message uses, for example **41%**. It gains a `!` when the space runs low and an `x` when it is full; when the size of the model's window is not known it shows the used tokens and no ring. Press it for the details: what uses the space, how much is left and what is kept for the reply. Numbers that rest on an estimate say "about", and one that a newer value is about to replace is dimmed and says **(updating)**.
 
-When little space is left, the number has a `!` and the model summarises the older messages before its next response, also in the middle of a long one. You need not do anything.
+When little space is left, the number has a `!` and the model summarises the older messages before its next response, also in the middle of a long one. You need not do anything. The details say after how many more tokens that happens. With an `x` even a summary would not free enough space: choose a model with more space, or start a new session.
 
 Under a finished turn, a footer shows the model and the active time; its tooltip holds the token usage (input, output, reasoning and cache reads), followed by the billed cost when the provider reported it; an unknown cost is left out rather than shown as zero. On the newest turn it also holds the cost of the whole session, summaries and all branches included. When routing served the turn with another model, such as an OpenRouter fallback, a **served by** chip names it. A turn that did not complete also shows its outcome and reason. Hovering a turn, or tabbing to it, shows icons to copy the response and, on the last turn, to regenerate it; a message of yours shows icons to copy and edit it.
 
@@ -233,21 +233,23 @@ Work on a plan begins with a line such as **Started fresh from the accepted plan
 
 A summary frees space: the model writes down what the conversation is about and reads that instead of the older messages. You keep them all. Ask for one with the button beside the number for the model's space, with **Summarise now** in its details or in the command palette, or by sending `/summarise`. Words after the command say what the summary should pay attention to, for example `/summarise the retry limits`. It is written by the session's model, so it costs money like a response, and it waits until the current response is done.
 
-While it is written, a box at the end of the conversation says so, also how many requests go to the model first, and **Stop** ends it. When it is done the box stays as a marker, at the place from where the model reads the summary instead:
+While it is written, a box at the end of the conversation says so, also how many requests go to the model first, and **Stop** ends it. When the model writes one by itself, the line below the response says the same instead of "Working…", and **Stop** ends the summary and the response. When it is done the box stays as a marker, at the place from where the model reads the summary instead:
 
 - **Show summary** opens the text, who wrote it, and which messages the model still reads word for word.
 - **Undo summary** lets the model read the older messages again. **Use summary again** takes that back. Neither is offered while a response runs, and the way back only until you send the next message.
 - Work that started fresh from a plan has such a marker too, which can be undone in the same way.
 
-The model also writes one by itself when little space is left. After **Undo summary** it waits with that until the space is full. If such a summary fails, the response goes on without it while there is space; when there is none, the response ends and says why.
+The model also writes one by itself when little space is left, or when it refuses the conversation as too long. Its box stands where that happened, also between two steps of one response, and says why. After **Undo summary** it waits with that until the space is full, and the details of the model's space say so. If such a summary fails, the response goes on without it while there is space; when there is none, the response ends and says why.
 
-If no summary could be written, the box says why, that nothing was removed, and offers **Try again**. If there was nothing to summarise, a card says so; nothing was sent to the model and nothing changed.
+If no summary could be written, the box says why, that nothing was removed, and offers **Try again** when you asked for the summary. If there was nothing to summarise, a card says so; nothing was sent to the model and nothing changed.
 
 ### Which model writes the summary
 
 When you switch to a model that cannot read the whole conversation, it must be summarised before your next message is sent. A card then takes the place of the message field and asks which of the two models writes the summary. It shows how long the conversation is and how much the new model can read. Under each model it says where the conversation is sent, in how many parts, and the most it can cost, that there is no provider charge because the model runs on your own computer or network, or that the price is not known. No answer is suggested. A model that cannot be used is disabled and the card says why; after you fixed that, such as a missing API key, **Check again** reads it anew.
 
-Your message waits and is not sent until you answer. **Remove the message**, or **Remove the request** for a summary you asked for, takes it back, which also withdraws the question. A draft you were writing is kept and comes back with the message field.
+Your message waits and is not sent until you answer. **Use <previous model> for this message instead** sends it to the previous model, which can still read everything, so nothing is summarised. Only this message changes: the session keeps the new model, and the message keeps its other settings. It is not offered when the previous model cannot be used or when a summary you asked for waits.
+
+**Remove the message**, or **Remove the request** for a summary you asked for, takes it back, which also withdraws the question. A draft you were writing is kept and comes back with the message field.
 
 The first answer from any client wins. If another device answers, or the question is withdrawn, the card goes away and a notification says what happened. When the connection drops while you answer, the card says that the answer waits to be sent or confirmed.
 

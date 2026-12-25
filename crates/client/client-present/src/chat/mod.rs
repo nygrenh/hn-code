@@ -4,7 +4,7 @@ use crate::prelude::*;
 use client_state::re_exports::ToolSubject;
 use client_state::view::{
     AllowRule, ContentView, FileChange, RuleMatcher, ScriptRowView, ToolCallView, ToolStatus,
-    TurnPhase, json_str_field, subject_text,
+    TurnPhase, WorkStatus, json_str_field, subject_text,
 };
 
 /// What a tool call does, as far as the row's wording is concerned.
@@ -272,6 +272,24 @@ pub fn working(phase: Option<TurnPhase>, ahead: Option<u32>, waiting_on_you: boo
     })
 }
 
+/// [`working`] for `work`, which may be a summary between two steps of the response.
+pub fn working_now(work: WorkStatus) -> Wording {
+    if work.summary.is_none() {
+        return working(work.phase, work.ahead, work.waiting_on.is_some());
+    }
+    let waits = [TurnPhase::QueuedForModel, TurnPhase::WaitingForResource];
+    let wait = work.phase.filter(|phase| waits.contains(phase));
+    let Some(phase) = wait else {
+        return Wording::label("Summarising earlier messages…");
+    };
+    let wait = crate::turn_phase(phase, work.ahead).headline(Case::Lower);
+    Wording {
+        headline: format!("Summarising earlier messages: {wait}").into(),
+        detail: None,
+        next: None,
+    }
+}
+
 /// The composer's placeholder; messages sent while working are queued.
 pub const fn composer_hint(started: bool, working: bool) -> &'static str {
     match (started, working) {
@@ -358,6 +376,9 @@ pub const fn thinking() -> &'static str {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use client_state::re_exports::{Timestamp, TurnId};
+    use id_base::SummaryId;
+
     use super::*;
 
     pub(crate) fn call(tool: &str, args: &str) -> ToolCallView {
@@ -559,5 +580,26 @@ pub(crate) mod tests {
             working(Some(TurnPhase::Streaming), None, false).headline,
             "Working…"
         );
+    }
+
+    #[test]
+    fn a_summary_between_two_steps_is_named_with_its_wait() {
+        let mut work = WorkStatus {
+            turn: TurnId::from_bytes([1; 16]),
+            summary: Some(SummaryId::from_bytes([1; 16])),
+            phase: Some(TurnPhase::WaitingForModel),
+            ahead: None,
+            round: 2,
+            since: Timestamp::UNIX_EPOCH,
+            waiting_on: None,
+        };
+        let said = |work| working_now(work).headline.into_owned();
+        assert_eq!(said(work), "Summarising earlier messages…");
+        work.phase = Some(TurnPhase::QueuedForModel);
+        work.ahead = Some(2);
+        let wait = "Summarising earlier messages: waiting for the model, 2 ahead";
+        assert_eq!(said(work), wait);
+        work.summary = None;
+        assert_eq!(said(work), "Waiting for the model, 2 ahead");
     }
 }

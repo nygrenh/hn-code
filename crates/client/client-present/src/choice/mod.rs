@@ -10,9 +10,11 @@ pub use card::{
     ActionNews, ChoiceAnswer, ChoiceCard, ChoiceStep, choice_answer, choice_ask, choice_card,
     choice_reread, choice_size, choice_taken, choice_target,
 };
+pub use instead::{old_model_answers, use_profile};
 pub use watch::{ChoiceWatch, EndedQuestion};
 
 mod card;
+mod instead;
 mod watch;
 
 /// The question that waits for an answer now.

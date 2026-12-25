@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use client_state::re_exports::DeviceId;
 use client_state::view::{
-    Actor, AttentionEntry, AttentionState, ChoiceEnd, Intent, IntentReply, ItemState, Mutation,
-    ReadRequest, SummaryWriter, SyncState, WithdrawnReason,
+    Actor, AttentionEntry, AttentionState, ChoiceEnd, ChoiceWork, Intent, IntentReply, ItemState,
+    Mode, Mutation, Q, ReadRequest, SummaryWriter, SyncState, TurnOverrides, WithdrawnReason,
 };
 
 use crate::app::{App, Message};
 use crate::choices::ChoiceMsg;
-use crate::demo::choice::{NO_KEY, REQUEST, asked, choice_id, hosted, local, read};
+use crate::demo::choice::{
+    NO_KEY, REQUEST, asked, choice_id, hosted, local, question, read, read_for,
+};
 use crate::tests::render::plans::show;
 
 use super::queue::{entry, item, queue_view, show as show_queue};
@@ -191,4 +193,49 @@ fn another_session_that_waits_is_counted_and_reached() {
     assert_eq!(app.choice_elsewhere(), Some(other.id));
     drop(app.run_command(crate::app::CommandId::NextApproval));
     assert_eq!(app.active, Some(other.id));
+}
+
+#[test]
+fn the_message_goes_to_the_previous_model_with_its_other_settings() {
+    let (mut app, recorder) = waiting();
+    let session = app.active.unwrap();
+    let outlooks = || (hosted(Some(63)).unwrap(), local().unwrap());
+    let (old, new) = outlooks();
+    know(&mut app, 1, read_for(ChoiceWork::Message, 1, old, new));
+    let leaf = app.model.transcript(session).unwrap().active_leaf.unwrap();
+    let asked_about = question(1, leaf);
+    let (old, new) = (asked_about.old.profile, asked_about.new.profile);
+    let press = |item, profile| Message::Choice(ChoiceMsg::UseOldModel(session, item, profile));
+    drop(app.update(press(REQUEST, old)));
+    assert_eq!(answers(&recorder), [], "the queue is not there yet");
+    let mut request = item(session, 1, ItemState::Queued, 5);
+    request.id = Q::new(session.master(), REQUEST);
+    request.overrides = Some(TurnOverrides {
+        profile: Some(new),
+        mode: Some(Mode::Ask),
+    });
+    show_queue(&mut app, queue_view(session, vec![entry(request)]));
+    recorder.take();
+    // A click that was meant for another message or model.
+    let other = client_state::re_exports::ItemId::from_bytes([9; 16]);
+    drop(app.update(press(other, old)));
+    drop(app.update(press(REQUEST, new)));
+    assert_eq!(answers(&recorder), []);
+    drop(app.update(press(REQUEST, old)));
+    let sent = Mutation::SetQueueItemOptions {
+        session,
+        item: REQUEST,
+        expected_revision: 5,
+        delivery: None,
+        overrides: Some(TurnOverrides {
+            profile: Some(old),
+            mode: Some(Mode::Ask),
+        }),
+    };
+    assert_eq!(answers(&recorder), [sent]);
+    // A request for a summary cannot go to it.
+    let (a, b) = outlooks();
+    know(&mut app, 1, read(1, a, b));
+    drop(app.update(press(REQUEST, old)));
+    assert_eq!(answers(&recorder), []);
 }

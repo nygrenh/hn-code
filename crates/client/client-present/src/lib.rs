@@ -11,12 +11,13 @@ pub use chat::{
     args_subject, composer_hint, copy_message, copy_reply, edit_message, file_change_verb,
     mode_picker, model_picker, more_changed_files, regenerate, remember_heading, remember_label,
     row_line, session_model, thinking, tool_change, tool_kind, tool_line, tool_request,
-    tool_result, tool_subject, tool_verb, turn_changes, working,
+    tool_result, tool_subject, tool_verb, turn_changes, working, working_now,
 };
 pub use choice::{
     ActionNews, ChoiceAnswer, ChoiceCard, ChoiceStep, ChoiceWatch, EndedQuestion, choice_answer,
     choice_ask, choice_card, choice_closed, choice_ended, choice_open, choice_reason,
-    choice_reread, choice_size, choice_taken, choice_target, choice_waiting,
+    choice_reread, choice_size, choice_taken, choice_target, choice_waiting, old_model_answers,
+    use_profile,
 };
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use context::{

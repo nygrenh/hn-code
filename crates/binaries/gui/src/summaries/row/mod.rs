@@ -5,7 +5,8 @@ use crate::prelude::*;
 use client_present::SummaryMarker;
 use client_state::re_exports::TurnId;
 use client_state::view::{
-    ContextChoice, ContextRootView, ContextSeed, ItemKind, SummaryState, SummaryView, TurnView,
+    ContextChoice, ContextRootView, ContextSeed, ItemKind, SummaryCause, SummaryState, SummaryView,
+    TurnView,
 };
 use iced::widget::{Space, column, container, row};
 use iced::{Center, Element, Fill};
@@ -95,8 +96,11 @@ fn run<'a>(
             let stop = Action::new(client_present::summary_stop(), ActionKind::Secondary, press);
             Some(stop.icon(Icon::Square))
         }
-        // Only the last attempt is worth repeating.
-        SummaryState::Failed { .. } if runs.last().is_some_and(|last| last.id == run.id) => {
+        // Only the last attempt that a person asked for is worth repeating.
+        SummaryState::Failed { .. }
+            if run.cause == SummaryCause::Command
+                && runs.last().is_some_and(|last| last.id == run.id) =>
+        {
             let press = if busy(cx.plans.model, view) {
                 ActionState::Pending
             } else {

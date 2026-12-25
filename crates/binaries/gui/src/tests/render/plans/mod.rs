@@ -317,7 +317,7 @@ fn the_space_shows_as_a_number_with_a_mark() {
         &["Model's space", "about 53k of 128k tokens (41%)", "Left"],
     );
     for (name, used, level, figure, advice) in [
-        ("near", 86_000, UsageLevel::Near, "67% !", "67% used"),
+        ("near", 86_000, UsageLevel::Near, "67% !", "by itself"),
         ("due", 100_000, UsageLevel::Due, "78% !", "older messages"),
         (
             "full",

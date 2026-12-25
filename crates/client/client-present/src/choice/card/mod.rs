@@ -7,11 +7,13 @@ use client_state::re_exports::{ProfileId, ServerAddress, SessionId, SummaryChoic
 use client_state::view::{
     ActionOutcome, ChoiceEnd, ChoiceEvidence, ChoiceQuestion, ChoiceStanding, ChoiceWork, Fetch,
     IntentFailure, IntentReply, ModelUnusable, MutationKind, PendingState, PendingView, Q,
-    ReadRequest, Remote, SessionView, SummaryChoiceView, SummaryCost, SummaryForecast,
+    QueueView, ReadRequest, Remote, SessionView, SummaryChoiceView, SummaryCost, SummaryForecast,
     SummaryMethod, SummaryWriter, Target, WriterOutlook, format_usd,
 };
 
 use crate::tokens;
+
+use super::instead::goes_to_old;
 
 /// The question that waits in a session.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,9 +39,9 @@ pub enum ChoiceStep {
     Unreadable(IntentFailure),
     /// It waits for one of these, the previous model first. None is preselected.
     Ask(Box<[ChoiceAnswer; 2]>),
-    /// An answer or a removal of this client is on its way.
+    /// An answer, a change or a removal of this client is on its way.
     Sending(&'static str),
-    /// The master took this client's answer or removal.
+    /// The master took an answer, a change or a removal.
     Taken(&'static str),
     /// It ended, and the session does not show it yet.
     Ended(ChoiceEnd),
@@ -91,9 +93,11 @@ pub const fn choice_target(session: Q<SessionId>, choice: SummaryChoiceId) -> Ta
     Target::SummaryChoice(Q::new(session.master(), choice))
 }
 
-/// The question that waits in `view`. `remote` looks up reads and `news` this client's actions.
+/// The question that waits in `view`. `queue` holds the waiting work, `remote` looks up reads and
+/// `news` this client's actions.
 pub fn choice_card<'a>(
     view: &SessionView,
+    queue: Option<&QueueView>,
     remote: impl Fn(&ReadRequest) -> Remote<Arc<IntentReply>>,
     news: impl Fn(Target) -> ActionNews<'a>,
 ) -> Option<ChoiceCard> {
@@ -119,11 +123,23 @@ pub fn choice_card<'a>(
     let removal = waiting.of(MutationKind::CancelQueueItem);
     let change = waiting.of(MutationKind::SetQueueItemOptions);
     let work = read.and_then(work);
+    let changed = question
+        .as_ref()
+        .is_some_and(|question| goes_to_old(question, queue));
+    let mut step = step(work, answer, removal, change, read, held.fetch);
+    let undecided = matches!(
+        step,
+        ChoiceStep::Ask(_) | ChoiceStep::Reading | ChoiceStep::Unreadable(_)
+    );
+    if changed && undecided {
+        step = ChoiceStep::Taken("The previous model answers this message");
+    }
+    let problem = [answer, removal, change].into_iter().find_map(problem);
     Some(ChoiceCard {
         id,
         question,
-        step: step(work, answer, removal, change, read, held.fetch),
-        problem: [answer, removal, change].into_iter().find_map(problem),
+        step,
+        problem: problem.or_else(|| conflict(change)),
         work,
     })
 }
@@ -142,7 +158,8 @@ fn step(
     if let Some(pending) = removal.pending {
         return ChoiceStep::Sending(removing(work, &pending.state));
     }
-    if let Some(pending) = change.pending {
+    // A change that lost against a newer one leaves the question open.
+    if let Some(pending) = change.pending.filter(|it| !conflicts(it)) {
         return ChoiceStep::Sending(changing(&pending.state));
     }
     match answer.outcome.map(|outcome| &outcome.result) {
@@ -183,6 +200,17 @@ fn standing(read: &SummaryChoiceView) -> ChoiceStep {
             choice_answer(&read.question, SummaryWriter::New, new),
         ])),
     }
+}
+
+const fn conflicts(pending: &PendingView) -> bool {
+    matches!(pending.state, PendingState::Conflict(_))
+}
+
+/// Why this client's change was not made, when a newer one came first.
+fn conflict(change: ActionNews<'_>) -> Option<Wording> {
+    let pending = change.pending.filter(|it| conflicts(it))?;
+    let label = Wording::label(changing(&pending.state));
+    Some(label.with_detail("The message was changed meanwhile. Choose again."))
 }
 
 const fn changing(state: &PendingState) -> &'static str {

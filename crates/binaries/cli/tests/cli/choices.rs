@@ -33,7 +33,7 @@ async fn show_prints_what_each_answer_means_and_how_to_give_it() {
         "- small (new model)\n  Sends the conversation in about 9 parts to localhost:8080",
         "There is no provider charge.",
         "Your message is waiting and has not been sent.",
-        "summary-choice answer",
+        "old|new|instead`",
         "queue cancel",
     ] {
         assert!(shown.stdout.contains(wanted), "{wanted}: {shown:?}");
@@ -88,6 +88,50 @@ async fn an_answer_that_cannot_count_says_why() {
     assert_eq!(late.code, 12, "{late:?}");
     assert!(late.stderr.contains("Already answered on "), "{late:?}");
     assert!(late.stderr.contains("small writes the summary"), "{late:?}");
+}
+
+fn instead(session: &str) -> [&str; 5] {
+    ["sessions", "summary-choice", "answer", session, "instead"]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_previous_model_can_answer_the_message_instead() {
+    let (env, _fake, session) = paired(Stage::Waiting).await;
+    let said = env.run(&instead(&session), "").await;
+    assert_eq!(
+        (said.code, said.stdout.as_str()),
+        (0, "large answers this message\n"),
+        "{said:?}"
+    );
+    let json = env
+        .run(&[&["--json"][..], &instead(&session)].concat(), "")
+        .await;
+    let json = json.json();
+    assert_eq!(
+        (&json["answer"], &json["replayed"]),
+        (&"instead".into(), &false.into())
+    );
+    assert_eq!(json["choice"], CHOICE.to_string());
+
+    for (stage, code, why) in [
+        (
+            Stage::KeyMissing,
+            5,
+            "large cannot be used: its API key is missing.",
+        ),
+        (
+            Stage::Request,
+            5,
+            "a request for a summary waits, not a message",
+        ),
+        (Stage::Raced, 12, "small writes the summary"),
+        (Stage::Settled, 12, "large writes the summary"),
+    ] {
+        let (env, _fake, session) = paired(stage).await;
+        let refused = env.run(&instead(&session), "").await;
+        assert_eq!(refused.code, code, "{stage:?}: {refused:?}");
+        assert!(refused.stderr.contains(why), "{stage:?}: {refused:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

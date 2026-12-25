@@ -8,12 +8,12 @@ use client_state::re_exports::BlobDigest;
 use client_state::view::{
     BlobChunkView, BlobRefView, ClientEvent, ContentView, ContextChoice, Intent, IntentId,
     IntentReply, IntentStatus, ItemKind, ItemState, Mutation, MutationKind, PendingState,
-    PendingView, ReadRequest, Replayed, Target,
+    PendingView, ReadRequest, Replayed, StopRequest, SummaryCause, Target,
 };
 
 use crate::app::{App, Availability, CommandId, Message};
 use crate::conversation::keys::{RowId, RowKey};
-use crate::demo::summary::{ROOT, SUMMARY, Stage, summarised};
+use crate::demo::summary::{ROOT, SUMMARY, Stage, between_steps, summarised};
 use crate::summaries::SummaryMsg;
 use crate::tests::render::plans::{expect, show as show_view, texts};
 
@@ -74,6 +74,24 @@ fn a_running_summary_can_be_stopped_and_no_second_one_starts() {
     assert!(matches!(
         recorder.take()[..],
         [Intent::Mutate(Mutation::Stop { .. })]
+    ));
+}
+
+#[test]
+fn a_summary_between_two_steps_is_stopped_with_its_response() {
+    let (mut app, recorder) = connected();
+    let session = app.active.unwrap();
+    let view = between_steps(session, &Stage::Running, SummaryCause::Automatic).unwrap();
+    show_view(&mut app, view);
+    recorder.take();
+    assert!(app.show_stop());
+    drop(app.run_command(CommandId::Stop));
+    assert!(matches!(
+        recorder.take()[..],
+        [Intent::Mutate(Mutation::Stop {
+            request: StopRequest::RunningTurn,
+            ..
+        })]
     ));
 }
 

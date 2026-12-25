@@ -5,15 +5,16 @@ use client_present::{ChoiceCard, choice_closed, choice_open};
 use client_runtime::re_exports::MasterId;
 use client_state::re_exports::{ItemId, SessionId, SummaryChoiceId};
 use client_state::view::{
-    ChoiceStanding, DeviceInfoView, Intent, IntentFailure, IntentReply, Mutation, MutationKind, Q,
-    ReadRequest, SessionView, SummaryChoiceView, SyncState,
+    ChoiceEnd, ChoiceQuestion, ChoiceStanding, DeviceInfoView, Intent, IntentFailure, IntentReply,
+    Mutation, MutationKind, Q, ReadRequest, SessionView, SummaryChoiceView, SummaryWriter,
+    SyncState,
 };
 use serde_json::{Value, json};
 
 use super::history::loaded_view;
 use super::{connect, unexpected};
 use crate::approval::other_device;
-use crate::args::{ChoiceAnswerArgs, ChoiceCommand};
+use crate::args::{AnswerArg, ChoiceAnswerArgs, ChoiceCommand};
 use crate::client::Client;
 use crate::config::Settings;
 use crate::output;
@@ -103,16 +104,23 @@ async fn print(
         output::line(&line)?;
     }
     if end.is_none() {
-        output::line(&answer_commands(session, item))?;
+        let instead = card.old_model_instead().is_some();
+        output::line(&answer_commands(session, item, instead))?;
     }
     Ok(())
 }
 
-/// How to go on from a question that waits.
-pub(crate) fn answer_commands(session: Q<SessionId>, item: ItemId) -> String {
+/// How to go on from a question that waits; `instead` when the previous model may answer the
+/// message itself.
+pub(crate) fn answer_commands(session: Q<SessionId>, item: ItemId, instead: bool) -> String {
     let session = session.id();
+    let answers = if instead {
+        "old|new|instead"
+    } else {
+        "old|new"
+    };
     format!(
-        "answer with `hn-code sessions summary-choice answer {session} old|new`, or remove the request with `hn-code queue cancel {session} {item}`"
+        "answer with `hn-code sessions summary-choice answer {session} {answers}`, or remove the request with `hn-code queue cancel {session} {item}`"
     )
 }
 
@@ -132,13 +140,17 @@ async fn answer(
     json: bool,
 ) -> Result<Exit, Error> {
     let session = Q::new(master, args.session);
-    let writer = args.writer.writer();
     let view = loaded_view(client, session).await?;
     let choice = args
         .choice
         .or_else(|| newest(&view))
         .ok_or_else(|| cli_err!(Rejected, "no question about a summary waits here"))?;
     let read = read(client, session, choice).await?;
+    let writer = match args.answer {
+        AnswerArg::Old => SummaryWriter::Old,
+        AnswerArg::New => SummaryWriter::New,
+        AnswerArg::Instead => return instead(client, session, &read, json).await,
+    };
     let card = ChoiceCard::of(&read);
     // An ended question is still sent: the same key gets the same answer again.
     let blocked = card
@@ -157,10 +169,7 @@ async fn answer(
     let reply = match client.outcome(Intent::Mutate(respond)).await? {
         Ok(reply) => reply,
         Err(IntentFailure::ChoiceClosed(end)) => {
-            let listed = devices(client, master).await;
-            let other = other_device(answered_by(end), own, &listed);
-            let wording = choice_closed(end, Some(&read.question), other.as_deref());
-            return Err(cli_err!(Conflict, crate::error::sentences(&wording)));
+            return Err(closed(client, session, &read.question, end).await);
         }
         Err(failure) => {
             let change = Some(MutationKind::RespondSummaryChoice);
@@ -183,6 +192,84 @@ async fn answer(
         ))?;
     }
     Ok(Exit::Success)
+}
+
+/// Why an answer to a question that ended before was not taken.
+async fn closed(
+    client: &mut Client,
+    session: Q<SessionId>,
+    question: &ChoiceQuestion,
+    end: ChoiceEnd,
+) -> Error {
+    let own = client.own_device(session.master());
+    let listed = devices(client, session.master()).await;
+    let other = other_device(answered_by(end), own, &listed);
+    let wording = choice_closed(end, Some(question), other.as_deref());
+    cli_err!(Conflict, crate::error::sentences(&wording))
+}
+
+/// Has the previous model answer the waiting message, so that nothing is summarised.
+async fn instead(
+    client: &mut Client,
+    session: Q<SessionId>,
+    asked: &SummaryChoiceView,
+    json: bool,
+) -> Result<Exit, Error> {
+    let question = &asked.question;
+    if let ChoiceStanding::Closed(end) = asked.standing {
+        return Err(closed(client, session, question, end).await);
+    }
+    let card = ChoiceCard::of(asked);
+    let Some((profile, _)) = card.old_model_instead() else {
+        return Err(not_offered(&card));
+    };
+    let failure = match super::queue::queued(client, session, question.item).await? {
+        Some(message) => {
+            let change = client_present::use_profile(session, &message, profile);
+            match client.outcome(Intent::Mutate(change)).await? {
+                Ok(IntentReply::QueueItemEdited(_, replayed)) => {
+                    return said_instead(question, output::replayed(replayed), json);
+                }
+                Ok(_) => return Err(unexpected()),
+                Err(failure) => {
+                    let own = client.own_device(session.master());
+                    Error::intent(&failure, own, Some(MutationKind::SetQueueItemOptions))
+                }
+            }
+        }
+        None => cli_err!(Rejected, "the message is not queued any more"),
+    };
+    // Somebody else may have been faster.
+    match self::read(client, session, question.id).await?.standing {
+        ChoiceStanding::Closed(end) => Err(closed(client, session, question, end).await),
+        ChoiceStanding::Open { .. } => Err(failure),
+    }
+}
+
+fn said_instead(question: &ChoiceQuestion, replayed: bool, json: bool) -> Result<Exit, Error> {
+    if json {
+        output::json_line(&json!({
+            "choice": question.id.to_string(),
+            "answer": "instead",
+            "replayed": replayed,
+        }))?;
+    } else {
+        output::line(&client_present::old_model_answers(question))?;
+    }
+    Ok(Exit::Success)
+}
+
+/// Why the previous model cannot answer what waits.
+fn not_offered(card: &ChoiceCard) -> Error {
+    let mut answers = card.answers().iter();
+    let old = answers.find(|answer| answer.writer == SummaryWriter::Old);
+    match old.filter(|old| !old.reachable) {
+        Some(old) => cli_err!(Rejected, old.lines.join(" ")),
+        None => cli_err!(
+            Rejected,
+            "a request for a summary waits, not a message; answer with old or new"
+        ),
+    }
 }
 
 /// The question that holds up the queue of a live `view`, unless it is `known` to have ended.

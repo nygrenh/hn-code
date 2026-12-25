@@ -102,7 +102,9 @@ impl PreparedSummaries {
         let mut marks: HashMap<_, Vec<_>> = HashMap::new();
         for (place, mark) in view.summaries.marks() {
             let (id, marker) = match mark {
-                SummaryMark::Run(run) => (MarkId::Run(run.id), client_present::run_marker(run)),
+                SummaryMark::Run(run) => {
+                    (MarkId::Run(run.id), client_present::run_marker(view, run))
+                }
                 SummaryMark::Root(root) => (
                     MarkId::Root(root.id),
                     client_present::root_marker(view, root),

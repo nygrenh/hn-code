@@ -9,10 +9,11 @@ use std::sync::Arc;
 
 use client_state::re_exports::{DeviceId, ItemId, MessageId, ProfileId, TurnId};
 use client_state::view::{
-    Actor, ContentView, ContextAnchor, ContextPlace, ContextRootView, ContextSeed, CostView,
-    FailureClass, ItemKind, ItemState, KeptMessageView, LaneKind, MessageOrigin, Q, SessionView,
-    SummaryCause, SummaryProblem, SummarySpent, SummaryState, SummaryView, TranscriptEntry,
-    TurnPhase, UsageView, UserMessageView, WorkItemView,
+    Actor, ChoiceEnd, ChoiceView, ContentView, ContextAnchor, ContextPlace, ContextRootView,
+    ContextSeed, CostView, EndedChoice, FailureClass, ItemKind, ItemState, KeptMessageView,
+    LaneKind, MessageOrigin, Q, SessionView, SummaryCause, SummaryProblem, SummarySpent,
+    SummaryState, SummaryView, SummaryWriter, TranscriptEntry, TurnPhase, UsageView,
+    UserMessageView, WorkItemView,
 };
 use id_base::{ContextRootId, SummaryId};
 use time_base::Timestamp;
@@ -153,32 +154,33 @@ fn a_marker_says_who_wrote_what_the_model_reads_and_what_stays() {
 
 #[test]
 fn a_run_that_wrote_nothing_says_that_nothing_was_removed_and_what_to_do() {
+    let nothing = view(Vec::new(), Vec::new());
     let mut queued = run(SummaryState::Running {
         phase: Some(TurnPhase::QueuedForModel),
         ahead: Some(2),
     });
     queued.focus = None;
     assert_eq!(
-        run_marker(&queued).lines,
+        run_marker(&nothing, &queued).lines,
         ["Waiting for the model, 2 ahead"]
     );
-    let running = run_marker(&run(SummaryState::STARTED));
+    let running = run_marker(&nothing, &run(SummaryState::STARTED));
     assert!(running.title.starts_with("Summarising"));
     assert_eq!(running.lines, ["With attention to: the parser"]);
     let class = SummaryProblem::Model(FailureClass::ProviderAuth);
-    let marker = run_marker(&run(failed(class, Some("no such key"))));
+    let marker = run_marker(&nothing, &run(failed(class, Some("no such key"))));
     assert!(marker.title.ends_with("Nothing was removed."));
     let said = marker.lines.join(" ");
     assert!(said.contains("no such key.") && said.contains("then try again."));
     // One that no person asked for is not theirs to try again.
     let mut automatic = run(failed(class, Some("no such key")));
     automatic.cause = SummaryCause::Automatic;
-    let said = run_marker(&automatic).lines.join(" ");
+    let said = run_marker(&nothing, &automatic).lines.join(" ");
     assert!(said.contains("goes on without it") && !said.contains("try again"));
     automatic.state = failed(SummaryProblem::Interrupted, None);
-    let said = run_marker(&automatic).lines.join(" ");
+    let said = run_marker(&nothing, &automatic).lines.join(" ");
     assert!(!said.contains("goes on"), "{said}");
-    let stopped = run_marker(&run(failed(SummaryProblem::Stopped, None)));
+    let stopped = run_marker(&nothing, &run(failed(SummaryProblem::Stopped, None)));
     assert!(stopped.title.starts_with("The summary was stopped"));
 }
 
@@ -263,4 +265,58 @@ fn every_problem_has_its_own_words_and_a_models_failure_those_of_its_class() {
     said.sort();
     said.dedup();
     assert_eq!(said.len(), problems.len());
+}
+
+#[test]
+fn a_summary_no_person_asked_for_says_why_it_was_written() {
+    let mut view = summarised();
+    let root = Arc::clone(view.summaries.roots.first().expect("a root"));
+    let space = "Little of the model's space was left.";
+    let refused = "The model refused the conversation as too long.";
+    for (cause, why) in [
+        (SummaryCause::Automatic, Some(space)),
+        (SummaryCause::Overflow, Some(refused)),
+        (SummaryCause::Command, None),
+    ] {
+        let mut asked = run(SummaryState::STARTED);
+        asked.cause = cause;
+        asked.focus = None;
+        let written = view.summaries.runs.first_mut().expect("a run");
+        Arc::make_mut(written).cause = cause;
+        let said = |lines: Vec<String>| lines.iter().any(|line| Some(line.as_str()) == why);
+        assert_eq!(said(root_marker(&view, &root).lines), why.is_some());
+        assert_eq!(said(run_marker(&view, &asked).lines), why.is_some());
+        asked.state = failed(SummaryProblem::UnusableAnswer, None);
+        assert_eq!(said(run_marker(&view, &asked).lines), why.is_some());
+        asked.state = failed(SummaryProblem::Stopped, None);
+        assert_eq!(said(run_marker(&view, &asked).lines), why.is_some());
+    }
+    // Without the summary the refused response cannot go on.
+    let mut overflow = run(failed(SummaryProblem::UnusableAnswer, None));
+    overflow.cause = SummaryCause::Overflow;
+    let said = run_marker(&view, &overflow).lines.join(" ");
+    assert!(
+        !said.contains("goes on") && !said.contains("ry again"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_summary_whose_writer_was_chosen_needs_no_reason() {
+    let mut view = summarised();
+    let mut chosen = run(SummaryState::STARTED);
+    chosen.cause = SummaryCause::Automatic;
+    chosen.focus = None;
+    let mut question = super::choice::question();
+    question.item = chosen.item;
+    let end = ChoiceEnd::Answered {
+        writer: SummaryWriter::Old,
+        by: Actor::Master,
+    };
+    view.choices.all = vec![Arc::new(ChoiceView {
+        question,
+        asked_at: at(),
+        ended: Some(EndedChoice { end, at: at() }),
+    })];
+    assert!(run_marker(&view, &chosen).lines.is_empty());
 }

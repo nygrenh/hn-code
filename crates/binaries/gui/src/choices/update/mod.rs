@@ -29,6 +29,19 @@ impl App {
                     }));
                 }
             }
+            ChoiceMsg::UseOldModel(session, item, profile) => {
+                let open = shown.filter(|_| Some(session) == self.active);
+                let offered = open.is_some_and(|card| {
+                    let asked = card.question.as_ref().map(|question| question.item);
+                    let old = card.old_model_instead().map(|(profile, _)| profile);
+                    (asked, old) == (Some(item), Some(profile))
+                });
+                let queue = self.model.queue(session).filter(|_| offered);
+                if let Some(row) = queue.and_then(|queue| queue.row(item)) {
+                    let change = client_present::use_profile(session, &row.item, profile);
+                    self.submit(Intent::Mutate(change));
+                }
+            }
             ChoiceMsg::Remove(session, item) => {
                 let open = shown.filter(|card| Some(session) == self.active && card.removable());
                 let asked = open.and_then(|card| card.question);
@@ -68,7 +81,10 @@ impl App {
         let master = view.session.master();
         let own = model.own_device(master);
         let news = |target| news(&model, target);
-        if let Some(ended) = self.choice.ended(view, own, news) {
+        if let Some(ended) = self
+            .choice
+            .ended(view, own, model.queue(view.session), news)
+        {
             let by = match ended.end {
                 ChoiceEnd::Answered { by, .. } => Some(by),
                 ChoiceEnd::Withdrawn(_) => None,

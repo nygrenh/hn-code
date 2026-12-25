@@ -113,6 +113,32 @@ fn every_level_has_words_and_a_mark() {
 }
 
 #[test]
+fn after_an_undo_automatic_summaries_wait_until_the_space_is_full() {
+    let mut held = usage(103_000, UsageLevel::Near, TokenBasis::Adjusted);
+    held.hold = SummaryHold::UntilFull;
+    held.summary_at = held.input_limit;
+    held.until_summary = 9_000;
+    let summary = context_usage(&held, UsageFreshness::Current);
+    let words = "80% used, automatic summaries wait until it is full";
+    assert_eq!(summary.text, words);
+    assert_eq!(summary.status, "space 80% ! summaries paused");
+    let advice = context_advice(&held).unwrap_or_default();
+    assert!(advice.contains("until the space is full, after about 9k more tokens"));
+    // There is nothing to say about it in the status line while space is left.
+    held.level = UsageLevel::Plenty;
+    let summary = context_usage(&held, UsageFreshness::Current);
+    assert_eq!(summary.status, "space 80%");
+    assert!(context_advice(&held).is_some());
+    // Full again: the next one is due, and nothing is held back any more.
+    held.level = UsageLevel::Due;
+    held.used = held.input_limit;
+    let summary = context_usage(&held, UsageFreshness::Current);
+    assert_eq!(summary.status, "space 80% ! full");
+    let advice = context_advice(&held).unwrap_or_default();
+    assert!(advice.contains("before its next response"), "{advice}");
+}
+
+#[test]
 fn only_estimates_say_about() {
     let near = |basis| {
         context_usage(
@@ -182,6 +208,17 @@ fn details_add_up_and_the_advice_names_the_summary() {
         let said = context_advice(&usage).unwrap_or_default();
         assert!(said.contains(wanted), "{said}");
     }
+    let mut near = super::context::usage(86_000, UsageLevel::Near, TokenBasis::Adjusted);
+    let said = |usage: &ContextUsage| context_advice(usage).unwrap_or_default();
+    assert_eq!(
+        said(&near),
+        "The model summarises the older messages by itself after about 12k more tokens."
+    );
+    near.hold = SummaryHold::Until(98_000);
+    assert!(said(&near).starts_with("The last automatic summary failed."));
+    near.level = UsageLevel::Plenty;
+    near.hold = SummaryHold::None;
+    assert_eq!(context_advice(&near), None);
     usage.reply_reserve = 100_000;
     assert!(context_advice(&usage).is_some_and(|text| text.contains("reply limit")));
 }

@@ -80,7 +80,7 @@ async fn summarise_on(
         }))?;
     } else {
         let marker = root.map_or_else(
-            || client_present::run_marker(&run),
+            || client_present::run_marker(&view, &run),
             |root| client_present::root_marker(&view, root),
         );
         for line in output::marker_lines(marker) {

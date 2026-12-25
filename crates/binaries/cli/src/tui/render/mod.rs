@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use client_present::{ChoiceCard, ChoiceStep, PlanChoice};
-use client_state::re_exports::{ApprovalId, ItemId, SummaryChoiceId, TurnId};
+use client_state::re_exports::{ApprovalId, ItemId, ProfileId, SummaryChoiceId, TurnId};
 use client_state::view::{
     AllowRule, ApprovalDecision, ConflictResolution, Delivery, IntentId, QueueView, SessionView,
     SummaryWriter,
@@ -122,6 +122,11 @@ pub(crate) enum UiEvent {
     AnswerChoice {
         choice: SummaryChoiceId,
         writer: SummaryWriter,
+    },
+    /// Has this profile answer the waiting message, which then needs no summary.
+    UseOldModel {
+        item: ItemId,
+        profile: ProfileId,
     },
     /// Takes the request back that waits for an answer.
     RemoveRequest(ItemId),
@@ -288,6 +293,9 @@ pub(crate) fn question_prompt(shown: &QuestionShown) -> ChoicePrompt {
     for answer in card.answers().iter().filter(|answer| answer.usable) {
         prompt = prompt.with_choice(writer_key(answer.writer), &answer.label);
     }
+    if let Some((_, label)) = card.old_model_instead() {
+        prompt = prompt.with_choice('k', &lower(&label));
+    }
     if card.removable() {
         prompt = prompt.with_choice('d', &lower(card.remove_label()));
     }
@@ -310,6 +318,10 @@ fn question_event<B: TerminalBackend>(
     let card = &mut shown.question.as_mut()?.card;
     let event = match key {
         'd' => UiEvent::RemoveRequest(card.question.as_ref()?.item),
+        'k' => UiEvent::UseOldModel {
+            item: card.question.as_ref()?.item,
+            profile: card.old_model_instead()?.0,
+        },
         'r' => UiEvent::RereadChoice,
         _ => {
             let writers = [SummaryWriter::Old, SummaryWriter::New];
@@ -326,6 +338,7 @@ fn question_event<B: TerminalBackend>(
     match key {
         'r' => card.step = ChoiceStep::Reading,
         'd' => card.removing(),
+        'k' => card.changing(),
         _ => card.answering(),
     }
     show_choice(terminal, shown);

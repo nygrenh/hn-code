@@ -223,9 +223,21 @@ async fn revision(
     item: ItemId,
     given: Option<u32>,
 ) -> Result<u32, Error> {
-    if let Some(revision) = given {
-        return Ok(revision);
+    match given {
+        Some(revision) => Ok(revision),
+        None => queued(client, session, item)
+            .await?
+            .map(|found| found.revision)
+            .ok_or_else(|| cli_err!(Rejected, "the item is not queued in this session")),
     }
+}
+
+/// The item as the master has it, while it is queued or runs.
+pub(super) async fn queued(
+    client: &mut Client,
+    session: Q<SessionId>,
+    item: ItemId,
+) -> Result<Option<WorkItemView>, Error> {
     let read = ReadRequest::ListQueue {
         session,
         include_terminal: 0,
@@ -233,11 +245,7 @@ async fn revision(
     let IntentReply::Queue { items, .. } = client.request(Intent::Read(read)).await? else {
         return Err(unexpected());
     };
-    items
-        .iter()
-        .find(|found| *found.id.id() == item)
-        .map(|found| found.revision)
-        .ok_or_else(|| cli_err!(Rejected, "the item is not queued in this session"))
+    Ok(items.into_iter().find(|found| *found.id.id() == item))
 }
 
 async fn edit(client: &mut Client, mutation: Mutation, json: bool) -> Result<Exit, Error> {

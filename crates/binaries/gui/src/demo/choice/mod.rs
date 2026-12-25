@@ -102,14 +102,20 @@ fn ready(
     })
 }
 
-/// What the master says about question `n`.
+/// What the master says about question `n`, for which a request for a summary waits.
 pub(crate) fn read(n: u8, old: WriterOutlook, new: WriterOutlook) -> SummaryChoiceView {
+    read_for(ChoiceWork::Summary, n, old, new)
+}
+
+/// The same for other waiting `work`.
+pub(crate) fn read_for(
+    work: ChoiceWork,
+    n: u8,
+    old: WriterOutlook,
+    new: WriterOutlook,
+) -> SummaryChoiceView {
     SummaryChoiceView {
         question: question(n, TurnId::from_bytes([1; 16])),
-        standing: ChoiceStanding::Open {
-            work: ChoiceWork::Summary,
-            old,
-            new,
-        },
+        standing: ChoiceStanding::Open { work, old, new },
     }
 }

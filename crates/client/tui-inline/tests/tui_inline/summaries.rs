@@ -4,8 +4,8 @@ use std::sync::Arc;
 use client_state::re_exports::{ItemId, ProfileId, Timestamp, TurnId};
 use client_state::view::{
     Actor, ContentView, ContextAnchor, ContextPlace, ContextRootView, ContextSeed, CostView,
-    FailureClass, SessionView, SummaryCause, SummaryProblem, SummarySpent, SummaryState,
-    SummaryView, TurnOutcome, UsageView,
+    FailureClass, MessageOrigin, SessionView, SummaryCause, SummaryProblem, SummarySpent,
+    SummaryState, SummaryView, TranscriptEntry, TurnOutcome, TurnState, UsageView,
 };
 use hn_code_tui_inline::{Committer, WrapWidth};
 use id_base::{ContextRootId, SummaryId};
@@ -165,4 +165,119 @@ fn a_summary_between_two_steps_stands_between_them() {
     let rows = printed(&mut Committer::new(), &view, WIDE);
     let at = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap();
     assert!(at("test it") < at("summarised by") && at("summarised by") < at("Tested."));
+}
+
+/// The second response still runs; its summary stands before round 2, for which a message came.
+fn between(state: SummaryState, noted: bool) -> SessionView {
+    let mut view = written();
+    let place = ContextPlace {
+        turn: view.turns[1].id,
+        before_round: Some(2),
+    };
+    if !matches!(state, SummaryState::Written { .. }) {
+        view.summaries.roots.clear();
+    }
+    for root in &mut view.summaries.roots {
+        Arc::make_mut(root).place = place;
+    }
+    let run = Arc::make_mut(&mut view.summaries.runs[0]);
+    (run.place, run.cause, run.state) = (place, SummaryCause::Automatic, state);
+    let turn = Arc::make_mut(&mut view.turns[1]);
+    turn.state = still_running();
+    if noted {
+        let mut note = user(9, "mind the tests");
+        if let TranscriptEntry::User(message) = &mut note {
+            message.origin = MessageOrigin::Steer {
+                item_id: ItemId::from_bytes([9; 16]),
+                before_round: 2,
+            };
+        }
+        turn.entries.push(note);
+    }
+    view
+}
+
+fn second_round(text: &str) -> TranscriptEntry {
+    let mut entry = done(5, text);
+    if let TranscriptEntry::Block(block) = &mut entry {
+        block.round = 2;
+    }
+    entry
+}
+
+fn still_running() -> TurnState {
+    TurnState::Running {
+        phase: None,
+        ahead: None,
+        round: 1,
+        since: Timestamp::UNIX_EPOCH,
+    }
+}
+
+#[test]
+fn a_summary_that_starts_after_a_message_was_printed_goes_below_it() {
+    let mut committer = Committer::new();
+    let mut before = between(SummaryState::STARTED, true);
+    before.summaries.runs.clear();
+    let first = printed(&mut committer, &before, WIDE);
+    assert!(
+        first.last().unwrap().contains("mind the tests"),
+        "{first:?}"
+    );
+    let running = committer.advance(
+        Some(&between(SummaryState::STARTED, true)),
+        WIDE,
+        usize::MAX,
+    );
+    assert!(
+        !running.clear() && running.history().is_empty(),
+        "{running:?}"
+    );
+    assert_eq!(running.live()[0].text(), "─ Summarising earlier messages…");
+    let state = SummaryState::Written {
+        root: ROOT,
+        spent: spent(3),
+        at: Timestamp::UNIX_EPOCH,
+    };
+    let mut after = between(state, true);
+    let rows = printed(&mut committer, &after, WIDE);
+    assert_eq!(rows[0], "─ Earlier messages summarised by gpt-6");
+    assert!(rows.iter().all(|row| !row.contains("path switched")));
+    // What follows is printed once more below it, and nothing twice.
+    let turn = Arc::make_mut(&mut after.turns[1]);
+    turn.entries.push(second_round("Retested."));
+    assert_eq!(printed(&mut committer, &after, WIDE), ["Retested."]);
+}
+
+#[test]
+fn a_failed_automatic_summary_leaves_its_marker_and_the_response_goes_on() {
+    let mut committer = Committer::new();
+    let running = committer.advance(
+        Some(&between(SummaryState::STARTED, false)),
+        WIDE,
+        usize::MAX,
+    );
+    assert!(
+        running.live()[1]
+            .text()
+            .contains("Little of the model's space")
+    );
+    let mut failed = between(
+        SummaryState::Failed {
+            problem: SummaryProblem::UnusableAnswer,
+            message: None,
+            spent: SummarySpent::default(),
+            at: Timestamp::UNIX_EPOCH,
+        },
+        false,
+    );
+    let rows = printed(&mut committer, &failed, WIDE);
+    assert!(rows[0].contains("Could not summarise"), "{rows:?}");
+    assert!(
+        rows.last().unwrap().contains("goes on without it"),
+        "{rows:?}"
+    );
+    let turn = Arc::make_mut(&mut failed.turns[1]);
+    turn.entries.push(second_round("Retested."));
+    assert_eq!(printed(&mut committer, &failed, WIDE), ["Retested."]);
 }

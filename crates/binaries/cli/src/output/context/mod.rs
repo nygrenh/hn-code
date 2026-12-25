@@ -5,7 +5,9 @@
 )]
 use crate::prelude::*;
 
-use client_state::view::{ContextUsage, SessionView, TokenBasis, UsageFreshness, UsageWindow};
+use client_state::view::{
+    ContextUsage, SessionView, SummaryHold, TokenBasis, UsageFreshness, UsageWindow,
+};
 use serde_json::{Value, json};
 
 /// Columns of the bar.
@@ -41,7 +43,7 @@ pub(crate) fn context_lines(
             .iter()
             .map(|(label, value)| format!("{label:<width$}  {value}")),
     );
-    lines.extend(client_present::context_advice(usage).map(str::to_owned));
+    lines.extend(client_present::context_advice(usage));
     lines
 }
 
@@ -59,12 +61,19 @@ pub(crate) fn context(usage: &ContextUsage) -> Value {
         }),
         UsageWindow::Unknown { .. } => Value::Null,
     };
+    let (hold, until) = match usage.hold {
+        SummaryHold::None => (None, None),
+        SummaryHold::UntilFull => (Some("undone"), Some(usage.input_limit)),
+        SummaryHold::Until(tokens) => (Some("failed"), Some(tokens)),
+    };
     json!({
         "used_tokens": usage.used,
         "exact": usage.basis == TokenBasis::Reported,
         "window": window,
         "level": usage.level.wire_name(),
         "reply_reserve_tokens": usage.reply_reserve,
+        "summary_at_tokens": usage.summary_at,
+        "summary_hold": hold.map(|why| json!({ "after": why, "until_tokens": until })),
         "cached_tokens": usage.cached,
         "parts": {
             "instructions": usage.parts.instructions,

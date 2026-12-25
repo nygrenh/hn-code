@@ -48,6 +48,7 @@ impl Ui<'_> {
                 self.paint().await?;
             }
             UiEvent::AnswerChoice { choice, writer } => self.answer_choice(choice, writer).await?,
+            UiEvent::UseOldModel { item, profile } => self.use_old_model(item, profile).await?,
             UiEvent::RemoveRequest(item) => self.remove_request(item).await?,
             UiEvent::RereadChoice => {
                 self.question.again();

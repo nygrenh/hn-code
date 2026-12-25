@@ -7,7 +7,8 @@ use client_state::re_exports::{ItemId, ProfileId, SessionId};
 use client_state::view::{
     Actor, BlockKind, BlockState, ContentView, ContextAnchor, ContextPlace, ContextRootView,
     ContextSeed, CostView, KeptMessageView, Q, SessionStatus, SessionView, SummaryCause,
-    SummaryProblem, SummarySpent, SummaryState, SummaryView, TranscriptEntry, UsageView,
+    SummaryProblem, SummarySpent, SummaryState, SummaryView, TranscriptEntry, TurnPhase, TurnState,
+    UsageView,
 };
 use id_base::{ContextRootId, SummaryId};
 
@@ -154,5 +155,44 @@ pub(crate) fn summarised(
         usage.leaf = view.active_leaf;
         usage.root = view.turns.last().and_then(|turn| turn.context_root);
     }
+    Ok(view)
+}
+
+/// The same summary, which `cause` started between two steps of the last response. That one
+/// still runs.
+pub(crate) fn between_steps(
+    session: Q<SessionId>,
+    stage: &Stage,
+    cause: SummaryCause,
+) -> Result<SessionView, Error> {
+    let mut view = summarised(session, stage, ContentView::Inline(SUMMARY.into()))?;
+    for run in &mut view.summaries.runs {
+        let run = Arc::make_mut(run);
+        run.cause = cause;
+        run.focus = None;
+        run.place.before_round = Some(2);
+    }
+    for root in &mut view.summaries.roots {
+        Arc::make_mut(root).place.before_round = Some(2);
+    }
+    if let Some(turn) = view.turns.last_mut().map(Arc::make_mut) {
+        turn.state = TurnState::Running {
+            phase: Some(TurnPhase::Streaming),
+            ahead: None,
+            round: if *stage == Stage::Running { 1 } else { 2 },
+            since: at(-1)?,
+        };
+        if *stage != Stage::Running {
+            let state = BlockState::Completed {
+                content: text("Downloads come next."),
+                partial: false,
+            };
+            turn.entries.push(block(9, BlockKind::Text, 1, state));
+            if let Some(TranscriptEntry::Block(block)) = turn.entries.last_mut() {
+                block.round = 2;
+            }
+        }
+    }
+    view.status = SessionStatus::Running;
     Ok(view)
 }

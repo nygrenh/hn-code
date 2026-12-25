@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use client_state::re_exports::{DeviceId, SummaryChoiceId};
 use client_state::view::{
-    Actor, ChoiceEnd, ChoiceQuestion, Fetch, IntentReply, MutationKind, Q, ReadRequest, Remote,
-    SessionView, SyncState, Target,
+    Actor, ChoiceEnd, ChoiceQuestion, Fetch, IntentReply, MutationKind, Q, QueueView, ReadRequest,
+    Remote, SessionView, SyncState, Target, WithdrawnReason,
 };
 
 use super::card::{ActionNews, choice_target};
+use super::instead::goes_to_old;
 
 /// Follows the question of the shown session. Each question is read once when it appears and
 /// again after a reconnect, because where it is sent and what it costs is only true for now.
@@ -80,12 +81,14 @@ impl ChoiceWatch {
         due.then_some(read)
     }
 
-    /// How the question that was shown ended, once, unless this client's own answer or removal
-    /// already tells it. `own` is this device and `news` looks up its actions.
+    /// How the question that was shown ended, once, unless this client's own answer, removal or
+    /// change already tells it. `own` is this device, `queue` holds the work that waited and
+    /// `news` looks up this client's actions.
     pub fn ended<'a>(
         &mut self,
         view: &SessionView,
         own: Option<DeviceId>,
+        queue: Option<&QueueView>,
         news: impl Fn(Target) -> ActionNews<'a>,
     ) -> Option<EndedQuestion> {
         let shown = view.choices.get(self.seen?.choice)?;
@@ -94,9 +97,13 @@ impl ChoiceWatch {
         let question = &shown.question;
         let master = view.session.master();
         let answer = news(choice_target(view.session, question.id));
-        let removal = news(Target::Queue(Q::new(master, question.item)));
+        let waited = news(Target::Queue(Q::new(master, question.item)));
+        let changed = end == ChoiceEnd::Withdrawn(WithdrawnReason::ModelChanged)
+            && goes_to_old(question, queue)
+            && waited.of(MutationKind::SetQueueItemOptions).settles();
         let told = answer.of(MutationKind::RespondSummaryChoice).settles()
-            || removal.of(MutationKind::CancelQueueItem).settles();
+            || waited.of(MutationKind::CancelQueueItem).settles()
+            || changed;
         let by_us = matches!(
             end,
             ChoiceEnd::Answered { by: Actor::Device(device), .. } if Some(device) == own

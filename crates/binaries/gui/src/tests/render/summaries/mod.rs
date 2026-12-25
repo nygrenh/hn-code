@@ -2,11 +2,16 @@
 use crate::prelude::*;
 
 use client_state::re_exports::BlobDigest;
-use client_state::view::{BlobRefView, ContentView, ItemKind, ItemState, SummaryProblem};
+use std::sync::Arc;
+
+use client_state::view::{
+    BlobRefView, ContentView, ItemKind, ItemState, SummaryCause, SummaryHold, SummaryProblem,
+    SummaryState, TurnPhase, UsageLevel,
+};
 
 use crate::app::{App, Message};
 use crate::conversation::keys::{RowId, RowKey};
-use crate::demo::summary::{ROOT, SUMMARY, Stage, summarised};
+use crate::demo::summary::{ROOT, SUMMARY, Stage, between_steps, summarised};
 
 use super::plans::{expect, expect_none, showing, texts};
 
@@ -122,4 +127,89 @@ fn a_summary_that_waits_for_the_response_is_listed() {
     show(&mut app, queue_view(session, vec![entry(waiting)]));
     let seen = texts(&mut app, "summary-waits");
     expect(&seen, &[client_present::summary_waits()]);
+}
+
+fn inside(stage: &Stage, cause: SummaryCause) -> App {
+    let session = crate::demo::model().unwrap().newest().unwrap();
+    showing(between_steps(session, stage, cause).unwrap())
+}
+
+const SPACE: &str = "Little of the model's space was left.";
+const REFUSED: &str = "The model refused the conversation as too long.";
+
+#[test]
+fn a_summary_between_two_steps_shows_its_wait_and_can_be_stopped() {
+    let session = crate::demo::model().unwrap().newest().unwrap();
+    let mut view = between_steps(session, &Stage::Running, SummaryCause::Automatic).unwrap();
+    let mut started = showing(view.clone());
+    let seen = texts(&mut started, "summary-automatic-running");
+    let line = seen
+        .iter()
+        .filter(|text| *text == "Summarising earlier messages…");
+    assert_eq!(line.count(), 2, "the marker and the line below: {seen:#?}");
+    expect(&seen, &[SPACE, "Stop"]);
+    expect_none(&seen, &["Working…"]);
+    let run = Arc::make_mut(&mut view.summaries.runs[0]);
+    run.state = SummaryState::Running {
+        phase: Some(TurnPhase::QueuedForModel),
+        ahead: Some(2),
+    };
+    let seen = texts(&mut showing(view), "summary-automatic-waiting");
+    expect(
+        &seen,
+        &[
+            // A narrow window cuts the line; the marker above has all of it.
+            "Summarising earlier messages: waiting for the m",
+            "Waiting for the model, 2 ahead",
+        ],
+    );
+}
+
+#[test]
+fn an_automatic_summary_leaves_its_marker_between_the_steps() {
+    let stage = Stage::Written { followed: false };
+    for (cause, name, why) in [
+        (SummaryCause::Automatic, "summary-automatic", SPACE),
+        (SummaryCause::Overflow, "summary-overflow", REFUSED),
+    ] {
+        let seen = texts(&mut inside(&stage, cause), name);
+        let marker = position(&seen, "Earlier messages summarised by gpt-5-mini");
+        assert!(marker < position(&seen, "Working…"), "{seen:#?}");
+        expect(&seen, &[why, "Show summary"]);
+        expect_none(&seen, &["Undo summary"]);
+    }
+}
+
+#[test]
+fn a_failed_automatic_summary_offers_nothing_to_repeat() {
+    let stage = Stage::Failed(SummaryProblem::UnusableAnswer);
+    let mut app = inside(&stage, SummaryCause::Automatic);
+    let seen = texts(&mut app, "summary-automatic-failed");
+    expect(&seen, &["Nothing was removed", SPACE, "goes on without it"]);
+    expect_none(&seen, &["Try again"]);
+    let mut app = inside(&stage, SummaryCause::Overflow);
+    let seen = texts(&mut app, "summary-overflow-failed");
+    expect(&seen, &["Nothing was removed", REFUSED]);
+    expect_none(&seen, &["Try again", "goes on without it"]);
+}
+
+#[test]
+fn after_an_undo_the_space_says_that_automatic_summaries_wait() {
+    let session = crate::demo::model().unwrap().newest().unwrap();
+    let body = ContentView::Inline(SUMMARY.into());
+    let mut view = summarised(session, &Stage::Undone, body).unwrap();
+    let usage = view.context.as_mut().unwrap();
+    usage.hold = SummaryHold::UntilFull;
+    usage.level = UsageLevel::Near;
+    usage.until_summary = 9_000;
+    let mut app = showing(view);
+    drop(app.update(Message::ContextDetails(true)));
+    let seen = texts(&mut app, "space-held");
+    expect(
+        &seen,
+        &[
+            "automatic summaries wait until it is full",
+            "after about 9k more tokens",
+        ],
+    );
 }

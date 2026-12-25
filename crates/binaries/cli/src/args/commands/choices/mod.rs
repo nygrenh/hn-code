@@ -7,13 +7,13 @@ use crate::prelude::*;
 
 use clap::{Args, Subcommand, ValueEnum};
 use client_state::re_exports::{SessionId, SummaryChoiceId};
-use client_state::view::SummaryWriter;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ChoiceCommand {
     /// Print the question that waits, and what each answer sends where and costs.
     Show(ChoiceShow),
-    /// Choose the model that writes the summary. The first answer wins.
+    /// Choose the model that writes the summary, or answer the message without one. The first
+    /// answer wins.
     Answer(ChoiceAnswerArgs),
 }
 
@@ -27,28 +27,21 @@ pub(crate) struct ChoiceShow {
 pub(crate) struct ChoiceAnswerArgs {
     /// The session.
     pub(crate) session: SessionId,
-    /// The model.
+    /// The model that writes, or `instead`.
     #[arg(value_enum)]
-    pub(crate) writer: WriterArg,
+    pub(crate) answer: AnswerArg,
     /// Answer only this question, as `show` prints it; without it the newest one.
     #[arg(long)]
     pub(crate) choice: Option<SummaryChoiceId>,
 }
 
-/// Who writes the summary.
+/// How the request goes on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
-pub(crate) enum WriterArg {
-    /// The model that read the conversation last.
+pub(crate) enum AnswerArg {
+    /// The model that read the conversation last writes the summary.
     Old,
-    /// The model it does not fit.
+    /// The model it does not fit writes the summary.
     New,
-}
-
-impl WriterArg {
-    pub(crate) const fn writer(self) -> SummaryWriter {
-        match self {
-            Self::Old => SummaryWriter::Old,
-            Self::New => SummaryWriter::New,
-        }
-    }
+    /// The model that read the conversation last answers this message; no summary is written.
+    Instead,
 }

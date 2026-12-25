@@ -181,20 +181,28 @@ fn foot<'a>(
 ) -> Option<Element<'a, Message>> {
     let item = card.question.as_ref().map(|question| question.item);
     let item = item.filter(|_| card.removable());
-    let button = |label, message| {
-        let press = if app.sink.is_none() {
-            offline()
-        } else {
-            ActionState::Enabled(Message::Choice(message))
-        };
-        Action::new(label, ActionKind::Ghost, press).view(l)
+    let press = |message| match app.sink {
+        None => offline(),
+        Some(_) => ActionState::Enabled(Message::Choice(message)),
     };
+    let button = |label: &str, press| Action::new(label, ActionKind::Ghost, press).view(l);
     let reread = card
         .rereadable()
-        .then(|| button(client_present::choice_reread(), ChoiceMsg::Reread));
+        .then(|| button(client_present::choice_reread(), press(ChoiceMsg::Reread)));
+    let instead = item.zip(card.old_model_instead());
+    let long = instead.is_some();
+    let instead = instead.map(|(item, (profile, label))| {
+        let queue = app.model.queue(session);
+        // The change is made to the message as the queue has it.
+        let press = match queue.and_then(|queue| queue.row(item)) {
+            None if app.sink.is_some() => ActionState::Pending,
+            _ => press(ChoiceMsg::UseOldModel(session, item, profile)),
+        };
+        button(&label, press)
+    });
     let remove = item.map(|item| {
         let label = card.remove_label();
-        button(label, ChoiceMsg::Remove(session, item))
+        button(label, press(ChoiceMsg::Remove(session, item)))
     });
     if reread.is_none() && remove.is_none() {
         return None;
@@ -202,8 +210,11 @@ fn foot<'a>(
     let note = remove
         .is_some()
         .then(|| para(l, card.unsent(), Type::Small, l.pal.muted));
-    let buttons = row![reread, remove].spacing(l.space(Spacing::Sm));
+    let buttons = [reread, instead, remove].into_iter().flatten();
+    let buttons = row(buttons).spacing(l.space(Spacing::Sm)).wrap();
     Some(match l.size {
+        // Three buttons leave no room beside the sentence.
+        _ if long => column![note, buttons].spacing(l.space(Spacing::Xs)).into(),
         SizeClass::Compact => column![note, buttons].spacing(l.space(Spacing::Xs)).into(),
         SizeClass::Medium | SizeClass::Wide => row![note, Space::new().width(Fill), buttons]
             .spacing(l.space(Spacing::Md))

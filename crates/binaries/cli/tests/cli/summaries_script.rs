@@ -34,6 +34,8 @@ pub(crate) enum Writes {
 /// The session as this fake holds it.
 #[derive(Debug, Default)]
 pub(crate) struct Session {
+    /// Another device answered the question which model writes.
+    pub(crate) answered: bool,
     events: Vec<EventBody>,
     pub(crate) follower: Option<SubId>,
     /// The last item asked for.

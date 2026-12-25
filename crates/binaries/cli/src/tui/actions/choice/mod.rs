@@ -1,9 +1,11 @@
 //! The question which model writes a summary: reading it, answering it and its end.
 use crate::prelude::*;
 
-use client_present::{ActionNews, ChoiceStep, EndedQuestion, choice_card, choice_closed};
+use client_present::{
+    ActionNews, ChoiceStep, EndedQuestion, choice_card, choice_closed, use_profile,
+};
 use client_runtime::ClientSnapshot;
-use client_state::re_exports::{DeviceId, ItemId, SummaryChoiceId};
+use client_state::re_exports::{DeviceId, ItemId, ProfileId, SummaryChoiceId};
 use client_state::view::{
     Actor, ChoiceEnd, DeviceInfoView, Intent, IntentAction, Mutation, ReadRequest, SessionView,
     SummaryWriter, Target,
@@ -31,7 +33,8 @@ impl Ui<'_> {
     ) -> Result<Option<QuestionShown>, Error> {
         let own = self.client.own_device(self.master);
         let news = |target| news(snapshot, target);
-        if let Some(ended) = self.question.ended(view, own, news) {
+        let queue = snapshot.queue(self.session).map(AsRef::as_ref);
+        if let Some(ended) = self.question.ended(view, own, queue, news) {
             let text = ended_text(&ended, own, &self.devices());
             self.send(RenderMsg::Notice(text)).await?;
         }
@@ -46,7 +49,7 @@ impl Ui<'_> {
                 Ok(_) | Err(_) => {}
             }
         }
-        let card = choice_card(view, remote, news);
+        let card = choice_card(view, queue, remote, news);
         Ok(card.map(|card| {
             let by = match card.step {
                 ChoiceStep::Ended(end) => answered_by(end),
@@ -68,6 +71,23 @@ impl Ui<'_> {
             writer,
         };
         self.intent(Intent::Mutate(answer)).await
+    }
+
+    /// Has the previous model answer the waiting message, without a summary.
+    pub(super) async fn use_old_model(
+        &mut self,
+        item: ItemId,
+        profile: ProfileId,
+    ) -> Result<(), Error> {
+        let snapshot = self.client.handle().snapshot();
+        let queue = snapshot.queue(self.session);
+        let Some(row) = queue.and_then(|queue| queue.row(item)) else {
+            let text = String::from("not sent: the queue is still being read, try again");
+            self.send(RenderMsg::Notice(text)).await?;
+            return self.paint().await;
+        };
+        let change = use_profile(self.session, &row.item, profile);
+        self.intent(Intent::Mutate(change)).await
     }
 
     /// Takes the waiting request back, whatever its text is by now.
