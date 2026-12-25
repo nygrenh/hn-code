@@ -12,8 +12,13 @@ use session::{
     re_exports::{BoundedText, FailureMessage, SummaryFocus, Usage},
 };
 
-use crate::{ContextReads, RequestModel, RequestSetup, context::SummarySource};
+use crate::{
+    ContextReads, RequestModel, RequestSetup,
+    context::{ContextLoader, LoadedContext, SummarySource},
+    engine::Halt,
+};
 
+pub use crate::context::KeepSteps;
 pub use size::SummaryForecast;
 
 use instruction::PROMPT_VERSION;
@@ -45,8 +50,52 @@ impl std::fmt::Debug for SummaryDraft {
 pub struct SummaryOrder {
     /// What to look at most.
     pub focus: Option<SummaryFocus>,
+    /// Which of the newest steps stay.
+    pub keep: KeepSteps,
     /// Who reads the conversation after it.
     pub reader: SummaryReader,
+    /// Whether the writer refused the conversation for its size in a turn off this branch.
+    pub refused: bool,
+}
+
+impl SummaryOrder {
+    /// The user asked for it, and the writer goes on.
+    pub const fn command(focus: Option<SummaryFocus>) -> Self {
+        Self {
+            focus,
+            keep: KeepSteps::Latest,
+            reader: SummaryReader::Writer,
+            refused: false,
+        }
+    }
+
+    /// It makes room for the next request of a turn, and the writer goes on.
+    pub const fn room() -> Self {
+        Self {
+            focus: None,
+            keep: KeepSteps::Share,
+            reader: SummaryReader::Writer,
+            refused: false,
+        }
+    }
+
+    /// The same, for another model that goes on with `input_limit` tokens, and whether that
+    /// model refused the conversation for its size.
+    #[must_use]
+    pub const fn read_by(mut self, input_limit: u64, refused: bool) -> Self {
+        self.reader = SummaryReader::Other {
+            input_limit,
+            refused,
+        };
+        self
+    }
+
+    /// The same, after the writer refused the conversation for its size.
+    #[must_use]
+    pub const fn after_refusal(mut self, refused: bool) -> Self {
+        self.refused = refused;
+        self
+    }
 }
 
 /// The model that goes on from the summary. What stays word for word is sized for it.
@@ -58,6 +107,8 @@ pub enum SummaryReader {
     Other {
         /// The tokens it can be sent.
         input_limit: u64,
+        /// Whether it refused the conversation for its size, so it can be sent less.
+        refused: bool,
     },
 }
 
@@ -122,6 +173,23 @@ pub struct SummaryError {
     pub usage: Usage,
 }
 
+impl SummaryError {
+    /// A run that `halt` ended before its first request.
+    pub(crate) fn unpaid(halt: Halt) -> Self {
+        let (failure, message) = match halt {
+            Halt::Stop => (SummaryFailure::Stopped, None),
+            Halt::Fail(failure) => (SummaryFailure::Model(failure.class), Some(failure.message)),
+        };
+        Self {
+            failure,
+            message,
+            method: SummaryMethod::Whole,
+            requests: 0,
+            usage: Usage::default(),
+        }
+    }
+}
+
 /// Reads the branch and decides what a summary by `model` would cover. Calls no model.
 ///
 /// # Errors
@@ -137,7 +205,18 @@ pub async fn plan_summary(
     model: &RequestModel,
     order: SummaryOrder,
 ) -> Result<SummaryPlan, Error> {
-    let Some(source) = SummarySource::load(reads, &setup, model, order.reader).await? else {
+    let mut loader = ContextLoader::default();
+    let loaded = loader.load(reads, &setup, Some(model)).await?;
+    plan_loaded(loaded, setup, order)
+}
+
+/// As [`plan_summary`], for a branch that is read already.
+pub(crate) fn plan_loaded(
+    loaded: LoadedContext,
+    setup: RequestSetup,
+    order: SummaryOrder,
+) -> Result<SummaryPlan, Error> {
+    let Some(source) = SummarySource::of(loaded, &setup, &order)? else {
         return Ok(SummaryPlan::NothingNew);
     };
     if !source.frees_space(0) {
@@ -168,7 +247,7 @@ impl SummaryDraft {
     /// can hold all of it.
     pub fn overflow(&self) -> Option<ChoiceSize> {
         let source = &self.source;
-        let limit_tokens = source.limit().max(1);
+        let limit_tokens = source.budget().input_limit().max(1);
         let size = |conversation_tokens: u64, evidence| ChoiceSize {
             conversation_tokens,
             limit_tokens,
@@ -178,8 +257,8 @@ impl SummaryDraft {
             return Some(size(source.tokens.max(1), ChoiceEvidence::Refused));
         }
         let over = limit_tokens.saturating_add(1);
-        let estimated = source.trimmed || source.tokens > limit_tokens;
-        estimated.then(|| size(source.tokens.max(over), ChoiceEvidence::Estimated))
+        (source.tokens > limit_tokens)
+            .then(|| size(source.tokens.max(over), ChoiceEvidence::Estimated))
     }
 }
 

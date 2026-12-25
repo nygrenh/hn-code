@@ -12,8 +12,8 @@ use time_base::Timestamp;
 use work_queue::{ItemHistory, WorkItem};
 
 use crate::{
-    ApprovalRecord, BranchTurn, CommitReceipt, ContextLimits, ContextRead, IdempotencyRecord,
-    IdempotencyRef, MessageRecord, SeenFilesRecord, SessionCommit,
+    ApprovalRecord, BranchTurn, CommitReceipt, ContextView, IdempotencyRecord, IdempotencyRef,
+    MessageRecord, ReadFrom, SeenFilesRecord, SessionCommit, ThinkingRead,
 };
 
 pub use values::{
@@ -201,19 +201,20 @@ pub trait SessionDb: Send + Sync {
     /// Only the common errors.
     fn item_history(&self, item: ItemId, limit: u16) -> BoxFuture<'_, Result<ItemHistory, Error>>;
 
-    /// Reads what a request on the branch of `leaf` starts from: the root in effect after
-    /// `leaf`, and the turns since its anchor. One read transaction, turns newest first
-    /// through [`ContextReader`](crate::ContextReader). Nothing older than the anchor is read.
+    /// Reads what a request on the branch of `leaf` starts from: the root `from` names and all
+    /// turns since its anchor. One read transaction, turns newest first through
+    /// [`ContextReader`](crate::ContextReader). Nothing older than the anchor is read.
     ///
     /// # Errors
     ///
-    /// `NotFound` when `leaf` names no turn, and `Corrupt` when the branch ends without
+    /// `NotFound` when `leaf` or `from` names nothing stored, and `Corrupt` when the branch ends without
     /// meeting the anchor.
     fn read_context(
         &self,
         leaf: TurnId,
-        limits: ContextLimits,
-    ) -> BoxFuture<'_, Result<ContextRead, Error>>;
+        from: ReadFrom,
+        thinking: ThinkingRead,
+    ) -> BoxFuture<'_, Result<ContextView, Error>>;
 
     /// Reads one whole turn without thinking blocks or script children.
     ///

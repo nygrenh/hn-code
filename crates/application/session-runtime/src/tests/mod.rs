@@ -30,6 +30,7 @@ mod replay;
 mod requests;
 mod requeue;
 mod retry;
+mod room;
 mod script_files;
 mod spill;
 mod steer;

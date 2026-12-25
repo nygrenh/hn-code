@@ -95,21 +95,6 @@ fn the_mode_is_told_at_the_start_and_at_each_change() {
 }
 
 #[test]
-fn the_oldest_turn_left_after_trimming_tells_the_mode() {
-    let turns = path(&[Mode::Plan, Mode::Ask, Mode::Ask, Mode::Ask]);
-    let two = format!("{ASK_NOTE}\n\nmessage 3message 4").len() as u64 + LEFT_OUT_BYTES;
-    let sent = messages(turns.clone(), PLAIN, ContextBudget::new(two));
-    let first = left_out(&format!("{ASK_NOTE}\n\nmessage 3"));
-    assert_eq!(users(&sent), [first.as_str(), "message 4"]);
-    // The note counts, so one byte less leaves out the turn that would carry it.
-    let sent = messages(turns, PLAIN, ContextBudget::new(two - 1));
-    assert_eq!(
-        users(&sent),
-        [left_out(&format!("{ASK_NOTE}\n\nmessage 4"))]
-    );
-}
-
-#[test]
 fn how_a_turn_ended_stays_in_the_history() {
     let mut turns = path(&[Mode::Agent, Mode::Ask, Mode::Ask, Mode::Ask]);
     turns[0].turn.state = TurnState::Failed;
@@ -181,6 +166,7 @@ fn refused(state: bool) -> BranchTurn {
         measured: measured(0, 0),
         round: 1,
         finish_reason: None,
+        error_class: None,
         intent_count: 2,
         admission: None,
         replay: state.then(|| ReplayContent {

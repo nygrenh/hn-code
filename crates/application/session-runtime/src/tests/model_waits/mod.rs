@@ -4,6 +4,7 @@ use crate::prelude::*;
 use std::sync::{Arc, atomic::Ordering};
 
 use serde_json::json;
+use session::SummaryWriter;
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     time::{Instant, timeout},
@@ -13,12 +14,13 @@ use work_queue::{ItemState, StateKind, StopScope};
 
 use super::{
     children::tool,
+    choices::{SMALL, answer, question, small_budget, switch},
     fixtures::{
-        Act, Exit, Harness, SLOTS, WAIT, config, enqueue, exit_of, hanging_round, script_round,
-        subscribe, text_round, wait_calls,
+        Act, Exit, FakeProfile, Harness, SLOTS, WAIT, config, enqueue, exit_of, hanging_round,
+        script_round, subscribe, text_round, wait_calls, wait_events,
     },
     stop::stop,
-    summaries::{SUMMARY, long_round, summarise},
+    summaries::{SUMMARY, long_round, starts, summarise},
     title::running_title_item,
     turn::timeout_shutdown,
     waits::occupy,
@@ -29,10 +31,12 @@ use crate::{DeltaMode, SessionHandle, Subscription, SubscriptionItem};
 enum Work {
     Turn,
     Summary,
+    /// A turn for which another model summarises first.
+    TurnSummary,
     Title,
 }
 
-const EVERY_WORK: [Work; 3] = [Work::Turn, Work::Summary, Work::Title];
+const EVERY_WORK: [Work; 4] = [Work::Turn, Work::Summary, Work::TurnSummary, Work::Title];
 
 /// Work in the queue of its model, while the test holds every slot.
 struct Queued {
@@ -63,7 +67,7 @@ async fn queued(work: Work) -> Queued {
             let (handle, exit, item) = running_title_item(&mut harness).await;
             (harness, handle, exit, item.id(), model)
         }
-        Work::Turn | Work::Summary => {
+        Work::Turn | Work::Summary | Work::TurnSummary => {
             let rounds = vec![
                 long_round("first"),
                 long_round("second"),
@@ -75,11 +79,21 @@ async fn queued(work: Work) -> Queued {
                 let turn = enqueue(&handle, text).await;
                 harness.wait_item(turn, ItemState::is_terminal).await;
             }
+            if work == Work::TurnSummary {
+                let small = FakeProfile::Model("small", small_budget());
+                harness.models.set(SMALL, small);
+                switch(&harness, &handle, SMALL).await;
+            }
             let model = every(&harness.resources.model).await;
             let item = match work {
                 Work::Summary => summarise(&handle, None).await,
                 _ => enqueue(&handle, "more").await,
             };
+            if work == Work::TurnSummary {
+                let choice = question(&handle).await;
+                answer(&handle, choice, SummaryWriter::Old).await;
+                wait_events(&handle, |all| starts(all) == 1).await;
+            }
             harness.wait_item(item, ItemState::is_executing).await;
             (harness, handle, exit, item, model)
         }
@@ -101,7 +115,7 @@ impl Queued {
         let resources = &self.harness.resources;
         match self.work {
             Work::Title => resources.title_model.available_permits(),
-            Work::Turn | Work::Summary => resources.model.available_permits(),
+            Work::Turn | Work::Summary | Work::TurnSummary => resources.model.available_permits(),
         }
     }
 
@@ -213,7 +227,7 @@ async fn a_crash_during_a_request_gives_every_permit_back() {
         } = Box::pin(queued(work)).await;
         let provider = match work {
             Work::Title => Arc::clone(&harness.models.title),
-            Work::Turn | Work::Summary => Arc::clone(&harness.provider),
+            Work::Turn | Work::Summary | Work::TurnSummary => Arc::clone(&harness.provider),
         };
         provider.clear();
         provider.push(hanging_round(&["half"]));
@@ -278,7 +292,13 @@ async fn reports(live: &mut Subscription, wanted: TurnPhase) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_waiting_summary_tells_every_client_what_it_waits_for() {
-    let queued = Box::pin(queued(Work::Summary)).await;
+    for work in [Work::Summary, Work::TurnSummary] {
+        Box::pin(told_about(work)).await;
+    }
+}
+
+async fn told_about(work: Work) {
+    let queued = Box::pin(queued(work)).await;
     let mut early = subscribe(&queued.handle, 0, None, DeltaMode::On).await;
     reports(&mut early, TurnPhase::QueuedForModel { ahead: 1 }).await;
     let queued = queued.in_line().await;

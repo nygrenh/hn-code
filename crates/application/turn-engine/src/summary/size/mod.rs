@@ -73,7 +73,6 @@ impl SummaryDraft {
         whole
             .into_iter()
             .chain([(SummaryMethod::ToAnchor, source.covered())])
-            .filter(|_| !source.trimmed)
             .filter(|(method, messages)| self.fits(*method, messages))
     }
 
@@ -100,10 +99,10 @@ impl SummaryDraft {
         tokens <= self.window()
     }
 
-    /// The model's window, or the input limit when it is unknown.
+    /// The model's window, or what it can be sent when that is unknown.
     fn window(&self) -> u64 {
         let budget = self.source.budget();
-        budget.window_tokens().unwrap_or(budget.input_limit())
+        budget.window_tokens().unwrap_or(self.source.limit())
     }
 
     /// Room for the answer: the profile's limit, or twice the summary to allow for reasoning.

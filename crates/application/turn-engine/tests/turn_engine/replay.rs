@@ -6,9 +6,7 @@ use agent::{
     ChatMessage, FinishReason, ModelEvent, ProviderCaps, ReasoningReplay, ReplayFormat,
     ReplayState, ServedModel, ServedProvider, TokenUsage, re_exports::PicoUsd,
 };
-use hn_code_turn_engine::{
-    BlobTexts, ContextBudget, ErrorKind, Outcome, TurnFact, usage_to_record,
-};
+use hn_code_turn_engine::{BlobTexts, ErrorKind, Outcome, TurnFact, usage_to_record};
 use session::{
     RoundRecord,
     re_exports::{
@@ -171,6 +169,7 @@ async fn a_provider_without_the_stored_format_gets_no_replay_back() {
         turn.rounds.push(RoundRecord {
             measured: measured(0, 0),
             finish_reason: None,
+            error_class: None,
             intent_count: 0,
             admission: None,
             round: 1,
@@ -277,6 +276,7 @@ fn view_with(replay: ReplayContent) -> Assembly {
     ));
     turn.rounds.push(RoundRecord {
         finish_reason: None,
+        error_class: None,
         intent_count: 0,
         admission: None,
         round: 1,
@@ -377,6 +377,7 @@ fn blob_replay_port(json: &str, stored: bool) -> FakePort {
         ));
         current.rounds.push(RoundRecord {
             finish_reason: None,
+            error_class: None,
             intent_count: 0,
             admission: None,
             round: 1,
@@ -407,28 +408,11 @@ async fn a_blob_replay_is_loaded_whole_for_the_request() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_blob_replay_ignores_the_budget_and_an_unreadable_one_becomes_text() {
+async fn an_unreadable_blob_replay_becomes_text() {
     let json = format!(
         r#"[{{"type":"reasoning.text","text":"{}"}}]"#,
         "x".repeat(20_000)
     );
-    let port = blob_replay_port(&json, true);
-    let provider = replay_provider(vec![text_round("done")]);
-    let mut spec = spec(session::re_exports::Mode::Agent, Default::default());
-    spec.budget = ContextBudget::new(10_000);
-    run(
-        &provider,
-        Vec::new(),
-        &port,
-        spec,
-        agent::re_exports::CancellationToken::new(),
-    )
-    .await;
-    assert_eq!(
-        assistant_replays(&provider.requests()[0]),
-        [Some(state(&json))]
-    );
-
     let port = blob_replay_port(&json, false);
     let provider = replay_provider(vec![text_round("done")]);
     run_default(&provider, Vec::new(), &port).await;
@@ -444,7 +428,7 @@ fn a_replay_state_goes_back_only_with_its_whole_script() {
     let args = format!(r#"{{"code":"{}"}}"#, "x".repeat(20_000));
     let digest = BlobDigest::of(args.as_bytes());
     let mut view = view_with(inline_replay(FORMAT.as_str(), DETAILS));
-    view.view.view.turns[0].tool_calls[0].args = session::re_exports::ArgsContent::Blob {
+    view.view.turns[0].tool_calls[0].args = session::re_exports::ArgsContent::Blob {
         blob: BlobRef {
             digest,
             size: args.len() as u64,

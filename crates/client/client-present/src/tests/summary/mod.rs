@@ -170,6 +170,14 @@ fn a_run_that_wrote_nothing_says_that_nothing_was_removed_and_what_to_do() {
     assert!(marker.title.ends_with("Nothing was removed."));
     let said = marker.lines.join(" ");
     assert!(said.contains("no such key.") && said.contains("then try again."));
+    // One that no person asked for is not theirs to try again.
+    let mut automatic = run(failed(class, Some("no such key")));
+    automatic.cause = SummaryCause::Automatic;
+    let said = run_marker(&automatic).lines.join(" ");
+    assert!(said.contains("goes on without it") && !said.contains("try again"));
+    automatic.state = failed(SummaryProblem::Interrupted, None);
+    let said = run_marker(&automatic).lines.join(" ");
+    assert!(!said.contains("goes on"), "{said}");
     let stopped = run_marker(&run(failed(SummaryProblem::Stopped, None)));
     assert!(stopped.title.starts_with("The summary was stopped"));
 }

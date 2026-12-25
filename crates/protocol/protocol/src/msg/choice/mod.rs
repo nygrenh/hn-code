@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::msg::profile::MAX_MODEL;
 use crate::types::{
-    ChoiceEvidenceCode, MAX_NAME, ModelUnusableCode, Replayed, SummaryMethodCode,
+    ChoiceEvidenceCode, ChoiceWorkCode, MAX_NAME, ModelUnusableCode, Replayed, SummaryMethodCode,
     SummaryWriterCode, WireActor, WithdrawnReasonCode,
 };
 use crate::validate::{opt_text, text};
@@ -74,8 +74,20 @@ pub struct SummaryForecastW {
     pub input_tokens: u64,
     /// Most output tokens of all of them.
     pub output_tokens: u64,
-    /// The most it costs by the listed prices, in picodollars; `None` when they are unknown.
-    pub max_cost_pico_usd: Option<u64>,
+    /// What the provider charges.
+    pub cost: SummaryCostW,
+}
+
+/// What the provider charges for a summary. Variant order is append-only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum SummaryCostW {
+    /// No price is known.
+    Unknown,
+    /// Nothing: the model runs on the master's own machine or network.
+    NoCharge,
+    /// At most this many picodollars by the listed prices.
+    UpTo(u64),
 }
 
 /// Whether a model can write the summary. Variant order is append-only.
@@ -109,6 +121,8 @@ pub enum WriterOutlookW {
 pub enum SummaryChoiceStateW {
     /// It waits for an answer.
     Open {
+        /// What goes on after the answer.
+        work: ChoiceWorkCode,
         /// The model that read the conversation last.
         old: WriterOutlookW,
         /// The model it does not fit.
@@ -175,7 +189,7 @@ impl Validate for SummaryChoiceInfo {
         self.old.validate()?;
         self.new.validate()?;
         match &self.state {
-            SummaryChoiceStateW::Open { old, new } => {
+            SummaryChoiceStateW::Open { work: _, old, new } => {
                 old.validate()?;
                 new.validate()
             }

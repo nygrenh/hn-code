@@ -2,16 +2,17 @@
 use crate::prelude::*;
 
 use event_records::{BoundedText, EventSeq, Usage};
-use id_base::{ItemId, SummaryId, TurnId};
+use id_base::{ContextRootId, ItemId, SummaryId, TurnId};
 use session::{
-    OpenSummary, RootPlace, SummaryCause, SummaryEnd, SummaryFailure, SummaryMethod, SummaryRecord,
+    FailedAttempt, OpenSummary, RootPlace, SummaryCause, SummaryEnd, SummaryFailure, SummaryMethod,
+    SummaryRecord,
 };
 use work_queue::SummaryFocus;
 
 use crate::{
     columns::{
-        UsageColumns, blob, bytes_from, int, optional_blob, optional_bytes_from, optional_int_from,
-        seq,
+        UsageColumns, blob, bounded, bytes_from, int, int_from, optional_blob, optional_bytes_from,
+        optional_int_from, seq,
     },
     error::corrupt,
 };
@@ -37,6 +38,37 @@ const fn failure_text(failure: SummaryFailure) -> &'static str {
         SummaryFailure::Stopped => "stopped",
         SummaryFailure::Interrupted => "interrupted",
     }
+}
+
+/// The newest automatic run in `turn` since `root` was made, unless it wrote its summary or
+/// was cut off from outside.
+pub(crate) async fn read_failed_attempt(
+    conn: &mut SqliteConnection,
+    turn: TurnId,
+    root: Option<ContextRootId>,
+) -> StoreResult<Option<FailedAttempt>> {
+    let id = blob(&turn);
+    let root = optional_blob(root.as_ref());
+    let row = sqlx::query!(
+        "SELECT profile_id, model, tokens_before FROM context_summaries
+         WHERE at_turn_id = ?1 AND state = 'failed' AND cause <> 'command'
+           AND failure NOT IN ('stopped', 'interrupted')
+           AND started_seq > COALESCE((SELECT created_seq FROM context_roots WHERE root_id = ?2), 0)
+         ORDER BY started_seq DESC LIMIT 1",
+        id,
+        root,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .sql(ENTITY)?;
+    row.map(|row| {
+        Ok(FailedAttempt {
+            profile_id: bytes_from(&row.profile_id, ENTITY, "profile_id")?,
+            model: bounded(row.model, ENTITY, "model")?,
+            tokens: int_from(row.tokens_before, ENTITY, "tokens_before")?,
+        })
+    })
+    .transpose()
 }
 
 pub(super) async fn insert(conn: &mut SqliteConnection, record: &SummaryRecord) -> StoreResult<()> {

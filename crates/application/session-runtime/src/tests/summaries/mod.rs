@@ -147,10 +147,7 @@ async fn a_summary_replaces_what_it_covers_in_later_requests() {
     assert_eq!(*summary, started.summary_id);
     assert!(matches!(text, Content::Inline(text) if text.as_str() == SUMMARY));
     let spent = created.run.as_ref().expect("a run");
-    assert_eq!(
-        (spent.requests, spent.method, spent.usage.input),
-        (1, SummaryMethod::Whole, 10)
-    );
+    assert_eq!((spent.requests, spent.method), (1, SummaryMethod::Whole));
 
     run(&harness, &handle, "and now?").await;
     let opening = opening(&harness);
@@ -231,8 +228,8 @@ async fn nothing_is_paid_for_when_there_is_nothing_to_summarise() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_switch_to_a_model_it_does_not_fit_needs_a_person() {
-    let large = ContextBudget::new(1 << 20);
-    let small = ContextBudget::new(12_000).with_window(3_000, WindowSource::User);
+    let large = ContextBudget::default();
+    let small = ContextBudget::of_window(4_500, WindowSource::User, 4_000);
     // Another model it fits, and the same model with a smaller window.
     for (model, budget) in [("other", large), ("fake-model", small)] {
         let (harness, handle, _) = talked(vec![text_round(SUMMARY); 8]).await;

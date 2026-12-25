@@ -8,7 +8,7 @@ use client_state::view::{
 
 pub use card::{
     ActionNews, ChoiceAnswer, ChoiceCard, ChoiceStep, choice_answer, choice_ask, choice_card,
-    choice_remove, choice_reread, choice_size, choice_taken, choice_target, choice_unsent,
+    choice_reread, choice_size, choice_taken, choice_target,
 };
 pub use watch::{ChoiceWatch, EndedQuestion};
 

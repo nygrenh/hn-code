@@ -1,8 +1,8 @@
 //! Context roots through the store: write, read, select, reload and rebuild.
 use event_records::{BlobRef, BoundedText, BoundedVec, Content, MediaType};
 use session::{
-    Anchor, AutoHold, CompletionPath, ContextRead, ContextStart, ErrorKind, KeptMessage, PlanText,
-    RootPlace, RootSeed, RootText, SessionDb, SessionEntity, ThinkingRead,
+    Anchor, AutoHold, CompletionPath, ContextStart, ErrorKind, KeptMessage, PlanText, ReadFrom,
+    RootPlace, RootSeed, RootText, SessionDb, SessionEntity,
     re_exports::{BlobDigest, TurnId},
 };
 use sqlx::sqlite::SqliteConnection;
@@ -11,7 +11,7 @@ use work_queue::{ItemPayload, PlanStart, TurnPayload};
 use crate::{
     plans::{PLAN_BODY, PLAN_TITLE},
     rebuild::{assert_rebuild_matches, comparable},
-    roots::{WHOLE, before, round, start, whole},
+    roots::{KEEP, WHOLE, before, round, start},
     schema_log::begin_deferred,
     support::{Fixture, assert_corrupt, kind_of},
 };
@@ -51,7 +51,7 @@ async fn a_summary_is_read_instead_of_what_it_covers() {
     let none = ContextStart::default();
     assert_eq!(starts(&fixture, second).await, (none, after));
 
-    let view = whole(fixture.db.read_context(second, WHOLE).await.unwrap());
+    let view = fixture.db.read_context(second, WHOLE, KEEP).await.unwrap();
     let root = view.root.expect("the root");
     assert_eq!((root.id, root.anchor), (id, round(second, 2)));
     let RootText::Summary { text, carried_plan } = root.text else {
@@ -70,7 +70,7 @@ async fn a_summary_is_read_instead_of_what_it_covers() {
     assert!(view.turns[0].messages.is_empty());
     assert_eq!(view.turns[0].rounds[0].round, 3);
 
-    let earlier = whole(fixture.db.read_context(first, WHOLE).await.unwrap());
+    let earlier = fixture.db.read_context(first, WHOLE, KEEP).await.unwrap();
     assert_eq!(earlier.root, None);
     assert_stored(&fixture).await;
 }
@@ -83,7 +83,7 @@ async fn requests_measure_the_root_they_used() {
         .summarise(RootPlace::AfterTurn(first), Anchor::Turn(first))
         .await;
     let second = fixture.turn_of(1).await;
-    let view = whole(fixture.db.read_context(second, WHOLE).await.unwrap());
+    let view = fixture.db.read_context(second, WHOLE, KEEP).await.unwrap();
     let measured = &view.turns[0].rounds[0].measured;
     assert_eq!(measured.root, Some(root));
     assert_eq!((measured.context_bytes, measured.usage.input), (10, 3));
@@ -107,7 +107,7 @@ async fn an_undo_reads_everything_again_and_survives_a_rebuild() {
         let plan = fixture.select(first, chosen).unwrap();
         fixture.commit(plan).await;
         assert_eq!(starts(&fixture, first).await.1, chosen);
-        let view = whole(fixture.db.read_context(first, WHOLE).await.unwrap());
+        let view = fixture.db.read_context(first, WHOLE, KEEP).await.unwrap();
         let rounds: usize = view.turns.iter().map(|turn| turn.rounds.len()).sum();
         assert_eq!(rounds, left);
         assert_stored(&fixture).await;
@@ -153,7 +153,7 @@ async fn a_fresh_start_reads_its_plan_and_its_turns() {
     fixture.assert_reloads().await;
     fixture.run_rounds(turn, 2).await;
     fixture.complete(item, CompletionPath::Completed).await;
-    let view = whole(fixture.db.read_context(turn, WHOLE).await.unwrap());
+    let view = fixture.db.read_context(turn, WHOLE, KEEP).await.unwrap();
     let read = view.root.as_ref().expect("the root");
     assert_eq!((read.id, read.anchor), (root, Anchor::Turn(planning)));
     let plan = PlanText {
@@ -171,13 +171,13 @@ async fn a_fresh_start_reads_its_plan_and_its_turns() {
         *carried_plan = Some(id);
     }
     fixture.commit_summary(event).await;
-    let view = whole(fixture.db.read_context(turn, WHOLE).await.unwrap());
+    let view = fixture.db.read_context(turn, WHOLE, KEEP).await.unwrap();
     let RootText::Summary { carried_plan, .. } = view.root.unwrap().text else {
         panic!("a summary");
     };
     assert_eq!(carried_plan, Some(plan));
 
-    let aside = whole(fixture.db.read_context(talk, WHOLE).await.unwrap());
+    let aside = fixture.db.read_context(talk, WHOLE, KEEP).await.unwrap();
     assert_eq!((aside.root, aside.turns.len()), (None, 2));
     assert_stored(&fixture).await;
 }
@@ -201,7 +201,7 @@ async fn a_long_summary_is_a_blob_held_by_its_event() {
     }
     fixture.commit_summary(event).await;
     assert!(fixture.db.blob_authorised(blob.digest).await.unwrap());
-    let view = whole(fixture.db.read_context(first, WHOLE).await.unwrap());
+    let view = fixture.db.read_context(first, WHOLE, KEEP).await.unwrap();
     assert!(
         matches!(view.root.unwrap().text, RootText::Summary { text, .. } if text == content),
         "the blob comes back"
@@ -210,26 +210,27 @@ async fn a_long_summary_is_a_blob_held_by_its_event() {
 }
 
 #[tokio::test]
-async fn a_read_over_its_limit_returns_the_newest_turns_and_the_root() {
+async fn a_read_from_a_chosen_root_passes_over_the_one_in_effect() {
     let mut fixture = Fixture::new().await;
-    let first = fixture.turn_of(1).await;
-    let root = fixture
-        .summarise(RootPlace::AfterTurn(first), Anchor::Turn(first))
+    let first = fixture.turn_of(2).await;
+    let old = fixture
+        .summarise(RootPlace::AfterTurn(first), round(first, 1))
         .await;
-    fixture.turn_of(1).await;
     let leaf = fixture.turn_of(1).await;
-    let limits = session::ContextLimits {
-        max_bytes: 1,
-        thinking: ThinkingRead::Skip,
-    };
-    let read = fixture.db.read_context(leaf, limits).await.unwrap();
-    let ContextRead::DoesNotFit { bytes, newest } = read else {
-        panic!("two turns are over one byte");
-    };
-    assert!(bytes > 1);
-    assert_eq!(newest.root.map(|it| it.id), Some(root));
-    assert_eq!(newest.turns.len(), 1);
-    assert_eq!(newest.turns[0].turn.turn_id, leaf);
+    let new = fixture
+        .summarise(RootPlace::AfterTurn(leaf), Anchor::Turn(leaf))
+        .await;
+    let cases = [
+        (ReadFrom::Exit, Some(new), vec![]),
+        (ReadFrom::Root(Some(old)), Some(old), vec![first, leaf]),
+        (ReadFrom::Root(None), None, vec![first, leaf]),
+    ];
+    for (from, root, turns) in cases {
+        let view = fixture.db.read_context(leaf, from, KEEP).await.unwrap();
+        assert_eq!(view.root.map(|it| it.id), root, "{from:?}");
+        let read: Vec<_> = view.turns.iter().map(|it| it.turn.turn_id).collect();
+        assert_eq!(read, turns, "{from:?}");
+    }
 }
 
 #[tokio::test]
@@ -239,7 +240,7 @@ async fn an_unknown_turn_has_no_context() {
     let expected = ErrorKind::NotFound {
         entity: SessionEntity::Turn,
     };
-    let read = fixture.db.read_context(unknown, WHOLE).await;
+    let read = fixture.db.read_context(unknown, WHOLE, KEEP).await;
     assert_eq!(kind_of(read), expected);
     assert_eq!(kind_of(fixture.db.read_turn(unknown).await), expected);
 }
@@ -296,7 +297,7 @@ async fn a_root_off_its_branch_is_corrupt() {
         };
         assert_ne!(leaf, first);
         assert_corrupt(
-            fixture.db.read_context(leaf, WHOLE).await,
+            fixture.db.read_context(leaf, WHOLE, KEEP).await,
             SessionEntity::ContextRoot,
         );
         let snapshot = fixture.db.load().await.expect("load");

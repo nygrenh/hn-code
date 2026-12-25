@@ -4,13 +4,13 @@ use crate::prelude::*;
 use std::sync::Arc;
 
 use id_base::ServerAddress;
-use session::{ChoiceResolution, ModelChoice, SummaryChoiceRecord, re_exports::SummaryFocus};
+use session::{ChoiceEvidence, ChoiceResolution, ModelChoice, ReadFrom, SummaryChoiceRecord};
 use tokio::time::timeout;
-use turn_engine::{SummaryForecast, SummaryOrder, SummaryPlan, SummaryReader};
+use turn_engine::{SummaryForecast, SummaryOrder, SummaryPlan};
 
 use crate::{ModelUnusable, NamedModel, ResolvedModel};
 
-use super::ContextMeter;
+use super::{Branch, ContextMeter};
 
 /// A question as clients show it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,9 +30,20 @@ pub enum ChoiceState<W> {
     Closed(ChoiceResolution),
 }
 
+/// The queued work a question holds back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChoiceWork {
+    /// A message, or other work that a model answers.
+    Message,
+    /// A summary the user asked for.
+    Summary,
+}
+
 /// What each answer means now. Nothing of this is stored.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WriterOutlooks {
+    /// What goes on after the answer.
+    pub work: ChoiceWork,
     /// The model that read the conversation last.
     pub old: WriterOutlook,
     /// The model it does not fit.
@@ -62,7 +73,9 @@ pub enum WriterOutlook {
 #[derive(Debug)]
 pub(crate) struct OpenQuestion {
     pub(crate) record: SummaryChoiceRecord,
-    pub(crate) focus: Option<SummaryFocus>,
+    pub(crate) work: ChoiceWork,
+    /// What the summary is for.
+    pub(crate) order: SummaryOrder,
     pub(crate) meter: Arc<ContextMeter>,
 }
 
@@ -83,16 +96,20 @@ impl OpenQuestion {
         let question = &self.record.question;
         let new = self.named(&question.new).await?;
         // What stays word for word is sized for the new model, whoever writes.
-        let reader = match &new {
-            NamedModel::Usable(model) => SummaryReader::Other {
-                input_limit: model.budget.input_limit(),
-            },
-            NamedModel::Unusable(_) => SummaryReader::Writer,
+        let refused = self.record.size.evidence == ChoiceEvidence::Refused;
+        let for_new = match &new {
+            NamedModel::Usable(model) => {
+                let limit = model.budget.input_limit();
+                self.order.clone().read_by(limit, refused)
+            }
+            NamedModel::Unusable(_) => self.order.clone(),
         };
+        let by_new = self.order.clone().after_refusal(refused);
         let old = self.named(&question.old).await?;
         Ok(WriterOutlooks {
-            old: self.outlook(old, reader).await?,
-            new: self.outlook(new, SummaryReader::Writer).await?,
+            work: self.work,
+            old: self.outlook(old, for_new).await?,
+            new: self.outlook(new, by_new).await?,
         })
     }
 
@@ -106,18 +123,18 @@ impl OpenQuestion {
     async fn outlook(
         &self,
         named: NamedModel,
-        reader: SummaryReader,
+        order: SummaryOrder,
     ) -> Result<WriterOutlook, Error> {
         let model: ResolvedModel = match named {
             NamedModel::Usable(model) => model,
             NamedModel::Unusable(reason) => return Ok(WriterOutlook::Unusable(reason)),
         };
-        let order = SummaryOrder {
-            focus: self.focus.clone(),
-            reader,
+        let question = &self.record.question;
+        let branch = Branch {
+            leaf: Some(question.leaf),
+            from: ReadFrom::Root(question.base_root),
         };
-        let leaf = Some(self.record.question.leaf);
-        let plan = Box::pin(self.meter.plan_summary(leaf, &model, order)).await?;
+        let plan = Box::pin(self.meter.plan_summary(branch, &model, order)).await?;
         let server = model.server;
         let forecast = match plan {
             SummaryPlan::Ready(draft) => draft.forecast(),

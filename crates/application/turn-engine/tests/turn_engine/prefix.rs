@@ -1,4 +1,4 @@
-//! While nothing is trimmed, each request starts with the whole of the one before it, as long as
+//! Each request starts with the whole of the one before it, as long as
 //! both start from the same context root.
 
 use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Duration};
@@ -9,7 +9,7 @@ use agent::{
 };
 use hn_code_turn_engine::{
     ContextBudget, CutOff, Outcome, ParentEnd, RequestModel, RequestSetup, SummaryOrder,
-    SummaryPlan, SummaryReader, TurnConfig, plan_summary,
+    SummaryPlan, TurnConfig, plan_summary,
 };
 use proptest::prelude::*;
 use session::{
@@ -371,8 +371,7 @@ impl Session {
         provider.caps = caps;
         let mut spec = spec(mode, TurnConfig::default());
         spec.turn_id = turn_id;
-        // Nothing may be trimmed.
-        spec.budget = ContextBudget::new(agent::MAX_CHAT_REQUEST_BYTES as u64);
+        spec.budget = ContextBudget::assumed(agent::MAX_CHAT_REQUEST_BYTES as u64);
         let cancel = CancellationToken::new();
         let stop = async {
             tokio::time::sleep(Duration::from_secs(30)).await;
@@ -451,14 +450,11 @@ impl Session {
             state.parent_ends.clone_from(&self.parent_ends);
             state.root.clone_from(&self.root);
         });
-        let budget = ContextBudget::new(agent::MAX_CHAT_REQUEST_BYTES as u64);
+        let budget = ContextBudget::assumed(agent::MAX_CHAT_REQUEST_BYTES as u64);
         let system = spec(Mode::Agent, TurnConfig::default()).system;
         let setup = RequestSetup::new(system, &composition(tools()), caps, budget);
         let model = RequestModel::from(&turn_record(TURN));
-        let order = SummaryOrder {
-            focus: None,
-            reader: SummaryReader::Writer,
-        };
+        let order = SummaryOrder::command(None);
         let plan = plan_summary(&port, setup, &model, order).await;
         let SummaryPlan::Ready(draft) = plan.expect("plans") else {
             return;
@@ -596,7 +592,9 @@ proptest! {
             prop_assert!(asks, "one message at the end asks for the summary");
             let last = written.after - 1;
             if session.roots[last] == written.root {
-                prop_assert!(covered.starts_with(session.requests[last].messages()));
+                // The writer does not get a message that was never answered.
+                let sent = session.requests[last].messages();
+                prop_assert!(covered.starts_with(sent) || sent.starts_with(covered));
             }
             // The next request extends the same start.
             if session.roots.get(written.after) == Some(&written.root) {

@@ -105,6 +105,7 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                 failure_class: None,
                 ending_effects: None,
                 rounds: 0,
+                answered: false,
                 store_manifest: parent
                     .and_then(|id| state.tree().turn(id))
                     .and_then(|turn| turn.store_manifest.clone()),
@@ -180,16 +181,17 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
             }))]
         }
         Event::ModelCallCompleted(event) => {
-            let total = state
-                .tree()
-                .turn(event.turn_id)
-                .map_or(Usage::default(), |turn| {
-                    turn.usage.saturating_add(event.usage)
-                });
+            let turn = state.tree().turn(event.turn_id);
+            let total = turn.map_or(Usage::default(), |turn| {
+                turn.usage.saturating_add(event.usage)
+            });
+            let answered = event.status == event_records::ModelCallStatus::Ok
+                || turn.is_some_and(|turn| turn.answered);
             vec![
                 Change::TurnUsage {
                     turn_id: event.turn_id,
                     rounds: event.round,
+                    answered,
                     usage: total,
                 },
                 Change::ModelCallEnded {

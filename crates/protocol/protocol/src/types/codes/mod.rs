@@ -61,6 +61,10 @@ open_code!(
     SummaryWriterCode { OLD = 1 => "old", NEW = 2 => "new" }
 );
 open_code!(
+    /// The queued work a question holds back.
+    ChoiceWorkCode { MESSAGE = 1 => "message", SUMMARY = 2 => "summary" }
+);
+open_code!(
     /// How it is known that a conversation does not fit a model.
     ChoiceEvidenceCode { ESTIMATED = 1 => "estimated", REFUSED = 2 => "refused" }
 );

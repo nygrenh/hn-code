@@ -10,12 +10,12 @@ use std::sync::Arc;
 use agent::{ChatMessage, Effect};
 use serde_json::json;
 use session::re_exports::{Content, ToolStatus};
-use turn_engine::ContextBudget;
 use work_queue::{ItemState, TurnPayload};
 
 use super::super::{
     branches::{try_submit, turn_lane},
-    fixtures::{Act, Harness, config, enqueue, events, script_round, text_round},
+    fixtures::{Act, Harness, config, enqueue, events, script_round, sent, text_round},
+    summaries::{SUMMARY, ended, long_round, run, summarise},
 };
 use super::{parents, tool};
 
@@ -136,27 +136,26 @@ async fn a_script_finds_the_calls_of_ancestor_scripts_and_never_a_sibling_branch
 
 /// Its ids are gone from the request, so only a search can find the calls of the old turn.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_script_finds_the_calls_of_a_turn_that_left_the_context() {
+async fn a_script_finds_the_calls_of_a_turn_that_was_summarised() {
     let scripts = vec![
         script_round("many", json!([["read", "{}"]])),
-        text_round("first"),
+        long_round("first"),
+        long_round("second"),
+        text_round(SUMMARY),
         script_round("list", json!({"list": true})),
-        text_round("second"),
+        text_round("third"),
     ];
     let mut harness = Harness::new(scripts, config(|_| {})).await;
     harness.with_tools(vec![tool("read", Effect::ReadWorkspace, Act::Reply)]);
-    let models = Arc::get_mut(&mut harness.models).expect("not shared yet");
-    models.budget = ContextBudget::new(5000);
     let (handle, _exit) = harness.start().await;
-    for text in ["long ".repeat(800), "next".to_owned()] {
-        let item = enqueue(&handle, &text).await;
-        harness
-            .wait_item(item, |state| state == &ItemState::Succeeded)
-            .await;
-    }
+    run(&harness, &handle, "one").await;
+    run(&harness, &handle, "two").await;
+    let item = summarise(&handle, None).await;
+    assert_eq!(ended(&harness, item).await, ItemState::Succeeded);
+    run(&harness, &handle, "next").await;
     let requests = harness.provider.requests.lock().expect("lock").clone();
     let last = requests.last().expect("request");
-    assert!(!format!("{:?}", last.messages()).contains("many"));
+    assert!(!sent(last).contains("first x"));
     let recorded = events(&handle).await;
     let listed = parents(&recorded)[1].output_preview.as_str();
     assert_eq!(listed, "script Ended(Ok) false\nread Ended(Ok) true 0\n");

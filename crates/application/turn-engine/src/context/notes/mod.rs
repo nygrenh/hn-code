@@ -56,12 +56,6 @@ pub(super) fn plan_note(plan: Option<&PlanText>) -> String {
     }
 }
 
-/// Tells the model that it does not see the whole conversation.
-pub(super) const LEFT_OUT_NOTE: &str = "[Note from the system: older turns of this conversation no \
-     longer fit and are left out here. Results of their scripts are kept: recent_calls() lists \
-     them, recall(id) returns one. If you need something else from them, say that you cannot see \
-     it and ask the user.]";
-
 /// Bytes [`open_with`] adds for `note` at most.
 pub(super) const fn note_bytes(note: &str) -> usize {
     note.len() + SEPARATOR.len()
@@ -69,7 +63,7 @@ pub(super) const fn note_bytes(note: &str) -> usize {
 
 /// Puts `notes` before a turn's messages. They join the first one only when the user wrote it,
 /// `opens`: anything else was sent before and must not change.
-pub(super) fn open_with(notes: &[&str], opens: bool, messages: &mut Vec<ChatMessage>) {
+pub(super) fn open_with(notes: &[String], opens: bool, messages: &mut Vec<ChatMessage>) {
     if notes.is_empty() {
         return;
     }

@@ -3,15 +3,15 @@ use std::num::NonZeroU16;
 
 use event_records::{BoundedText, Content, Usage, re_exports::PicoUsd};
 use session::{
-    AutoHold, FailedSummary, RecoveryInput, SessionDb, SummaryClaim, SummaryFailure, SummaryMethod,
-    SummaryRun, WrittenSummary,
+    AutoHold, FailedSummary, IdSource, RecoveryInput, SessionDb, SummaryClaim, SummaryFailure,
+    SummaryMethod, SummaryRun, TurnSummary, WrittenSummary,
     re_exports::{ContextRootId, FailureClass, FailureMessage, ItemId, SummaryFocus, TurnId},
 };
 use work_queue::{InterruptReason, ItemPayload, SelectContextRoot, StateKind, TurnPayload};
 
 use crate::{
     rebuild::{assert_rebuild_matches, summary_rows},
-    roots::{round, start},
+    roots::{KEEP, WHOLE, round, start},
     support::{Fixture, model},
 };
 
@@ -43,6 +43,32 @@ impl Fixture {
         let plan = self
             .session
             .finish_summary(item, result, None, at, &mut self.ids)
+            .unwrap();
+        self.commit(plan).await;
+    }
+
+    async fn start_turn_summary(&mut self, tokens_before: u64) {
+        let summary = TurnSummary {
+            summary: self.ids.summary_id().unwrap(),
+            refused: false,
+            writer: model(),
+            choice: None,
+            prompt_version: NonZeroU16::MIN,
+            tokens_before,
+            at: self.now(),
+        };
+        let plan = self
+            .session
+            .start_turn_summary(summary, &mut self.ids)
+            .unwrap();
+        self.commit(plan).await;
+    }
+
+    async fn end_turn_summary(&mut self, result: Result<WrittenSummary, FailedSummary>) {
+        let at = self.now();
+        let plan = self
+            .session
+            .finish_turn_summary(result, at, &mut self.ids)
             .unwrap();
         self.commit(plan).await;
     }
@@ -183,6 +209,38 @@ async fn a_crash_during_a_summary_leaves_an_interrupted_run() {
     let rows = summary_rows(&fixture).await;
     let end = r#""failed","interrupted",null,null,0,0,0,0,0,0,null,null,null,null,0,"#;
     assert!(rows[0].contains(end), "{rows:?}");
+}
+
+#[tokio::test]
+async fn a_failed_run_in_a_turn_is_remembered_until_the_next_root() {
+    let mut fixture = Fixture::new().await;
+    let (_, turn) = fixture.start_turn().await;
+    fixture.run_rounds(turn, 2).await;
+    let attempt = async |fixture: &Fixture| {
+        let view = fixture.db.read_context(turn, WHOLE, KEEP).await.unwrap();
+        view.failed_summary
+    };
+    let failures = [
+        (SummaryFailure::NotSmaller, 70, Some(70)),
+        (SummaryFailure::Interrupted, 80, Some(70)),
+        (SummaryFailure::Stopped, 90, Some(70)),
+        (SummaryFailure::UnusableAnswer, 95, Some(95)),
+    ];
+    for (failure, tokens, expected) in failures {
+        fixture.start_turn_summary(tokens).await;
+        fixture.assert_reloads().await;
+        fixture.end_turn_summary(Err(failed(failure))).await;
+        assert_rebuild_matches(&fixture).await;
+        let kept = attempt(&fixture).await;
+        assert_eq!(kept.as_ref().map(|it| it.tokens), expected, "{failure:?}");
+        assert_eq!(kept.map(|it| it.model), Some(model().model));
+    }
+    fixture.start_turn_summary(99).await;
+    fixture.end_turn_summary(Ok(written(round(turn, 1)))).await;
+    fixture.assert_reloads().await;
+    assert_rebuild_matches(&fixture).await;
+    assert_eq!(attempt(&fixture).await, None);
+    assert!(fixture.in_effect(turn).is_some());
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use client_state::re_exports::TurnId;
 use client_state::view::{
-    ContentView, ContextRootView, ContextSeed, MessageOrigin, RootStanding, SessionView,
+    ContentView, ContextRootView, ContextSeed, RootStanding, SessionView, SummaryCause,
     SummaryProblem, SummaryState, SummaryView, TranscriptEntry, TurnPhase, UserMessageView,
     format_usd,
 };
@@ -110,7 +110,19 @@ pub fn run_marker(run: &SummaryView) -> SummaryMarker {
     let message = message.as_deref().map(str::trim);
     let message = message.filter(|text| !text.is_empty()).map(sentence);
     lines.extend(message.filter(|text| !lines.contains(text)));
-    lines.extend(advice(*problem, wording.next).map(str::to_owned));
+    let advice = match run.cause {
+        // Its response ended with it.
+        SummaryCause::Automatic | SummaryCause::Overflow
+            if *problem == SummaryProblem::Interrupted =>
+        {
+            None
+        }
+        SummaryCause::Automatic | SummaryCause::Overflow => {
+            Some("The response goes on without it while there is space.")
+        }
+        SummaryCause::Command | SummaryCause::Unknown(_) => advice(*problem, wording.next),
+    };
+    lines.extend(advice.map(str::to_owned));
     lines.extend(spent(run).map(|spent| format!("It {spent}")));
     SummaryMarker {
         title: String::from("Could not summarise earlier messages. Nothing was removed."),
@@ -193,18 +205,6 @@ pub fn kept_word_for_word(view: &SessionView, root: &ContextRootView) -> Vec<Str
         (count, _) => kept.push(format!("The last {count} messages, with the responses")),
     }
     kept
-}
-
-/// The first line of the message that opened `turn`.
-pub(crate) fn opening_line(view: &SessionView, turn: TurnId) -> Option<String> {
-    let turn = view.turn(turn)?;
-    let opening = turn.entries.iter().find_map(|entry| match entry {
-        TranscriptEntry::User(message) if message.origin == MessageOrigin::TurnStart => {
-            Some(first_line(message))
-        }
-        _ => None,
-    });
-    opening.filter(|line| !line.is_empty())
 }
 
 fn first_line(message: &UserMessageView) -> String {

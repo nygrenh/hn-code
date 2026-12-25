@@ -7,14 +7,15 @@ use crate::prelude::*;
 
 use protocol::{
     ChoiceModelW, ModelUnusableCode, SummaryChoiceInfo, SummaryChoiceResponded,
-    SummaryChoiceStateW, SummaryWriterCode, WireActor, WithdrawnReasonCode, WriterOutlookW,
+    SummaryChoiceStateW, SummaryCostW, SummaryWriterCode, WireActor, WithdrawnReasonCode,
+    WriterOutlookW,
 };
 
 use super::inbound::actor;
 use crate::view::{
     ChoiceEnd, ChoiceEvidence, ChoiceModelView, ChoiceQuestion, ChoiceRespondedView,
-    ChoiceStanding, CostView, ModelUnusable, SummaryChoiceView, SummaryForecast, SummaryMethod,
-    SummaryWriter, WithdrawnReason, WriterOutlook,
+    ChoiceStanding, ChoiceWork, CostView, ModelUnusable, SummaryChoiceView, SummaryCost,
+    SummaryForecast, SummaryMethod, SummaryWriter, WithdrawnReason, WriterOutlook,
 };
 
 pub(crate) fn recorded_model(model: event_records::ChoiceModel) -> ChoiceModelView {
@@ -53,7 +54,11 @@ fn outlook(outlook: WriterOutlookW) -> WriterOutlook {
                 requests: forecast.requests,
                 input_tokens: forecast.input_tokens,
                 output_tokens: forecast.output_tokens,
-                max_cost: forecast.max_cost_pico_usd.map(CostView::from_pico),
+                cost: match forecast.cost {
+                    SummaryCostW::Unknown => SummaryCost::Unknown,
+                    SummaryCostW::NoCharge => SummaryCost::NoCharge,
+                    SummaryCostW::UpTo(pico) => SummaryCost::UpTo(CostView::from_pico(pico)),
+                },
             },
         },
         WriterOutlookW::TooLong { server } => WriterOutlook::TooLong { server },
@@ -81,7 +86,8 @@ pub(crate) fn summary_choice(info: SummaryChoiceInfo) -> SummaryChoiceView {
             evidence: ChoiceEvidence::from_code(info.evidence.get()),
         },
         standing: match info.state {
-            SummaryChoiceStateW::Open { old, new } => ChoiceStanding::Open {
+            SummaryChoiceStateW::Open { work, old, new } => ChoiceStanding::Open {
+                work: ChoiceWork::from_code(work.get()),
                 old: outlook(old),
                 new: outlook(new),
             },

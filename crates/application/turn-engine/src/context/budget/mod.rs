@@ -5,8 +5,8 @@
 )]
 use crate::prelude::*;
 
-/// The default context byte budget.
-pub const DEFAULT_CONTEXT_BYTES: u64 = 512 * 1024;
+/// The input tokens assumed for a model whose window is not known.
+pub const UNKNOWN_WINDOW_INPUT: u64 = 512 * 1024 / ASSUMED_BYTES_PER_TOKEN;
 
 /// Assumed bytes per token before a provider reported usage.
 pub const ASSUMED_BYTES_PER_TOKEN: u64 = 3;
@@ -48,40 +48,35 @@ pub enum ContextWindow {
     },
 }
 
-/// How much context a request may hold: bytes, plus a token limit estimated from usage.
+/// How many tokens a request may hold, and what is known about the model's window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContextBudget {
-    max_bytes: u64,
-    max_input_tokens: Option<u64>,
+    window: ContextWindow,
+    input_limit: u64,
     sample: Option<UsageSample>,
-    window: Option<(u64, WindowSource)>,
     reply_limit: Option<u32>,
 }
 
 impl ContextBudget {
-    /// A budget of `max_bytes`, with no token limit.
-    pub const fn new(max_bytes: u64) -> Self {
+    /// A budget of `tokens` for a model whose window nothing names.
+    pub const fn assumed(tokens: u64) -> Self {
         Self {
-            max_bytes,
-            max_input_tokens: None,
+            window: ContextWindow::Unknown { assumed: tokens },
+            input_limit: tokens,
             sample: None,
-            window: None,
             reply_limit: None,
         }
     }
 
-    /// Adds a token limit; it binds once a [`UsageSample`] exists.
-    #[must_use]
-    pub const fn with_max_input_tokens(mut self, tokens: u64) -> Self {
-        self.max_input_tokens = Some(tokens);
-        self
-    }
-
-    /// Names the model's context window, so requests can tell the room for a reply.
-    #[must_use]
-    pub const fn with_window(mut self, tokens: u64, source: WindowSource) -> Self {
-        self.window = Some((tokens, source));
-        self
+    /// A budget of `input_limit` tokens, at most all, of a window of `tokens`. The rest is for
+    /// the reply.
+    pub fn of_window(tokens: u64, source: WindowSource, input_limit: u64) -> Self {
+        Self {
+            window: ContextWindow::Known { tokens, source },
+            input_limit: input_limit.min(tokens),
+            sample: None,
+            reply_limit: None,
+        }
     }
 
     /// Names the output limit set in the profile, which the provider adapter sends.
@@ -100,48 +95,21 @@ impl ContextBudget {
         self
     }
 
-    /// Returns the most bytes any request of this budget may hold.
-    pub const fn max_bytes(&self) -> u64 {
-        self.max_bytes
-    }
-
-    /// Returns the bytes selection may use: the byte limit or the token estimate.
-    pub fn effective_bytes(&self) -> u64 {
-        let (Some(tokens), Some(sample)) = (self.max_input_tokens, self.sample) else {
-            return self.max_bytes;
-        };
-        let estimate =
-            u128::from(tokens) * u128::from(sample.context_bytes) / u128::from(sample.input_tokens);
-        u64::try_from(estimate).map_or(self.max_bytes, |bytes| bytes.min(self.max_bytes))
-    }
-
     /// Returns the model's window, or the input limit assumed without one.
     pub const fn window(&self) -> ContextWindow {
-        match self.window {
-            Some((tokens, source)) => ContextWindow::Known { tokens, source },
-            None => ContextWindow::Unknown {
-                assumed: self.max_bytes / ASSUMED_BYTES_PER_TOKEN,
-            },
-        }
+        self.window
     }
 
     /// Returns the most input tokens a request may use.
-    pub fn input_limit(&self) -> u64 {
-        self.max_input_tokens.unwrap_or(match self.window() {
-            ContextWindow::Known { tokens, .. } => tokens,
-            ContextWindow::Unknown { assumed } => assumed,
-        })
+    pub const fn input_limit(&self) -> u64 {
+        self.input_limit
     }
 
     pub(crate) const fn window_tokens(&self) -> Option<u64> {
         match self.window {
-            Some((tokens, _)) => Some(tokens),
-            None => None,
+            ContextWindow::Known { tokens, .. } => Some(tokens),
+            ContextWindow::Unknown { .. } => None,
         }
-    }
-
-    pub(super) const fn max_input_tokens(&self) -> Option<u64> {
-        self.max_input_tokens
     }
 
     pub(super) const fn sample(&self) -> Option<UsageSample> {
@@ -155,6 +123,6 @@ impl ContextBudget {
 
 impl Default for ContextBudget {
     fn default() -> Self {
-        Self::new(DEFAULT_CONTEXT_BYTES)
+        Self::assumed(UNKNOWN_WINDOW_INPUT)
     }
 }

@@ -116,7 +116,9 @@ pub fn failure_class(class: FailureClass, profile: Option<ProfileId>) -> Wording
             .with_next(NextStep::ChooseModel),
         FailureClass::ContextTooLarge => {
             Wording::label("The conversation no longer fits the model")
-                .with_detail("Choose a model that supports more context, or start a new session.")
+                .with_detail(
+                    "Retry, choose a model that supports more context, or start a new session.",
+                )
                 .with_next(NextStep::ChooseModel)
         }
         FailureClass::NoProfile => {

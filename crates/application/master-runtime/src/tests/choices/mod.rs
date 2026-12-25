@@ -26,7 +26,7 @@ use super::{
         profile_command, register, shutdown, text_round, wait_for,
     },
 };
-use crate::{AddProfile, AttentionKind, MasterRuntime, UpdateProfile, WriterReadouts};
+use crate::{AddProfile, AttentionKind, MasterRuntime, SummaryCost, UpdateProfile, WriterReadouts};
 
 /// Lists the model of every test profile at one picodollar in and two out.
 #[derive(Debug)]
@@ -215,10 +215,12 @@ async fn a_question_is_listed_through_a_restart_until_it_is_answered() {
         panic!("usable: {:?}", writers.old);
     };
     let cost = forecast.input_tokens + 2 * forecast.output_tokens;
-    let max_cost = writers.old.max_cost.map(|cost| cost.as_pico());
-    assert_eq!(max_cost, Some(cost));
+    let SummaryCost::UpTo(most) = writers.old.cost else {
+        panic!("a price: {:?}", writers.old);
+    };
+    assert_eq!(most.as_pico(), cost);
     assert!(matches!(writers.new.outlook, WriterOutlook::Ready { .. }));
-    assert_eq!(writers.new.max_cost, None, "not listed");
+    assert_eq!(writers.new.cost, SummaryCost::Unknown, "not listed");
 
     let old = answer(open.choice, SummaryWriter::Old);
     let answered = runtime.respond_summary_choice(open.session, old).await;

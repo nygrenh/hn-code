@@ -18,18 +18,18 @@ use agent::{
 use hn_code_turn_engine::{
     ApprovalCancel, ApprovalVerdict, AssembledContext, BlobTexts, ContextBudget, ContextInput,
     ContextReads, EnvironmentAnswer, Error, ErrorKind, ParentEnd, RequestModel, SummaryHold,
-    TrimmedView, TurnConfig, TurnConfigParts, TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport,
+    SummaryText, TurnConfig, TurnConfigParts, TurnDelta, TurnFact, TurnPort, TurnPorts, TurnReport,
     TurnSpec, assemble, run_turn,
 };
 use session::{
-    BlockRecord, BlockState, BranchTurn, ContentPlacement, ContextLimits, ContextRead,
-    ContextReader, ContextView, MessageOrigin, MessageRecord, Policy, ReadStep, RootView,
-    RoundRecord, RoundUsage, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord, TurnState,
-    place_args,
+    BlockRecord, BlockState, BranchTurn, ContentPlacement, ContextReader, ContextView,
+    FailedAttempt, KeptText, MessageOrigin, MessageRecord, Policy, ReadStep, RootText, RootView,
+    RoundRecord, RoundUsage, ThinkingRead, ToolCallRecord, ToolCallState, TurnOrigin, TurnRecord,
+    TurnState, place_args,
     re_exports::{
         ApprovalId, ArgsContent, BlobDigest, BlobRef, BoundedText, Content, ContextRootId,
-        EventSeq, ItemId, MediaType, MessageId, Mode, ProfileId, ReplayBody, ReplayContent,
-        SessionId, Timestamp, ToolCallId, ToolStatus, TurnId, Usage,
+        EventSeq, FailureClass, ItemId, MediaType, MessageId, Mode, ProfileId, ReplayBody,
+        ReplayContent, SessionId, Timestamp, ToolCallId, ToolStatus, TurnId, Usage,
     },
 };
 
@@ -65,6 +65,7 @@ pub fn turn_record(turn_id: TurnId) -> TurnRecord {
         store_manifest: None,
         seen_files: session::SeenFilesRecord::default(),
         rounds: 0,
+        answered: false,
         usage: Usage::default(),
         active_ms: None,
         started_seq: seq(),
@@ -102,19 +103,6 @@ pub const WORK_NOTE: &str = "[Note from the system: the mode is now \"Do the wor
 /// `body` as the first message of a conversation in agent mode.
 pub fn opened(body: &str) -> String {
     format!("{WORK_NOTE}\n\n{body}")
-}
-
-/// What a request says that does not hold every turn.
-pub const LEFT_OUT: &str = "[Note from the system: older turns of this conversation no longer fit \
-                            and are left out here. Results of their scripts are kept: \
-                            recent_calls() lists them, recall(id) returns one. If you need \
-                            something else from them, say that you cannot see it and ask the user.]";
-/// The bytes it adds.
-pub const LEFT_OUT_BYTES: u64 = LEFT_OUT.len() as u64 + 2;
-
-/// `opened` text as the start of what still fits.
-pub fn left_out(opening: &str) -> String {
-    format!("{LEFT_OUT}\n\n{opening}")
 }
 
 /// A turn with only its user message.
@@ -600,6 +588,12 @@ pub struct PortState {
     pub root_before: Option<(u32, RootView)>,
     /// The root of every context read.
     pub roots_read: Vec<Option<ContextRootId>>,
+    /// The newest automatic summary that failed.
+    pub failed_summary: Option<FailedAttempt>,
+    /// Arrives while a summary is written.
+    pub steer_during_summary: Option<Steer>,
+    /// What the turn waited for and gave back, in order.
+    pub waits: Vec<&'static str>,
     pub fail_commit: Option<fn(&TurnFact) -> bool>,
     pub busy: Option<ErrorKind>,
     /// Spools opened, by call, with what each received.
@@ -661,7 +655,55 @@ impl FakePort {
         self.state.lock().expect("lock").deltas.clone()
     }
 
+    /// Makes the root of a summary, as the store does.
+    fn root_of(state: &PortState, summary: &SummaryText) -> RootView {
+        let turns = state.older.iter().chain(&state.current);
+        let messages = turns.flat_map(|turn| &turn.messages);
+        let kept = summary.kept.iter().filter_map(|kept| {
+            let mut messages = messages.clone();
+            let message = messages.find(|message| message.message_id == kept.message)?;
+            Some(KeptText {
+                message: message.clone(),
+                kept_bytes: kept.kept_bytes,
+            })
+        });
+        let number = state
+            .root
+            .as_ref()
+            .map_or(100, |root| root.id.as_bytes()[0] + 1);
+        RootView {
+            id: ContextRootId::from_bytes([number; 16]),
+            anchor: summary.anchor,
+            text: RootText::Summary {
+                text: text(&summary.text),
+                carried_plan: None,
+            },
+            kept: kept.collect(),
+        }
+    }
+
     fn apply(state: &mut PortState, fact: &TurnFact) {
+        match fact {
+            TurnFact::SummaryStarted(_) => state.steer.extend(state.steer_during_summary.take()),
+            TurnFact::SummaryEnded { result, .. } => match &**result {
+                Ok(summary) => {
+                    state.root = Some(Self::root_of(state, summary));
+                    state.failed_summary = None;
+                }
+                Err(_) => {
+                    let started = state.facts.iter().rev().find_map(|fact| match fact {
+                        TurnFact::SummaryStarted(start) => Some(start.tokens_before),
+                        _ => None,
+                    });
+                    state.failed_summary = Some(FailedAttempt {
+                        profile_id: PROFILE,
+                        model: turn_record(TURN).model,
+                        tokens: started.expect("a started summary"),
+                    });
+                }
+            },
+            _ => {}
+        }
         let Some(current) = state.current.as_mut() else {
             return;
         };
@@ -773,6 +815,7 @@ impl FakePort {
                 replay,
                 intent_count,
                 finish_reason,
+                error_class,
                 usage,
                 ..
             } => {
@@ -792,6 +835,7 @@ impl FakePort {
                         ..measured(0, 0)
                     },
                     finish_reason: *finish_reason,
+                    error_class: *error_class,
                     round: *round,
                     intent_count: *intent_count,
                     admission: None,
@@ -816,14 +860,17 @@ fn port_error() -> Error {
 }
 
 impl ContextReads for FakePort {
-    fn read_context(&self, limits: ContextLimits) -> BoxFuture<'_, Result<ContextRead, Error>> {
+    fn read_context(&self, thinking: ThinkingRead) -> BoxFuture<'_, Result<ContextView, Error>> {
         Box::pin(async move {
             let mut state = self.state.lock().expect("lock");
             let root = state.root.as_ref().map(|root| root.id);
             state.roots_read.push(root);
             let mut turns = state.older.clone();
             turns.extend(state.current.clone());
-            Ok(read_line(limits, state.root.clone(), &turns))
+            Ok(ContextView {
+                failed_summary: state.failed_summary.clone(),
+                ..read_line(thinking, state.root.clone(), &turns)
+            })
         })
     }
 
@@ -882,12 +929,23 @@ impl TurnPort for FakePort {
     }
 
     fn wait_for_model(&self, _round: u32) -> BoxFuture<'_, Result<(), Error>> {
+        self.edit(|state| state.waits.push("model"));
         let wait = self.state.lock().expect("lock").model_wait;
         Box::pin(async move {
             tokio::time::sleep(wait).await;
             Ok(())
         })
     }
+
+    fn wait_for_writer(&self) -> BoxFuture<'_, Result<(), Error>> {
+        self.edit(|state| state.waits.push("writer"));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn leave_writer(&self) {
+        self.edit(|state| state.waits.push("writer left"));
+    }
+
     fn open_script(
         &self,
         _: ToolCallId,
@@ -1155,11 +1213,11 @@ impl TurnPort for FakePort {
 
 /// Plays the store: reads `turns`, whose last one is the leaf, down to the root's anchor.
 pub fn read_line(
-    limits: ContextLimits,
+    thinking: ThinkingRead,
     root: Option<RootView>,
     turns: &[BranchTurn],
-) -> ContextRead {
-    let mut reader = ContextReader::new(limits, root);
+) -> ContextView {
+    let mut reader = ContextReader::new(thinking, root);
     let leaf = turns.last().expect("a leaf").turn.turn_id;
     let mut step = reader.start(leaf);
     while let ReadStep::Turn(id) = step {
@@ -1172,7 +1230,20 @@ pub fn read_line(
         turn.turn.parent_turn_id = parent.or(turn.turn.parent_turn_id);
         step = reader.push(turn).expect("the branch holds the anchor");
     }
-    reader.finish()
+    reader.finish(None)
+}
+
+/// A round whose request of `context_bytes` was refused for its size.
+pub fn refused_round(round: u32, context_bytes: u64) -> RoundRecord {
+    RoundRecord {
+        round,
+        finish_reason: None,
+        error_class: Some(FailureClass::ContextTooLarge),
+        intent_count: 0,
+        admission: None,
+        replay: None,
+        measured: measured(context_bytes, 0),
+    }
 }
 
 /// What a request of `context_bytes` with this input measured.
@@ -1192,7 +1263,7 @@ pub fn measured(context_bytes: u64, input: u64) -> RoundUsage {
 /// Everything a request is assembled from, with plain defaults.
 #[derive(Clone)]
 pub struct Assembly {
-    pub view: TrimmedView,
+    pub view: ContextView,
     pub system: Option<String>,
     pub tools: Vec<ToolDescriptor>,
     pub caps: ProviderCaps,
@@ -1206,9 +1277,10 @@ pub struct Assembly {
 impl Assembly {
     pub fn of(turns: Vec<BranchTurn>) -> Self {
         Self {
-            view: TrimmedView {
-                view: ContextView { root: None, turns },
-                trimmed: false,
+            view: ContextView {
+                root: None,
+                turns,
+                failed_summary: None,
             },
             system: None,
             tools: Vec::new(),
@@ -1242,7 +1314,7 @@ impl Assembly {
 
     /// Assembles the request of `round` in the newest turn.
     pub fn assemble(&self, round: u32) -> Result<AssembledContext, Error> {
-        let turn = self.view.view.turns.last().expect("a turn").turn.turn_id;
+        let turn = self.view.turns.last().expect("a turn").turn.turn_id;
         assemble(ModelCallRef::new(turn, round), &self.input())
     }
 
@@ -1270,6 +1342,8 @@ pub fn spec(mode: Mode, config: TurnConfig) -> TurnSpec {
         budget: ContextBudget::default(),
         config,
         first_event_max: FIRST_EVENT_MAX,
+        model: BoundedText::new("fake-model").expect("fits"),
+        switched: false,
     }
 }
 
@@ -1288,6 +1362,7 @@ pub async fn run(
         tools: &registry,
         tool_ports: tool_ports.tool_ports(),
         port,
+        opening: None,
     };
     run_turn(spec, ports, cancel).await
 }

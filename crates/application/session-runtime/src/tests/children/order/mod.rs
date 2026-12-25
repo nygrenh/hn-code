@@ -16,13 +16,14 @@ use session::{
     re_exports::{AttemptId, ItemId, Mode, SessionId, ToolCallId, ToolStatus, TurnId},
 };
 use tokio::time::timeout;
-use turn_engine::{ContextBudget, TurnFact, TurnPort};
+use turn_engine::{ContextBudget, TurnFact, TurnPort, WindowSource};
 use work_queue::{ItemState, ProfileChoice, SetPolicy, StateKind, TimeoutChoice, TurnPayload};
 
+use super::super::summaries::SUMMARY;
 use super::super::{
     branches::{try_submit, turn_lane},
     fixtures::{
-        Act, Harness, Step, WAIT, config, enqueue, events, finished, script_round, text_round,
+        Act, Harness, Step, WAIT, config, enqueue, events, finished, script_round, sent, text_round,
     },
 };
 use super::{allow_writes, children, completed_at, requested, started_at, tool};
@@ -93,32 +94,32 @@ async fn the_system_prompt_ends_with_the_script_tools_text() {
     assert!(named.starts_with("Current working directory: /"), "{named}");
 }
 
-/// The failed parent is too large for the next request, so only its direct read has it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_learns_how_a_parent_left_out_of_its_context_ended() {
+async fn a_turn_learns_how_a_parent_that_was_summarised_midway_ended() {
     let refused = vec![Step::Fail(agent::ErrorKind::InvalidRequest, "no")];
-    let scripts = vec![refused, text_round("ok")];
+    let text = "long ".repeat(4_800);
+    let long = script_round("c1", json!({"list": true, "text": text}));
+    let scripts = vec![
+        long,
+        script_round("c2", json!({"list": true})),
+        text_round(SUMMARY),
+        refused,
+        text_round("ok"),
+    ];
     let mut harness = Harness::new(scripts, config(|_| {})).await;
     let models = Arc::get_mut(&mut harness.models).expect("not shared yet");
-    models.budget = ContextBudget::new(5000);
+    models.budget = ContextBudget::of_window(12_000, WindowSource::User, 10_000);
     let (handle, _exit) = harness.start().await;
-    let failed = enqueue(&handle, &"long ".repeat(800)).await;
+    let failed = enqueue(&handle, "one").await;
     let row = harness.wait_item(failed, ItemState::is_terminal).await;
     assert_eq!(row.state().kind(), StateKind::Failed);
     let next = enqueue(&handle, "two").await;
     let row = harness.wait_item(next, ItemState::is_terminal).await;
     assert_eq!(row.state(), &ItemState::Succeeded);
     let requests = harness.provider.requests.lock().expect("lock").clone();
-    let sent: String = requests[1]
-        .messages()
-        .iter()
-        .filter_map(|message| match message {
-            ChatMessage::User { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
+    let sent = sent(&requests[4]);
     assert!(sent.contains("the previous turn failed"), "{sent}");
-    assert!(!sent.contains("long long"), "the parent itself is left out");
+    assert!(sent.contains(SUMMARY) && !sent.contains("long long"));
 }
 
 /// Acknowledges every commit, as an actor that accepts all of them.
@@ -162,6 +163,7 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
     let port = ActorTurnPort::new(
         TurnPortParts {
             slots: Arc::new(WorkSlots::new(slot, share, place)),
+            writer: None,
             requests,
             db: Arc::from(harness.reader().await),
             live: Arc::new(crate::live::Live::new(16)),

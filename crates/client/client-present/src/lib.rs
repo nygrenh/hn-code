@@ -16,13 +16,12 @@ pub use chat::{
 pub use choice::{
     ActionNews, ChoiceAnswer, ChoiceCard, ChoiceStep, ChoiceWatch, EndedQuestion, choice_answer,
     choice_ask, choice_card, choice_closed, choice_ended, choice_open, choice_reason,
-    choice_remove, choice_reread, choice_size, choice_taken, choice_target, choice_unsent,
-    choice_waiting,
+    choice_reread, choice_size, choice_taken, choice_target, choice_waiting,
 };
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use context::{
-    UsageDetail, UsageSummary, context_advice, context_bar, context_details, context_left_out,
-    context_title, context_unknown, context_usage, tokens,
+    UsageDetail, UsageSummary, context_advice, context_bar, context_details, context_title,
+    context_unknown, context_usage, tokens,
 };
 pub use ending::{
     Ending, effects, failure_class, provider_quote, reply_cut, turn_ending, turn_outcome,

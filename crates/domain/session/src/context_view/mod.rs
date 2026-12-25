@@ -3,15 +3,12 @@ use crate::prelude::*;
 
 use std::{fmt, num::NonZeroU32};
 
-use event_records::{
-    ArgsContent, BlockKind, BoundedText, Content, ReplayBody, ReplayContent, Usage,
-};
+use event_records::{BlockKind, BoundedText, Content, ReplayContent, Usage};
 use id_base::{ContextRootId, PlanId, ProfileId, TurnId};
 
-use crate::{Anchor, BlockRecord, BlockState, MessageRecord, ToolCallRecord, TurnRecord};
+use work_queue::FailureClass;
 
-/// Counted for each turn beside its texts, so that a read of tiny turns is bounded too.
-const TURN_BYTES: u64 = 256;
+use crate::{Anchor, BlockRecord, BlockState, MessageRecord, ToolCallRecord, TurnRecord};
 
 /// Whether a read keeps thinking blocks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,13 +19,13 @@ pub enum ThinkingRead {
     Skip,
 }
 
-/// What one [`ContextRead`] may hold.
+/// Where a context read starts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContextLimits {
-    /// Most inline text bytes. The leaf is read whole, whatever its size.
-    pub max_bytes: u64,
-    /// What happens to thinking blocks.
-    pub thinking: ThinkingRead,
+pub enum ReadFrom {
+    /// The root in effect after the leaf.
+    Exit,
+    /// This root, for a turn that will continue from the leaf with it.
+    Root(Option<ContextRootId>),
 }
 
 /// What the request of a completed round measured.
@@ -53,6 +50,8 @@ pub struct RoundRecord {
     pub round: u32,
     /// Why the model stopped; `None` for a failed call.
     pub finish_reason: Option<event_records::FinishReason>,
+    /// The failure class of a failed call.
+    pub error_class: Option<FailureClass>,
     /// Count of representable tool intents.
     pub intent_count: u32,
     /// Whether the round admitted all intents or discarded a suffix.
@@ -102,43 +101,6 @@ impl BranchTurn {
             self.plan = None;
         }
     }
-
-    fn inline_bytes(&self) -> u64 {
-        let messages: usize = self
-            .messages
-            .iter()
-            .map(|message| content_bytes(&message.content))
-            .sum();
-        let blocks: usize = self
-            .blocks
-            .iter()
-            .filter_map(|block| block.content.as_ref())
-            .map(content_bytes)
-            .sum();
-        let tools: usize = self
-            .tool_calls
-            .iter()
-            .map(|call| {
-                let args = match &call.args {
-                    ArgsContent::Inline(text) => text.len(),
-                    ArgsContent::Blob { preview, .. } => preview.len(),
-                };
-                args + call.summary.as_ref().map_or(0, |text| text.len())
-                    + call.output_preview.as_ref().map_or(0, |text| text.len())
-            })
-            .sum();
-        let replay: usize = self
-            .rounds
-            .iter()
-            .filter_map(|round| round.replay.as_ref())
-            .map(|replay| match &replay.body {
-                ReplayBody::Inline(text) => text.len(),
-                ReplayBody::Blob(_) => 0,
-            })
-            .sum();
-        let plan = self.plan.as_ref().map_or(0, PlanText::bytes);
-        byte_count(messages + blocks + tools + replay + plan)
-    }
 }
 
 /// The text of a plan as a request reads it.
@@ -153,12 +115,6 @@ pub struct PlanText {
 }
 
 debug_fields!(PlanText: plan_id);
-
-impl PlanText {
-    const fn bytes(&self) -> usize {
-        self.title.len() + self.body.len()
-    }
-}
 
 /// The text a root puts in place of what it covers.
 #[derive(Clone, Eq, PartialEq)]
@@ -217,21 +173,17 @@ impl RootView {
         };
         shown.is_some_and(|shown| shown.plan_id == plan)
     }
+}
 
-    fn inline_bytes(&self) -> u64 {
-        let text = match &self.text {
-            RootText::Summary { text, carried_plan } => {
-                content_bytes(text) + carried_plan.as_ref().map_or(0, PlanText::bytes)
-            }
-            RootText::Plan(plan) => plan.bytes(),
-        };
-        let kept: usize = self
-            .kept
-            .iter()
-            .map(|kept| content_bytes(&kept.message.content))
-            .sum();
-        byte_count(text + kept)
-    }
+/// An automatic summary that failed by itself; nothing was made of it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FailedAttempt {
+    /// The writer's profile.
+    pub profile_id: ProfileId,
+    /// The writer.
+    pub model: BoundedText<128>,
+    /// Estimated tokens of the request it should have made room for.
+    pub tokens: u64,
 }
 
 /// What requests on a branch start from and the turns after it, read in one transaction.
@@ -241,20 +193,8 @@ pub struct ContextView {
     pub root: Option<RootView>,
     /// The turns the root does not cover, oldest first.
     pub turns: Vec<BranchTurn>,
-}
-
-/// The answer to a context read.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ContextRead {
-    /// Everything since the root's anchor.
-    Fits(ContextView),
-    /// The limit was reached before the anchor.
-    DoesNotFit {
-        /// Bytes counted when the read stopped, over the limit.
-        bytes: u64,
-        /// The root with the newest turns that fit.
-        newest: ContextView,
-    },
+    /// The newest one in these turns since the root was made.
+    pub failed_summary: Option<FailedAttempt>,
 }
 
 /// Which turn a store reads next.
@@ -269,22 +209,18 @@ pub enum ReadStep {
 /// Decides how far a store walks up a branch, newest turn first.
 #[derive(Debug)]
 pub struct ContextReader {
-    limits: ContextLimits,
+    thinking: ThinkingRead,
     root: Option<RootView>,
-    bytes: u64,
     turns: Vec<BranchTurn>,
-    full: bool,
 }
 
 impl ContextReader {
     /// Starts a read below `root`.
-    pub fn new(limits: ContextLimits, root: Option<RootView>) -> Self {
+    pub const fn new(thinking: ThinkingRead, root: Option<RootView>) -> Self {
         Self {
-            limits,
-            bytes: root.as_ref().map_or(0, RootView::inline_bytes),
+            thinking,
             root,
             turns: Vec::new(),
-            full: false,
         }
     }
 
@@ -308,19 +244,11 @@ impl ContextReader {
         if at_anchor {
             turn.covered_rounds = anchor.and_then(Anchor::round).map_or(0, NonZeroU32::get);
         }
-        turn.retain_sent(self.limits.thinking);
+        turn.retain_sent(self.thinking);
         let root = self.root.as_ref();
         turn.plan = turn
             .plan
             .filter(|plan| !root.is_some_and(|root| root.presents(plan.plan_id)));
-        self.bytes = self
-            .bytes
-            .saturating_add(TURN_BYTES)
-            .saturating_add(turn.inline_bytes());
-        if !self.turns.is_empty() && self.bytes > self.limits.max_bytes {
-            self.full = true;
-            return Ok(ReadStep::Done);
-        }
         let parent = turn.turn.parent_turn_id;
         self.turns.push(turn);
         match (parent, anchor) {
@@ -338,35 +266,22 @@ impl ContextReader {
         }
     }
 
-    /// Finishes, oldest turn first.
-    pub fn finish(mut self) -> ContextRead {
+    /// Finishes, oldest turn first. `failed_summary` is as [`ContextView::failed_summary`].
+    pub fn finish(mut self, failed_summary: Option<FailedAttempt>) -> ContextView {
         self.turns.reverse();
-        let view = ContextView {
+        ContextView {
             root: self.root,
             turns: self.turns,
-        };
-        if self.full {
-            ContextRead::DoesNotFit {
-                bytes: self.bytes,
-                newest: view,
-            }
-        } else {
-            ContextRead::Fits(view)
+            failed_summary,
         }
+    }
+
+    /// The turns read so far, newest first.
+    pub fn turns(&self) -> &[BranchTurn] {
+        &self.turns
     }
 
     fn anchor(&self) -> Option<Anchor> {
         self.root.as_ref().map(|root| root.anchor)
     }
-}
-
-fn content_bytes(content: &Content) -> usize {
-    match content {
-        Content::Inline(text) => text.len(),
-        Content::Blob { preview, .. } => preview.len(),
-    }
-}
-
-fn byte_count(bytes: usize) -> u64 {
-    u64::try_from(bytes).unwrap_or(u64::MAX)
 }

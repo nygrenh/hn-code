@@ -11,11 +11,11 @@ pub use choice::{
 };
 pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockKind, CapturePhaseW, CatalogStale,
-    ChoiceEvidenceCode, DataCollectionCode, DeviceKind, Effects, EndReason, EnvironmentProblemW,
-    EnvironmentStatusW, FailureClass, FallbackPolicyCode, FileChangeW, GoodbyeReason, ItemKind,
-    ItemState, LaneKind, LocalModelListStatus, ModalityCode, Mode, ModelParamCode,
-    ModelUnusableCode, OutputStream, PageReset, ParameterPolicyCode, Permission, PlanOutcome,
-    PlanStart, PriceKind, ProviderKindCode, QuantizationCode, QueueOrderCode,
+    ChoiceEvidenceCode, ChoiceWorkCode, DataCollectionCode, DeviceKind, Effects, EndReason,
+    EnvironmentProblemW, EnvironmentStatusW, FailureClass, FallbackPolicyCode, FileChangeW,
+    GoodbyeReason, ItemKind, ItemState, LaneKind, LocalModelListStatus, ModalityCode, Mode,
+    ModelParamCode, ModelUnusableCode, OutputStream, PageReset, ParameterPolicyCode, Permission,
+    PlanOutcome, PlanStart, PriceKind, ProviderKindCode, QuantizationCode, QueueOrderCode,
     ReasoningBudgetSupport, ReasoningLevel, ReasoningModeCode, ReasoningRequirement,
     ReasoningVisibilityCode, RefreshCatalog, ResetReason, RetentionCode, SessionStatus, SortByCode,
     SortPartitionCode, SummaryMethodCode, SummaryWriterCode, TitleSource, TokenBasisCode,

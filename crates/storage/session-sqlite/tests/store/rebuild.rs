@@ -6,7 +6,7 @@ use session::{
 use work_queue::FailureClass;
 
 use crate::{
-    roots::WHOLE,
+    roots::{KEEP, WHOLE},
     support::{Fixture, assert_corrupt},
 };
 
@@ -41,7 +41,13 @@ pub async fn assert_rebuild_matches(fixture: &Fixture) {
     let summaries = summary_rows(fixture).await;
     let mut views = Vec::new();
     for turn in &turns {
-        views.push(fixture.db.read_context(*turn, WHOLE).await.expect("view"));
+        views.push(
+            fixture
+                .db
+                .read_context(*turn, WHOLE, KEEP)
+                .await
+                .expect("view"),
+        );
     }
     let summary = fixture
         .db
@@ -55,7 +61,11 @@ pub async fn assert_rebuild_matches(fixture: &Fixture) {
     assert_eq!(summary_rows(fixture).await, summaries);
     for (turn, view) in turns.iter().zip(&views) {
         assert_eq!(
-            &fixture.db.read_context(*turn, WHOLE).await.expect("view"),
+            &fixture
+                .db
+                .read_context(*turn, WHOLE, KEEP)
+                .await
+                .expect("view"),
             view
         );
     }

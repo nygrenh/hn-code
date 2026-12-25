@@ -15,7 +15,7 @@ pub(crate) use message::{read_message_places, read_messages, select_user_message
 pub(crate) use model_call::read_model_calls;
 pub(crate) use plan::{read_plan_decisions, read_plan_heads, read_plan_text};
 pub(crate) use rule::{matcher_columns, read_rules};
-pub(crate) use summary::read_open_summary;
+pub(crate) use summary::{read_failed_attempt, read_open_summary};
 pub(crate) use tool::progress;
 pub(crate) use tool::{read_running_tool_calls, read_tool_calls, select_tool_call};
 pub(crate) use turn::{read_all_turns, select_parent_turn, select_turn};
@@ -52,6 +52,7 @@ pub(crate) async fn apply_change(conn: &mut SqliteConnection, change: &Change) -
             turn_id,
             rounds,
             usage,
+            answered: _,
         } => turn::set_usage(conn, *turn_id, *rounds, *usage).await,
         Change::TurnStartsChanged {
             turn_id,

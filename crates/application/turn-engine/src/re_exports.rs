@@ -7,7 +7,7 @@ pub use agent::{
 };
 pub use runtime_base::CancellationToken;
 pub use session::{
-    ContextLimits, ContextRead, ContextView, Policy, ToolDecision,
+    ContextView, Policy, ThinkingRead, ToolDecision,
     re_exports::{
         ApprovalId, AttemptId, BlockId, BlockKind, EffectSet, Effects, FailureClass,
         FailureMessage, FinishReason, ItemId, Mode, ModelCallStatus, SessionId, ToolCallId,

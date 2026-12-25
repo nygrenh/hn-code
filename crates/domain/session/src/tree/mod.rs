@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use id_base::{ItemId, TurnId};
+use id_base::{ContextRootId, ItemId, TurnId};
 
 use crate::{ModelChoice, TurnRecord, TurnState};
 
@@ -72,8 +72,19 @@ impl TurnTree {
     /// Returns the model that answered last on the branch of `leaf`: the newest one that read it.
     pub fn last_reader(&self, leaf: TurnId) -> Option<ModelChoice> {
         self.ancestry(leaf)
-            .filter(|turn| turn.was_read())
+            .filter(|turn| turn.answered)
             .find_map(TurnRecord::choice)
+    }
+
+    /// Whether `model` refused the conversation up to `leaf`, read from `root`, for its size when a
+    /// turn went on from there.
+    pub fn was_refused(
+        &self,
+        leaf: TurnId,
+        root: Option<ContextRootId>,
+        model: &ModelChoice,
+    ) -> bool {
+        self.turns().any(|turn| turn.refused(leaf, root, model))
     }
 
     /// Returns every turn by id.

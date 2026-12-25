@@ -72,7 +72,7 @@ pub(crate) fn context(usage: &ContextUsage) -> Value {
             "conversation": usage.parts.conversation,
             "latest_results": usage.parts.latest_results,
         },
-        "reads_from_turn": usage.reads_from.map(|turn| turn.to_string()),
+        "input_limit_tokens": usage.input_limit,
         "model": usage.model,
         "profile": usage.profile.to_string(),
         "leaf": usage.leaf.map(|turn| turn.to_string()),

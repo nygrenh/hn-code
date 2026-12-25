@@ -13,9 +13,10 @@ use protocol::{
 };
 use session::{
     ActorInstance, ApprovalListFilter, ApprovalRecord, BranchTurn, ChildCursor, ChildPage,
-    CommitReceipt, ContextLimits, ContextRead, EventPage, IdempotencyRecord, IdempotencyRef, Lease,
-    MessageRecord, OpenMode, QueueRead, QueueSnapshot, ScriptCursor, ScriptPage, SessionCommit,
-    SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary, ToolCallRecord,
+    CommitReceipt, ContextView, EventPage, IdempotencyRecord, IdempotencyRef, Lease, MessageRecord,
+    OpenMode, QueueRead, QueueSnapshot, ReadFrom, ScriptCursor, ScriptPage, SessionCommit,
+    SessionDb, SessionMeta, SessionSnapshot, SessionStore, SessionSummary, ThinkingRead,
+    ToolCallRecord,
     re_exports::{ChainHead, WorkItem},
 };
 use time_base::Timestamp;
@@ -193,9 +194,10 @@ impl SessionDb for GatedDb {
     fn read_context(
         &self,
         leaf: TurnId,
-        limits: ContextLimits,
-    ) -> BoxFuture<'_, Result<ContextRead>> {
-        self.inner.read_context(leaf, limits)
+        from: ReadFrom,
+        thinking: ThinkingRead,
+    ) -> BoxFuture<'_, Result<ContextView>> {
+        self.inner.read_context(leaf, from, thinking)
     }
 
     fn read_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<BranchTurn>> {

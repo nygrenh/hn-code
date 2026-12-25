@@ -14,7 +14,7 @@ use id_base::ContextRootId;
 use crate::model::Model;
 use crate::ui::Doc;
 
-pub(crate) use ask::{left_out, summarise_button};
+pub(crate) use ask::summarise_button;
 pub(crate) use row::{SummaryCx, marks};
 
 mod ask;

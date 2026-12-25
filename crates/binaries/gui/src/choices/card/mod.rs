@@ -193,7 +193,7 @@ fn foot<'a>(
         .rereadable()
         .then(|| button(client_present::choice_reread(), ChoiceMsg::Reread));
     let remove = item.map(|item| {
-        let label = client_present::choice_remove();
+        let label = card.remove_label();
         button(label, ChoiceMsg::Remove(session, item))
     });
     if reread.is_none() && remove.is_none() {
@@ -201,7 +201,7 @@ fn foot<'a>(
     }
     let note = remove
         .is_some()
-        .then(|| para(l, client_present::choice_unsent(), Type::Small, l.pal.muted));
+        .then(|| para(l, card.unsent(), Type::Small, l.pal.muted));
     let buttons = row![reread, remove].spacing(l.space(Spacing::Sm));
     Some(match l.size {
         SizeClass::Compact => column![note, buttons].spacing(l.space(Spacing::Xs)).into(),

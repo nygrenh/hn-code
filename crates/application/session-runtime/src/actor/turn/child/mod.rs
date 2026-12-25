@@ -7,10 +7,10 @@ use agent::{FileAccess, ToolPorts};
 use folder::WorkspaceHandle;
 use session::{RunningTurn, re_exports::Mode};
 use tokio::{sync::oneshot, time::Instant};
-use turn_engine::{TurnPorts, TurnSpec, run_turn};
+use turn_engine::{OpeningSummary, OtherWriter, TurnPorts, TurnSpec, run_turn};
 
 use crate::{
-    ModelPurpose, ModelRequest, ResolvedModel,
+    ModelPurpose, ModelRequest,
     active_slot::ActiveGuard,
     port::{ActorTurnPort, TurnPortParts},
     project_folder::{ChangeRecorder, LazyHandle, SessionBlobSink},
@@ -19,16 +19,21 @@ use crate::{
     work_slots::WorkSlots,
 };
 
-use super::{ChildReport, SessionActor, TurnChild};
+use super::{ChildReport, ReadyTurn, SessionActor, TurnChild};
 
 impl SessionActor {
     /// Spawns the engine for a claimed turn; nothing is detached.
     pub(super) fn spawn_turn(
         &mut self,
         running: &RunningTurn,
-        model: ResolvedModel,
+        ready: ReadyTurn,
         share: ActiveGuard,
     ) -> Result<(), Error> {
+        let ReadyTurn {
+            model,
+            switched,
+            opening,
+        } = ready;
         let parts = *self.config.parts();
         let changes = Arc::new(ChangeRecorder::new(
             Arc::clone(&self.ports.tracker),
@@ -48,6 +53,8 @@ impl SessionActor {
             budget: model.budget,
             config: parts.turn,
             first_event_max: model.first_event_max,
+            model: model.choice.model.clone(),
+            switched,
         };
         let project = &self.ports.project;
         let handle: Arc<dyn WorkspaceHandle> = Arc::new(LazyHandle::new(
@@ -74,8 +81,21 @@ impl SessionActor {
             ModelPurpose::Turn,
         ));
         let slots = Arc::new(WorkSlots::new(self.active.clone(), share, place));
+        let other = opening.as_ref().and_then(|opening| opening.writer.as_ref());
+        let writer = other.map(|other| {
+            slots.at(self.ports.resources.model_place(ModelRequest::of_session(
+                other.server.clone(),
+                self.key.session_id,
+                ModelPurpose::Summary,
+            )))
+        });
+        let other_system = other.map(|other| {
+            let folder = self.ports.project.folder.as_path();
+            system_prompt(folder, &other.choice.model, &self.ports.tools)
+        });
         let port_parts = TurnPortParts {
             slots: Arc::clone(&slots),
+            writer,
             requests: self.child_tx.clone(),
             db: Arc::clone(&self.db),
             live: Arc::clone(&self.live),
@@ -115,6 +135,17 @@ impl SessionActor {
                         scratch: Some(&scratch),
                     },
                     port: &port,
+                    opening: opening.as_ref().map(|opening| OpeningSummary {
+                        choice: opening.choice,
+                        writer: opening.writer.as_ref().map(|other| OtherWriter {
+                            provider: &*other.provider,
+                            model: other.choice.clone(),
+                            system: other_system,
+                            budget: other.budget,
+                            first_event_max: other.first_event_max,
+                        }),
+                        refused: opening.refused,
+                    }),
                 };
                 let report = Box::pin(run_turn(spec, ports, cancel)).await;
                 port.leave_model();

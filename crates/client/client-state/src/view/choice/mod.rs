@@ -10,7 +10,7 @@ use std::sync::Arc;
 use id_base::{ItemId, ProfileId, ServerAddress, SummaryChoiceId, TurnId};
 use time_base::Timestamp;
 
-use super::codes::{ChoiceEvidence, SummaryMethod, SummaryWriter, WithdrawnReason};
+use super::codes::{ChoiceEvidence, ChoiceWork, SummaryMethod, SummaryWriter, WithdrawnReason};
 use super::money::CostView;
 use super::session::Actor;
 
@@ -126,8 +126,19 @@ pub struct SummaryForecast {
     pub input_tokens: u64,
     /// Most output tokens of all of them.
     pub output_tokens: u64,
-    /// The most it costs, with nothing cached; `None` when the price is not known.
-    pub max_cost: Option<CostView>,
+    /// What the provider charges.
+    pub cost: SummaryCost,
+}
+
+/// What the provider charges for a summary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SummaryCost {
+    /// No price is known.
+    Unknown,
+    /// Nothing: the model runs on the master's own machine or network.
+    NoCharge,
+    /// At most this, with nothing cached.
+    UpTo(CostView),
 }
 
 /// Why a model cannot be used now.
@@ -167,6 +178,8 @@ pub enum WriterOutlook {
 pub enum ChoiceStanding {
     /// It waits for an answer.
     Open {
+        /// What goes on after the answer.
+        work: ChoiceWork,
         /// What the answer [`SummaryWriter::Old`] means.
         old: WriterOutlook,
         /// What the answer [`SummaryWriter::New`] means.

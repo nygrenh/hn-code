@@ -31,8 +31,8 @@ async fn show_prints_what_each_answer_means_and_how_to_give_it() {
         "- large (previous model)\n  Sends about 210k tokens to openrouter.ai.",
         "Costs up to about $0.63, less if",
         "- small (new model)\n  Sends the conversation in about 9 parts to localhost:8080",
-        "The price is not known.",
-        "Your request is waiting and has not been sent.",
+        "There is no provider charge.",
+        "Your message is waiting and has not been sent.",
         "summary-choice answer",
         "queue cancel",
     ] {
@@ -43,6 +43,8 @@ async fn show_prints_what_each_answer_means_and_how_to_give_it() {
     assert_eq!(choice["id"], CHOICE.to_string());
     assert_eq!(choice["state"], "waiting");
     assert_eq!(choice["old"]["now"]["max_cost_usd"], "0.63");
+    assert_eq!(choice["old"]["now"]["charge"], "up_to");
+    assert_eq!(choice["new"]["now"]["charge"], "none");
     assert_eq!(
         choice["new"]["now"]["max_cost_usd"],
         serde_json::Value::Null
@@ -98,7 +100,7 @@ async fn a_waiting_command_prints_the_question_and_exits_with_its_own_code() {
         assert_eq!(run.code, 14, "{run:?}");
         let question = run.stdout.matches("Which model should write").count();
         assert_eq!(question, 1, "{run:?}");
-        assert!(run.stdout.contains("Your request is waiting"), "{run:?}");
+        assert!(run.stdout.contains("Your message is waiting"), "{run:?}");
         let run = env.run(&[&["--json"][..], args].concat(), "").await;
         assert_eq!(run.code, 14, "{run:?}");
         let value: serde_json::Value = serde_json::from_str(run.stdout.trim()).unwrap();

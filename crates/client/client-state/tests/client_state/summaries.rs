@@ -9,7 +9,7 @@ use event_records::{
 use hn_code_client_state::view::{
     ContentView, ContextAnchor, ContextChoice, ContextPlace, ContextSeed as Seed, CostView,
     FailureClass, IntegrityFault, Mutation, ProjectionState, RootStanding, SessionChange,
-    SessionView, SummaryCause, SummaryMark, SummaryProblem, SummaryState, TurnPhase,
+    SessionView, SummaryCause, SummaryMark, SummaryProblem, SummaryState, TurnPhase, WorkStatus,
 };
 use id_base::{ContextRootId, ItemId, MessageId, ProfileId, SummaryId, TurnId};
 use protocol::{ClientBody, ServerBody, SessionEvents, SubId, SummaryProgress};
@@ -173,6 +173,24 @@ impl Script {
         matches!(&self.view().projection, ProjectionState::IntegrityFailed(failure)
             if failure.fault == IntegrityFault::InvalidProjection)
     }
+}
+
+#[test]
+fn the_work_of_a_turn_is_its_summary_while_one_is_written() {
+    let mut script = Script::new();
+    script.send(turn_started(THIRD, Some(SECOND), None));
+    let work = |script: &Script| WorkStatus::of(&script.view()).expect("a turn runs");
+    assert_eq!(work(&script).summary, None);
+    let EventBody::ContextSummaryStarted(mut event) = started(1, None) else {
+        panic!("a started run");
+    };
+    event.at_turn_id = THIRD;
+    event.before_round = Some(1);
+    event.cause = RecordCause::Automatic;
+    script.send(EventBody::ContextSummaryStarted(event));
+    assert_eq!(work(&script).summary, Some(run(1)));
+    script.send(failed(1, 5));
+    assert_eq!(work(&script).summary, None);
 }
 
 #[test]

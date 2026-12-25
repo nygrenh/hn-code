@@ -3,10 +3,10 @@ use std::num::{NonZeroU16, NonZeroU32};
 
 use event_records::{BoundedText, BoundedVec, Content, FinishReason, Usage};
 use session::{
-    Anchor, AutoHold, BranchTurn, CompletionPath, ContextLimits, ContextRead, ContextRoot,
-    ContextRootCreated, ContextRootSelected, ContextStart, ContextSummaryStarted, ContextView,
-    Error, IdSource, KeptMessage, MessageOrigin, PlannedCommit, RootHead, RootPlace, RootSeed,
-    SessionDb, SummaryCause, SummaryMethod, SummaryRun, ThinkingRead,
+    Anchor, AutoHold, BranchTurn, CompletionPath, ContextRoot, ContextRootCreated,
+    ContextRootSelected, ContextStart, ContextSummaryStarted, Error, IdSource, KeptMessage,
+    MessageOrigin, PlannedCommit, ReadFrom, RootHead, RootPlace, RootSeed, SessionDb, SummaryCause,
+    SummaryMethod, SummaryRun, ThinkingRead,
     re_exports::{Actor, ContextRootId, ItemId, SummaryId, TurnId},
 };
 use work_queue::{
@@ -16,11 +16,10 @@ use work_queue::{
 
 use crate::support::{Fixture, model, turn_payload};
 
-/// A read without a limit.
-pub const WHOLE: ContextLimits = ContextLimits {
-    max_bytes: u64::MAX,
-    thinking: ThinkingRead::Keep,
-};
+/// A read from the root in effect.
+pub const WHOLE: ReadFrom = ReadFrom::Exit;
+/// A read with thinking.
+pub const KEEP: ThinkingRead = ThinkingRead::Keep;
 
 pub fn round(turn: TurnId, round: u32) -> Anchor {
     Anchor::Round {
@@ -38,14 +37,6 @@ pub fn before(turn: TurnId, round: u32) -> RootPlace {
 
 pub fn start(root: Option<ContextRootId>, hold: AutoHold) -> ContextStart {
     ContextStart { root, hold }
-}
-
-/// The view of a read that fits.
-pub fn whole(read: ContextRead) -> ContextView {
-    match read {
-        ContextRead::Fits(view) => view,
-        ContextRead::DoesNotFit { bytes, .. } => panic!("{bytes} bytes did not fit"),
-    }
 }
 
 impl Fixture {
@@ -218,12 +209,8 @@ impl Fixture {
     pub async fn assert_reads_match_a_full_walk(&self) {
         let snapshot = self.db.load().await.expect("load");
         for row in &snapshot.turns {
-            let view = whole(
-                self.db
-                    .read_context(row.turn_id, WHOLE)
-                    .await
-                    .expect("read"),
-            );
+            let read = self.db.read_context(row.turn_id, WHOLE, KEEP).await;
+            let view = read.expect("read");
             assert_eq!(view.root.as_ref().map(|root| root.id), row.exit.root);
             let anchor = row.exit.root.map(|id| {
                 let root = snapshot.roots.iter().find(|root| root.id == id);

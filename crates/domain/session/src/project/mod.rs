@@ -66,6 +66,8 @@ pub enum ProjectionChange {
         turn_id: TurnId,
         /// Completed rounds.
         rounds: u32,
+        /// Whether one of them got its request through; follows from `model_calls`.
+        answered: bool,
         /// Accumulated usage.
         usage: Usage,
     },

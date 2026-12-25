@@ -6,8 +6,8 @@
 use crate::prelude::*;
 
 use session::{
-    ContextView, RoundUsage, TurnRecord,
-    re_exports::{BoundedText, ProfileId, TurnId},
+    ContextView, RoundRecord, RoundUsage, TurnRecord,
+    re_exports::{BoundedText, FailureClass, ProfileId, TurnId},
 };
 
 use crate::UsageSample;
@@ -65,6 +65,26 @@ pub(super) fn latest<'a>(view: &'a ContextView, model: &RequestModel) -> Option<
             && Some(call.usage.profile_id) == model.profile_id
             && call.usage.model == model.model
     })
+}
+
+/// The size of the newest request from the view's root that `model` refused for its size, unless
+/// it answered a later one.
+pub(crate) fn refused_bytes(view: &ContextView, model: &RequestModel) -> Option<u64> {
+    let root = view.root.as_ref().map(|root| root.id);
+    let turns = view.turns.iter().rev();
+    let mut rounds = turns.flat_map(|turn| turn.rounds.iter().rev());
+    let decided = rounds.find(|round| {
+        let measured = &round.measured;
+        let same = measured.root == root
+            && Some(measured.profile_id) == model.profile_id
+            && measured.model == model.model;
+        same && (round.finish_reason.is_some() || is_refusal(round))
+    })?;
+    is_refusal(decided).then_some(decided.measured.context_bytes)
+}
+
+fn is_refusal(round: &RoundRecord) -> bool {
+    round.error_class == Some(FailureClass::ContextTooLarge)
 }
 
 /// The newest request of the branch, whatever its root and model.

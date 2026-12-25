@@ -34,17 +34,17 @@ use crate::{
 };
 
 mod crash;
+mod messages;
 
-const SMALL: ProfileId = ProfileId::from_bytes([61; 16]);
+pub(super) const SMALL: ProfileId = ProfileId::from_bytes([61; 16]);
+const SMALL_INPUT: u64 = 4_000;
 
-const fn small_budget() -> ContextBudget {
-    ContextBudget::new(12_000)
-        .with_max_input_tokens(2_600)
-        .with_window(3_000, WindowSource::User)
+pub(super) fn small_budget() -> ContextBudget {
+    ContextBudget::of_window(4_500, WindowSource::User, SMALL_INPUT)
 }
 
 /// The next request goes to `profile`.
-async fn switch(harness: &Harness, handle: &SessionHandle, profile: ProfileId) {
+pub(super) async fn switch(harness: &Harness, handle: &SessionHandle, profile: ProfileId) {
     let change = SetPolicy::new(
         None,
         ProfileChoice::Set(profile),
@@ -85,7 +85,7 @@ async fn next_question(handle: &SessionHandle, before: Option<SummaryChoiceId>) 
     timeout(WAIT, found).await.expect("asked in time")
 }
 
-async fn question(handle: &SessionHandle) -> SummaryChoiceId {
+pub(super) async fn question(handle: &SessionHandle) -> SummaryChoiceId {
     next_question(handle, None).await
 }
 
@@ -107,7 +107,7 @@ async fn answer_as(
         .expect("answered in time")
 }
 
-async fn answer(handle: &SessionHandle, choice: SummaryChoiceId, writer: SummaryWriter) {
+pub(super) async fn answer(handle: &SessionHandle, choice: SummaryChoiceId, writer: SummaryWriter) {
     let answered = answer_as(handle, choice, writer, device(), idempotency_key()).await;
     assert_eq!(
         answered.expect("answered"),
@@ -169,8 +169,8 @@ async fn the_command_waits_and_holds_nothing_others_need() {
     assert_eq!(asked.question.old.profile_id, old);
     assert_eq!(asked.question.new.profile_id, SMALL);
     assert_eq!(asked.size.evidence, ChoiceEvidence::Estimated);
-    assert_eq!(asked.size.limit_tokens, 2_600);
-    assert!(asked.size.conversation_tokens > 2_600);
+    assert_eq!(asked.size.limit_tokens, SMALL_INPUT);
+    assert!(asked.size.conversation_tokens > SMALL_INPUT);
 
     // Every permit is free, the folder too, and other lanes go on.
     drop(occupy(&harness).await);
@@ -230,7 +230,7 @@ async fn the_view_tells_what_each_answer_sends() {
     let WriterOutlook::Ready { forecast: new, .. } = writers_now.new else {
         panic!("usable: {:?}", writers_now.new);
     };
-    assert_eq!(new.method, SummaryMethod::Transcript);
+    assert_eq!(new.method, SummaryMethod::ToAnchor);
 
     answer(&handle, choice, SummaryWriter::New).await;
     assert_eq!(ended(&harness, item).await, ItemState::Succeeded);
@@ -239,7 +239,7 @@ async fn the_view_tells_what_each_answer_sends() {
     let run = roots(&all)[0].run.as_ref().expect("a run");
     assert_eq!(
         (run.method, run.requests),
-        (SummaryMethod::Transcript, new.requests)
+        (SummaryMethod::ToAnchor, new.requests)
     );
     let view = handle.summary_choice(choice).await.expect("a view");
     let ChoiceState::Closed(resolution) = view.state else {
@@ -340,7 +340,7 @@ async fn an_edited_profile_is_checked_again() {
     assert_eq!(asked[1].question.new.model.as_str(), "smaller");
     assert_eq!((asked.len(), asked[1].item_id), (2, item));
 
-    let large = FakeProfile::Model("smaller", ContextBudget::new(1 << 20));
+    let large = FakeProfile::Model("smaller", ContextBudget::default());
     harness.models.set(SMALL, large);
     handle.profiles_changed().expect("told");
     assert_eq!(ended(&harness, item).await, ItemState::Succeeded);
@@ -352,7 +352,7 @@ async fn an_edited_profile_is_checked_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_old_model_that_is_gone_is_shown_and_never_replaced_silently() {
     let (harness, handle, old) = switched(vec![text_round(SUMMARY); 16]).await;
-    let other = ContextBudget::new(1 << 20);
+    let other = ContextBudget::default();
     let named = session::re_exports::BoundedText::new("renamed").expect("fits");
     let gone = [
         (FakeProfile::Removed, ModelUnusable::ProfileRemoved),

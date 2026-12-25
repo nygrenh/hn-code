@@ -4,12 +4,12 @@ use std::path::Path;
 
 use event_records::{ArgsContent, Content};
 use hn_code_session::{
-    ActorInstance, ActorKey, CommandKindText, CommitReceipt, ContentPlacement, ContextLimits,
-    ErrorKind, EventPage, Fence, IdempotencyOutcome, IdempotencyRecord, IdempotencyRef,
-    IdempotencyStatus, Lease, MAX_ARGS_INLINE_BYTES, MAX_CONTENT_PREVIEW_BYTES,
-    MAX_INLINE_TEXT_BYTES, OpenMode, PlannedCommit, QueueRead, ResolvedMessage, Session,
-    SessionCommit, SessionDb, SessionSnapshot, SessionStore, SessionSummary, ThinkingRead,
-    check_idempotency, content_preview, place_args, place_text,
+    ActorInstance, ActorKey, CommandKindText, CommitReceipt, ContentPlacement, ErrorKind,
+    EventPage, Fence, IdempotencyOutcome, IdempotencyRecord, IdempotencyRef, IdempotencyStatus,
+    Lease, MAX_ARGS_INLINE_BYTES, MAX_CONTENT_PREVIEW_BYTES, MAX_INLINE_TEXT_BYTES, OpenMode,
+    PlannedCommit, QueueRead, ReadFrom, ResolvedMessage, Session, SessionCommit, SessionDb,
+    SessionSnapshot, SessionStore, SessionSummary, ThinkingRead, check_idempotency,
+    content_preview, place_args, place_text,
     re_exports::{Actor, BlobDigest, CommandKind, EventSeq, IdempotencyKey, ItemId},
 };
 use work_queue::{
@@ -31,7 +31,7 @@ fn values_and_ports_have_the_intended_auto_traits() {
     assert_send_sync::<SessionSnapshot>();
     assert_send_sync::<SessionSummary>();
     assert_send_sync::<Lease>();
-    assert_send_sync::<hn_code_session::ContextRead>();
+    assert_send_sync::<hn_code_session::ContextView>();
     assert_send_sync::<hn_code_session::Error>();
     assert_send_sync::<EventPage>();
     assert_send_sync::<QueueRead>();
@@ -52,10 +52,6 @@ fn ports_are_object_safe_and_futures_are_send(
     genesis: SessionCommit,
 ) {
     fn send<F: std::future::Future + Send>(_: F) {}
-    let limits = ContextLimits {
-        max_bytes: 1,
-        thinking: ThinkingRead::Skip,
-    };
     let turn = hn_code_session::re_exports::TurnId::from_bytes([0; 16]);
     let item = ItemId::from_bytes([0; 16]);
     let approval = hn_code_session::re_exports::ApprovalId::from_bytes([0; 16]);
@@ -73,7 +69,7 @@ fn ports_are_object_safe_and_futures_are_send(
     send(db.read_queue_since(0));
     send(db.queue_snapshot(64));
     send(db.work_item(item));
-    send(db.read_context(turn, limits));
+    send(db.read_context(turn, ReadFrom::Exit, ThinkingRead::Skip));
     send(db.read_turn(turn));
     send(db.read_children(
         hn_code_session::re_exports::ToolCallId::from_bytes([1; 16]),

@@ -9,19 +9,19 @@ use event_records::{
 use hn_code_client_state::{
     TransportEvent,
     view::{
-        Actor, ChoiceEnd, ChoiceEvidence, ChoiceStanding, ClientEvent, CostView, IntegrityFault,
-        Intent, IntentFailure, IntentReply, IntentStatus, ModelUnusable, Mutation, ProjectionState,
-        ReadRequest, Replayed, SessionChange, SessionStatus, SummaryMethod, SummaryWriter,
-        WithdrawnReason, WriterOutlook,
+        Actor, ChoiceEnd, ChoiceEvidence, ChoiceStanding, ChoiceWork, ClientEvent, CostView,
+        IntegrityFault, Intent, IntentFailure, IntentReply, IntentStatus, ModelUnusable, Mutation,
+        ProjectionState, ReadRequest, Replayed, SessionChange, SessionStatus, SummaryCost,
+        SummaryMethod, SummaryWriter, WithdrawnReason, WriterOutlook,
     },
 };
 use id_base::{ProfileId, ServerAddress, SummaryChoiceId, TurnId};
 use protocol::{
-    Archived, Availability, ChoiceEvidenceCode, ChoiceModelW, ClientBody, ModelUnusableCode,
-    PreconditionCurrent, ServerBody, SessionEvents, SessionFlags, SessionStatusPush, SubId,
-    SummaryChoiceInfo, SummaryChoiceResponded, SummaryChoiceStateW, SummaryForecastW,
-    SummaryMethodCode, SummaryWriterCode, WireActor, WireEvent, WithdrawnReasonCode,
-    WriterOutlookW,
+    Archived, Availability, ChoiceEvidenceCode, ChoiceModelW, ChoiceWorkCode, ClientBody,
+    ModelUnusableCode, PreconditionCurrent, ServerBody, SessionEvents, SessionFlags,
+    SessionStatusPush, SubId, SummaryChoiceInfo, SummaryChoiceResponded, SummaryChoiceStateW,
+    SummaryCostW, SummaryForecastW, SummaryMethodCode, SummaryWriterCode, WireActor, WireEvent,
+    WithdrawnReasonCode, WriterOutlookW,
 };
 
 use crate::common::{
@@ -363,18 +363,20 @@ fn a_read_tells_what_each_answer_means_now() {
         requests: 9,
         input_tokens: 240_000,
         output_tokens: 40_000,
-        max_cost_pico_usd: cost,
+        cost,
     };
     let open = standing(SummaryChoiceStateW::Open {
+        work: ChoiceWorkCode::SUMMARY,
         old: WriterOutlookW::Ready {
             server: server.clone(),
-            forecast: forecast(Some(630)),
+            forecast: forecast(SummaryCostW::UpTo(630)),
         },
         new: WriterOutlookW::TooLong {
             server: server.clone(),
         },
     });
     let ChoiceStanding::Open {
+        work: ChoiceWork::Summary,
         old: WriterOutlook::Ready {
             server: at,
             forecast,
@@ -389,7 +391,7 @@ fn a_read_tells_what_each_answer_means_now() {
         (forecast.method, forecast.requests),
         (SummaryMethod::Transcript, 9)
     );
-    assert_eq!(forecast.max_cost, Some(CostView::from_pico(630)));
+    assert_eq!(forecast.cost, SummaryCost::UpTo(CostView::from_pico(630)));
 
     let reasons = [
         (
@@ -421,8 +423,11 @@ fn a_read_tells_what_each_answer_means_now() {
         let new = WriterOutlookW::TooLong {
             server: server.clone(),
         };
-        let ChoiceStanding::Open { old, .. } = standing(SummaryChoiceStateW::Open { old, new })
-        else {
+        let ChoiceStanding::Open { old, .. } = standing(SummaryChoiceStateW::Open {
+            work: ChoiceWorkCode::MESSAGE,
+            old,
+            new,
+        }) else {
             panic!("open");
         };
         assert_eq!(old, WriterOutlook::Unusable(expected));

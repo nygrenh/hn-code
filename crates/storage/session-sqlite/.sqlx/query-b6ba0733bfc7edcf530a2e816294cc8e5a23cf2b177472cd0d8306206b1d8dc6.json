@@ -1,0 +1,46 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT profile_id, model, tokens_before FROM context_summaries\n         WHERE at_turn_id = ?1 AND state = 'failed' AND cause <> 'command'\n           AND failure NOT IN ('stopped', 'interrupted')\n           AND started_seq > COALESCE((SELECT created_seq FROM context_roots WHERE root_id = ?2), 0)\n         ORDER BY started_seq DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "profile_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "context_summaries",
+            "name": "profile_id"
+          }
+        }
+      },
+      {
+        "name": "model",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "context_summaries",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "name": "tokens_before",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "context_summaries",
+            "name": "tokens_before"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [false, false, false]
+  },
+  "hash": "b6ba0733bfc7edcf530a2e816294cc8e5a23cf2b177472cd0d8306206b1d8dc6"
+}

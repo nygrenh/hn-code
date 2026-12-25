@@ -38,6 +38,7 @@ struct TurnRow {
     failure_class: Option<String>,
     ending_effects: Option<String>,
     rounds: i64,
+    answered: bool,
     usage_input: i64,
     usage_output: i64,
     usage_reasoning: i64,
@@ -120,6 +121,7 @@ impl TryFrom<TurnRow> for TurnRecord {
                 "ending_effects",
             )?,
             rounds: int_from(row.rounds, ENTITY, "rounds")?,
+            answered: row.answered,
             usage: usage.into_usage(ENTITY)?,
             store_manifest: JoinedBlob {
                 digest: row.store_manifest,
@@ -364,6 +366,8 @@ pub(crate) async fn select_turn(
         r#"SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,
                 profile_id, provider_kind, model, mode, entry_root_id, entry_hold, exit_root_id,
                 exit_hold, plan_id, failure_class, ending_effects, rounds,
+                EXISTS (SELECT 1 FROM model_calls c WHERE c.turn_id = turns.turn_id AND c.status = 'ok')
+                  AS "answered!: bool",
                 usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,
                 usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,
                 b.size AS "manifest_size?", turns.manifest_media_type AS "manifest_media_type?",

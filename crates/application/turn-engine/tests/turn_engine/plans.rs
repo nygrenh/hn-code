@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use agent::{ChatMessage, FinishReason};
-use hn_code_turn_engine::{ContextBudget, TurnConfig, TurnFact};
+use hn_code_turn_engine::{TurnConfig, TurnFact};
 use runtime_base::CancellationToken;
 use session::{
     BranchTurn, MAX_PLAN_BYTES, MAX_PLAN_TITLE_BYTES, PlanDraft, PlanText,
@@ -173,17 +173,6 @@ fn a_covered_opening_shows_no_plan() {
         sent.iter().all(|text| !text.contains("the plan")),
         "{sent:?}"
     );
-}
-
-#[test]
-fn trimming_counts_the_plan() {
-    let mut assembly = Assembly::of(talk("be quick"));
-    let opening = format!("{WORK_NOTE}\n\n{}\n\nbe quick", below());
-    let two = (opening.len() + "why?".len()) as u64 + LEFT_OUT_BYTES;
-    assembly.budget = ContextBudget::new(two);
-    assert_eq!(users(&assembly), [left_out(&opening), "why?".to_owned()]);
-    assembly.budget = ContextBudget::new(two - 1);
-    assert_eq!(users(&assembly), [left_out(&opened("why?"))]);
 }
 
 #[tokio::test(start_paused = true)]

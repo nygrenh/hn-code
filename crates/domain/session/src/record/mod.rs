@@ -153,6 +153,8 @@ pub struct TurnRecord {
     pub ending_effects: Option<Effects>,
     /// Completed rounds.
     pub rounds: u32,
+    /// Whether its model got at least one request through.
+    pub answered: bool,
     /// Latest immutable store manifest inherited by descendants.
     pub store_manifest: Option<BlobRef>,
     /// The project files the branch has seen up to this turn's last script.
@@ -181,9 +183,24 @@ impl TurnRecord {
         })
     }
 
-    /// Whether its model got at least one request through. The last round of a failed turn did not.
-    pub(crate) fn was_read(&self) -> bool {
-        self.rounds > u32::from(self.failure_class.is_some())
+    /// Whether the provider refused everything it was sent for its size.
+    fn was_refused(&self) -> bool {
+        self.failure_class == Some(FailureClass::ContextTooLarge)
+            && self.rounds > 0
+            && !self.answered
+    }
+
+    /// Whether this turn continued `leaf` from `root` and `model` refused that for its size.
+    pub(crate) fn refused(
+        &self,
+        leaf: TurnId,
+        root: Option<ContextRootId>,
+        model: &ModelChoice,
+    ) -> bool {
+        self.was_refused()
+            && self.parent_turn_id == Some(leaf)
+            && self.entry.root == root
+            && self.choice().as_ref() == Some(model)
     }
 }
 

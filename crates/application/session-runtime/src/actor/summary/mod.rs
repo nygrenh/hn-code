@@ -14,19 +14,17 @@ use tokio::{
     sync::oneshot,
     time::{Instant, timeout, timeout_at},
 };
-use turn_engine::{
-    SummaryDraft, SummaryError, SummaryOrder, SummaryPlan, SummaryReader, SummaryText,
-};
+use turn_engine::{SummaryDraft, SummaryError, SummaryOrder, SummaryPlan, SummaryText};
 use work_queue::{FailureClass, WorkItem};
 
 use crate::{
     ContextMeter, ModelPurpose, ModelRequest, ModelResolver, ResolvedModel,
-    active_slot::ActiveGuard, live::ProgressOf, work_slots::WorkSlots,
+    active_slot::ActiveGuard, context_usage::Branch, live::ProgressOf, work_slots::WorkSlots,
 };
 
 use super::{
     SessionActor,
-    choice::{WriterDecision, WriterQuestion},
+    choice::{QuestionPlace, WriterDecision, WriterQuestion},
     millis, now,
     turn::{Admission, Admitted},
 };
@@ -127,7 +125,8 @@ impl Preparation {
             let message = "No model is selected.".to_owned();
             return Ok(SummaryStart::Refused(FailureClass::NoProfile, message));
         };
-        let draft = match self.plan(&model, SummaryReader::Writer).await {
+        let order = SummaryOrder::command(self.focus.clone());
+        let draft = match self.plan(&model, order.clone()).await {
             Ok(draft) => draft,
             Err(refused) => return Ok(refused),
         };
@@ -142,7 +141,7 @@ impl Preparation {
             WriterDecision::New(choice) => ready(model, draft, choice),
             WriterDecision::Old(old, choice) => {
                 let input_limit = draft.input_limit();
-                match self.plan(&old, SummaryReader::Other { input_limit }).await {
+                match self.plan(&old, order.read_by(input_limit, false)).await {
                     Ok(draft) => ready(*old, draft, Some(choice)),
                     Err(refused) => refused,
                 }
@@ -158,13 +157,10 @@ impl Preparation {
     async fn plan(
         &self,
         model: &ResolvedModel,
-        reader: SummaryReader,
+        order: SummaryOrder,
     ) -> Result<SummaryDraft, SummaryStart> {
-        let order = SummaryOrder {
-            focus: self.focus.clone(),
-            reader,
-        };
-        let plan = Box::pin(self.meter.plan_summary(self.leaf, model, order)).await;
+        let branch = Branch::at(self.leaf);
+        let plan = Box::pin(self.meter.plan_summary(branch, model, order)).await;
         Err(SummaryStart::unplanned(match plan {
             Ok(SummaryPlan::Ready(draft)) => return Ok(*draft),
             Ok(SummaryPlan::NothingNew) => Ok(Unplanned::NothingNew),
@@ -196,12 +192,17 @@ impl SessionActor {
     ) -> Result<(), Error> {
         let active = self.active.clone();
         let state = self.session.state();
+        let tree = state.tree();
+        let leaf_end = tree.active_leaf().and_then(|leaf| {
+            let root = tree.turn(leaf)?.exit.root;
+            Some(QuestionPlace { leaf, root })
+        });
         let preparation = Preparation {
             models: Arc::clone(&self.ports.models),
             meter: self.usage.meter(),
             profile: state.policy().default_profile(),
-            leaf: state.tree().active_leaf(),
-            writer: self.writer_question(item),
+            leaf: tree.active_leaf(),
+            writer: self.writer_question(item, leaf_end),
             focus,
             deadline: self.config.parts().store_op_deadline,
         };
@@ -333,15 +334,7 @@ impl SessionActor {
     ) -> Result<(), Error> {
         let latency_ms = millis(child.started.elapsed());
         let result = match report {
-            Some(Ok(written)) => self.place_summary(written, latency_ms).await,
-            Some(Err(error)) => Err(FailedSummary {
-                failure: error.failure,
-                message: error.message,
-                method: Some(error.method),
-                requests: error.requests,
-                usage: error.usage,
-                latency_ms,
-            }),
+            Some(report) => self.summary_result(report, latency_ms).await,
             None => Err(FailedSummary {
                 message: Some(FailureMessage::truncated(
                     "the summary task ended without a result",
@@ -357,6 +350,25 @@ impl SessionActor {
         self.commit(planned).await?;
         self.live.end_progress();
         Ok(())
+    }
+
+    /// What to record of a writer that returned.
+    pub(super) async fn summary_result(
+        &self,
+        report: Report,
+        latency_ms: u64,
+    ) -> Result<WrittenSummary, FailedSummary> {
+        match report {
+            Ok(written) => self.place_summary(written, latency_ms).await,
+            Err(error) => Err(FailedSummary {
+                failure: error.failure,
+                message: error.message,
+                method: Some(error.method),
+                requests: error.requests,
+                usage: error.usage,
+                latency_ms,
+            }),
+        }
     }
 
     /// Stores a long text as a blob before the root names it.

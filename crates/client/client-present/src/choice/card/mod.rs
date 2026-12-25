@@ -3,12 +3,12 @@ use crate::prelude::*;
 
 use std::sync::Arc;
 
-use client_state::re_exports::{ServerAddress, SessionId, SummaryChoiceId};
+use client_state::re_exports::{ProfileId, ServerAddress, SessionId, SummaryChoiceId};
 use client_state::view::{
-    ActionOutcome, ChoiceEnd, ChoiceEvidence, ChoiceQuestion, ChoiceStanding, Fetch, IntentFailure,
-    IntentReply, ModelUnusable, MutationKind, PendingState, PendingView, Q, ReadRequest, Remote,
-    SessionView, SummaryChoiceView, SummaryForecast, SummaryMethod, SummaryWriter, Target,
-    WriterOutlook, format_usd,
+    ActionOutcome, ChoiceEnd, ChoiceEvidence, ChoiceQuestion, ChoiceStanding, ChoiceWork, Fetch,
+    IntentFailure, IntentReply, ModelUnusable, MutationKind, PendingState, PendingView, Q,
+    ReadRequest, Remote, SessionView, SummaryChoiceView, SummaryCost, SummaryForecast,
+    SummaryMethod, SummaryWriter, Target, WriterOutlook, format_usd,
 };
 
 use crate::tokens;
@@ -22,8 +22,10 @@ pub struct ChoiceCard {
     pub question: Option<ChoiceQuestion>,
     /// Where it stands.
     pub step: ChoiceStep,
-    /// Why the last answer or removal of this client did not work.
+    /// Why the last answer, change or removal of this client did not work.
     pub problem: Option<Wording>,
+    /// What waits for the answer, once it was read.
+    pub work: Option<ChoiceWork>,
 }
 
 /// What can be done about a question now.
@@ -54,6 +56,8 @@ pub struct ChoiceAnswer {
     pub lines: Vec<String>,
     /// Whether it can be chosen now.
     pub usable: bool,
+    /// Whether the model works at all, also when it cannot write the summary.
+    pub reachable: bool,
 }
 
 /// This client's newest action on one thing.
@@ -107,23 +111,28 @@ pub fn choice_card<'a>(
     let recorded = view.choices.get(id).map(|choice| &choice.question);
     let question = recorded.or(read.map(|read| &read.question)).cloned();
     let answer = news(choice_target(session, id)).of(MutationKind::RespondSummaryChoice);
-    let removal = question
+    let waiting = question
         .as_ref()
         .map_or_else(ActionNews::default, |question| {
-            let item = Target::Queue(Q::new(session.master(), question.item));
-            news(item).of(MutationKind::CancelQueueItem)
+            news(Target::Queue(Q::new(session.master(), question.item)))
         });
+    let removal = waiting.of(MutationKind::CancelQueueItem);
+    let change = waiting.of(MutationKind::SetQueueItemOptions);
+    let work = read.and_then(work);
     Some(ChoiceCard {
         id,
         question,
-        step: step(answer, removal, read, held.fetch),
-        problem: problem(answer).or_else(|| problem(removal)),
+        step: step(work, answer, removal, change, read, held.fetch),
+        problem: [answer, removal, change].into_iter().find_map(problem),
+        work,
     })
 }
 
 fn step(
+    work: Option<ChoiceWork>,
     answer: ActionNews<'_>,
     removal: ActionNews<'_>,
+    change: ActionNews<'_>,
     read: Option<&SummaryChoiceView>,
     fetch: Fetch,
 ) -> ChoiceStep {
@@ -131,7 +140,10 @@ fn step(
         return ChoiceStep::Sending(crate::plan_sending(&pending.state));
     }
     if let Some(pending) = removal.pending {
-        return ChoiceStep::Sending(removing(&pending.state));
+        return ChoiceStep::Sending(removing(work, &pending.state));
+    }
+    if let Some(pending) = change.pending {
+        return ChoiceStep::Sending(changing(&pending.state));
     }
     match answer.outcome.map(|outcome| &outcome.result) {
         Some(Ok(())) => return ChoiceStep::Taken("Answer received"),
@@ -142,7 +154,11 @@ fn step(
         .outcome
         .is_some_and(|outcome| outcome.result.is_ok())
     {
-        return ChoiceStep::Taken("Request removed");
+        return ChoiceStep::Taken(match work {
+            Some(ChoiceWork::Summary) => "Request removed",
+            Some(ChoiceWork::Message) => "Message removed",
+            None | Some(ChoiceWork::Unknown(_)) => "Removed from the queue",
+        });
     }
     match (read, fetch) {
         // Older costs would not hold any more, so a failed read hides them.
@@ -152,19 +168,39 @@ fn step(
     }
 }
 
+const fn work(read: &SummaryChoiceView) -> Option<ChoiceWork> {
+    match read.standing {
+        ChoiceStanding::Open { work, .. } => Some(work),
+        ChoiceStanding::Closed(_) => None,
+    }
+}
+
 fn standing(read: &SummaryChoiceView) -> ChoiceStep {
     match &read.standing {
         ChoiceStanding::Closed(end) => ChoiceStep::Ended(*end),
-        ChoiceStanding::Open { old, new } => ChoiceStep::Ask(Box::new([
+        ChoiceStanding::Open { old, new, .. } => ChoiceStep::Ask(Box::new([
             choice_answer(&read.question, SummaryWriter::Old, old),
             choice_answer(&read.question, SummaryWriter::New, new),
         ])),
     }
 }
 
-const fn removing(state: &PendingState) -> &'static str {
+const fn changing(state: &PendingState) -> &'static str {
     match state {
-        PendingState::InFlight => "Removing the request",
+        PendingState::InFlight => "Changing the message",
+        PendingState::Queued => "Change waiting to send",
+        PendingState::Uncertain => "Waiting for confirmation",
+        PendingState::Conflict(_) => "The change conflicts with a newer one",
+    }
+}
+
+const fn removing(work: Option<ChoiceWork>, state: &PendingState) -> &'static str {
+    match state {
+        PendingState::InFlight => match work {
+            Some(ChoiceWork::Summary) => "Removing the request",
+            Some(ChoiceWork::Message) => "Removing the message",
+            None | Some(ChoiceWork::Unknown(_)) => "Removing it from the queue",
+        },
         PendingState::Queued => "Removal waiting to send",
         PendingState::Uncertain => "Waiting for confirmation",
         PendingState::Conflict(_) => "The removal conflicts with a newer change",
@@ -185,6 +221,7 @@ impl ChoiceCard {
             question: Some(read.question.clone()),
             step: standing(read),
             problem: None,
+            work: work(read),
         }
     }
 
@@ -214,9 +251,46 @@ impl ChoiceCard {
         self.step = ChoiceStep::Sending(crate::plan_sending(&PendingState::InFlight));
     }
 
-    /// The same for taking the request back.
+    /// The same for taking the waiting work back.
     pub fn removing(&mut self) {
-        self.step = ChoiceStep::Sending(removing(&PendingState::InFlight));
+        self.step = ChoiceStep::Sending(removing(self.work, &PendingState::InFlight));
+    }
+
+    /// The same for [`Self::old_model_instead`].
+    pub fn changing(&mut self) {
+        self.step = ChoiceStep::Sending(changing(&PendingState::InFlight));
+    }
+
+    /// What happens to the waiting work until then.
+    pub const fn unsent(&self) -> &'static str {
+        match self.work {
+            Some(ChoiceWork::Summary) => "Your request is waiting and has not been sent.",
+            Some(ChoiceWork::Message) => "Your message is waiting and has not been sent.",
+            None | Some(ChoiceWork::Unknown(_)) => "Nothing has been sent yet.",
+        }
+    }
+
+    /// The action that takes the waiting work back.
+    pub const fn remove_label(&self) -> &'static str {
+        match self.work {
+            Some(ChoiceWork::Summary) => "Remove the request",
+            Some(ChoiceWork::Message) => "Remove the message",
+            None | Some(ChoiceWork::Unknown(_)) => "Remove it from the queue",
+        }
+    }
+
+    /// The action that has the previous model answer this message, which needs no summary: its
+    /// profile, for the overrides of the queued item, and the label. Only for a message, and
+    /// only while that model can be used.
+    pub fn old_model_instead(&self) -> Option<(ProfileId, String)> {
+        let mut answers = self.answers().iter();
+        let old = answers.find(|answer| answer.writer == SummaryWriter::Old)?;
+        let model = &self.question.as_ref()?.old;
+        let offered = self.work == Some(ChoiceWork::Message) && old.reachable;
+        offered.then(|| {
+            let label = format!("Use {} for this message instead", model.model);
+            (model.profile, label)
+        })
     }
 
     /// The answer `writer`, when it can be chosen now.
@@ -266,16 +340,6 @@ pub fn choice_taken(writer: SummaryWriter, question: &ChoiceQuestion) -> String 
 /// Asks for one of the two answers.
 pub const fn choice_ask() -> &'static str {
     "Which model should write the summary?"
-}
-
-/// What happens to the request until then.
-pub const fn choice_unsent() -> &'static str {
-    "Your request is waiting and has not been sent."
-}
-
-/// The action that takes the waiting request back.
-pub const fn choice_remove() -> &'static str {
-    "Remove the request"
 }
 
 /// The action that reads the answers again.
@@ -329,6 +393,7 @@ pub fn choice_answer(
         label,
         lines,
         usable: matches!(outlook, WriterOutlook::Ready { .. }),
+        reachable: !matches!(outlook, WriterOutlook::Unusable(_)),
     }
 }
 
@@ -344,15 +409,18 @@ fn ready(writer: SummaryWriter, server: &ServerAddress, forecast: &SummaryForeca
         format!("Sends about {input} tokens to {server}.")
     };
     let transcript = forecast.method == SummaryMethod::Transcript;
-    let cost = match forecast.max_cost {
-        None => String::from("The price is not known."),
-        Some(cost) if cost.pico() == 0 => String::from("Costs nothing by the listed price."),
+    let cost = match forecast.cost {
+        SummaryCost::Unknown => String::from("The price is not known."),
+        SummaryCost::NoCharge => String::from("There is no provider charge."),
+        SummaryCost::UpTo(cost) if cost.pico() == 0 => {
+            String::from("Costs nothing by the listed price.")
+        }
         // Only the model that read it last can have it cached, and only as it was sent before.
-        Some(cost) if writer == SummaryWriter::Old && !transcript => format!(
+        SummaryCost::UpTo(cost) if writer == SummaryWriter::Old && !transcript => format!(
             "Costs up to about {}, less if the provider still has it cached.",
             format_usd(cost)
         ),
-        Some(cost) => format!("Costs up to about {}.", format_usd(cost)),
+        SummaryCost::UpTo(cost) => format!("Costs up to about {}.", format_usd(cost)),
     };
     let mut lines = vec![sends, cost];
     let reads = match forecast.method {

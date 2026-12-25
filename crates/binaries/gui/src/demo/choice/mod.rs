@@ -8,8 +8,8 @@ use client_state::re_exports::{
 };
 use client_state::view::{
     Actor, ChoiceEnd, ChoiceEvidence, ChoiceModelView, ChoiceQuestion, ChoiceStanding, ChoiceView,
-    CostView, EndedChoice, ModelUnusable, Q, SessionStatus, SessionView, SummaryChoiceView,
-    SummaryForecast, SummaryMethod, WriterOutlook,
+    ChoiceWork, CostView, EndedChoice, ModelUnusable, Q, SessionStatus, SessionView,
+    SummaryChoiceView, SummaryCost, SummaryForecast, SummaryMethod, WriterOutlook,
 };
 
 use super::at;
@@ -64,13 +64,20 @@ pub(crate) fn asked(
 
 /// The previous model at a provider, with the most it costs when that is known.
 pub(crate) fn hosted(cents: Option<u64>) -> Result<WriterOutlook, Error> {
-    let cost = cents.map(|cents| CostView::from_pico(cents.saturating_mul(10_000_000_000)));
+    let cost = cents.map_or(SummaryCost::Unknown, |cents| {
+        SummaryCost::UpTo(CostView::from_pico(cents.saturating_mul(10_000_000_000)))
+    });
     ready("https://openrouter.ai", SummaryMethod::Whole, 1, cost)
 }
 
 /// The new model on this computer.
 pub(crate) fn local() -> Result<WriterOutlook, Error> {
-    ready("http://localhost:8080", SummaryMethod::Transcript, 9, None)
+    ready(
+        "http://localhost:8080",
+        SummaryMethod::Transcript,
+        9,
+        SummaryCost::NoCharge,
+    )
 }
 
 pub(crate) const NO_KEY: WriterOutlook = WriterOutlook::Unusable(ModelUnusable::SecretMissing);
@@ -79,7 +86,7 @@ fn ready(
     url: &str,
     method: SummaryMethod,
     requests: u16,
-    max_cost: Option<CostView>,
+    cost: SummaryCost,
 ) -> Result<WriterOutlook, Error> {
     let server = ServerAddress::of_url(url)
         .map_err(|error| gui_err!(LocalState, "the sample address is malformed", error))?;
@@ -90,7 +97,7 @@ fn ready(
             requests,
             input_tokens: 212_000,
             output_tokens: 4_000,
-            max_cost,
+            cost,
         },
     })
 }
@@ -99,6 +106,10 @@ fn ready(
 pub(crate) fn read(n: u8, old: WriterOutlook, new: WriterOutlook) -> SummaryChoiceView {
     SummaryChoiceView {
         question: question(n, TurnId::from_bytes([1; 16])),
-        standing: ChoiceStanding::Open { old, new },
+        standing: ChoiceStanding::Open {
+            work: ChoiceWork::Summary,
+            old,
+            new,
+        },
     }
 }

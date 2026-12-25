@@ -6,23 +6,27 @@ use std::{fmt, future::Future, time::Duration};
 use agent::{ChatRequest, ModelCallRef, ModelProvider, ToolComposition, ToolName, ToolPorts};
 use runtime_base::CancellationToken;
 use session::re_exports::{
-    BlockId, FailureClass, FailureMessage, FinishReason, ItemId, Mode, ReplyCut, SessionId, TurnId,
+    BlockId, BoundedText, FailureClass, FailureMessage, FinishReason, ItemId, Mode, ReplyCut,
+    SessionId, TurnId,
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
 
 use crate::{
     ContextBudget, Outcome, PartialBlock, RequestSetup, TurnConfig, TurnFact, TurnFailure,
     TurnPort, TurnReport, assemble,
-    context::{ContextLoader, Scope},
+    context::{ContextLoader, LoadedContext},
 };
 
 pub(crate) use halt::Halt;
+use space::Asked;
+pub use space::{OpeningSummary, OtherWriter};
 
 pub use tools::script_prompt;
 pub(crate) use tools::{MAX_INTENT_BYTES, MAX_RESULT_BYTES};
 
 mod halt;
 mod round;
+mod space;
 mod tools;
 
 /// What one turn runs with. A passive record the actor fills at claim.
@@ -36,12 +40,17 @@ pub struct TurnSpec {
     pub mode: Mode,
     /// The system prompt, the same in every mode.
     pub system: Option<String>,
+    /// The model's name, for messages.
+    pub model: BoundedText<128>,
     /// The context budget.
     pub budget: ContextBudget,
     /// Deadlines and bounds.
     pub config: TurnConfig,
     /// The model server's limit from a sent request to its first event.
     pub first_event_max: Duration,
+    /// Whether another model read the conversation before. A first request refused for its size
+    /// then ends the turn, so that the user can choose who summarises.
+    pub switched: bool,
 }
 
 impl fmt::Debug for TurnSpec {
@@ -51,10 +60,12 @@ impl fmt::Debug for TurnSpec {
             .field("session_id", &self.session_id)
             .field("turn_id", &self.turn_id)
             .field("mode", &self.mode)
+            .field("model", &self.model)
             .field("system_bytes", &self.system.as_ref().map(String::len))
             .field("budget", &self.budget)
             .field("config", &self.config)
             .field("first_event_max", &self.first_event_max)
+            .field("switched", &self.switched)
             .finish()
     }
 }
@@ -70,6 +81,8 @@ pub struct TurnPorts<'a> {
     pub tool_ports: ToolPorts<'a>,
     /// The session actor.
     pub port: &'a dyn TurnPort,
+    /// The summary the user chose a writer for; written before the first round.
+    pub opening: Option<OpeningSummary<'a>>,
 }
 
 impl fmt::Debug for TurnPorts<'_> {
@@ -77,6 +90,7 @@ impl fmt::Debug for TurnPorts<'_> {
         formatter
             .debug_struct("TurnPorts")
             .field("tools", &self.tools.native_descriptors().len())
+            .field("opening", &self.opening)
             .finish_non_exhaustive()
     }
 }
@@ -84,19 +98,24 @@ impl fmt::Debug for TurnPorts<'_> {
 /// Runs one claimed turn to its [`Outcome`]; the actor then commits the completion.
 ///
 /// Every failure is an outcome, so this cannot fail. Order per round: the queue of
-/// the model server, the steer boundary, the context read, `RoundStarted` acked, the provider stream, then each
-/// model parent in order. Each script admits concurrent governed native children.
+/// the model server, the steer boundary, the context read, a summary when the space for the
+/// request runs out, `RoundStarted` acked, the provider stream, then each model parent in order. Each script admits concurrent governed native children.
 /// Per child: registry and callable check, policy decision,
 /// `ToolCallRequested`, an approval wait if needed, `ToolCallStarted` acked before the
 /// tool executes, then `ToolCallCompleted`. Results reach the next round through the
 /// context read. Rounds are bounded only by the turn budget and Stop.
+///
+/// A summary is written before a request once it is due, by the turn's own model in the slot of
+/// the round, at most once per round. No request is shortened in any other way. A request the
+/// provider refuses for its size is sent again after a summary, unless the one before was
+/// refused too.
 ///
 /// # Deadlines
 ///
 /// Enforces `first_event_max`, then `provider_idle` and `provider_call_max` per round,
 /// each tool's deadline (its requested or default deadline, capped by
 /// `tool_deadline_max`) plus `tool_kill_grace`, `turn_active_budget` excluding
-/// approval waits and the queue of the model server. An approval wait holds no tool deadline.
+/// approval waits, summaries and the queue of the model server. A summary has `summary_max`. An approval wait holds no tool deadline.
 /// Store, approval and resource waits are the port's.
 ///
 /// # Cancellation
@@ -156,6 +175,10 @@ struct Run<'a> {
     drain_timed_out: bool,
     offered: Vec<ToolName>,
     loader: ContextLoader,
+    /// Why the provider refused the last request, if it was for its size.
+    refusal: Option<TurnFailure>,
+    /// Whether a summary was written in this turn.
+    summarised: bool,
 }
 
 impl<'a> Run<'a> {
@@ -177,19 +200,27 @@ impl<'a> Run<'a> {
             drain_timed_out: false,
             offered: Vec::new(),
             loader: ContextLoader::default(),
+            refusal: None,
+            summarised: false,
         }
     }
 
     async fn drive(&mut self) -> Result<LoopEnd, Halt> {
+        let mut asked = self.write_opening().await?;
         loop {
             let round = self.rounds.saturating_add(1);
             // First, so that the request holds every message that came during the wait.
             self.queue_for_model(round).await?;
-            let delivered = self.guard(self.ports.port.deliver_steer(round)).await?;
-            self.delivered.extend(delivered);
-            let request = self.next_request(round).await?;
+            let request = self.next_request(round, asked.take()).await?;
             let room = request.output_room();
-            let ended = self.run_round(request).await?;
+            let ended = match self.run_round(request).await {
+                Err(Halt::Fail(failure)) if self.may_resend(&failure) => {
+                    self.after_refusal(round, *failure)?;
+                    continue;
+                }
+                ended => ended?,
+            };
+            self.refusal = None;
             self.rounds = round;
             match ended.finish {
                 FinishReason::ToolUse => {}
@@ -210,35 +241,69 @@ impl<'a> Run<'a> {
     /// Waits for the model server; the time counts against nothing and only a Stop ends it.
     async fn queue_for_model(&mut self, round: u32) -> Result<(), Halt> {
         let joined = Instant::now();
-        let waited = tokio::select! {
-            biased;
-            () = self.cancel.cancelled() => Err(Halt::Stop),
-            waited = self.ports.port.wait_for_model(round) => {
-                waited.map_err(|error| Halt::from_error(error, &self.cancel))
-            }
-        };
-        let queued = joined.elapsed();
-        self.budget_deadline += queued;
-        self.paused += queued;
+        let waited = self.until_stop(self.ports.port.wait_for_model(round)).await;
+        self.pause(joined);
         waited
     }
 
-    async fn next_request(&mut self, round: u32) -> Result<ChatRequest, Halt> {
+    /// Awaits `wait`, which only a Stop ends early.
+    async fn until_stop<T>(&self, wait: impl Future<Output = Result<T, Error>>) -> Result<T, Halt> {
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => Err(Halt::Stop),
+            waited = wait => waited.map_err(|error| Halt::from_error(error, &self.cancel)),
+        }
+    }
+
+    /// Takes the time since `start` out of the active budget.
+    fn pause(&mut self, start: Instant) {
+        let passed = start.elapsed();
+        self.budget_deadline += passed;
+        self.paused += passed;
+    }
+
+    /// Whether the turn goes on after `failure` with a shorter conversation.
+    fn may_resend(&self, failure: &TurnFailure) -> bool {
+        failure.class == FailureClass::ContextTooLarge
+            && self.open.is_none()
+            && self.refusal.is_none()
+    }
+
+    /// Ends the refused `round`, so that the next one starts with a summary.
+    fn after_refusal(&mut self, round: u32, failure: TurnFailure) -> Result<(), Halt> {
+        if round == 1 && self.spec.switched && !self.summarised {
+            return Err(self.does_not_fit(failure));
+        }
+        self.refusal = Some(failure);
+        self.rounds = round;
+        Ok(())
+    }
+
+    /// The steer boundary, then what the request of the next round is made of.
+    async fn load_context(&mut self, round: u32) -> Result<(RequestSetup, LoadedContext), Halt> {
+        let delivered = self.guard(self.ports.port.deliver_steer(round)).await?;
+        self.delivered.extend(delivered);
         let setup = RequestSetup::new(
             self.spec.system.clone(),
             self.ports.tools,
             self.ports.provider.capabilities(),
             self.spec.budget,
         );
-        let tools = setup.tools.iter();
-        self.offered = tools.map(|tool| tool.name().clone()).collect();
         // Taken out, because the guard borrows the run while the loader is filled.
         let mut loader = std::mem::take(&mut self.loader);
-        let loaded = self
-            .guard(loader.load(self.ports.port, &setup, None, Scope::Request))
-            .await;
+        let loaded = self.guard(loader.load(self.ports.port, &setup, None)).await;
         self.loader = loader;
-        let loaded = loaded?;
+        Ok((setup, loaded?))
+    }
+
+    async fn next_request(
+        &mut self,
+        round: u32,
+        asked: Option<Asked>,
+    ) -> Result<ChatRequest, Halt> {
+        let (setup, loaded) = self.make_room(round, asked).await?;
+        let tools = setup.tools.iter();
+        self.offered = tools.map(|tool| tool.name().clone()).collect();
         let input = loaded.input(&setup);
         let call = ModelCallRef::new(self.spec.turn_id, round);
         let assembled =

@@ -20,8 +20,8 @@ use agent::re_exports::{BoxFuture, CommandEnvironment, OutputSpool};
 use event_records::Effect;
 use runtime_base::CancellationToken;
 use session::{
-    ContextLimits, ContextRead, Policy, SessionDb,
-    re_exports::{ApprovalId, BlobRef, EffectSet, ItemId, ToolCallId, TurnId},
+    ContextView, Policy, SessionDb, ThinkingRead,
+    re_exports::{ApprovalId, BlobRef, EffectSet, ItemId, SummaryId, ToolCallId, TurnId},
 };
 use tokio::{sync::mpsc, sync::oneshot, time::timeout};
 use turn_engine::{
@@ -31,7 +31,7 @@ use turn_engine::{
 
 use crate::{
     SessionBlobs, SessionSpool, SessionSpools, SpoolKey,
-    context_usage::BranchReader,
+    context_usage::{Branch, BranchReader},
     live::{Live, ProgressOf},
     project_folder::{ChangeRecorder, FolderGuard, FolderLock, LockMode},
     script_files::ScriptFileAccess,
@@ -116,6 +116,10 @@ pub(crate) struct ActorTurnPort {
     tool: Mutex<BTreeMap<ToolCallId, ToolSlot>>,
     /// The model slot, held to the round's `RoundCompleted`, and `session-active`.
     slots: Arc<WorkSlots>,
+    /// The same at the server of another model that writes a summary first.
+    writer: Option<WorkSlots>,
+    /// The summary the turn runs now, whose waits are not the round's.
+    summary: Mutex<Option<SummaryId>>,
 }
 
 /// Builds an [`ActorTurnPort`]; the slots start empty.
@@ -134,6 +138,7 @@ pub(crate) struct TurnPortParts {
     pub(crate) files: ScriptFileAccess,
     pub(crate) store_deadline: Duration,
     pub(crate) slots: Arc<WorkSlots>,
+    pub(crate) writer: Option<WorkSlots>,
 }
 
 impl ActorTurnPort {
@@ -141,7 +146,7 @@ impl ActorTurnPort {
         let branch = BranchReader {
             db: Arc::clone(&parts.db),
             blobs: Arc::clone(&parts.blobs),
-            leaf: Some(parts.turn),
+            branch: Branch::at(Some(parts.turn)),
             deadline: parts.store_deadline,
         };
         Self {
@@ -160,9 +165,11 @@ impl ActorTurnPort {
             files: parts.files,
             cancel,
             store_deadline: parts.store_deadline,
-            round: AtomicU32::new(0),
+            round: AtomicU32::new(1),
             tool: Mutex::new(BTreeMap::new()),
             slots: parts.slots,
+            writer: parts.writer,
+            summary: Mutex::new(None),
         }
     }
 
@@ -183,16 +190,37 @@ impl ActorTurnPort {
             .map_err(|_dropped| port_error("session actor stopped"))?
     }
 
+    /// What the turn does now: its summary, or its round.
+    fn progress_of(&self) -> ProgressOf {
+        let summary = *self.summary.lock().unwrap_or_else(PoisonError::into_inner);
+        match summary {
+            Some(summary) => ProgressOf::Summary(summary),
+            None => ProgressOf::Turn(self.turn, self.round.load(Ordering::Relaxed)),
+        }
+    }
+
+    fn set_summary(&self, summary: Option<SummaryId>) {
+        *self.summary.lock().unwrap_or_else(PoisonError::into_inner) = summary;
+    }
+
     /// Awaits `wait`. When it does not finish at once, publishes `phase` and gives up the
     /// place at the model server.
     async fn report_wait<F: Future>(&self, wait: F, phase: TurnPhase) -> F::Output {
         when_pending(wait, || {
             self.leave_model();
-            let round = self.round.load(Ordering::Relaxed);
-            self.live
-                .progress(ProgressOf::Turn(self.turn, round), phase);
+            self.live.progress(self.progress_of(), phase);
         })
         .await
+    }
+
+    /// Waits for a model slot and shows how long the queue is.
+    async fn queue_at(&self, slots: &WorkSlots) -> Result<(), turn_engine::Error> {
+        let of = self.progress_of();
+        let waits = |phase| self.live.progress(of, phase);
+        let granted = slots.next_request(&waits).await;
+        granted.map_err(|source| {
+            turn_engine::Error::port("the master takes no model requests", source)
+        })
     }
 
     /// Gives up the slot and the place at the model server at once: the turn waits for something
@@ -227,9 +255,9 @@ impl fmt::Debug for ActorTurnPort {
 impl ContextReads for ActorTurnPort {
     fn read_context(
         &self,
-        limits: ContextLimits,
-    ) -> BoxFuture<'_, Result<ContextRead, turn_engine::Error>> {
-        self.branch.read_context(limits)
+        thinking: ThinkingRead,
+    ) -> BoxFuture<'_, Result<ContextView, turn_engine::Error>> {
+        self.branch.read_context(thinking)
     }
 
     fn parent_end(
@@ -263,9 +291,8 @@ impl agent::Hold for ActorTurnPort {
                     Some(Box::new(source)),
                 )
             })?;
-            let round = self.round.load(Ordering::Relaxed);
             self.live
-                .progress(ProgressOf::Turn(self.turn, round), TurnPhase::RunningTool);
+                .progress(self.progress_of(), TurnPhase::RunningTool);
             Ok(())
         })
     }
@@ -337,6 +364,20 @@ impl TurnPort for ActorTurnPort {
                     self.slots.end_request();
                     committed
                 }
+                TurnFact::SummaryStarted(ref start) => {
+                    let summary = start.summary;
+                    self.commit_fact(fact).await?;
+                    self.set_summary(Some(summary));
+                    Ok(())
+                }
+                TurnFact::SummaryEnded { .. } => {
+                    self.commit_fact(fact).await?;
+                    self.set_summary(None);
+                    // The run is over, so nothing may show it as running any more.
+                    self.live
+                        .progress(self.progress_of(), TurnPhase::WaitingForModel);
+                    Ok(())
+                }
                 TurnFact::ToolCallRequested { .. } => self.request_tool(fact).await,
                 TurnFact::ToolCallStarted { tool_call, .. } => {
                     self.start_tool(tool_call, fact, None, &self.cancel).await
@@ -355,6 +396,9 @@ impl TurnPort for ActorTurnPort {
             TurnDelta::Phase { round, phase } => self
                 .live
                 .progress(ProgressOf::Turn(self.turn, round), phase),
+            TurnDelta::SummaryPhase { summary, phase } => {
+                self.live.progress(ProgressOf::Summary(summary), phase);
+            }
             TurnDelta::ToolArgs { tool_call, json } => self.live.tool_args(tool_call, json),
             TurnDelta::ToolOutput {
                 tool_call,
@@ -370,13 +414,23 @@ impl TurnPort for ActorTurnPort {
     fn wait_for_model(&self, round: u32) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
         Box::pin(async move {
             self.round.store(round, Ordering::Relaxed);
-            let of = ProgressOf::Turn(self.turn, round);
-            let waits = |phase| self.live.progress(of, phase);
-            let granted = self.slots.next_request(&waits).await;
-            granted.map_err(|source| {
-                turn_engine::Error::port("the master takes no model requests", source)
-            })
+            self.queue_at(&self.slots).await
         })
+    }
+
+    fn wait_for_writer(&self) -> BoxFuture<'_, Result<(), turn_engine::Error>> {
+        Box::pin(async move {
+            match &self.writer {
+                Some(writer) => self.queue_at(writer).await,
+                None => Err(port_error("the turn has no other writer")),
+            }
+        })
+    }
+
+    fn leave_writer(&self) {
+        if let Some(writer) = &self.writer {
+            writer.leave_model();
+        }
     }
 
     fn deliver_steer(

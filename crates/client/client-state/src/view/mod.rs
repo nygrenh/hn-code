@@ -24,19 +24,20 @@ pub use catalog::{
 };
 pub use choice::{
     ChoiceEnd, ChoiceModelView, ChoiceQuestion, ChoiceRespondedView, ChoiceStanding, ChoiceView,
-    ChoicesView, EndedChoice, ModelUnusable, SummaryChoiceView, SummaryForecast, WriterOutlook,
+    ChoicesView, EndedChoice, ModelUnusable, SummaryChoiceView, SummaryCost, SummaryForecast,
+    WriterOutlook,
 };
 pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CapturePhase,
-    CatalogFreshness, ChoiceEvidence, DataCollection, DeviceKind, Effects, EnvironmentProblem,
-    EnvironmentStatus, FailureClass, FallbackPolicy, FileChange, InterruptReason, ItemKind,
-    ItemState, LaneKind, LocalModelListStatus, Modality, Mode, ModelParam, NotFoundEntity,
-    OutputStream, PageReset, ParameterPolicy, Permission, PlanOutcome, PlanStart, PolicyDecision,
-    ProviderKind, Quantization, QueueOrder, ReasoningBudgetSupport, ReasoningLevel,
-    ReasoningRequirement, ReasoningVisibility, Retention, RpcCode, ScratchKind, SessionStatus,
-    SortBy, SortPartition, SummaryCause, SummaryMethod, SummaryWriter, TitleSource, TokenBasis,
-    ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, UsageLevel, WindowSource,
-    WithdrawnReason, WorkspaceOutcome,
+    CatalogFreshness, ChoiceEvidence, ChoiceWork, DataCollection, DeviceKind, Effects,
+    EnvironmentProblem, EnvironmentStatus, FailureClass, FallbackPolicy, FileChange,
+    InterruptReason, ItemKind, ItemState, LaneKind, LocalModelListStatus, Modality, Mode,
+    ModelParam, NotFoundEntity, OutputStream, PageReset, ParameterPolicy, Permission, PlanOutcome,
+    PlanStart, PolicyDecision, ProviderKind, Quantization, QueueOrder, ReasoningBudgetSupport,
+    ReasoningLevel, ReasoningRequirement, ReasoningVisibility, Retention, RpcCode, ScratchKind,
+    SessionStatus, SortBy, SortPartition, SummaryCause, SummaryMethod, SummaryWriter, TitleSource,
+    TokenBasis, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, UsageLevel,
+    WindowSource, WithdrawnReason, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket, VersionSkew,

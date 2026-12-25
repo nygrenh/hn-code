@@ -56,8 +56,8 @@ pub use context_root::{
     MessagePlace, RootHead, RootPlace, RootSeed, SummaryMethod,
 };
 pub use context_view::{
-    BranchTurn, ContextLimits, ContextRead, ContextReader, ContextView, KeptText, PlanText,
-    ReadStep, RootText, RootView, RoundRecord, RoundUsage, ThinkingRead,
+    BranchTurn, ContextReader, ContextView, FailedAttempt, KeptText, PlanText, ReadFrom, ReadStep,
+    RootText, RootView, RoundRecord, RoundUsage, ThinkingRead,
 };
 pub use event::{
     ActiveBranchSet, AllowRuleAdded, ApprovalRequested, ApprovalResolution, ApprovalResolved,
@@ -79,7 +79,7 @@ pub use ids::IdSource;
 pub use plan::{
     ChoiceNeed, Completion, CompletionPath, FailedSummary, MessageSource, ModelChoice,
     OpenBlockEnd, RecoveryInput, Session, SessionKey, SessionSeed, SpoolOwner, SpooledOutput,
-    StopOrigin, SummaryClaim, TurnClaim, TurnPlacement, WorkspaceEnd, WrittenSummary,
+    StopOrigin, SummaryClaim, TurnClaim, TurnPlacement, TurnSummary, WorkspaceEnd, WrittenSummary,
 };
 pub use policy::{AllowRule, MAX_LIVE_RULES, Policy, ToolArgs, ToolDecision};
 pub use project::{ProjectionChange, ProjectionDelta, TurnEnded, project, rebuild};

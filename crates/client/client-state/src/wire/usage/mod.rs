@@ -29,6 +29,7 @@ pub(crate) fn context_usage(usage: ContextUsageW) -> ContextUsage {
         },
         used: usage.used,
         basis: TokenBasis::from_code(usage.basis.get()),
+        input_limit: usage.input_limit,
         reply_reserve: usage.reply_reserve,
         summary_reserve: usage.summary_reserve,
         hold: match usage.hold {
@@ -46,7 +47,6 @@ pub(crate) fn context_usage(usage: ContextUsageW) -> ContextUsage {
             conversation: usage.parts.conversation,
             latest_results: usage.parts.latest_results,
         },
-        reads_from: usage.reads_from_turn_id,
         head_seq: usage.head_seq,
         leaf: usage.leaf_turn_id,
         root: usage.context_root_id,

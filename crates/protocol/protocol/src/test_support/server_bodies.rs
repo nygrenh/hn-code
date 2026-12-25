@@ -50,6 +50,7 @@ fn context_usage() -> ContextUsageW {
         },
         used: u64::MAX,
         basis: TokenBasisCode::new(u16::MAX),
+        input_limit: u64::MAX,
         reply_reserve: u64::MAX,
         summary_reserve: u64::MAX,
         hold: SummaryHoldW::Until(u64::MAX),
@@ -63,7 +64,6 @@ fn context_usage() -> ContextUsageW {
             conversation: u64::MAX,
             latest_results: u64::MAX,
         },
-        reads_from_turn_id: Some(TurnId::from_bytes(ID)),
         head_seq: u64::MAX,
         leaf_turn_id: Some(TurnId::from_bytes(ID)),
         context_root_id: Some(ContextRootId::from_bytes(ID)),
@@ -671,7 +671,7 @@ pub(super) fn summary_choice_info() -> SummaryChoiceInfo {
             requests: u16::MAX,
             input_tokens: u64::MAX,
             output_tokens: u64::MAX,
-            max_cost_pico_usd: Some(u64::MAX),
+            cost: SummaryCostW::UpTo(u64::MAX),
         },
     };
     SummaryChoiceInfo {
@@ -684,6 +684,7 @@ pub(super) fn summary_choice_info() -> SummaryChoiceInfo {
         limit_tokens: u64::MAX,
         evidence: ChoiceEvidenceCode::new(u16::MAX),
         state: SummaryChoiceStateW::Open {
+            work: ChoiceWorkCode::new(u16::MAX),
             old: outlook(),
             new: outlook(),
         },

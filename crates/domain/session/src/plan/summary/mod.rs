@@ -1,10 +1,11 @@
-//! The `summarise` item: claiming it, and ending its run with a root or without one.
+//! Starting a summary, for a `summarise` item or in the running turn, and ending its run with a
+//! root or without one.
 use crate::prelude::*;
 
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 
 use event_records::{BoundedText, BoundedVec, Content, StopResult, Usage};
-use id_base::{ItemId, SummaryChoiceId};
+use id_base::{ItemId, SummaryChoiceId, SummaryId};
 use time_base::Timestamp;
 use work_queue::{
     Actor, Attribution, EndedBy, FailureMessage, FinishOutcome, ItemPayload, StateKind, TurnPayload,
@@ -22,6 +23,25 @@ use crate::{
 pub struct SummaryClaim {
     /// The head of the turn lane.
     pub item: ItemId,
+    /// Who writes.
+    pub writer: ModelChoice,
+    /// The answer that chose them.
+    pub choice: Option<SummaryChoiceId>,
+    /// The version of the request for a summary.
+    pub prompt_version: NonZeroU16,
+    /// Estimated tokens of the next request without the summary.
+    pub tokens_before: u64,
+    /// When.
+    pub at: Timestamp,
+}
+
+/// What the actor knows when a running turn starts a summary before its next request.
+#[derive(Clone, Debug)]
+pub struct TurnSummary {
+    /// The run, minted by the turn.
+    pub summary: SummaryId,
+    /// Whether the provider refused the last request of the turn for its size.
+    pub refused: bool,
     /// Who writes.
     pub writer: ModelChoice,
     /// The answer that chose them.
@@ -223,6 +243,71 @@ impl Session {
                 .finish(item, outcome, master(at))
                 .map_err(queue_error)?,
         );
+        builder.finish()
+    }
+
+    /// Plans the start of a summary in the running turn, before its next round.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Validation`] with `TurnNotRunning` without a running turn, with
+    /// `InvalidRootPlace` while a round of it is open, and the errors of the builder and `ids`.
+    pub fn start_turn_summary(
+        &self,
+        summary: TurnSummary,
+        ids: &mut dyn IdSource,
+    ) -> Result<PlannedCommit, Error> {
+        let running = self.state.running();
+        let running = running.ok_or_else(|| violated(ValidationRule::TurnNotRunning))?;
+        let mut builder = self.begin(summary.at);
+        builder.event(
+            ids.event_id()?,
+            Actor::Master,
+            ContextSummaryStarted {
+                summary_id: summary.summary,
+                item_id: running.item_id(),
+                place: RootPlace::BeforeRound {
+                    turn: running.turn_id(),
+                    round: NonZeroU32::MIN.saturating_add(running.rounds()),
+                },
+                cause: match summary.refused {
+                    true => SummaryCause::Overflow,
+                    false => SummaryCause::Automatic,
+                },
+                choice_id: summary.choice,
+                prompt_version: summary.prompt_version,
+                writer: summary.writer,
+                tokens_before: summary.tokens_before,
+            },
+        )?;
+        builder.finish()
+    }
+
+    /// Plans the end of the running turn's summary: its root or its failure. The turn goes on.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Validation`] with `SummaryNotRunning` when the running turn has no open
+    /// summary, or with the rule the root breaks, and the errors of the builder and `ids`.
+    pub fn finish_turn_summary(
+        &self,
+        result: Result<WrittenSummary, FailedSummary>,
+        at: Timestamp,
+        ids: &mut dyn IdSource,
+    ) -> Result<PlannedCommit, Error> {
+        let open = self
+            .state
+            .open_summary()
+            .filter(|open| !open.is_command())
+            .ok_or_else(|| violated(ValidationRule::SummaryNotRunning))?;
+        let mut builder = self.begin(at);
+        match result {
+            Ok(written) => {
+                let event = self.summary_root(&open, written, ids)?;
+                builder.event(ids.event_id()?, Actor::Master, event)?;
+            }
+            Err(failed) => fail_run(&mut builder, &open, failed, Actor::Master, ids)?,
+        }
         builder.finish()
     }
 

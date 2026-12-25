@@ -16,7 +16,7 @@ pub use choice::ChoiceNeed;
 pub use claim::{MessageSource, ModelChoice, TurnClaim, TurnPlacement};
 pub use complete::{Completion, CompletionPath, OpenBlockEnd, StopOrigin};
 pub use recover::{RecoveryInput, SpoolOwner, SpooledOutput};
-pub use summary::{FailedSummary, SummaryClaim, WrittenSummary};
+pub use summary::{FailedSummary, SummaryClaim, TurnSummary, WrittenSummary};
 pub use workspace::WorkspaceEnd;
 
 mod choice;

@@ -181,11 +181,12 @@ fn scan_source(directory: &Path) {
 
 #[test]
 fn live_response_words_every_phase_and_uses_actual_pending_approval() {
-    use client_state::re_exports::{ApprovalId, TurnId};
+    use client_state::re_exports::{ApprovalId, SummaryId, TurnId};
     use client_state::view::{TurnPhase, WorkStatus};
 
     let mut work = WorkStatus {
         turn: TurnId::from_bytes([1; 16]),
+        summary: None,
         phase: None,
         ahead: None,
         round: 0,
@@ -232,6 +233,15 @@ fn live_response_words_every_phase_and_uses_actual_pending_approval() {
     assert_eq!(
         crate::work_status(work, "now").headline,
         "Waiting for approval"
+    );
+    work.waiting_on = None;
+    work.summary = Some(SummaryId::from_bytes([3; 16]));
+    let summary = |work| crate::work_status(work, "now");
+    assert_eq!(summary(work).headline, "Summarising earlier messages");
+    work.phase = Some(TurnPhase::QueuedForModel);
+    assert_eq!(
+        summary(work).detail.as_deref(),
+        Some("Waiting for the model, 2 ahead. Round 2, phase observed now")
     );
 }
 

@@ -6,15 +6,15 @@ use std::collections::BTreeMap;
 
 use agent::{ProviderCaps, ReasoningReplay, ToolComposition, ToolDescriptor};
 use session::{
-    ContextLimits, ContextView, ThinkingRead, TurnState,
+    ContextView, ThinkingRead, TurnState,
     re_exports::{BlobDigest, ContextRootId, TurnId},
 };
 
 use crate::ContextReads;
 
 use super::{
-    BlobTexts, ContextBudget, ContextInput, ContextUsage, ParentEnd, RequestModel, Scope,
-    SummaryHold, TrimmedView, latest_sample, measure, no_current_turn,
+    BlobTexts, ContextBudget, ContextInput, ContextUsage, ParentEnd, RequestModel, SummaryHold,
+    latest_sample, measure, no_current_turn,
 };
 
 mod blobs;
@@ -66,7 +66,7 @@ pub struct MeasuredContext {
 /// # Errors
 ///
 /// [`ErrorKind::Port`] when a read failed, [`ErrorKind::CorruptView`] for an unusable stored
-/// value and [`ErrorKind::Agent`] when the current turn alone is over the request bound.
+/// value.
 ///
 /// # Cancellation
 ///
@@ -77,11 +77,11 @@ pub async fn measure_next(
     model: &RequestModel,
 ) -> Result<MeasuredContext, Error> {
     let loaded = ContextLoader::default()
-        .load(reads, setup, Some(model), Scope::Request)
+        .load(reads, setup, Some(model))
         .await?;
     Ok(MeasuredContext {
         usage: measure(&loaded.input(setup))?,
-        root: loaded.view.view.root.as_ref().map(|root| root.id),
+        root: loaded.view.root.as_ref().map(|root| root.id),
     })
 }
 
@@ -95,7 +95,7 @@ pub(crate) struct ContextLoader {
 
 /// Everything one request is assembled from besides its setup.
 pub(crate) struct LoadedContext {
-    pub(super) view: TrimmedView,
+    pub(super) view: ContextView,
     pub(super) blob_texts: BlobTexts,
     parents: BTreeMap<TurnId, ParentEnd>,
     model: RequestModel,
@@ -121,47 +121,32 @@ impl LoadedContext {
 }
 
 impl ContextLoader {
-    /// Reads as much of the branch as `scope` says, for a request to `model`; `None` takes the
-    /// model of its last turn.
+    /// Reads the branch from its root on, for a request to `model`; `None` takes the model of its
+    /// last turn.
     pub(crate) async fn load(
         &mut self,
         reads: &dyn ContextReads,
         setup: &RequestSetup,
         model: Option<&RequestModel>,
-        scope: Scope,
     ) -> Result<LoadedContext, Error> {
-        let limits = ContextLimits {
-            max_bytes: match scope {
-                Scope::Request => setup.budget.max_bytes(),
-                Scope::Everything => u64::MAX,
-            },
-            thinking: match setup.caps.reasoning_replay {
-                ReasoningReplay::Required => ThinkingRead::Keep,
-                ReasoningReplay::NotRequired => ThinkingRead::Skip,
-            },
+        let thinking = match setup.caps.reasoning_replay {
+            ReasoningReplay::Required => ThinkingRead::Keep,
+            ReasoningReplay::NotRequired => ThinkingRead::Skip,
         };
-        let mut view = TrimmedView::from(reads.read_context(limits).await?);
-        let last = view.view.turns.last().map(|turn| &turn.turn);
+        let view = reads.read_context(thinking).await?;
+        let last = view.turns.last().map(|turn| &turn.turn);
         let model = match (model, last) {
             (Some(model), _) => model.clone(),
             (None, Some(turn)) => RequestModel::from(turn),
             (None, None) => return Err(no_current_turn()),
         };
-        let hold = last.map_or(SummaryHold::None, |turn| turn.exit.into());
-        let budget = latest_sample(&view.view, &model)
+        let hold = SummaryHold::of(&view, &model, &setup.budget);
+        let budget = latest_sample(&view, &model)
             .map_or(setup.budget, |sample| setup.budget.with_sample(sample));
         let blob_texts = self
-            .blob_texts(
-                reads,
-                &mut view,
-                match scope {
-                    Scope::Request => Some(budget.effective_bytes()),
-                    Scope::Everything => None,
-                },
-                setup.caps.replay_format,
-            )
+            .blob_texts(reads, &view, setup.caps.replay_format)
             .await?;
-        let parents = self.parent_ends(reads, &view.view).await?;
+        let parents = self.parent_ends(reads, &view).await?;
         Ok(LoadedContext {
             view,
             blob_texts,

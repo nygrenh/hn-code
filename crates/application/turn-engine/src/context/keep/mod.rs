@@ -59,7 +59,7 @@ pub(super) fn share(amount: u64, per: u64, of: u64) -> u64 {
 
 /// Which of the newest steps stay.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum KeepSteps {
+pub enum KeepSteps {
     /// As many as their share holds: the summary makes room while the work goes on.
     Share,
     /// The latest alone: the user asked to summarise what was said.

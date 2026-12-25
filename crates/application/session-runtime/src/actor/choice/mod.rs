@@ -6,16 +6,17 @@ use std::time::Duration;
 
 use session::{
     ChoiceEnd, ChoiceNeed, ChoiceQuestion, ChoiceResolution, ChoiceSize, ConflictCurrent,
-    IdempotencyOutcome, IdempotencyRecord, ModelChoice, SummaryChoices, SummaryWriter,
+    IdempotencyOutcome, IdempotencyRecord, ModelChoice, SummaryChoices, SummaryWriter, TurnTree,
     choice_digest,
-    re_exports::{Attribution, ItemId, SummaryChoiceId},
+    re_exports::{Attribution, ContextRootId, ItemId, SummaryChoiceId, TurnId},
 };
 use tokio::time::timeout;
+use turn_engine::SummaryOrder;
 use work_queue::{ItemPayload, Lane, TurnPayload, WorkItem};
 
 use crate::{
-    ModelResolver, NamedModel, ResolvedModel, RespondSummaryChoiceRequest, RuntimeEntity,
-    SummaryChoiceResponded, context_usage::OpenQuestion,
+    ChoiceWork, ModelResolver, NamedModel, ResolvedModel, RespondSummaryChoiceRequest,
+    RuntimeEntity, SummaryChoiceResponded, context_usage::OpenQuestion,
 };
 
 use super::{SessionActor, now, turn::Admission, work::Seen};
@@ -28,11 +29,20 @@ pub(super) struct WriterQuestion {
     /// The question without the new model; `None` before any model read this line.
     old: Option<OldReader>,
     choices: SummaryChoices,
+    tree: TurnTree,
+}
+
+/// The conversation a question is about.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct QuestionPlace {
+    /// Its last turn.
+    pub(super) leaf: TurnId,
+    /// The root it is read from.
+    pub(super) root: Option<ContextRootId>,
 }
 
 struct OldReader {
-    leaf: session::re_exports::TurnId,
-    base_root: Option<session::re_exports::ContextRootId>,
+    place: QuestionPlace,
     model: ModelChoice,
 }
 
@@ -49,6 +59,22 @@ pub(super) enum WriterDecision {
 }
 
 impl WriterQuestion {
+    /// The conversation, when another model than `new` read it last.
+    pub(super) fn switched_to(&self, new: &ModelChoice) -> Option<QuestionPlace> {
+        self.switched(new).map(|old| old.place)
+    }
+
+    /// Whether `new` refused the conversation for its size before.
+    pub(super) fn was_refused(&self, place: QuestionPlace, new: &ModelChoice) -> bool {
+        self.tree.was_refused(place.leaf, place.root, new)
+    }
+
+    fn switched(&self, new: &ModelChoice) -> Option<&OldReader> {
+        self.old
+            .as_ref()
+            .filter(|old| old.model.profile_id != new.profile_id || old.model.model != new.model)
+    }
+
     /// Decides for the switch to `new`, which the conversation exceeds by `size`.
     ///
     /// An answer for a model that cannot be used any more counts as none.
@@ -59,19 +85,16 @@ impl WriterQuestion {
         models: &dyn ModelResolver,
         deadline: Duration,
     ) -> Result<WriterDecision, Error> {
-        let switched = |old: &&OldReader| {
-            old.model.profile_id != new.profile_id || old.model.model != new.model
-        };
-        let Some(old) = self.old.as_ref().filter(switched) else {
+        let Some(old) = self.switched(new) else {
             return Ok(WriterDecision::New(None));
         };
         let question = ChoiceQuestion {
-            leaf: old.leaf,
-            base_root: old.base_root,
+            leaf: old.place.leaf,
+            base_root: old.place.root,
             old: old.model.clone(),
             new: new.clone(),
         };
-        match self.choices.answer(&question) {
+        match self.choices.answer(&question, &self.tree) {
             Some((choice, SummaryWriter::New)) => return Ok(WriterDecision::New(Some(choice))),
             Some((choice, SummaryWriter::Old)) => {
                 let named = timeout(deadline, models.resolve_named(&old.model))
@@ -96,22 +119,24 @@ impl WriterQuestion {
 }
 
 impl SessionActor {
-    /// Copies what decides who writes a summary for `item`, the head of the turn lane.
-    pub(super) fn writer_question(&self, item: &WorkItem) -> WriterQuestion {
+    /// Copies what decides who writes a summary of the conversation at `place` for `item`, the
+    /// head of the turn lane.
+    pub(super) fn writer_question(
+        &self,
+        item: &WorkItem,
+        place: Option<QuestionPlace>,
+    ) -> WriterQuestion {
         let state = self.session.state();
-        let tree = state.tree();
-        let old = tree.active_leaf().and_then(|leaf| {
-            Some(OldReader {
-                leaf,
-                base_root: tree.turn(leaf)?.exit.root,
-                model: tree.last_reader(leaf)?,
-            })
+        let old = place.and_then(|place| {
+            let model = state.tree().last_reader(place.leaf)?;
+            Some(OldReader { place, model })
         });
         WriterQuestion {
             item: item.id(),
             person: item.submitted().by.is_person(),
             old,
             choices: state.choices().clone(),
+            tree: state.tree().clone(),
         }
     }
 
@@ -195,13 +220,16 @@ impl SessionActor {
         let state = self.session.state();
         let record = state.choices().get(choice).ok_or_else(no_such_choice)?;
         let item = self.session.queue().item(record.item_id);
-        let focus = item.and_then(|item| match item.payload() {
-            ItemPayload::Turn(TurnPayload::Summarise { focus }) => focus.clone(),
-            _ => None,
-        });
+        let (work, order) = match item.map(WorkItem::payload) {
+            Some(ItemPayload::Turn(TurnPayload::Summarise { focus })) => {
+                (ChoiceWork::Summary, SummaryOrder::command(focus.clone()))
+            }
+            _ => (ChoiceWork::Message, SummaryOrder::room()),
+        };
         Ok(OpenQuestion {
             record: record.clone(),
-            focus,
+            work,
+            order,
             meter: self.usage.meter(),
         })
     }

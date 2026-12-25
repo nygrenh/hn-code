@@ -1075,6 +1075,7 @@ fn a_question_names_models_that_fit() {
     rejects(&old, "model", TooLong);
     let gone = SummaryChoiceInfo {
         state: SummaryChoiceStateW::Open {
+            work: ChoiceWorkCode::MESSAGE,
             old: WriterOutlookW::Unusable {
                 reason: ModelUnusableCode::OTHER_MODEL,
                 model: Some(String::new()),

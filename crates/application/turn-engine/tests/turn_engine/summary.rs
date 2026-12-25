@@ -57,9 +57,7 @@ fn work(turn: TurnId, message: &str, rounds: u32, each: usize) -> BranchTurn {
 }
 
 fn windowed(window: u64) -> ContextBudget {
-    ContextBudget::new(window * 3)
-        .with_max_input_tokens(window - window / 8)
-        .with_window(window, WindowSource::User)
+    ContextBudget::of_window(window, WindowSource::User, window - window / 8)
 }
 
 struct Setting {
@@ -108,8 +106,8 @@ impl Setting {
             .clone()
             .unwrap_or_else(|| RequestModel::from(&turn_record(TURN)));
         let order = SummaryOrder {
-            focus: self.focus.clone(),
             reader: self.reader,
+            ..SummaryOrder::command(self.focus.clone())
         };
         plan_summary(&self.port, self.setup(), &model, order)
             .await
@@ -324,7 +322,7 @@ async fn only_what_a_person_wrote_stays_word_for_word() {
             .collect();
         // What the next model reads under the heading for the user's words.
         let mut next = Assembly::of(vec![user_turn(TURN, "now")]);
-        next.view.view.root = Some(root(written.anchor, shown));
+        next.view.root = Some(root(written.anchor, shown));
         let ChatMessage::User { text } = &next.messages()[0] else {
             panic!("the root opens the request");
         };
@@ -470,9 +468,7 @@ async fn a_large_newest_step_is_left_out_of_the_request() {
     let mut turn = work(FIRST, "tidy up", 4, 3_000);
     turn.blocks[3] = block(FIRST, 4, 0, TEXT, &"y".repeat(10_500));
     let mut setting = Setting::new(vec![turn], vec![text_round(GOOD)]);
-    setting.budget = ContextBudget::new(24_576)
-        .with_max_input_tokens(7_168)
-        .with_window(8_192, WindowSource::User);
+    setting.budget = windowed(8_192);
     let written = setting.write().await.expect("a summary");
     assert_eq!(written.method, SummaryMethod::ToAnchor);
     assert_eq!(written.anchor, round(FIRST, 3));
@@ -508,6 +504,7 @@ async fn a_request_refused_for_its_size_is_made_smaller() {
     let mut turn = work(FIRST, "tidy up", 4, 3_000);
     turn.turn.state = TurnState::Failed;
     turn.turn.failure_class = Some(FailureClass::ContextTooLarge);
+    turn.rounds.push(refused_round(4, 12_000));
     let mut refused = three(vec![text_round(GOOD)]);
     refused.port.edit(|state| state.older = vec![turn]);
     let written = refused.write().await.expect("a summary");
@@ -520,7 +517,7 @@ async fn a_request_refused_for_its_size_is_made_smaller() {
 }
 
 #[tokio::test]
-async fn a_conversation_over_the_window_is_read_in_parts_with_what_requests_leave_out() {
+async fn a_conversation_over_the_window_is_read_in_parts() {
     let long = "é".repeat(6_000);
     let digest = BlobDigest::of(long.as_bytes());
     let mut first = work(FIRST, "tidy up", 6, 6_000);
@@ -549,7 +546,7 @@ async fn a_conversation_over_the_window_is_read_in_parts_with_what_requests_leav
         .edit(|state| state.blobs = vec![(digest, long.clone().into_bytes())]);
     setting.budget = windowed(16_384);
     let draft = setting.draft().await;
-    let size = draft.overflow().expect("requests leave the first turn out");
+    let size = draft.overflow().expect("no request holds it");
     assert_eq!(size.evidence, ChoiceEvidence::Estimated);
     assert_eq!(size.conversation_tokens, draft.tokens_before());
     let forecast = draft.forecast().expect("a forecast");
@@ -618,6 +615,7 @@ async fn a_refusal_for_size_counts_only_for_the_model_that_refused() {
     let mut refused = work(SECOND, "go on", 1, 3_000);
     refused.turn.state = TurnState::Failed;
     refused.turn.failure_class = Some(FailureClass::ContextTooLarge);
+    refused.rounds.push(refused_round(1, 15_000));
     let later = work(TURN, "and on", 2, 3_000);
     let first = work(FIRST, "tidy up", 4, 3_000);
     for turns in [
@@ -652,7 +650,10 @@ async fn what_stays_is_sized_for_the_model_that_reads_on() {
     let own = setting.write().await.expect("a summary");
     assert_eq!(own.kept, [kept(FIRST)]);
 
-    setting.reader = SummaryReader::Other { input_limit };
+    setting.reader = SummaryReader::Other {
+        input_limit,
+        refused: false,
+    };
     setting.provider = FakeProvider::new(vec![text_round(GOOD)]);
     let draft = setting.draft().await;
     assert_eq!(draft.overflow(), None, "the writer reads it whole");
@@ -666,6 +667,7 @@ async fn what_stays_is_sized_for_the_model_that_reads_on() {
     setting.budget = windowed(input_limit);
     setting.reader = SummaryReader::Other {
         input_limit: 1_000_000,
+        refused: false,
     };
     let small = setting.draft().await;
     setting.reader = SummaryReader::Writer;

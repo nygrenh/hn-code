@@ -16,7 +16,6 @@ pub(super) fn view<'a>(app: &'a App, l: Ctx) -> Option<Element<'a, Message>> {
     let (usage, freshness) = view.context_usage()?;
     let summary = client_present::context_usage(usage, freshness);
     let tone = match usage.level {
-        _ if usage.reads_from.is_some() => Tone::Warning,
         _ if summary.mark.is_none() => Tone::Neutral,
         UsageLevel::Near | UsageLevel::Due => Tone::Warning,
         UsageLevel::Full => Tone::Danger,

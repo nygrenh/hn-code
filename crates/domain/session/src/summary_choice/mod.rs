@@ -7,7 +7,7 @@ use event_records::EventSeq;
 use id_base::{ContextRootId, ItemId, SummaryChoiceId, TurnId};
 use work_queue::Actor;
 
-use crate::ModelChoice;
+use crate::{ModelChoice, TurnTree};
 
 text_enum!(
     /// `summary_choices.evidence`: how it is known that the conversation does not fit.
@@ -143,14 +143,28 @@ impl SummaryChoices {
         self.get(self.pending?)
     }
 
-    /// Returns the answer that holds for `question`: the newest question of its leaf decides.
-    pub fn answer(&self, question: &ChoiceQuestion) -> Option<(SummaryChoiceId, SummaryWriter)> {
+    /// Returns the answer that holds for `question`. The newest question on its way through
+    /// `tree` decides, also when turns that no model answered came after it.
+    pub fn answer(
+        &self,
+        question: &ChoiceQuestion,
+        tree: &TurnTree,
+    ) -> Option<(SummaryChoiceId, SummaryWriter)> {
+        let same = |asked: &ChoiceQuestion| {
+            let ChoiceQuestion {
+                leaf: _,
+                base_root,
+                old,
+                new,
+            } = asked;
+            (base_root, old, new) == (&question.base_root, &question.old, &question.new)
+        };
         let newest = self
             .records
             .values()
-            .filter(|record| record.question.leaf == question.leaf)
+            .filter(|record| tree.is_ancestor(record.question.leaf, question.leaf))
             .max_by_key(|record| record.asked_seq)
-            .filter(|record| record.question == *question)?;
+            .filter(|record| same(&record.question))?;
         newest
             .usable_answer()
             .map(|writer| (newest.choice_id, writer))

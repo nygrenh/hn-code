@@ -4,9 +4,7 @@ use std::num::NonZeroU32;
 
 use agent::ChatMessage;
 use event_records::AttachmentRef;
-use hn_code_turn_engine::{
-    ContextBudget, ErrorKind, Outcome, ParentEnd, TokenBasis, TurnConfig, measure,
-};
+use hn_code_turn_engine::{ErrorKind, Outcome, ParentEnd, TokenBasis, TurnConfig, measure};
 use runtime_base::CancellationToken;
 use session::{
     Anchor, BranchTurn, KeptText, MessageOrigin, PlanText, RootText, RootView, TurnState,
@@ -62,7 +60,7 @@ fn summary_block(body: &str) -> String {
 
 fn with_root(root: RootView, turns: Vec<BranchTurn>) -> Assembly {
     let mut assembly = Assembly::of(turns);
-    assembly.view.view.root = Some(root);
+    assembly.view.root = Some(root);
     assembly
 }
 
@@ -165,27 +163,6 @@ fn a_turn_covered_in_part_starts_with_the_root_and_its_next_step() {
     assert_eq!(user(&messages, 0), expected.join("\n\n"));
     assert!(matches!(&messages[1], ChatMessage::Assistant { .. }));
     assert!(user(&messages, 2).contains("the previous turn failed"));
-}
-
-#[test]
-fn trimming_counts_the_root_and_never_drops_it() {
-    let turns = vec![
-        user_turn(PARENT, &"a".repeat(100)),
-        user_turn(TURN, "the newest message"),
-    ];
-    let mut assembly = with_root(summary(text("so far")), turns);
-    let all = assembly.assemble(1).expect("assembles");
-    assert_eq!((all.turns, all.trimmed), (2, false));
-    let bytes = all.request.input_bytes() as u64;
-    for (budget, turns) in [(bytes, 2), (bytes - 1, 1), (1, 1)] {
-        assembly.budget = ContextBudget::new(budget);
-        let context = assembly.assemble(1).expect("assembles");
-        assert_eq!((context.turns, context.trimmed), (turns, turns == 1));
-        let usage = measure(&assembly.input()).expect("measures");
-        assert_eq!(usage.reads_from, (turns == 1).then_some(TURN));
-        let first = user(context.request.messages(), 0);
-        assert!(first.starts_with(NOTE), "{first}");
-    }
 }
 
 #[test]
@@ -302,28 +279,10 @@ fn a_root_inside_a_turn_joins_only_what_the_user_wrote() {
     plain.blocks.clear();
     let call = tool_record(TURN, 2, 0, id, Some(session::re_exports::ToolStatus::Ok));
     plain.tool_calls.push(call);
-    anchored.view.view.turns = vec![plain];
+    anchored.view.turns = vec![plain];
     anchored.caps.reasoning_replay = agent::ReasoningReplay::Required;
     anchored.caps.replay_format = Some(agent::ReplayFormat::OpenRouterReasoningDetailsV1);
     let sent = anchored.messages();
     assert_eq!((sent.len(), user(&sent, 0)), (2, head.as_str()));
     assert!(user(&sent, 1).starts_with("[Note from the system: the tool calls you made here"));
-}
-
-#[test]
-fn a_turn_that_was_too_large_counts_again_after_a_summary() {
-    let mut failed = user_turn(PARENT, "huge");
-    failed.turn.state = TurnState::Failed;
-    failed.turn.failure_class = Some(FailureClass::ContextTooLarge);
-    let turns = vec![failed, user_turn(TURN, "now")];
-    let sent = with_root(summary(text("Goal: tidy.")), turns.clone()).messages();
-    assert!(
-        user(&sent, 0).ends_with("huge"),
-        "the root was made after it failed"
-    );
-    let sent = Assembly::of(turns).messages();
-    assert!(
-        user(&sent, 0).starts_with(LEFT_OUT),
-        "without it nothing changed"
-    );
 }

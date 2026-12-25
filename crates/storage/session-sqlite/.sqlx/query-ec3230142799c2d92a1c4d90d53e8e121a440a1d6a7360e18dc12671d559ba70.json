@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,\n                profile_id, provider_kind, model, mode, entry_root_id, entry_hold, exit_root_id,\n                exit_hold, plan_id, failure_class, ending_effects, rounds,\n                usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,\n                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,\n                b.size AS \"manifest_size?\", turns.manifest_media_type AS \"manifest_media_type?\",\n                seen_files, seen_media_type, seen_lost, s.size AS \"seen_size?\"\n         FROM turns LEFT JOIN blobs b ON b.digest = turns.store_manifest\n           LEFT JOIN blobs s ON s.digest = turns.seen_files WHERE turn_id = ?1",
+  "query": "SELECT turn_id, item_id, parent_turn_id, supersedes_turn_id, origin, depth, state,\n                profile_id, provider_kind, model, mode, entry_root_id, entry_hold, exit_root_id,\n                exit_hold, plan_id, failure_class, ending_effects, rounds,\n                EXISTS (SELECT 1 FROM model_calls c WHERE c.turn_id = turns.turn_id AND c.status = 'ok')\n                  AS \"answered!: bool\",\n                usage_input, usage_output, usage_reasoning, usage_cache_read, usage_cache_write,\n                usage_cost, usage_upstream_cost, active_ms, started_seq, finished_seq, started_at, finished_at, store_manifest,\n                b.size AS \"manifest_size?\", turns.manifest_media_type AS \"manifest_media_type?\",\n                seen_files, seen_media_type, seen_lost, s.size AS \"seen_size?\"\n         FROM turns LEFT JOIN blobs b ON b.digest = turns.store_manifest\n           LEFT JOIN blobs s ON s.digest = turns.seen_files WHERE turn_id = ?1",
   "describe": {
     "columns": [
       {
@@ -213,8 +213,14 @@
         }
       },
       {
-        "name": "usage_input",
+        "name": "answered!: bool",
         "ordinal": 19,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "usage_input",
+        "ordinal": 20,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -225,7 +231,7 @@
       },
       {
         "name": "usage_output",
-        "ordinal": 20,
+        "ordinal": 21,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -236,7 +242,7 @@
       },
       {
         "name": "usage_reasoning",
-        "ordinal": 21,
+        "ordinal": 22,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -247,7 +253,7 @@
       },
       {
         "name": "usage_cache_read",
-        "ordinal": 22,
+        "ordinal": 23,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -258,7 +264,7 @@
       },
       {
         "name": "usage_cache_write",
-        "ordinal": 23,
+        "ordinal": 24,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -269,7 +275,7 @@
       },
       {
         "name": "usage_cost",
-        "ordinal": 24,
+        "ordinal": 25,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -280,7 +286,7 @@
       },
       {
         "name": "usage_upstream_cost",
-        "ordinal": 25,
+        "ordinal": 26,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -291,7 +297,7 @@
       },
       {
         "name": "active_ms",
-        "ordinal": 26,
+        "ordinal": 27,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -302,7 +308,7 @@
       },
       {
         "name": "started_seq",
-        "ordinal": 27,
+        "ordinal": 28,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -313,7 +319,7 @@
       },
       {
         "name": "finished_seq",
-        "ordinal": 28,
+        "ordinal": 29,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -324,7 +330,7 @@
       },
       {
         "name": "started_at",
-        "ordinal": 29,
+        "ordinal": 30,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -335,7 +341,7 @@
       },
       {
         "name": "finished_at",
-        "ordinal": 30,
+        "ordinal": 31,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -346,7 +352,7 @@
       },
       {
         "name": "store_manifest",
-        "ordinal": 31,
+        "ordinal": 32,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -357,7 +363,7 @@
       },
       {
         "name": "manifest_size?",
-        "ordinal": 32,
+        "ordinal": 33,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -368,7 +374,7 @@
       },
       {
         "name": "manifest_media_type?",
-        "ordinal": 33,
+        "ordinal": 34,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -379,7 +385,7 @@
       },
       {
         "name": "seen_files",
-        "ordinal": 34,
+        "ordinal": 35,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -390,7 +396,7 @@
       },
       {
         "name": "seen_media_type",
-        "ordinal": 35,
+        "ordinal": 36,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -401,7 +407,7 @@
       },
       {
         "name": "seen_lost",
-        "ordinal": 36,
+        "ordinal": 37,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -412,7 +418,7 @@
       },
       {
         "name": "seen_size?",
-        "ordinal": 37,
+        "ordinal": 38,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -450,6 +456,7 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       true,
@@ -466,5 +473,5 @@
       true
     ]
   },
-  "hash": "3d01c08653a72b70a9da197a0531a3bf64489a922ea3a186a09c6d05a401627c"
+  "hash": "ec3230142799c2d92a1c4d90d53e8e121a440a1d6a7360e18dc12671d559ba70"
 }

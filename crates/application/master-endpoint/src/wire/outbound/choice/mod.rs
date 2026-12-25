@@ -5,16 +5,18 @@
 )]
 use crate::prelude::*;
 
-use master_runtime::{SummaryChoiceReadout, WriterReadout};
+use master_runtime::{SummaryChoiceReadout, SummaryCost, WriterReadout};
 use protocol::{
-    ChoiceEvidenceCode, ChoiceModelW, ModelUnusableCode, PreconditionCurrent, SummaryChoiceInfo,
-    SummaryChoiceStateW, SummaryForecastW, SummaryMethodCode, SummaryWriterCode,
-    WithdrawnReasonCode, WriterOutlookW,
+    ChoiceEvidenceCode, ChoiceModelW, ChoiceWorkCode, ModelUnusableCode, PreconditionCurrent,
+    SummaryChoiceInfo, SummaryChoiceStateW, SummaryCostW, SummaryForecastW, SummaryMethodCode,
+    SummaryWriterCode, WithdrawnReasonCode, WriterOutlookW,
 };
 use session::{
     ChoiceEnd, ChoiceEvidence, ModelChoice, SummaryMethod, SummaryWriter, WithdrawnReason,
 };
-use session_runtime::{ChoiceState, ModelUnusable, SummaryChoiceResponded, WriterOutlook};
+use session_runtime::{
+    ChoiceState, ChoiceWork, ModelUnusable, SummaryChoiceResponded, WriterOutlook,
+};
 use work_queue::Actor;
 
 use super::{queue_actor, replayed};
@@ -79,7 +81,11 @@ fn outlook(readout: WriterReadout) -> WriterOutlookW {
                 requests: forecast.requests,
                 input_tokens: forecast.input_tokens,
                 output_tokens: forecast.output_tokens,
-                max_cost_pico_usd: readout.max_cost.map(|cost| cost.as_pico()),
+                cost: match readout.cost {
+                    SummaryCost::Unknown => SummaryCostW::Unknown,
+                    SummaryCost::NoCharge => SummaryCostW::NoCharge,
+                    SummaryCost::UpTo(cost) => SummaryCostW::UpTo(cost.as_pico()),
+                },
             },
         },
         WriterOutlook::TooLong { server } => WriterOutlookW::TooLong { server },
@@ -102,6 +108,10 @@ pub(crate) fn summary_choice_info(readout: SummaryChoiceReadout) -> SummaryChoic
     let SummaryChoiceReadout { record, state } = readout;
     let state = match state {
         ChoiceState::Open(writers) => SummaryChoiceStateW::Open {
+            work: match writers.work {
+                ChoiceWork::Message => ChoiceWorkCode::MESSAGE,
+                ChoiceWork::Summary => ChoiceWorkCode::SUMMARY,
+            },
             old: outlook(writers.old),
             new: outlook(writers.new),
         },

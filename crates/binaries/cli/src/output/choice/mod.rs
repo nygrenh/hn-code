@@ -5,10 +5,10 @@
 )]
 use crate::prelude::*;
 
-use client_present::{ChoiceCard, ChoiceStep, choice_ask, choice_unsent};
+use client_present::{ChoiceCard, ChoiceStep, choice_ask};
 use client_state::view::{
     ChoiceEnd, ChoiceModelView, ChoiceQuestion, ChoiceStanding, ModelUnusable, SummaryChoiceView,
-    WriterOutlook,
+    SummaryCost, WriterOutlook,
 };
 use serde_json::{Value, json};
 
@@ -27,7 +27,7 @@ pub(crate) fn choice_text(card: &ChoiceCard, other: Option<&str>) -> Vec<String>
             lines.push(format!("- {}", answer.label));
             lines.extend(answer.lines.iter().map(|line| format!("  {line}")));
         }
-        lines.push(choice_unsent().to_owned());
+        lines.push(card.unsent().to_owned());
     }
     lines.extend(card.state(other));
     if let Some(problem) = &card.problem {
@@ -42,7 +42,7 @@ pub(crate) fn choice_text(card: &ChoiceCard, other: Option<&str>) -> Vec<String>
 /// A question as it was read, and what each answer means while it waits.
 pub(crate) fn summary_choice(read: &SummaryChoiceView) -> Value {
     match &read.standing {
-        ChoiceStanding::Open { old, new } => record(&read.question, None, Some((old, new))),
+        ChoiceStanding::Open { old, new, .. } => record(&read.question, None, Some((old, new))),
         ChoiceStanding::Closed(end) => record(&read.question, Some(*end), None),
     }
 }
@@ -108,7 +108,15 @@ fn outlook(outlook: &WriterOutlook) -> Value {
             "requests": forecast.requests,
             "input_tokens": forecast.input_tokens,
             "output_tokens": forecast.output_tokens,
-            "max_cost_usd": forecast.max_cost.map(usd),
+            "charge": match forecast.cost {
+                SummaryCost::Unknown => "unknown",
+                SummaryCost::NoCharge => "none",
+                SummaryCost::UpTo(_) => "up_to",
+            },
+            "max_cost_usd": match forecast.cost {
+                SummaryCost::UpTo(cost) => Some(usd(cost)),
+                SummaryCost::Unknown | SummaryCost::NoCharge => None,
+            },
         }),
         WriterOutlook::TooLong { server } => json!({
             "usable": false,

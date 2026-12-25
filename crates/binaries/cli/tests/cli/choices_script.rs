@@ -6,12 +6,12 @@ use event_records::{
     SummaryChoiceResolved,
 };
 use protocol::{
-    Archived, Availability, ChoiceEvidenceCode, ChoiceModelW, ClientBody, Corr, ItemKind,
-    ItemState, ItemStateW, Kind, Live, ModelUnusableCode, PreconditionCurrent, Replayed,
+    Archived, Availability, ChoiceEvidenceCode, ChoiceModelW, ChoiceWorkCode, ClientBody, Corr,
+    ItemKind, ItemState, ItemStateW, Kind, Live, ModelUnusableCode, PreconditionCurrent, Replayed,
     ServerBody, SessionEvents, SessionFlags, SessionStatus, SessionStatusPush, SubHead, SubId,
     Subscribed, SummariseItem, SummaryChoiceInfo, SummaryChoiceResponded, SummaryChoiceStateW,
-    SummaryForecastW, SummaryMethodCode, SummaryWriterCode, WireActor, WireError, WorkItemDetail,
-    WorkItemPayload, WriterOutlookW,
+    SummaryCostW, SummaryForecastW, SummaryMethodCode, SummaryWriterCode, WireActor, WireError,
+    WorkItemDetail, WorkItemPayload, WriterOutlookW,
 };
 
 use crate::fake::{Commit, Reply, Shared};
@@ -70,7 +70,7 @@ fn info(stage: Stage) -> SummaryChoiceInfo {
             requests,
             input_tokens: 210_000,
             output_tokens: 4_000,
-            max_cost_pico_usd: cost,
+            cost,
         },
     };
     let state = match stage {
@@ -79,20 +79,21 @@ fn info(stage: Stage) -> SummaryChoiceInfo {
             by: WireActor::Device(WINNER),
         },
         Stage::Waiting | Stage::KeyMissing | Stage::Raced => SummaryChoiceStateW::Open {
+            work: ChoiceWorkCode::MESSAGE,
             old: if stage == Stage::KeyMissing {
                 WriterOutlookW::Unusable {
                     reason: ModelUnusableCode::SECRET_MISSING,
                     model: None,
                 }
             } else {
-                let cost = Some(630_000_000_000);
+                let cost = SummaryCostW::UpTo(630_000_000_000);
                 ready("https://openrouter.ai", SummaryMethodCode::WHOLE, 1, cost)
             },
             new: ready(
                 "http://localhost:8080",
                 SummaryMethodCode::TRANSCRIPT,
                 9,
-                None,
+                SummaryCostW::NoCharge,
             ),
         },
     };

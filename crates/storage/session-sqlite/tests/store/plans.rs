@@ -14,7 +14,7 @@ use work_queue::{
 
 use crate::{
     rebuild::assert_rebuild_matches,
-    roots::WHOLE,
+    roots::{KEEP, WHOLE},
     support::{Fixture, assert_corrupt, at, turn_payload},
 };
 
@@ -287,7 +287,7 @@ async fn a_plan_row_that_vanished_is_corrupt() {
         .await
         .unwrap();
     assert_corrupt(
-        fixture.db.read_context(turn, WHOLE).await,
+        fixture.db.read_context(turn, WHOLE, KEEP).await,
         SessionEntity::Plan,
     );
 }

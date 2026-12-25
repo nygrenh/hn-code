@@ -27,6 +27,7 @@ impl SessionActor {
                 | TurnFact::ToolCallRequested { .. }
                 | TurnFact::ApprovalRequested { .. }
                 | TurnFact::ToolCallStarted { .. }
+                | TurnFact::SummaryStarted(_)
         );
         if begins && self.cut_off() {
             return Err(session_runtime_err!(Unavailable, "the turn is ending"));

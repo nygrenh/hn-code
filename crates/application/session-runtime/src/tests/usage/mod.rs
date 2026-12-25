@@ -28,7 +28,7 @@ async fn harness(rounds: Vec<Vec<super::fixtures::Step>>) -> Harness {
     let config = config(|parts| parts.usage_interval = Duration::from_millis(20));
     let mut harness = Harness::new(rounds, config).await;
     let models = Arc::get_mut(&mut harness.models).expect("no other user");
-    models.budget = ContextBudget::new(1 << 20).with_window(WINDOW, WindowSource::User);
+    models.budget = ContextBudget::of_window(WINDOW, WindowSource::User, WINDOW);
     harness
 }
 

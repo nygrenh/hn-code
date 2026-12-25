@@ -5,10 +5,10 @@ use std::num::NonZeroU16;
 use event_records::{self as records, BoundedText, Content, RecoveryReason, Usage};
 use hn_code_session::{
     Anchor, AutoHold, CompletionPath, ContextRootSelected, ContextStart, ContextSummaryFailed,
-    ContextSummaryStarted, Error, ErrorKind, ErrorReason, FailedSummary, KeptMessage, OpenSummary,
-    PlannedCommit, RecoveryInput, RootPlace, RootSeed, SessionStatus, StopOrigin, SummaryCause,
-    SummaryClaim, SummaryEnd, SummaryFailure, SummaryMethod, SummaryRun, ValidationRule as Rule,
-    WrittenSummary,
+    ContextSummaryStarted, Error, ErrorKind, ErrorReason, FailedSummary, IdSource, KeptMessage,
+    OpenSummary, PlannedCommit, RecoveryInput, RootPlace, RootSeed, SessionStatus, StopOrigin,
+    SummaryCause, SummaryClaim, SummaryEnd, SummaryFailure, SummaryMethod, SummaryRun, TurnSummary,
+    ValidationRule as Rule, WrittenSummary,
     re_exports::{
         ContextRootId, EventKind, FailureClass, FailureMessage, InterruptReason, ItemId, Mode,
         PlanStart, StopScope, SummaryFocus, SummaryId, TurnId,
@@ -104,6 +104,33 @@ impl Harness {
         let now = self.now();
         self.session
             .finish_summary(item, result, stop, now, &mut self.ids)
+    }
+
+    fn try_start_turn_summary(&mut self, refused: bool) -> Result<PlannedCommit, Error> {
+        let summary = TurnSummary {
+            summary: self.ids.summary_id().unwrap(),
+            refused,
+            writer: model(),
+            choice: None,
+            prompt_version: NonZeroU16::MIN,
+            tokens_before: 90,
+            at: self.now(),
+        };
+        self.session.start_turn_summary(summary, &mut self.ids)
+    }
+
+    fn start_turn_summary(&mut self, refused: bool) -> OpenSummary {
+        let plan = self.try_start_turn_summary(refused).unwrap();
+        self.commit(plan);
+        self.session.state().open_summary().unwrap()
+    }
+
+    fn finish_turn_summary(
+        &mut self,
+        result: Result<WrittenSummary, FailedSummary>,
+    ) -> Result<PlannedCommit, Error> {
+        let now = self.now();
+        self.session.finish_turn_summary(result, now, &mut self.ids)
     }
 
     pub fn stop_item(&mut self, item: ItemId) -> StopOrigin {
@@ -513,6 +540,52 @@ fn work_that_is_not_covered_shows_its_plan_itself() {
     harness.run_rounds(work, 1);
     harness.complete(item, CompletionPath::Completed);
     assert_eq!(harness.carried(Anchor::Turn(planned)), None);
+}
+
+#[test]
+fn a_running_turn_summarises_before_its_next_round_and_goes_on() {
+    let mut harness = Harness::new();
+    let first = harness.turn_of(2);
+    let (item, turn) = harness.start_turn();
+    let open = harness.start_turn_summary(false);
+    assert_eq!((open.place, open.item_id), (before(turn, 1), item));
+    assert_consistent(&harness);
+    let plan = harness.finish_turn_summary(Ok(written(round(first, 1))));
+    harness.commit(plan.unwrap());
+    assert_consistent(&harness);
+    let opening = harness.in_effect(turn);
+    let started = harness.session.state().tree().turn(turn).unwrap().entry;
+    assert_eq!(
+        started,
+        start(opening, AutoHold::None),
+        "regenerating keeps it"
+    );
+    harness.run_rounds(turn, 2);
+    let open = harness.start_turn_summary(true);
+    assert_eq!(open.place, before(turn, 3));
+    let plan = harness.finish_turn_summary(Err(failed(SummaryFailure::NotSmaller)));
+    harness.commit(plan.unwrap());
+    assert_consistent(&harness);
+    assert_eq!(
+        harness.in_effect(turn),
+        opening,
+        "a failure changes nothing"
+    );
+    assert!(harness.session.state().running().is_some());
+    assert!(harness.session.state().open_summary().is_none());
+    let plan = harness.finish_turn_summary(Err(failed(SummaryFailure::Stopped)));
+    assert_eq!(rule_of(plan), Rule::SummaryNotRunning);
+}
+
+#[test]
+fn only_a_running_turn_between_rounds_starts_a_summary() {
+    let mut harness = Harness::new();
+    harness.turn_of(2);
+    let plan = harness.try_start_turn_summary(false);
+    assert_eq!(rule_of(plan), Rule::TurnNotRunning);
+    let (_, turn) = harness.start_turn();
+    harness.open_round(turn);
+    assert!(harness.try_start_turn_summary(false).is_err());
 }
 
 #[test]

@@ -3,18 +3,17 @@ use crate::prelude::*;
 
 use std::num::NonZeroU32;
 
-use agent::{ChatMessage, MAX_CHAT_REQUEST_BYTES};
+use agent::ChatMessage;
 use session::{Anchor, KeptMessage, re_exports::TurnId};
 
-use crate::{ContextReads, RequestSetup, SummaryReader};
+use crate::{RequestSetup, SummaryOrder, SummaryReader};
 
 use super::{
-    ContextBudget, ContextLoader, RequestModel, byte_count,
-    keep::{Keep, KeepSteps, TokenRate, summary_tokens},
-    load::LoadedContext,
-    parent, render,
+    ContextBudget, LoadedContext, byte_count,
+    keep::{Keep, TokenRate, summary_tokens},
+    render,
     root::{plan_text, summary_root_bytes},
-    select::{Scope, Selection, rendered_bytes, select},
+    select::{Selection, rendered_bytes, select},
     usage,
 };
 
@@ -31,60 +30,43 @@ pub(crate) struct SummarySource {
     pub(crate) anchor: Anchor,
     /// The newest turn.
     pub(crate) leaf: TurnId,
-    /// Estimated tokens of the next request, with everything that is left out today.
+    /// Estimated tokens of the next request.
     pub(crate) tokens: u64,
-    /// Whether one request of this model cannot hold it all.
-    pub(crate) trimmed: bool,
     /// Whether this model refused the conversation for its size.
     pub(crate) refused: bool,
 }
 
 impl SummarySource {
-    /// Reads the branch and decides what a summary covers; `None` when nothing new is there.
-    pub(crate) async fn load(
-        reads: &dyn ContextReads,
+    /// Decides what a summary of `loaded` covers; `None` when nothing new is there.
+    pub(crate) fn of(
+        loaded: LoadedContext,
         setup: &RequestSetup,
-        model: &RequestModel,
-        reader: SummaryReader,
+        order: &SummaryOrder,
     ) -> Result<Option<Self>, Error> {
-        let mut loader = ContextLoader::default();
-        let mut loaded = loader
-            .load(reads, setup, Some(model), Scope::Request)
-            .await?;
-        let mut selection = select(&loaded.input(setup), Scope::Request)?;
-        let trimmed = selection.trimmed;
-        if trimmed {
-            loaded = loader
-                .load(reads, setup, Some(model), Scope::Everything)
-                .await?;
-            selection = select(&loaded.input(setup), Scope::Everything)?;
-        }
-        let used = usage::measure(&loaded.input(setup), &selection).used;
-        let limit = loaded.budget.input_limit();
+        let input = loaded.input(setup);
+        let selection = select(&input)?;
+        let usage = usage::measure(&input, &selection);
+        let tokens = usage.used.tokens;
         let rate = TokenRate {
-            tokens: used.tokens,
+            tokens,
             bytes: selection.bytes(),
         };
-        let reader_limit = match reader {
-            SummaryReader::Writer => limit,
-            SummaryReader::Other { input_limit } => limit.min(input_limit),
+        // A model that refused exactly this conversation takes less than that.
+        let limited = |limit: u64, refused| match refused {
+            true => limit.min(tokens),
+            false => limit,
         };
-        let keep = Keep::of(&selection, KeepSteps::Latest, reader_limit, rate);
-        let view = &loaded.view.view;
-        let root = view.root.as_ref().map(|root| root.id);
-        let mut refusals = view
-            .turns
-            .iter()
-            .filter(|turn| parent::is_cutoff(turn, root))
-            .peekable();
-        let was_refused = refusals.peek().is_some();
-        let refused = refusals.any(|turn| RequestModel::from(&turn.turn) == *model);
-        // Requests leave out what any model refused, but another one may still read it.
-        let readable = was_refused
-            && !refused
-            && used.tokens <= limit
-            && selection.bytes() <= byte_count(MAX_CHAT_REQUEST_BYTES);
-        let Some(leaf) = view.turns.last() else {
+        let limit = limited(usage.input_limit, order.refused);
+        let refused = order.refused || usage::refused_bytes(input.view, input.model).is_some();
+        let reader_limit = match order.reader {
+            SummaryReader::Writer => limit,
+            SummaryReader::Other {
+                input_limit,
+                refused,
+            } => limit.min(limited(input_limit, refused)),
+        };
+        let keep = Keep::of(&selection, order.keep, reader_limit, rate);
+        let Some(leaf) = loaded.view.turns.last().map(|leaf| leaf.turn.turn_id) else {
             return Ok(None);
         };
         if !keep.covers_work(&selection) {
@@ -95,9 +77,8 @@ impl SummarySource {
         };
         Ok(Some(Self {
             anchor,
-            leaf: leaf.turn.turn_id,
-            tokens: used.tokens,
-            trimmed: trimmed && !readable,
+            leaf,
+            tokens,
             refused,
             limit,
             reader_limit,
@@ -108,17 +89,24 @@ impl SummarySource {
         }))
     }
 
-    /// The conversation of the next request.
+    /// The conversation of the next request, up to the last reply and its results: a message
+    /// that waits for an answer stays as it is.
     pub(crate) fn whole(&self) -> &[ChatMessage] {
-        &self.selection.messages
+        let steps = self.selection.steps.iter().rev();
+        let answered = steps.skip_while(|step| step.work() == 0);
+        self.up_to(answered.map(|step| step.end).next())
     }
 
     /// The same up to the anchor.
     pub(crate) fn covered(&self) -> &[ChatMessage] {
         let last = self.keep.covered.checked_sub(1);
         let end = last.and_then(|last| self.selection.steps.get(last));
-        let end = end.map_or(0, |step| step.end);
-        self.selection.messages.get(..end).unwrap_or_default()
+        self.up_to(end.map(|step| step.end))
+    }
+
+    fn up_to(&self, end: Option<usize>) -> &[ChatMessage] {
+        let messages = self.selection.messages.get(..end.unwrap_or_default());
+        messages.unwrap_or_default()
     }
 
     /// Estimated tokens of a request with `messages`.
@@ -147,7 +135,7 @@ impl SummarySource {
         &self.loaded.budget
     }
 
-    /// The input limit.
+    /// The most tokens the writer can be sent.
     pub(crate) const fn limit(&self) -> u64 {
         self.limit
     }
@@ -172,7 +160,7 @@ impl SummarySource {
     pub(crate) fn frees_space(&self, bytes: usize) -> bool {
         let steps = self.selection.steps.iter().take(self.keep.covered);
         let covered: Vec<TurnId> = steps.map(|step| step.turn).collect();
-        let turns = self.loaded.view.view.turns.iter().rev();
+        let turns = self.loaded.view.turns.iter().rev();
         let mut plans = turns
             .filter(|turn| covered.contains(&turn.turn.turn_id))
             .filter_map(|turn| turn.plan.as_ref());
@@ -197,7 +185,7 @@ impl SummarySource {
                 }
             }
             start = step.end;
-            let turns = &self.loaded.view.view.turns;
+            let turns = &self.loaded.view.turns;
             if let Some(turn) = turns.iter().find(|turn| turn.turn.turn_id == step.turn) {
                 parts.push(render::reply_text(
                     turn,
@@ -221,7 +209,7 @@ fn anchor(loaded: &LoadedContext, selection: &Selection, covered: usize) -> Opti
             round: NonZeroU32::new(first.round.checked_sub(1)?)?,
         });
     }
-    let turns = &loaded.view.view.turns;
+    let turns = &loaded.view.turns;
     let index = turns
         .iter()
         .position(|turn| turn.turn.turn_id == first.turn)?;

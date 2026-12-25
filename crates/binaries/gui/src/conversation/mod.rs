@@ -420,20 +420,12 @@ fn pane<'a>(app: &'a App, l: Ctx, input: Element<'a, Message>) -> Element<'a, Me
             }
         }
     };
-    let pending = app
-        .active
-        .map(|id| {
-            (
-                pending::view(app, l, id),
-                crate::summaries::left_out(app, l),
-            )
-        })
-        .filter(|(lines, left_out)| lines.is_some() || left_out.is_some())
-        .map(|(lines, left_out)| {
-            container(column![left_out, lines].spacing(l.space(Spacing::Sm)))
-                .max_width(l.extent(Extent::Column))
-                .padding(iced::padding::horizontal(l.space(gutter(l))).bottom(l.space(Spacing::Sm)))
-        });
+    let pending = app.active.and_then(|id| pending::view(app, l, id));
+    let pending = pending.map(|lines| {
+        container(lines)
+            .max_width(l.extent(Extent::Column))
+            .padding(iced::padding::horizontal(l.space(gutter(l))).bottom(l.space(Spacing::Sm)))
+    });
     column![
         main,
         container(pending).center_x(Fill),

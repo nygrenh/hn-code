@@ -1,8 +1,7 @@
-//! Pure context assembly: selection, budget, synthesized results, replay rules.
+//! Pure context assembly: what goes in, synthesized results, replay rules.
 
 use agent::{ChatMessage, ModelCallRef, ProviderCaps, ReasoningReplay};
-use hn_code_turn_engine::{AssembledContext, ContextBudget, ErrorKind, UsageSample, assemble};
-use proptest::prelude::*;
+use hn_code_turn_engine::{AssembledContext, ContextBudget, ErrorKind, assemble};
 use session::{
     BranchTurn,
     re_exports::{ToolStatus, TurnId},
@@ -55,38 +54,18 @@ fn older(n: u8, body: &str) -> BranchTurn {
 }
 
 #[test]
-fn byte_budget_trims_oldest_turns_first_and_keeps_the_current_message() {
+fn a_request_holds_every_turn_whatever_the_budget() {
     let view = Assembly::of(vec![
         older(1, &"a".repeat(100)),
         older(2, &"b".repeat(100)),
-        older(3, &"c".repeat(100)),
         user_turn(TURN, "now"),
     ]);
-    let context = assemble_view(
-        &view,
-        ContextBudget::new(opened("now").len() as u64 + 106 + 50 + LEFT_OUT_BYTES),
-        CAPS,
-    );
-    assert_eq!(
-        user_texts(&context),
-        [left_out(&opened(&"c".repeat(100))), "now".to_owned()]
-    );
-    assert_eq!(context.turns, 2);
-    assert!(context.trimmed);
-}
-
-#[test]
-fn current_turn_is_kept_whole_even_over_budget() {
-    let view = Assembly::of(vec![
-        older(1, "old"),
-        user_turn(TURN, "the current message"),
-    ]);
-    let context = assemble_view(&view, ContextBudget::new(1), CAPS);
-    assert_eq!(
-        user_texts(&context),
-        [left_out(&opened("the current message"))]
-    );
-    assert_eq!(context.turns, 1);
+    for budget in [1, 1_000_000] {
+        let context = assemble_view(&view, ContextBudget::assumed(budget), CAPS);
+        let expected = [opened(&"a".repeat(100)), "b".repeat(100), "now".to_owned()];
+        assert_eq!(user_texts(&context), expected);
+        assert_eq!(context.turns, 3);
+    }
 }
 
 #[test]
@@ -157,57 +136,4 @@ fn view_not_ending_with_the_current_turn_is_corrupt() {
     let view = Assembly::of(vec![user_turn(TURN, "now"), older(1, "after")]);
     let error = assemble(ModelCallRef::new(TURN, 1), &view.input()).expect_err("corrupt view");
     assert_eq!(error.kind(), ErrorKind::CorruptView { field: "turns" });
-}
-
-#[test]
-fn token_limit_with_a_usage_sample_lowers_the_byte_budget() {
-    let budget = ContextBudget::new(10_000).with_max_input_tokens(100);
-    assert_eq!(budget.effective_bytes(), 10_000, "no sample yet");
-    let sampled = budget.with_sample(UsageSample {
-        context_bytes: 400,
-        input_tokens: 100,
-    });
-    assert_eq!(sampled.effective_bytes(), 400);
-    let empty = budget.with_sample(UsageSample {
-        context_bytes: 400,
-        input_tokens: 0,
-    });
-    assert_eq!(empty.effective_bytes(), 10_000);
-}
-
-proptest! {
-    #[test]
-    fn selection_is_the_newest_suffix_within_budget(
-        sizes in proptest::collection::vec(1_usize..300, 0..12),
-        limit in 0_u64..3000,
-    ) {
-        let mut turns: Vec<BranchTurn> = sizes
-            .iter()
-            .enumerate()
-            .map(|(index, size)| user_turn(turn_id(index as u8 + 10), &"x".repeat(*size)))
-            .collect();
-        turns.push(user_turn(TURN, "now"));
-        let view = Assembly::of(turns);
-        let context = assemble_view(&view, ContextBudget::new(limit), CAPS);
-        let kept = context.turns as usize - 1;
-        let expected: Vec<String> = sizes[sizes.len() - kept..]
-            .iter()
-            .map(|size| "x".repeat(*size))
-            .chain(std::iter::once("now".to_owned()))
-            .enumerate()
-            .map(|(index, text)| match index {
-                0 if kept < sizes.len() => left_out(&opened(&text)),
-                0 => opened(&text),
-                _ => text,
-            })
-            .collect();
-        prop_assert_eq!(user_texts(&context), expected);
-        let used = context.request.input_bytes() as u64;
-        prop_assert!(used <= limit || kept == 0);
-        if kept < sizes.len() {
-            let last = if kept + 1 == sizes.len() { LEFT_OUT_BYTES } else { 0 };
-            prop_assert!(used - last + sizes[sizes.len() - kept - 1] as u64 > limit);
-            prop_assert!(context.trimmed);
-        }
-    }
 }

@@ -5,16 +5,17 @@
 )]
 use crate::prelude::*;
 
-use session::{AutoHold, ContextStart, re_exports::TurnId};
+use agent::MAX_CHAT_REQUEST_BYTES;
+use session::{AutoHold, ContextView};
 
 use super::{
-    ASSUMED_BYTES_PER_TOKEN, ContextInput, ContextWindow,
+    ASSUMED_BYTES_PER_TOKEN, ContextBudget, ContextInput, ContextWindow, byte_count,
     keep::{Keep, KeepSteps, TokenRate, share},
     select::Selection,
 };
 
 pub use sample::RequestModel;
-pub(crate) use sample::latest_sample;
+pub(crate) use sample::{latest_sample, refused_bytes};
 
 mod sample;
 
@@ -34,13 +35,28 @@ pub enum SummaryHold {
     Until(u64),
 }
 
-impl From<ContextStart> for SummaryHold {
-    fn from(start: ContextStart) -> Self {
-        match start.hold {
-            AutoHold::None => Self::None,
-            AutoHold::UntilFull => Self::UntilFull,
+impl SummaryHold {
+    /// What holds the next automatic summary by `model` off. After a failure the next one waits
+    /// until half the reserve more is used.
+    pub(crate) fn of(view: &ContextView, model: &RequestModel, budget: &ContextBudget) -> Self {
+        let leaf = view.turns.last();
+        if leaf.is_some_and(|leaf| leaf.turn.exit.hold == AutoHold::UntilFull) {
+            return Self::UntilFull;
         }
+        let failed = view.failed_summary.as_ref();
+        let failed = failed.filter(|failed| {
+            Some(failed.profile_id) == model.profile_id && failed.model == model.model
+        });
+        failed.map_or(Self::None, |failed| {
+            let more = reserve(budget.input_limit()) / 2;
+            Self::Until(failed.tokens.saturating_add(more))
+        })
     }
+}
+
+/// The tokens a summary must free under the input limit `limit`.
+fn reserve(limit: u64) -> u64 {
+    (limit / RESERVE_SHARE).max(MIN_RESERVE_TOKENS)
 }
 
 /// What a token count rests on.
@@ -70,7 +86,7 @@ pub enum UsageLevel {
     Plenty,
     /// Close to the trigger.
     Near,
-    /// The trigger is reached.
+    /// The trigger is reached: the next request is summarised first.
     Due,
     /// The input limit is reached and a summary would not help.
     Full,
@@ -96,6 +112,9 @@ pub struct ContextUsage {
     pub window: ContextWindow,
     /// What the request uses.
     pub used: TokenEstimate,
+    /// The most tokens a request may use: the window less the reply, or less than that when the
+    /// model refused a shorter request.
+    pub input_limit: u64,
     /// Tokens kept free for the reply.
     pub reply_reserve: u64,
     /// Tokens a summary must free to be worth it.
@@ -112,14 +131,17 @@ pub struct ContextUsage {
     pub cached: Option<u64>,
     /// What the used tokens are for.
     pub parts: UsageParts,
-    /// The oldest turn the request holds, when older ones no longer fit and are left out.
-    pub reads_from: Option<TurnId>,
 }
 
 impl ContextUsage {
     /// Whether a summary is due. The only trigger check.
     pub const fn summary_due(&self) -> bool {
         self.used.tokens >= self.summary_at
+    }
+
+    /// Whether the request may be sent as it is.
+    pub(crate) const fn fits(&self) -> bool {
+        self.used.tokens < self.input_limit
     }
 
     /// The used tokens in whole percent of the window, rounded down. `None` while its size is
@@ -153,17 +175,19 @@ pub(super) fn measure(input: &ContextInput<'_>, selection: &Selection) -> Contex
     };
     let tokens = |part: u64| rate.tokens(part);
 
-    let limit = input.budget.input_limit();
-    let reserve = (limit / RESERVE_SHARE).max(MIN_RESERVE_TOKENS);
+    let limit = input_limit(input, rate);
+    let reserve = reserve(limit);
     let trigger = limit.saturating_sub(reserve);
-    let after = Keep::of(selection, KeepSteps::Share, limit, rate).tokens;
-    let worth_it = used.tokens.max(trigger).saturating_sub(after) >= reserve;
+    let keep = Keep::of(selection, KeepSteps::Share, limit, rate);
+    let after = keep.tokens;
+    let nothing_new = used.tokens >= trigger && !keep.covers_work(selection);
+    let worth_it = !nothing_new && used.tokens.max(trigger).saturating_sub(after) >= reserve;
     let summary_at = match input.hold {
         SummaryHold::None if worth_it => trigger,
-        SummaryHold::None | SummaryHold::UntilFull => limit,
-        SummaryHold::Until(tokens) => tokens.clamp(trigger, limit),
+        SummaryHold::Until(tokens) if worth_it => tokens.clamp(trigger, limit),
+        _ => limit,
     };
-    let helps = limit.saturating_sub(after) >= reserve / 2;
+    let helps = !nothing_new && limit.saturating_sub(after) >= reserve / 2;
     let level = if used.tokens >= limit && !helps {
         UsageLevel::Full
     } else if used.tokens >= summary_at {
@@ -174,12 +198,14 @@ pub(super) fn measure(input: &ContextInput<'_>, selection: &Selection) -> Contex
         UsageLevel::Plenty
     };
     let window = input.budget.window();
-    let view = &input.view.view;
     ContextUsage {
         window,
         used,
+        input_limit: limit,
         reply_reserve: match window {
-            ContextWindow::Known { tokens, .. } => tokens.saturating_sub(limit),
+            ContextWindow::Known { tokens, .. } => {
+                tokens.saturating_sub(input.budget.input_limit())
+            }
             ContextWindow::Unknown { .. } => 0,
         },
         summary_reserve: reserve,
@@ -187,16 +213,57 @@ pub(super) fn measure(input: &ContextInput<'_>, selection: &Selection) -> Contex
         summary_at,
         until_summary: summary_at.saturating_sub(used.tokens),
         level,
-        cached: sample::latest(view, input.model).map(|call| call.usage.usage.cache_read),
+        cached: sample::latest(input.view, input.model).map(|call| call.usage.usage.cache_read),
         parts: parts(selection, used.tokens, tokens),
-        reads_from: selection.reads_from,
+    }
+}
+
+/// The limit, or less when this model refused a shorter request for its size.
+fn input_limit(input: &ContextInput<'_>, rate: TokenRate) -> u64 {
+    let refused = sample::refused_bytes(input.view, input.model);
+    let bytes = refused.unwrap_or(u64::MAX);
+    allowed_tokens(input, rate).min(rate.tokens(bytes)).max(1)
+}
+
+/// The budget's limit, or less: what any request may hold.
+fn allowed_tokens(input: &ContextInput<'_>, rate: TokenRate) -> u64 {
+    let most = rate.tokens(byte_count(MAX_CHAT_REQUEST_BYTES));
+    input.budget.input_limit().min(most)
+}
+
+/// Whether nothing but an earlier refusal says that the request is too long.
+pub(super) fn only_refused(
+    input: &ContextInput<'_>,
+    selection: &Selection,
+    usage: &ContextUsage,
+) -> bool {
+    let rate = TokenRate {
+        tokens: usage.used.tokens,
+        bytes: selection.bytes(),
+    };
+    !usage.fits() && usage.used.tokens < allowed_tokens(input, rate)
+}
+
+/// The tokens of the messages that no reply answers yet, with the instructions; zero when the
+/// instructions take more than they do.
+pub(super) fn unanswered_tokens(selection: &Selection, usage: &ContextUsage) -> u64 {
+    let rate = TokenRate {
+        tokens: usage.used.tokens,
+        bytes: selection.bytes(),
+    };
+    let steps = selection.steps.iter().rev();
+    let unanswered = steps.take_while(|step| step.work() == 0);
+    let bytes = unanswered.map(|step| step.user).sum::<u64>();
+    match bytes >= selection.instructions {
+        true => rate.tokens(bytes.saturating_add(selection.instructions)),
+        false => 0,
     }
 }
 
 /// Counts from the newest reply with the same root and model: its input, the output that is
 /// sent again, and that request's own ratio for every other difference.
 fn used_tokens(input: &ContextInput<'_>, selection: &Selection, bytes: u64) -> TokenEstimate {
-    let view = &input.view.view;
+    let view = input.view;
     let Some(call) = sample::latest(view, input.model) else {
         let tokens = match sample::latest_of_any(view) {
             Some(call) => share(bytes, call.usage.usage.input, call.usage.context_bytes),

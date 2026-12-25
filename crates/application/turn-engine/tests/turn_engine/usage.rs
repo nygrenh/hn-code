@@ -10,7 +10,7 @@ use hn_code_turn_engine::{
 use proptest::prelude::*;
 use runtime_base::CancellationToken;
 use session::{
-    AutoHold, BranchTurn, ContextStart, RootText, RootView, RoundRecord, RoundUsage,
+    AutoHold, BranchTurn, FailedAttempt, RootText, RootView, RoundRecord, RoundUsage,
     re_exports::{
         BlobDigest, BlobRef, BoundedText, Content, ContextRootId, FinishReason, MediaType, Mode,
         ProfileId, Usage,
@@ -23,9 +23,7 @@ const TEXT: event_records::BlockKind = event_records::BlockKind::Text;
 
 /// The budget the master makes for a window and its input limit.
 fn windowed(window: u64, input: u64) -> ContextBudget {
-    ContextBudget::new(input * ASSUMED_BYTES_PER_TOKEN)
-        .with_max_input_tokens(input)
-        .with_window(window, WindowSource::Catalogue)
+    ContextBudget::of_window(window, WindowSource::Catalogue, input)
 }
 
 fn usage_of(assembly: &Assembly) -> ContextUsage {
@@ -111,17 +109,67 @@ fn every_hold_moves_only_the_trigger() {
     }
 }
 
+#[tokio::test]
+async fn an_undone_or_failed_summary_holds_the_next_one_off() {
+    let budget = windowed(32_768, 28_672);
+    let tools = composition(Vec::new());
+    let setup = RequestSetup::new(None, &tools, FakeProvider::new(Vec::new()).caps, budget);
+    let port = FakePort::new("hi");
+    let hold = async |model: &str| {
+        let model = RequestModel {
+            model: BoundedText::new(model).expect("fits"),
+            ..RequestModel::from(&turn_record(TURN))
+        };
+        let measured = measure_next(&port, &setup, &model).await;
+        measured.expect("measures").usage.hold
+    };
+    assert_eq!(hold("fake-model").await, SummaryHold::None);
+    port.edit(|state| {
+        state.failed_summary = Some(FailedAttempt {
+            profile_id: PROFILE,
+            model: turn_record(TURN).model,
+            tokens: 25_500,
+        });
+    });
+    // Half of the reserve of 3 584 more.
+    assert_eq!(hold("fake-model").await, SummaryHold::Until(27_292));
+    assert_eq!(hold("other").await, SummaryHold::None, "another writer");
+    port.edit(|state| {
+        let turn = state.current.as_mut().expect("a turn");
+        turn.turn.exit.hold = AutoHold::UntilFull;
+    });
+    assert_eq!(hold("fake-model").await, SummaryHold::UntilFull);
+}
+
 #[test]
-fn a_hold_on_the_turn_waits_for_the_input_limit() {
-    let hold = |hold| SummaryHold::from(ContextStart { root: None, hold });
-    assert_eq!(hold(AutoHold::None), SummaryHold::None);
-    assert_eq!(hold(AutoHold::UntilFull), SummaryHold::UntilFull);
+fn a_refused_request_lowers_the_limit_until_a_later_one_is_answered() {
+    let mut assembly = Assembly::of(vec![rounds(100, 10, 1_400)]);
+    assembly.budget = windowed(32_768, 28_672);
+    let free = usage_of(&assembly);
+    assert_eq!((free.input_limit, free.level), (28_672, UsageLevel::Plenty));
+    let bytes = free.used.tokens * ASSUMED_BYTES_PER_TOKEN;
+    let turn = &mut assembly.view.turns[0];
+    turn.rounds.push(refused_round(11, bytes));
+    let refused = usage_of(&assembly);
+    assert_eq!(refused.input_limit, free.used.tokens);
+    assert_eq!(refused.level, UsageLevel::Due);
+    assert_eq!(refused.reply_reserve, free.reply_reserve);
+    assembly.model.model = BoundedText::new("other").expect("fits");
+    assert_eq!(usage_of(&assembly).input_limit, 28_672, "only this model");
+    assembly.model = RequestModel::from(&turn_record(TURN));
+    let turn = &mut assembly.view.turns[0];
+    turn.rounds.push(RoundRecord {
+        finish_reason: Some(FinishReason::EndTurn),
+        error_class: None,
+        ..refused_round(12, bytes)
+    });
+    assert_eq!(usage_of(&assembly).input_limit, 28_672);
 }
 
 #[test]
 fn an_unknown_window_is_assumed_and_says_so() {
     let mut assembly = Assembly::of(vec![rounds(100, 1, 1_000)]);
-    assembly.budget = ContextBudget::new(30_000).with_reply_limit(9);
+    assembly.budget = ContextBudget::assumed(10_000).with_reply_limit(9);
     let usage = usage_of(&assembly);
     assert_eq!(usage.window, ContextWindow::Unknown { assumed: 10_000 });
     assert_eq!(usage.reply_reserve, 0);
@@ -158,6 +206,7 @@ fn answered(change: impl FnOnce(&mut RoundUsage)) -> Assembly {
     turn.rounds.push(RoundRecord {
         round: 1,
         finish_reason: Some(FinishReason::EndTurn),
+        error_class: None,
         intent_count: 0,
         admission: None,
         replay: None,
@@ -179,7 +228,7 @@ fn a_reply_is_counted_as_reported_without_its_reasoning() {
 #[test]
 fn reasoning_that_is_sent_again_counts() {
     let mut assembly = answered(|_| {});
-    let turn = &mut assembly.view.view.turns[0];
+    let turn = &mut assembly.view.turns[0];
     let thinking = event_records::BlockKind::Thinking;
     turn.blocks.push(block(TURN, 1, 1, thinking, "hm"));
     assembly.caps.reasoning_replay = agent::ReasoningReplay::Required;
@@ -191,7 +240,7 @@ fn reasoning_that_is_sent_again_counts() {
 #[test]
 fn what_was_added_since_is_estimated_at_the_same_ratio() {
     let mut assembly = answered(|_| {});
-    let turn = &mut assembly.view.view.turns[0];
+    let turn = &mut assembly.view.turns[0];
     let bytes = turn.rounds[0].measured.context_bytes;
     let steer = session::MessageOrigin::Steer;
     let added = "y".repeat(bytes as usize);
@@ -202,7 +251,7 @@ fn what_was_added_since_is_estimated_at_the_same_ratio() {
 
     // A shorter prompt after an update lowers it the same way.
     let mut shorter = answered(|call| call.context_bytes += 500);
-    shorter.view.view.turns[0].messages.truncate(1);
+    shorter.view.turns[0].messages.truncate(1);
     let usage = usage_of(&shorter);
     assert_eq!(usage.used.basis, TokenBasis::Adjusted);
     assert!(usage.used.tokens < 1_100);
@@ -219,7 +268,7 @@ fn a_reply_with_another_root_or_model_gives_only_its_ratio() {
     ];
     for assembly in cases {
         let usage = usage_of(&assembly);
-        let turn = &assembly.view.view.turns[0];
+        let turn = &assembly.view.turns[0];
         let before = turn.rounds[0].measured.context_bytes;
         let bytes = before + "the answer".len() as u64;
         assert_eq!(usage.used.basis, TokenBasis::Estimated);
@@ -242,9 +291,9 @@ fn a_new_root_is_estimated_until_its_first_reply() {
         kept: Vec::new(),
     };
     let mut assembly = answered(|_| {});
-    assembly.view.view.root = Some(root);
+    assembly.view.root = Some(root);
     assert_eq!(usage_of(&assembly).used.basis, TokenBasis::Estimated);
-    assembly.view.view.turns[0].rounds[0].measured.root = Some(id);
+    assembly.view.turns[0].rounds[0].measured.root = Some(id);
     assert_eq!(usage_of(&assembly).used.basis, TokenBasis::Adjusted);
 }
 
@@ -268,10 +317,10 @@ fn numbers_that_cannot_be_right_are_ignored() {
 #[test]
 fn a_reply_that_goes_back_in_another_form_is_estimated() {
     let mut assembly = answered(|_| {});
-    assembly.view.view.turns[0].rounds[0].finish_reason = None;
+    assembly.view.turns[0].rounds[0].finish_reason = None;
     let used = usage_of(&assembly).used;
     assert_eq!(used.basis, TokenBasis::Adjusted);
-    let bytes = assembly.view.view.turns[0].rounds[0].measured.context_bytes;
+    let bytes = assembly.view.turns[0].rounds[0].measured.context_bytes;
     assert_eq!(used.tokens, 1_000 + 10 * 1_000 / bytes);
 }
 
@@ -285,7 +334,7 @@ fn percentages_need_a_known_window() {
     );
     assert_eq!(usage.summary_percent(), Some(76));
     let mut assembly = Assembly::of(vec![rounds(100, 1, 1_000)]);
-    assembly.budget = ContextBudget::new(30_000);
+    assembly.budget = ContextBudget::assumed(10_000);
     let unknown = usage_of(&assembly);
     assert_eq!(
         (unknown.used_percent(), unknown.summary_percent()),
@@ -373,7 +422,8 @@ proptest! {
         let usage = usage_of(&assembly);
         prop_assert_eq!(usage.summary_due(), usage.until_summary == 0);
         prop_assert_eq!(usage.summary_due(), usage.level >= UsageLevel::Due);
-        prop_assert!(usage.summary_at <= limit);
+        prop_assert_eq!(usage.input_limit, limit.max(1));
+        prop_assert!(usage.summary_at <= usage.input_limit);
         prop_assert!(usage.summary_at >= limit.saturating_sub(usage.summary_reserve));
         let parts = usage.parts;
         let sum = parts.instructions + parts.root + parts.conversation + parts.latest_results;
@@ -381,7 +431,7 @@ proptest! {
 
         let steer = session::MessageOrigin::Steer;
         let more = &"y".repeat(added);
-        let turn = &mut assembly.view.view.turns[0];
+        let turn = &mut assembly.view.turns[0];
         turn.messages.push(crate::fixtures::message(TURN, steer, 99, more));
         prop_assert!(usage_of(&assembly).used.tokens >= usage.used.tokens);
     }

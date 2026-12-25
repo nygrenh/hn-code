@@ -345,6 +345,25 @@ impl Harness {
         round
     }
 
+    /// A round whose request failed.
+    pub fn fail_round(&mut self, turn: TurnId, class: work_queue::FailureClass) {
+        let round = self.open_round(turn);
+        self.event(ModelCallCompleted {
+            turn_id: turn,
+            round,
+            status: ModelCallStatus::Error,
+            finish_reason: None,
+            intent_count: 0,
+            error_class: Some(class),
+            usage: Usage::default(),
+            latency_ms: 5,
+            first_event_ms: None,
+            served_model: None,
+            served_provider: None,
+            replay: None,
+        });
+    }
+
     pub fn close_round(&mut self, turn: TurnId, round: u32, finish: FinishReason) {
         self.close_round_with_intents(
             turn,

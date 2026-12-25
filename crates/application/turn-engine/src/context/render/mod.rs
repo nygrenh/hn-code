@@ -35,13 +35,6 @@ const REFUSED_ARGS: &str = r##"{"code":"# refused invocation omitted"}"##;
 const UNREADABLE_ARGS: &str =
     r##"{"code":"# this script ran, but its stored text could not be read"}"##;
 
-/// A rendered turn, or that it is too large.
-pub(super) enum Rendered {
-    Turn(RenderedTurn),
-    /// Larger than the room given; rendering stopped there.
-    TooLarge,
-}
-
 /// A turn's messages and the size of each of its steps.
 pub(super) struct RenderedTurn {
     /// Whether the first message is what the user wrote to start the turn.
@@ -95,13 +88,11 @@ fn omits_calls(turn: &BranchTurn, round: u32) -> bool {
 }
 
 /// Per round: its user or steer messages, the assistant message, then the results.
-/// Stops at the round that passes `room` bytes.
 pub(super) fn render_turn(
     turn: &BranchTurn,
     caps: ProviderCaps,
     texts: &BlobTexts,
-    room: u64,
-) -> Result<Rendered, Error> {
+) -> Result<RenderedTurn, Error> {
     let rounds: BTreeSet<u32> = turn
         .messages
         .iter()
@@ -115,7 +106,6 @@ pub(super) fn render_turn(
         messages: Vec::new(),
         steps: Vec::new(),
     };
-    let mut used = 0_u64;
     for round in rounds {
         let (mut messages, mut users) = (Vec::new(), Vec::new());
         for message in turn.messages.iter().filter(|m| m.before_round == round) {
@@ -138,14 +128,10 @@ pub(super) fn render_turn(
             users,
             exact && completed(turn, round),
         );
-        used = used.saturating_add(step.total);
-        if used > room {
-            return Ok(Rendered::TooLarge);
-        }
         rendered.messages.extend(messages);
         rendered.steps.push(step);
     }
-    Ok(Rendered::Turn(rendered))
+    Ok(rendered)
 }
 
 /// Whether the model ended the reply of `round` itself.

@@ -21,6 +21,7 @@ use super::{SessionActor, millis, now, turn::message_digests};
 
 mod eligible;
 mod round;
+mod summary;
 mod tool;
 
 /// What a fact's commit changes outside the store, applied after it committed.
@@ -94,6 +95,13 @@ impl SessionActor {
 
     async fn commit_fact(&mut self, turn: TurnId, mut fact: TurnFact) -> Result<(), Error> {
         self.check_open(&fact)?;
+        fact = match fact {
+            TurnFact::SummaryStarted(start) => return self.start_turn_summary(turn, start).await,
+            TurnFact::SummaryEnded { result, latency } => {
+                return self.end_turn_summary(*result, millis(latency)).await;
+            }
+            fact => fact,
+        };
         let plan = match &mut fact {
             TurnFact::ToolCallCompleted { plan, .. } => plan.take(),
             _ => None,
@@ -309,6 +317,12 @@ impl SessionActor {
             .into(),
             fact @ TurnFact::RoundCompleted { .. } => {
                 self.round_completed(turn, fact).await?.into()
+            }
+            TurnFact::SummaryStarted(_) | TurnFact::SummaryEnded { .. } => {
+                return Err(session_runtime_err!(
+                    Internal,
+                    "a summary has a commit of its own"
+                ));
             }
         };
         Ok((event, after))

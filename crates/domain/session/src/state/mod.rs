@@ -251,10 +251,12 @@ impl SessionState {
             ProjectionChange::TurnUsage {
                 turn_id,
                 rounds,
+                answered,
                 usage,
             } => {
                 if let Some(turn) = self.tree.turn_mut(*turn_id) {
                     turn.rounds = *rounds;
+                    turn.answered = *answered;
                     turn.usage = *usage;
                 }
             }

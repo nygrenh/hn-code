@@ -5,12 +5,12 @@ use std::fmt;
 
 use agent::re_exports::{BoxFuture, CommandEnvironment, OutputSpool};
 use session::{
-    ContextLimits, ContextRead, Policy,
+    ContextView, Policy, ThinkingRead,
     re_exports::{ApprovalId, BlobRef, ItemId, SeenFilesUpdate, ToolCallId, TurnId},
 };
 
 pub use delta::{MAX_DELTA_BYTES, TurnDelta, TurnPhase};
-pub use fact::TurnFact;
+pub use fact::{SummaryStart, TurnFact};
 
 mod delta;
 mod fact;
@@ -72,7 +72,7 @@ pub trait ContextReads: Send + Sync {
     /// # Errors
     ///
     /// [`ErrorKind::Port`] when the read failed.
-    fn read_context(&self, limits: ContextLimits) -> BoxFuture<'_, Result<ContextRead, Error>>;
+    fn read_context(&self, thinking: ThinkingRead) -> BoxFuture<'_, Result<ContextView, Error>>;
 
     /// Reads how the parent of `turn` ended, whatever a context read leaves out. `turn` is
     /// on the current branch, and the answer depends only on stored rows of its parent.
@@ -198,6 +198,20 @@ pub trait TurnPort: ContextReads {
     ///
     /// [`ErrorKind::Port`] when the server takes no more requests, as in a shutdown.
     fn wait_for_model(&self, round: u32) -> BoxFuture<'_, Result<(), Error>>;
+
+    /// Waits until the model server of the turn's [`OtherWriter`](crate::OtherWriter) takes its
+    /// requests. The port holds the slot until [`Self::leave_writer`] or the end of the turn, and
+    /// the turn holds no other model slot meanwhile.
+    ///
+    /// As [`Self::wait_for_model`] otherwise.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Port`] when the server takes no more requests, or the turn has no such writer.
+    fn wait_for_writer(&self) -> BoxFuture<'_, Result<(), Error>>;
+
+    /// Gives the slot of [`Self::wait_for_writer`] back.
+    fn leave_writer(&self);
 
     /// The steer boundary: commits `SteerDelivered` for every pending steer item, in
     /// lane order, and returns them. Empty when none is pending.

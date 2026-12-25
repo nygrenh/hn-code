@@ -10,10 +10,10 @@ use id_base::{ApprovalId, ItemId, ToolCallId, TurnId};
 use integrity_base::BlobDigest;
 use session::{
     ActorInstance, ApprovalRecord, BranchTurn, CallFilter, CallHead, ChildCursor, ChildPage,
-    CommitReceipt, ContextLimits, ContextRead, Error, EventPage, IdempotencyRecord, IdempotencyRef,
-    Lease, MessageRecord, OpenChildren, OpenMode, ParentTurn, QueueRead, QueueSnapshot,
+    CommitReceipt, ContextView, Error, EventPage, IdempotencyRecord, IdempotencyRef, Lease,
+    MessageRecord, OpenChildren, OpenMode, ParentTurn, QueueRead, QueueSnapshot, ReadFrom,
     ScriptCursor, ScriptPage, SeenFilesRecord, SessionCommit, SessionDb, SessionMeta,
-    SessionSnapshot, SessionStore, SessionSummary,
+    SessionSnapshot, SessionStore, SessionSummary, ThinkingRead,
 };
 use work_queue::{ItemHistory, WorkItem};
 
@@ -107,9 +107,10 @@ impl SessionDb for SqliteSessionDb {
     fn read_context(
         &self,
         leaf: TurnId,
-        limits: ContextLimits,
-    ) -> BoxFuture<'_, Result<ContextRead, Error>> {
-        Box::pin(self.read_context_of(leaf, limits))
+        from: ReadFrom,
+        thinking: ThinkingRead,
+    ) -> BoxFuture<'_, Result<ContextView, Error>> {
+        Box::pin(self.read_context_of(leaf, from, thinking))
     }
 
     fn read_turn(&self, turn: TurnId) -> BoxFuture<'_, Result<BranchTurn, Error>> {

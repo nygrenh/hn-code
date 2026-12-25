@@ -22,16 +22,18 @@ use crate::{
 
 use super::{SessionActor, now, summary::SummaryStart};
 
+use admission::{ReadyTurn, TurnStart};
 pub(super) use resolve::message_digests;
 
+mod admission;
 mod child;
 mod complete;
 mod resolve;
 
 /// What an admission task got.
 pub(super) enum Admitted {
-    /// A share of `session-active`, and the turn's model.
-    Turn(Result<(ActiveGuard, Option<ResolvedModel>), Error>),
+    /// A share of `session-active`, and what the turn runs with.
+    Turn(Result<(ActiveGuard, TurnStart), Error>),
     /// The exclusive folder lock, and a share of `session-active`.
     Workspace(Result<(FolderGuard, ActiveGuard), Error>),
     /// A share of `session-active`, and what a summary can cover.
@@ -220,42 +222,6 @@ impl SessionActor {
         self.commit(planned).await.map(drop)
     }
 
-    /// Waits for `session-active` and the turn's model off the loop.
-    fn admit(&mut self, item: &WorkItem) -> Result<(), Error> {
-        let active = self.active.clone();
-        let models = Arc::clone(&self.ports.models);
-        let profile = item
-            .overrides()
-            .profile
-            .or_else(|| self.session.state().policy().default_profile());
-        let deadline = self.config.parts().store_op_deadline;
-        let (sender, result) = oneshot::channel();
-        let mut owner = TaskOwner::with_parent("session-admission", NonZeroUsize::MIN, &self.token);
-        owner
-            .spawn("admission", move |_cancel| async move {
-                let admitted = async {
-                    let share = active.share().await?;
-                    let model = tokio::time::timeout(deadline, models.resolve(profile))
-                        .await
-                        .map_err(|_elapsed| Error::timeout())??;
-                    Ok((share, model))
-                }
-                .await;
-                // A dropped receiver means the actor gave up; the permit is released here.
-                let _gone = sender.send(Admitted::Turn(admitted));
-                Ok::<(), std::convert::Infallible>(())
-            })
-            .map_err(|source| {
-                session_runtime_err!(Internal, "admission task not started", source)
-            })?;
-        self.admission = Some(Admission {
-            item: item.id(),
-            _owner: owner,
-            result,
-        });
-        Ok(())
-    }
-
     /// Starts the admitted item; a port failure stops the actor, which the supervisor
     /// restarts with backoff.
     pub(super) async fn on_admitted(
@@ -284,11 +250,20 @@ impl SessionActor {
     async fn on_turn_admitted(
         &mut self,
         item: ItemId,
-        admitted: Result<(ActiveGuard, Option<ResolvedModel>), Error>,
+        admitted: Result<(ActiveGuard, TurnStart), Error>,
     ) -> Result<(), Error> {
-        let (share, model) = admitted?;
+        let (share, start) = admitted?;
         let Some(row) = self.session.queue().item(item).cloned() else {
             return Ok(());
+        };
+        let ready = match start {
+            TurnStart::Ready(ready) => ready,
+            TurnStart::Ask(need) => {
+                // Whoever waits for a person holds nothing.
+                drop(share);
+                return self.ask_writer(*need).await;
+            }
+            TurnStart::Refused(message) => return self.fail_unclaimed(row.id(), &message).await,
         };
         let message = match self.session.message_source(&row) {
             Some(MessageSource::Payload(message)) => self.resolve_payload(message).await?,
@@ -314,7 +289,7 @@ impl SessionActor {
         };
         let claim = TurnClaim {
             item: row.id(),
-            model: model.as_ref().map(|model| model.choice.clone()),
+            model: ready.as_ref().map(|ready| ready.model.choice.clone()),
             message,
             at: now()?,
         };
@@ -335,9 +310,9 @@ impl SessionActor {
             }
         };
         self.commit(planned).await?;
-        match (model, self.session.state().running().cloned()) {
-            (Some(model), Some(running)) if running.item_id() == row.id() => {
-                self.spawn_turn(&running, model, share)
+        match (ready, self.session.state().running().cloned()) {
+            (Some(ready), Some(running)) if running.item_id() == row.id() => {
+                self.spawn_turn(&running, *ready, share)
             }
             // Failed `no_profile` inside the claim.
             _ => Ok(()),

@@ -210,7 +210,7 @@ pub(crate) fn usage(used: u64, level: UsageLevel) -> ContextUsage {
             conversation: used.saturating_sub(15_000),
             latest_results: 9_000,
         },
-        reads_from: None,
+        input_limit: 112_000,
         head_seq: 9,
         leaf: None,
         root: None,

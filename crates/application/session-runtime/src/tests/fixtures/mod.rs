@@ -13,8 +13,8 @@ use std::{
 };
 
 use agent::{
-    BlockIndex, BlockKind as ModelBlockKind, ChatRequest, FinishReason, ModelEvent, ModelProvider,
-    ProviderCaps, ReasoningReplay, ReplayFormat, TokenUsage,
+    BlockIndex, BlockKind as ModelBlockKind, ChatMessage, ChatRequest, FinishReason, ModelEvent,
+    ModelProvider, ProviderCaps, ReasoningReplay, ReplayFormat, TokenUsage,
     re_exports::{BoxFuture, BoxStream, CancellationToken},
 };
 use blobs_fs::{FileBlobStore, FsLimits};
@@ -31,7 +31,7 @@ use session::{
 use session_sqlite::SqliteSessionStore;
 use tempfile::TempDir;
 use tokio::{
-    sync::{OnceCell, Semaphore, oneshot},
+    sync::{Notify, OnceCell, Semaphore, oneshot},
     time::{Instant, sleep, timeout},
 };
 use turn_engine::{ContextBudget, TurnConfig, TurnConfigParts};
@@ -97,8 +97,12 @@ pub(crate) const DRAIN: Duration = Duration::from_millis(300);
 #[derive(Clone, Debug)]
 pub(crate) enum Step {
     Event(ModelEvent),
+    /// The usage of a model that counts three bytes as a token.
+    Usage,
     /// Fails with the provider's own text attached as a source.
     Fail(agent::ErrorKind, &'static str),
+    /// Waits for the test.
+    Until(Arc<Notify>),
     Hang,
 }
 
@@ -120,11 +124,7 @@ pub(crate) fn text_round(body: &str) -> Vec<Step> {
     vec![
         start(),
         delta(body),
-        Step::Event(ModelEvent::Usage(TokenUsage {
-            input: 10,
-            output: 5,
-            ..TokenUsage::default()
-        })),
+        Step::Usage,
         Step::Event(ModelEvent::Finish {
             reason: FinishReason::EndTurn,
         }),
@@ -137,6 +137,24 @@ pub(crate) fn hanging_round(parts: &[&str]) -> Vec<Step> {
     steps.extend(parts.iter().map(|part| delta(part)));
     steps.push(Step::Hang);
     steps
+}
+
+/// Everything the model reads in `request`, as text and JSON.
+pub(crate) fn sent(request: &ChatRequest) -> String {
+    let texts = request.messages().iter().flat_map(|message| match message {
+        ChatMessage::User { text } => vec![text.clone()],
+        ChatMessage::Assistant {
+            blocks, tool_calls, ..
+        } => {
+            let blocks = blocks.iter().map(|block| block.text.clone());
+            let calls = tool_calls
+                .iter()
+                .map(|call| call.arguments().as_str().to_owned());
+            blocks.chain(calls).collect()
+        }
+        ChatMessage::ToolResult { content, .. } => vec![content.clone()],
+    });
+    texts.collect::<Vec<_>>().join("\n")
 }
 
 /// Plays one script per call; the last script repeats.
@@ -180,6 +198,7 @@ impl ModelProvider for FakeProvider {
         _cancel: CancellationToken,
     ) -> BoxStream<'a, Result<ModelEvent, agent::Error>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        let input = request.input_bytes() as u64 / 3;
         self.requests.lock().expect("lock").push(request);
         let steps = match self.scripts.lock().expect("lock").pop_front() {
             Some(steps) => {
@@ -188,18 +207,33 @@ impl ModelProvider for FakeProvider {
             }
             None => self.last.lock().expect("lock").clone(),
         };
+        let written = steps.iter().map(|step| match step {
+            Step::Event(ModelEvent::TextDelta { text, .. }) => text.len() as u64,
+            _ => 0,
+        });
+        let usage = TokenUsage {
+            input,
+            output: written.sum::<u64>() / 3 + 1,
+            ..TokenUsage::default()
+        };
         Box::pin(futures_util::stream::unfold(
             steps.into_iter(),
-            |mut steps| async move {
-                match steps.next()? {
+            move |mut steps| async move {
+                let mut step = steps.next()?;
+                if let Step::Until(go) = step {
+                    go.notified().await;
+                    step = steps.next()?;
+                }
+                match step {
                     Step::Event(event) => Some((Ok(event), steps)),
+                    Step::Usage => Some((Ok(ModelEvent::Usage(usage)), steps)),
                     Step::Fail(kind, text) => {
                         let detail = agent::ProviderDetail::sanitised(text)
                             .map(|detail| Box::new(detail) as error_base::BoxError);
                         let error = agent::Error::new_with_source(kind, "provider failed", detail);
                         Some((Err(error), steps))
                     }
-                    Step::Hang => std::future::pending().await,
+                    Step::Until(_) | Step::Hang => std::future::pending().await,
                 }
             },
         ))
@@ -548,7 +582,7 @@ impl Harness {
                 provider: Arc::clone(&provider),
                 title: Arc::new(FakeProvider::new(title_scripts)),
                 no_profile: AtomicBool::new(false),
-                budget: ContextBudget::new(1 << 20),
+                budget: ContextBudget::default(),
                 switched: Mutex::new(None),
                 profiles: Mutex::new(BTreeMap::new()),
                 resolved: AtomicUsize::new(0),

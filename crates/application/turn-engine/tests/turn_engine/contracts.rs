@@ -40,6 +40,7 @@ fn run_turn_future_is_send_so_an_actor_can_spawn_it() {
         tools: &registry,
         tool_ports: tool_ports.tool_ports(),
         port: &port,
+        opening: None,
     };
     let future = run_turn(
         spec(session::re_exports::Mode::Agent, TurnConfig::default()),

@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use client_state::re_exports::{DeviceId, ServerAddress, SummaryChoiceId};
 use client_state::view::{
-    ActionOutcome, Actor, ChoiceEnd, ChoiceEvidence, ChoiceStanding, ChoiceView, CostView,
-    EndedChoice, Fetch, IntentFailure, IntentId, IntentReply, ModelUnusable, MutationKind,
-    PendingState, PendingView, ReadRequest, Remote, RemoteSource, SessionView, SummaryChoiceView,
-    SummaryForecast, SummaryMethod, SummaryWriter, SyncState, Target, WithdrawnReason,
-    WriterOutlook,
+    ActionOutcome, Actor, ChoiceEnd, ChoiceEvidence, ChoiceStanding, ChoiceView, ChoiceWork,
+    CostView, EndedChoice, Fetch, IntentFailure, IntentId, IntentReply, ModelUnusable,
+    MutationKind, PendingState, PendingView, ReadRequest, Remote, RemoteSource, SessionView,
+    SummaryChoiceView, SummaryCost, SummaryForecast, SummaryMethod, SummaryWriter, SyncState,
+    Target, WithdrawnReason, WriterOutlook,
 };
 use time_base::Timestamp;
 
@@ -17,7 +17,7 @@ use super::super::plan::view;
 use super::question;
 use crate::{ActionNews, ChoiceCard, ChoiceStep, ChoiceWatch, choice_answer, choice_card};
 
-fn ready(url: &str, method: SummaryMethod, requests: u16, cost: Option<u64>) -> WriterOutlook {
+fn ready(url: &str, method: SummaryMethod, requests: u16, cost: SummaryCost) -> WriterOutlook {
     WriterOutlook::Ready {
         server: ServerAddress::of_url(url).expect("a valid address"),
         forecast: SummaryForecast {
@@ -25,22 +25,32 @@ fn ready(url: &str, method: SummaryMethod, requests: u16, cost: Option<u64>) -> 
             requests,
             input_tokens: 210_000,
             output_tokens: 4_000,
-            max_cost: cost.map(CostView::from_pico),
+            cost,
         },
     }
 }
 
+fn up_to(pico: u64) -> SummaryCost {
+    SummaryCost::UpTo(CostView::from_pico(pico))
+}
+
 fn old() -> WriterOutlook {
     let url = "https://openrouter.ai/api/v1";
-    ready(url, SummaryMethod::Whole, 1, Some(630_000_000_000))
+    ready(url, SummaryMethod::Whole, 1, up_to(630_000_000_000))
 }
 
 fn new() -> WriterOutlook {
-    ready("http://localhost:8080", SummaryMethod::Transcript, 9, None)
+    ready(
+        "http://localhost:8080",
+        SummaryMethod::Transcript,
+        9,
+        SummaryCost::NoCharge,
+    )
 }
 
 fn open() -> IntentReply {
     standing(ChoiceStanding::Open {
+        work: ChoiceWork::Summary,
         old: old(),
         new: new(),
     })
@@ -84,7 +94,7 @@ fn card(view: &SessionView, held: &Remote<Arc<IntentReply>>) -> Option<ChoiceCar
 #[test]
 fn each_answer_says_where_it_sends_what_and_the_most_it_costs() {
     let question = question();
-    let cheap = ready("https://a.example", SummaryMethod::ToAnchor, 1, Some(0));
+    let cheap = ready("https://a.example", SummaryMethod::ToAnchor, 1, up_to(0));
     let cases = [
         (
             SummaryWriter::Old,
@@ -100,7 +110,7 @@ fn each_answer_says_where_it_sends_what_and_the_most_it_costs() {
             new(),
             vec![
                 "Sends the conversation in about 9 parts to localhost:8080, about 210k tokens in all.",
-                "The price is not known.",
+                "There is no provider charge.",
                 "Long results are shortened, so details may be lost.",
             ],
         ),
@@ -151,7 +161,11 @@ fn a_model_that_cannot_write_it_says_why_and_cannot_be_chosen() {
         ),
     ];
     for (old, expected) in cases {
-        let reply = standing(ChoiceStanding::Open { old, new: new() });
+        let reply = standing(ChoiceStanding::Open {
+            work: ChoiceWork::Message,
+            old,
+            new: new(),
+        });
         let card = card(&waiting(), &read(Some(reply), Fetch::Idle)).expect("it waits");
         let first = card.answers().first().expect("both are shown");
         assert_eq!(first.lines, [expected]);
@@ -290,9 +304,63 @@ fn removing_the_request_is_followed_like_an_answer() {
     };
     let removed = step(MutationKind::CancelQueueItem, Ok(()));
     assert_eq!(removed, ChoiceStep::Taken("Request removed"));
-    // An edit of the message keeps the question.
+    // An edit of what waits keeps the question.
     let edited = step(MutationKind::ReplaceQueueItem, Ok(()));
     assert!(matches!(edited, ChoiceStep::Ask(_)));
+}
+
+#[test]
+fn a_message_can_go_to_the_previous_model_instead() {
+    let view = waiting();
+    let of = |work, old| {
+        let reply = standing(ChoiceStanding::Open {
+            work,
+            old,
+            new: new(),
+        });
+        card(&view, &read(Some(reply), Fetch::Idle)).expect("it waits")
+    };
+    let message = of(ChoiceWork::Message, old());
+    let instead = message.old_model_instead().expect("the old model works");
+    assert_eq!(instead.0, question().old.profile);
+    let label = format!("Use {} for this message instead", question().old.model);
+    assert_eq!(instead.1, label);
+    assert_eq!(
+        message.unsent(),
+        "Your message is waiting and has not been sent."
+    );
+    assert_eq!(message.remove_label(), "Remove the message");
+
+    // It may still answer when the summary itself is too long for it.
+    let server = ServerAddress::of_url("https://a.example").expect("a valid address");
+    let long = of(ChoiceWork::Message, WriterOutlook::TooLong { server });
+    assert!(long.old_model_instead().is_some());
+    let gone = WriterOutlook::Unusable(ModelUnusable::ProfileRemoved);
+    let gone = of(ChoiceWork::Message, gone);
+    assert_eq!(gone.old_model_instead(), None);
+    // A request for a summary has no message to send.
+    let request = of(ChoiceWork::Summary, old());
+    assert_eq!(request.old_model_instead(), None);
+    assert_eq!(request.remove_label(), "Remove the request");
+
+    let news = PendingView {
+        intent: IntentId::new(1),
+        kind: MutationKind::SetQueueItemOptions,
+        state: PendingState::InFlight,
+    };
+    let sending = choice_card(
+        &view,
+        |_| read(Some(open()), Fetch::Idle),
+        |target| match target {
+            Target::Queue(_) => ActionNews {
+                pending: Some(&news),
+                outcome: None,
+            },
+            _ => ActionNews::default(),
+        },
+    );
+    let step = sending.expect("it waits").step;
+    assert_eq!(step, ChoiceStep::Sending("Changing the message"));
 }
 
 #[test]

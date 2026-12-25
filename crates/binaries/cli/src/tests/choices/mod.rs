@@ -6,9 +6,9 @@ use client_state::re_exports::{
     DeviceId, ItemId, ProfileId, ServerAddress, SummaryChoiceId, TurnId,
 };
 use client_state::view::{
-    Actor, ChoiceEnd, ChoiceEvidence, ChoiceModelView, ChoiceQuestion, ChoiceStanding, Delivery,
-    ModelUnusable, SummaryChoiceView, SummaryForecast, SummaryMethod, SummaryWriter,
-    WithdrawnReason, WriterOutlook,
+    Actor, ChoiceEnd, ChoiceEvidence, ChoiceModelView, ChoiceQuestion, ChoiceStanding, ChoiceWork,
+    Delivery, ModelUnusable, SummaryChoiceView, SummaryCost, SummaryForecast, SummaryMethod,
+    SummaryWriter, WithdrawnReason, WriterOutlook,
 };
 use tui_inline::ComposerKey;
 
@@ -27,7 +27,7 @@ fn ready() -> WriterOutlook {
             requests: 1,
             input_tokens: 210_000,
             output_tokens: 4_000,
-            max_cost: None,
+            cost: SummaryCost::Unknown,
         },
     }
 }
@@ -53,7 +53,11 @@ fn question() -> ChoiceQuestion {
 fn card(old: WriterOutlook) -> ChoiceCard {
     ChoiceCard::of(&SummaryChoiceView {
         question: question(),
-        standing: ChoiceStanding::Open { old, new: ready() },
+        standing: ChoiceStanding::Open {
+            work: ChoiceWork::Message,
+            old,
+            new: ready(),
+        },
     })
 }
 

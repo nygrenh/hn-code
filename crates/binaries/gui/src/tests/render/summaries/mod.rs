@@ -101,18 +101,8 @@ fn a_long_text_says_that_it_is_being_read() {
 }
 
 #[test]
-fn left_out_messages_are_told_with_the_way_out() {
-    let session = crate::demo::model().unwrap().newest().unwrap();
-    let body = ContentView::Inline(SUMMARY.into());
-    let mut view = summarised(session, &Stage::Written { followed: true }, body).unwrap();
-    let from = view.active_leaf;
-    view.context.as_mut().unwrap().reads_from = from;
-    let mut app = showing(view);
-    let seen = texts(&mut app, "summary-left-out");
-    expect(
-        &seen,
-        &[client_present::context_left_out(), "Summarise now"],
-    );
+fn the_details_offer_a_summary() {
+    let mut app = at(&Stage::Undone);
     drop(app.update(Message::ContextDetails(true)));
     let seen = texts(&mut app, "summary-details");
     expect(

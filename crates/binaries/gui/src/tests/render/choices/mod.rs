@@ -73,10 +73,10 @@ fn without_a_connection_nothing_can_be_pressed() {
 #[test]
 fn an_unknown_price_is_said() {
     let seen = texts(&mut open(hosted(None).unwrap()), "choice-unknown-price");
-    let unknown = seen
-        .iter()
-        .filter(|text| *text == "The price is not known.");
-    assert_eq!(unknown.count(), 2, "{seen:#?}");
+    expect(
+        &seen,
+        &["The price is not known.", "There is no provider charge."],
+    );
 }
 
 #[test]
@@ -95,7 +95,13 @@ fn a_model_that_cannot_be_used_says_why_and_can_be_checked_again() {
 #[test]
 fn reading_and_a_failed_read_offer_no_answer() {
     let seen = texts(&mut with(|_, _| {}), "choice-reading");
-    expect(&seen, &["Reading what each answer would send", REMOVE]);
+    expect(
+        &seen,
+        &[
+            "Reading what each answer would send",
+            "Remove it from the queue",
+        ],
+    );
     expect_none(&seen, &ANSWERS);
     let mut app = with(|model, resource| {
         model.set_read(resource, Err(IntentFailure::ConnectionLost));
@@ -103,7 +109,11 @@ fn reading_and_a_failed_read_offer_no_answer() {
     let seen = texts(&mut app, "choice-unreadable");
     expect(
         &seen,
-        &["The answers could not be read", "Check again", REMOVE],
+        &[
+            "The answers could not be read",
+            "Check again",
+            "Remove it from the queue",
+        ],
     );
     expect_none(&seen, &ANSWERS);
 }

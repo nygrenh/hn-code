@@ -27,7 +27,7 @@ use crate::{
 };
 
 pub use approvals::{ApprovalListing, ArgsRead, ListedApproval, SessionReadout};
-pub use choices::{SummaryChoiceReadout, WriterReadout, WriterReadouts};
+pub use choices::{SummaryChoiceReadout, SummaryCost, WriterReadout, WriterReadouts};
 pub use queue::SessionQueueFeed;
 pub use scratch::{ScratchPart, ScratchProblem, ScratchRange};
 

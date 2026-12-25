@@ -8,7 +8,7 @@ use crate::prelude::*;
 use std::fmt;
 
 use agent::re_exports::OutputStream;
-use session::re_exports::{BlockId, ToolCallId};
+use session::re_exports::{BlockId, SummaryId, ToolCallId};
 
 /// Largest payload of one [`TurnDelta`], in bytes: the wire's delta bound.
 pub const MAX_DELTA_BYTES: usize = 8 * 1024;
@@ -73,6 +73,13 @@ pub enum TurnDelta {
         /// The phase.
         phase: TurnPhase,
     },
+    /// The phase of a summary the turn started.
+    SummaryPhase {
+        /// The run.
+        summary: SummaryId,
+        /// The phase.
+        phase: TurnPhase,
+    },
 }
 
 impl fmt::Debug for TurnDelta {
@@ -103,6 +110,11 @@ impl fmt::Debug for TurnDelta {
             Self::Phase { round, phase } => formatter
                 .debug_struct("Phase")
                 .field("round", round)
+                .field("phase", phase)
+                .finish(),
+            Self::SummaryPhase { summary, phase } => formatter
+                .debug_struct("SummaryPhase")
+                .field("summary", summary)
                 .field("phase", phase)
                 .finish(),
         }

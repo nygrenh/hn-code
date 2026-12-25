@@ -16,7 +16,7 @@ use key_store::{KeyAlias, ProviderSecret};
 use session::{ModelChoice, re_exports::BoundedText};
 use session_runtime::{
     ModelResolver, ModelUnusable, NamedModel, ResolvedModel,
-    re_exports::{ASSUMED_BYTES_PER_TOKEN, ContextBudget, WindowSource},
+    re_exports::{ContextBudget, WindowSource},
 };
 
 use crate::{resources::Resources, shared::Shared};
@@ -224,9 +224,9 @@ impl Resolver {
 
 /// Splits a known window between input and reply.
 ///
-/// The reply gets the profile's limit, or without one a share of the window; it may
-/// still use whatever the input leaves free. The input tokens calibrate the budget once
-/// usage is known. A zero budget is intentional: the current turn is kept whole anyway.
+/// The reply gets the profile's limit, or without one a share of the window; it may still use
+/// whatever the input leaves free. At least half the window is for the input, or no conversation
+/// could go on.
 fn context_budget(params: ProfileParams) -> ContextBudget {
     let limit = params.max_output_tokens.map(|tokens| tokens.get());
     let budget = match params.context_window {
@@ -235,10 +235,7 @@ fn context_budget(params: ProfileParams) -> ContextBudget {
             let window = u64::from(window.tokens.get());
             let reserve =
                 limit.map_or_else(|| (window / REPLY_SHARE).min(MAX_REPLY_RESERVE), u64::from);
-            let input = window.saturating_sub(reserve);
-            ContextBudget::new(input.saturating_mul(ASSUMED_BYTES_PER_TOKEN))
-                .with_max_input_tokens(input)
-                .with_window(window, source)
+            ContextBudget::of_window(window, source, window - reserve.min(window / 2))
         }
         None => ContextBudget::default(),
     };

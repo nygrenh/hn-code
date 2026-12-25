@@ -1,16 +1,18 @@
 //! Presentation-independent summaries of active work and attention.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, TurnId};
+use id_base::{ApprovalId, SummaryId, TurnId};
 use time_base::Timestamp;
 
-use super::{AttentionState, AttentionView, SessionView, TurnPhase, TurnState};
+use super::{AttentionState, AttentionView, SessionView, SummaryState, TurnPhase, TurnState};
 
 /// Current progress of a running turn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WorkStatus {
     /// The running turn.
     pub turn: TurnId,
+    /// The summary the turn writes now. `phase`, `ahead` and `since` are its own then.
+    pub summary: Option<SummaryId>,
     /// Latest reported phase.
     pub phase: Option<TurnPhase>,
     /// Requests before this one while it is queued for the model.
@@ -44,8 +46,25 @@ impl WorkStatus {
             .pending_approvals()
             .find(|(owner, ..)| owner.id == turn.id)
             .map(|(_, _, approval)| approval.id);
+        let run = session.summaries.running();
+        let run = run.filter(|run| run.place.turn == turn.id && run.place.before_round.is_some());
+        if let Some((run, phase, ahead)) = run.and_then(|run| match run.state {
+            SummaryState::Running { phase, ahead } => Some((run, phase, ahead)),
+            _ => None,
+        }) {
+            return Some(Self {
+                turn: turn.id,
+                summary: Some(run.id),
+                phase,
+                ahead,
+                round,
+                since: run.started_at,
+                waiting_on,
+            });
+        }
         Some(Self {
             turn: turn.id,
+            summary: None,
             phase,
             ahead,
             round,

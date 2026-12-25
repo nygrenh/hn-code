@@ -289,7 +289,7 @@ pub(crate) fn question_prompt(shown: &QuestionShown) -> ChoicePrompt {
         prompt = prompt.with_choice(writer_key(answer.writer), &answer.label);
     }
     if card.removable() {
-        prompt = prompt.with_choice('d', &lower(client_present::choice_remove()));
+        prompt = prompt.with_choice('d', &lower(card.remove_label()));
     }
     if card.rereadable() {
         prompt = prompt.with_choice('r', &lower(client_present::choice_reread()));

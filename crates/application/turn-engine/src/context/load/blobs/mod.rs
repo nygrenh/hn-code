@@ -1,21 +1,18 @@
 //! Loads the blobs the context shows: user messages, scripts, their outputs and replay states.
-//! A fixed limit per kind bounds each text, so its rendering never depends on the space left.
+//! A fixed limit per kind bounds each text.
 use crate::prelude::*;
 
 use session::{
-    BranchTurn, RootText, RootView,
+    BranchTurn, ContextView, RootText, RootView,
     re_exports::{ArgsContent, BlobDigest, BlobRef, Content, ReplayBody},
 };
 
-use agent::{
-    MAX_CHAT_REQUEST_BYTES, MAX_REPLAY_STATE_BYTES, MAX_TOOL_ARGS_BYTES, MAX_TOOL_PREVIEW_BYTES,
-    ReplayFormat,
-};
+use agent::{MAX_REPLAY_STATE_BYTES, MAX_TOOL_ARGS_BYTES, MAX_TOOL_PREVIEW_BYTES, ReplayFormat};
 
 use super::ContextLoader;
 use crate::{
-    BlobTexts, ContextReads, TrimmedView,
-    context::{MAX_USER_TEXT_BYTES, carries_args, decode_prefix, has_args, is_exact, too_large},
+    BlobTexts, ContextReads,
+    context::{MAX_USER_TEXT_BYTES, carries_args, decode_prefix, has_args, is_exact},
 };
 
 /// A blob text read earlier: the longest prefix read, and whether it is all.
@@ -54,73 +51,50 @@ impl Kind {
 }
 
 impl ContextLoader {
-    /// Texts of the view's blobs: the root's, then newest turn first.
-    ///
-    /// Once the loaded texts pass `limit`, the next older turn cannot fit in the request, so
-    /// it leaves `view` with everything before it and nothing of it is read. `None` loads all.
+    /// Texts of the view's blobs.
     pub(super) async fn blob_texts(
         &mut self,
         reads: &dyn ContextReads,
-        view: &mut TrimmedView,
-        limit: Option<u64>,
+        view: &ContextView,
         replay: Option<ReplayFormat>,
     ) -> Result<BlobTexts, Error> {
         let mut texts = BlobTexts::new();
-        let bounded = limit.is_some();
-        let limit = limit.map_or(usize::MAX, |limit| {
-            usize::try_from(limit)
-                .unwrap_or(usize::MAX)
-                .min(MAX_CHAT_REQUEST_BYTES)
-        });
-        let mut shown = 0_usize;
-        let mut cut = 0;
-        for wanted in view.view.root.iter().flat_map(root_blobs) {
-            shown = shown.saturating_add(self.add(reads, &mut texts, &wanted).await?);
+        for wanted in view.root.iter().flat_map(root_blobs) {
+            self.add(reads, &mut texts, &wanted).await?;
         }
-        'turns: for (index, turn) in view.view.turns.iter().enumerate().rev() {
-            let current = index + 1 == view.view.turns.len();
+        for turn in &view.turns {
             for wanted in turn_blobs(turn, replay) {
-                if !current && shown > limit {
-                    cut = index + 1;
-                    break 'turns;
-                }
                 if let Kind::Replay { round } = wanted.kind
                     && !has_args(turn, round, &texts)
                 {
                     continue;
                 }
-                shown = shown.saturating_add(self.add(reads, &mut texts, &wanted).await?);
-                if bounded && current && shown > MAX_CHAT_REQUEST_BYTES {
-                    return Err(too_large());
-                }
+                self.add(reads, &mut texts, &wanted).await?;
             }
         }
-        view.drop_oldest(cut);
         Ok(texts)
     }
 
-    /// Loads one blob and returns how many of its bytes the request surely shows.
+    /// Loads one blob, as much of it as its kind shows.
     async fn add(
         &mut self,
         reads: &dyn ContextReads,
         texts: &mut BlobTexts,
         wanted: &Wanted,
-    ) -> Result<usize, Error> {
+    ) -> Result<(), Error> {
         let Wanted { blob, kind } = wanted;
         let size = usize::try_from(blob.size).unwrap_or(usize::MAX);
         let whole = matches!(kind, Kind::Args | Kind::Replay { .. });
         if whole && size > kind.limit() {
-            return Ok(0);
+            return Ok(());
         }
         let want = size.min(kind.limit());
         let Some((text, complete)) = self.load_blob(reads, blob, want).await? else {
-            return Ok(0);
+            return Ok(());
         };
         if text.is_empty() || (whole && !complete) {
-            return Ok(0);
+            return Ok(());
         }
-        // Trailing line breaks of an output are not shown, so it counts as nothing.
-        let shown = if *kind == Kind::Output { 0 } else { text.len() };
         // The same blob may serve another kind that shows more of it.
         if texts
             .get(blob.digest)
@@ -128,7 +102,7 @@ impl ContextLoader {
         {
             texts.insert(blob.digest, text, complete);
         }
-        Ok(shown)
+        Ok(())
     }
 
     /// Up to `want` bytes of `blob`, from the cache when it holds enough.
@@ -184,13 +158,13 @@ fn root_blobs(root: &RootView) -> impl Iterator<Item = Wanted> + '_ {
         })
 }
 
-/// A turn's blobs to load, each kind newest first. Scripts come before the replay states,
+/// A turn's blobs to load. Scripts come before the replay states,
 /// which go only with an exact round.
 fn turn_blobs(
     turn: &BranchTurn,
     replay: Option<ReplayFormat>,
 ) -> impl Iterator<Item = Wanted> + '_ {
-    let replays = turn.rounds.iter().rev().filter_map(move |round| {
+    let replays = turn.rounds.iter().filter_map(move |round| {
         let state = round.replay.as_ref()?;
         let wanted = replay.is_some_and(|format| format.as_str() == state.format.as_str())
             && is_exact(turn, round.round);
@@ -205,7 +179,6 @@ fn turn_blobs(
     let scripts = turn
         .tool_calls
         .iter()
-        .rev()
         .filter(|call| carries_args(call))
         .filter_map(|call| match &call.args {
             ArgsContent::Blob { blob, .. } => Some(Wanted {
@@ -217,7 +190,6 @@ fn turn_blobs(
     let messages = turn
         .messages
         .iter()
-        .rev()
         .filter_map(|message| match &message.content {
             Content::Blob { blob, .. } => Some(Wanted {
                 blob: blob.clone(),
@@ -228,7 +200,6 @@ fn turn_blobs(
     let script_outputs = turn
         .tool_calls
         .iter()
-        .rev()
         .filter(|call| call.origin.parent().is_none() && call.output_preview.is_none())
         .filter_map(|call| {
             Some(Wanted {

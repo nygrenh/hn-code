@@ -35,19 +35,19 @@ error_base::define_error!(
 pub use config::{TurnConfig, TurnConfigParts};
 pub use context::{
     ASSUMED_BYTES_PER_TOKEN, AssembledContext, BlobTexts, ContextBudget, ContextInput,
-    ContextUsage, ContextWindow, CutOff, DEFAULT_CONTEXT_BYTES, MeasuredContext, ParentEnd,
-    RequestModel, RequestSetup, SummaryHold, TokenBasis, TokenEstimate, TrimmedView, UsageLevel,
+    ContextUsage, ContextWindow, CutOff, KeepSteps, MeasuredContext, ParentEnd, RequestModel,
+    RequestSetup, SummaryHold, TokenBasis, TokenEstimate, UNKNOWN_WINDOW_INPUT, UsageLevel,
     UsageParts, UsageSample, WindowSource, assemble, measure, measure_next,
 };
 pub use convert::{
     effect_from_agent, effect_set_to_record, effect_to_agent, sub_call_status, usage_to_record,
 };
-pub use engine::{TurnPorts, TurnSpec, run_turn, script_prompt};
+pub use engine::{OpeningSummary, OtherWriter, TurnPorts, TurnSpec, run_turn, script_prompt};
 pub use failure::{Disposition, disposition};
 pub use outcome::{Outcome, PartialBlock, TurnFailure, TurnReport};
 pub use port::{
     ApprovalCancel, ApprovalVerdict, ContextReads, EnvironmentAnswer, MAX_DELTA_BYTES,
-    ScriptResources, ScriptSeal, TurnDelta, TurnFact, TurnPhase, TurnPort,
+    ScriptResources, ScriptSeal, SummaryStart, TurnDelta, TurnFact, TurnPhase, TurnPort,
 };
 pub use summary::{
     SummaryDraft, SummaryError, SummaryForecast, SummaryOrder, SummaryPlan, SummaryReader,

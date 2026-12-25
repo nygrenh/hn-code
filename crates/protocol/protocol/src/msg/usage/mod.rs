@@ -66,6 +66,8 @@ pub struct ContextUsageW {
     pub used: u64,
     /// What that count rests on.
     pub basis: TokenBasisCode,
+    /// The most tokens a request may use.
+    pub input_limit: u64,
     /// Tokens kept free for the reply.
     pub reply_reserve: u64,
     /// Tokens a summary must free to be worth it.
@@ -82,8 +84,6 @@ pub struct ContextUsageW {
     pub cached: Option<u64>,
     /// What the used tokens are for.
     pub parts: UsagePartsW,
-    /// The oldest turn the request holds, when older ones no longer fit and are left out.
-    pub reads_from_turn_id: Option<TurnId>,
     /// Head sequence the value was read at.
     pub head_seq: u64,
     /// The active leaf it was measured for.

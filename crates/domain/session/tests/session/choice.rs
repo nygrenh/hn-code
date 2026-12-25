@@ -104,8 +104,9 @@ impl Harness {
     }
 
     fn holds(&self) -> Option<SummaryWriter> {
-        let choices = self.session.state().choices();
-        choices.answer(&self.question()).map(|(_, writer)| writer)
+        let state = self.session.state();
+        let answer = state.choices().answer(&self.question(), state.tree());
+        answer.map(|(_, writer)| writer)
     }
 
     fn try_claim_by(
@@ -445,6 +446,64 @@ fn a_failed_first_request_does_not_make_a_model_the_last_reader() {
     );
     assert_eq!(harness.question().old, model());
     assert_eq!(harness.session.state().policy().mode(), Mode::Agent);
+}
+
+#[test]
+fn a_question_may_be_about_an_earlier_point_and_a_root_on_its_path() {
+    let mut harness = Harness::new();
+    let first = harness.turn_of(3);
+    let root = harness.summarise(RootPlace::AfterTurn(first), round(first, 1));
+    harness.turn_of(1);
+    let item = harness.enqueue(turn_payload());
+    let ask = |harness: &mut Harness, base_root| {
+        let question = ChoiceQuestion {
+            leaf: first,
+            base_root,
+            old: model(),
+            new: small_model(),
+        };
+        let size = SIZE;
+        harness.try_ask(ChoiceNeed {
+            item,
+            question,
+            size,
+        })
+    };
+    let nowhere = Some(hn_code_session::re_exports::ContextRootId::from_bytes(
+        [9; 16],
+    ));
+    assert!(ask(&mut harness, nowhere).is_err());
+    for base_root in [None, Some(root)] {
+        ask(&mut harness, base_root).unwrap();
+    }
+}
+
+#[test]
+fn a_turn_refused_for_its_size_is_found_from_its_parent() {
+    let mut harness = Harness::new();
+    let parent = harness.turn_of(2);
+    let item = harness.enqueue(turn_payload());
+    let mut claim = harness.turn_claim(item);
+    claim.model = Some(small_model());
+    let plan = harness.session.claim_turn(claim, &mut harness.ids).unwrap();
+    harness.commit(plan);
+    let turn = harness.session.state().running().unwrap().turn_id();
+    let refused = |harness: &Harness, model: &ModelChoice| {
+        let tree = harness.session.state().tree();
+        tree.was_refused(parent, None, model)
+    };
+    harness.fail_round(turn, FailureClass::ContextTooLarge);
+    assert!(!refused(&harness, &small_model()), "the turn still runs");
+    harness.complete(
+        item,
+        hn_code_session::CompletionPath::Failed {
+            class: FailureClass::ContextTooLarge,
+            message: None,
+            detail: None,
+        },
+    );
+    assert!(refused(&harness, &small_model()));
+    assert!(!refused(&harness, &model()));
 }
 
 #[test]

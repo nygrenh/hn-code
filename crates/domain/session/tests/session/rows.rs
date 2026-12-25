@@ -107,10 +107,12 @@ impl Rows {
             Change::TurnUsage {
                 turn_id,
                 rounds,
+                answered,
                 usage,
             } => {
                 let turn = self.turns.get_mut(turn_id).unwrap();
                 turn.rounds = *rounds;
+                turn.answered = *answered;
                 turn.usage = *usage;
             }
             Change::TurnStartsChanged {

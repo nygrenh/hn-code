@@ -12,7 +12,6 @@ use id_base::ContextRootId;
 use crate::ending::failure_class;
 
 pub use command::{SummariseText, summarise_text};
-pub(crate) use marker::opening_line;
 pub use marker::{
     KEPT_HEADING, SummaryMarker, kept_word_for_word, redo_effect, redo_label, root_marker,
     run_marker, summary_author, summary_hide, summary_show, summary_stop, summary_wait,

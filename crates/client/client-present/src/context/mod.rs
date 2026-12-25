@@ -9,7 +9,7 @@ use client_state::view::{
     ContextSeed, ContextUsage, SessionView, TokenBasis, UsageFreshness, UsageLevel, UsageWindow,
 };
 
-use crate::{Case, summary::opening_line, window_source};
+use crate::{Case, window_source};
 
 /// How much is used, for every place a client shows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -83,12 +83,6 @@ pub fn context_usage(usage: &ContextUsage, freshness: UsageFreshness) -> UsageSu
             (figure, text, status, mark, Some(used_percent))
         }
     };
-    let mut mark = mark;
-    if usage.reads_from.is_some() {
-        text.push_str(", oldest messages left out");
-        status.push_str(", oldest messages left out");
-        mark = mark.or(Some("!"));
-    }
     if stale {
         text.push_str(" (updating)");
         status.push_str(" (updating)");
@@ -131,13 +125,10 @@ fn known(usage: &ContextUsage, percent: u16) -> (String, String, Option<&'static
     }
 }
 
-/// Tokens still free beside what the reply needs; `None` while the window size is unknown.
+/// Tokens a request may still use; `None` while the window size is unknown.
 fn left(usage: &ContextUsage) -> Option<u64> {
     match usage.window {
-        UsageWindow::Known { tokens, .. } => {
-            let taken = usage.reply_reserve.saturating_add(usage.used);
-            Some(tokens.saturating_sub(taken))
-        }
+        UsageWindow::Known { .. } => Some(usage.input_limit.saturating_sub(usage.used)),
         UsageWindow::Unknown { .. } => None,
     }
 }
@@ -191,14 +182,6 @@ pub fn context_details(usage: &ContextUsage, view: Option<&SessionView>) -> Vec<
     }
     details.push(part("Conversation", usage.parts.conversation));
     details.push(part("Latest results", usage.parts.latest_results));
-    if let Some(first) = usage.reads_from {
-        let message = view.and_then(|view| opening_line(view, first));
-        let from = message.map_or_else(
-            || String::from("The oldest messages"),
-            |line| format!("Everything before \"{line}\""),
-        );
-        details.push(line("Left out", from));
-    }
     if let Some(left) = left(usage) {
         details.push(line("Left", counted(usage, left)));
         details.push(line("Kept for the reply", tokens(usage.reply_reserve)));
@@ -217,31 +200,23 @@ pub fn context_details(usage: &ContextUsage, view: Option<&SessionView>) -> Vec<
     details
 }
 
-/// Older messages no longer fit into a request.
-pub const fn context_left_out() -> &'static str {
-    "The oldest messages no longer fit, so the model does not read them. Summarise the conversation to keep what matters."
-}
-
 /// What the level means and what to do about it; `None` while there is plenty.
 pub fn context_advice(usage: &ContextUsage) -> Option<&'static str> {
     if let UsageWindow::Known { tokens, .. } = usage.window
-        && usage.reply_reserve > tokens / 2
+        && usage.reply_reserve >= tokens / 2
     {
-        return Some("The reply limit takes most of the window. Lower it in the model profile.");
+        return Some("The reply limit takes half of the window. Lower it in the model profile.");
     }
     if matches!(usage.window, UsageWindow::Unknown { .. }) {
         return Some("Set the window size in the model profile to see how much is left.");
     }
-    if usage.reads_from.is_some() {
-        return Some(context_left_out());
-    }
     match usage.level {
         UsageLevel::Plenty | UsageLevel::Near | UsageLevel::Unknown(_) => None,
-        UsageLevel::Due => Some(
-            "When it is full, the model no longer reads the oldest messages. Summarise the conversation to free space.",
-        ),
+        UsageLevel::Due => {
+            Some("The model summarises the older messages before its next response, to free space.")
+        }
         UsageLevel::Full => Some(
-            "The model may not read the oldest messages. Summarise the conversation to free space.",
+            "A summary would not free enough space. Choose a model with more space, or start a new session.",
         ),
     }
 }

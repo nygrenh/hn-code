@@ -8,7 +8,7 @@ use crate::prelude::*;
 use agent::KeptCall;
 use session::{
     BranchTurn, TurnState,
-    re_exports::{ContextRootId, Effects, FailureClass},
+    re_exports::{Effects, FailureClass},
 };
 
 /// How the parent of a turn ended.
@@ -113,14 +113,6 @@ fn joined(calls: &[KeptCall]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("; ")
-}
-
-/// Whether requests from `root` must leave this turn and everything older out: it failed for its
-/// size, and no root was made since.
-pub(super) fn is_cutoff(turn: &BranchTurn, root: Option<ContextRootId>) -> bool {
-    let sent = turn.rounds.last().map(|round| round.measured.root);
-    turn.turn.failure_class == Some(FailureClass::ContextTooLarge)
-        && sent.unwrap_or(turn.turn.entry.root) == root
 }
 
 const fn reason(class: FailureClass) -> &'static str {

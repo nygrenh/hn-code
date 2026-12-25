@@ -6,7 +6,7 @@ use id_base::{SessionId, SummaryChoiceId};
 use observe_base::tracing::debug;
 use session::{ModelChoice, SummaryChoiceRecord};
 use session_runtime::{
-    ChoiceState, RespondSummaryChoiceRequest, SummaryChoiceResponded, WriterOutlook,
+    ChoiceState, ChoiceWork, RespondSummaryChoiceRequest, SummaryChoiceResponded, WriterOutlook,
     re_exports::SummaryForecast,
 };
 use tokio::time::timeout;
@@ -25,6 +25,8 @@ pub struct SummaryChoiceReadout {
 /// Both answers of an open question.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WriterReadouts {
+    /// What goes on after the answer.
+    pub work: ChoiceWork,
     /// The model that read the conversation last.
     pub old: WriterReadout,
     /// The model it does not fit.
@@ -36,8 +38,19 @@ pub struct WriterReadouts {
 pub struct WriterReadout {
     /// Whether the model can write it, and what that takes.
     pub outlook: WriterOutlook,
-    /// The most it may cost by the listed prices; `None` when no price is known.
-    pub max_cost: Option<PicoUsd>,
+    /// What the provider charges for it.
+    pub cost: SummaryCost,
+}
+
+/// What the provider charges for a summary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SummaryCost {
+    /// Nothing: the model runs on the own machine or network.
+    NoCharge,
+    /// At most this by the listed prices.
+    UpTo(PicoUsd),
+    /// No price is known.
+    Unknown,
 }
 
 impl MasterRuntime {
@@ -68,6 +81,7 @@ impl MasterRuntime {
         let question = &view.record.question;
         let state = match view.state {
             ChoiceState::Open(writers) => ChoiceState::Open(WriterReadouts {
+                work: writers.work,
                 old: self.priced(&question.old, writers.old).await,
                 new: self.priced(&question.new, writers.new).await,
             }),
@@ -106,15 +120,19 @@ impl MasterRuntime {
     }
 
     async fn priced(&self, model: &ModelChoice, outlook: WriterOutlook) -> WriterReadout {
-        let max_cost = match &outlook {
-            WriterOutlook::Ready { forecast, .. } => self.cost(model, forecast).await,
-            WriterOutlook::TooLong { .. } | WriterOutlook::Unusable(_) => None,
+        let cost = match &outlook {
+            WriterOutlook::Ready { server, .. } if server.is_private() => SummaryCost::NoCharge,
+            WriterOutlook::Ready { forecast, .. } => self
+                .max_cost(model, forecast)
+                .await
+                .map_or(SummaryCost::Unknown, SummaryCost::UpTo),
+            WriterOutlook::TooLong { .. } | WriterOutlook::Unusable(_) => SummaryCost::Unknown,
         };
-        WriterReadout { outlook, max_cost }
+        WriterReadout { outlook, cost }
     }
 
     /// What `forecast` costs at the listed prices, without any cached input.
-    async fn cost(&self, model: &ModelChoice, forecast: &SummaryForecast) -> Option<PicoUsd> {
+    async fn max_cost(&self, model: &ModelChoice, forecast: &SummaryForecast) -> Option<PicoUsd> {
         let kind = model.provider_kind.as_str();
         let kind = ProviderKind::ALL.iter().find(|it| it.as_str() == kind)?;
         let pricing = self.catalogs.pricing(*kind, model.model.as_str());

@@ -12,7 +12,7 @@ use std::{
     fmt,
     future::{Future, poll_fn},
     pin::pin,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use turn_engine::TurnPhase;
@@ -25,7 +25,7 @@ use crate::{
 /// The slots of one turn, summary or title. Queued for the model or parked, it holds none.
 pub(crate) struct WorkSlots {
     active: ActiveSlot,
-    share: Mutex<Option<ActiveGuard>>,
+    share: Arc<Mutex<Option<ActiveGuard>>>,
     /// Its place in the queue of its model server.
     place: Box<dyn ModelPlace>,
     model: Mutex<Option<ResourcePermit>>,
@@ -35,7 +35,18 @@ impl WorkSlots {
     pub(crate) fn new(active: ActiveSlot, share: ActiveGuard, place: Box<dyn ModelPlace>) -> Self {
         Self {
             active,
-            share: Mutex::new(Some(share)),
+            share: Arc::new(Mutex::new(Some(share))),
+            place,
+            model: Mutex::new(None),
+        }
+    }
+
+    /// The same work at another model server. It holds one share of `session-active` for both, and
+    /// must never hold a model slot of both.
+    pub(crate) fn at(&self, place: Box<dyn ModelPlace>) -> Self {
+        Self {
+            active: self.active.clone(),
+            share: Arc::clone(&self.share),
             place,
             model: Mutex::new(None),
         }

@@ -70,7 +70,9 @@ pub fn turn_phase(phase: TurnPhase, ahead: Option<u32>) -> Wording {
 /// Live response wording. The shell supplies the formatted observation time
 /// so it can apply its own clock and timezone policy.
 pub fn work_status(work: WorkStatus, observed: &str) -> Wording {
-    let label = if work.waiting_on.is_some() {
+    let label = if work.summary.is_some() {
+        Wording::label("Summarising earlier messages")
+    } else if work.waiting_on.is_some() {
         turn_phase(TurnPhase::AwaitingApproval, None)
     } else {
         work.phase.map_or_else(
@@ -88,6 +90,14 @@ pub fn work_status(work: WorkStatus, observed: &str) -> Wording {
     } else {
         format!("Round {}, {}", work.round, Case::Lower.apply(&time))
     };
+    let wait = work.phase.filter(|phase| {
+        let waits = [TurnPhase::QueuedForModel, TurnPhase::WaitingForResource];
+        work.summary.is_some() && waits.contains(phase)
+    });
+    let detail = wait.map_or(detail.clone(), |phase| {
+        let wait = turn_phase(phase, work.ahead).headline;
+        format!("{wait}. {detail}")
+    });
     label.with_detail(detail)
 }
 

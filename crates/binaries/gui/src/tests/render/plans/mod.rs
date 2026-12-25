@@ -318,8 +318,14 @@ fn the_space_shows_as_a_number_with_a_mark() {
     );
     for (name, used, level, figure, advice) in [
         ("near", 86_000, UsageLevel::Near, "67% !", "67% used"),
-        ("due", 100_000, UsageLevel::Due, "78% !", "oldest messages"),
-        ("full", 112_000, UsageLevel::Full, "87% x", "Summarise the"),
+        ("due", 100_000, UsageLevel::Due, "78% !", "older messages"),
+        (
+            "full",
+            112_000,
+            UsageLevel::Full,
+            "87% x",
+            "start a new session",
+        ),
     ] {
         let mut app = with_usage(|held| {
             *held = ContextUsage {

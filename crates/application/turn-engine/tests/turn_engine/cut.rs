@@ -42,9 +42,7 @@ fn thinking(text: &str) -> Vec<Step> {
 /// A budget like the master's for a known window without a configured output limit.
 fn windowed() -> ContextBudget {
     let input = WINDOW - 32_768;
-    ContextBudget::new(input * 3)
-        .with_max_input_tokens(input)
-        .with_window(WINDOW, WindowSource::User)
+    ContextBudget::of_window(WINDOW, WindowSource::User, input)
 }
 
 async fn run_with(
@@ -179,13 +177,19 @@ async fn later_rounds_measure_the_room_from_reported_usage() {
     let last = first.pop().expect("a finish");
     first.extend([used(100_000, 50, 0), last]);
     let second = vec![start(0), delta(0, "ok"), finish(FinishReason::EndTurn)];
-    let (_, _, provider) = run_with(vec![first, second], windowed()).await;
+    let provider = FakeProvider::new(vec![first, second]);
+    let mut spec = spec(Mode::Agent, TurnConfig::default());
+    spec.budget = windowed();
+    // About what 100,000 tokens take.
+    spec.system = Some("p".repeat(300_000));
+    let port = FakePort::new("hi");
+    run(&provider, Vec::new(), &port, spec, CancellationToken::new()).await;
     let rooms: Vec<u32> = provider
         .requests()
         .iter()
         .map(|request| request.output_room().expect("a room").get())
         .collect();
-    assert!(rooms[0] > 240_000, "{rooms:?}");
+    assert!(rooms[0] > 90_000, "{rooms:?}");
     assert!((140_000..=162_144).contains(&rooms[1]), "{rooms:?}");
 }
 
@@ -209,7 +213,7 @@ fn room(budget: ContextBudget, bytes: usize) -> Option<u32> {
 fn an_unknown_window_gives_no_room() {
     assert_eq!(room(ContextBudget::default(), 100), None);
     assert_eq!(
-        room(ContextBudget::new(1_000).with_reply_limit(5), 100),
+        room(ContextBudget::assumed(1_000).with_reply_limit(5), 100),
         None
     );
 }
@@ -231,7 +235,7 @@ fn a_nearly_full_window_names_no_room() {
         input_tokens: 253_500,
     });
     assert_eq!(room(full, 700_000), None);
-    // Larger than history selection allows, so no share was kept free.
+    // Larger than the budget allows, so no share was kept free.
     assert_eq!(room(windowed(), 800_000), None);
 }
 

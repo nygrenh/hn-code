@@ -17,8 +17,8 @@ use crate::{ModelResolver, ResolvedModel, SessionBlobs, prompt::system_prompt};
 
 pub(crate) use feed::UsageFeed;
 pub(crate) use outlook::OpenQuestion;
-pub use outlook::{ChoiceState, SummaryChoiceView, WriterOutlook, WriterOutlooks};
-pub(crate) use reader::BranchReader;
+pub use outlook::{ChoiceState, ChoiceWork, SummaryChoiceView, WriterOutlook, WriterOutlooks};
+pub(crate) use reader::{Branch, BranchReader};
 
 mod feed;
 mod outlook;
@@ -139,7 +139,7 @@ impl ContextMeter {
         let Some(model) = model else {
             return Ok(None);
         };
-        let (reader, setup, request) = self.next_request(target.leaf, &model);
+        let (reader, setup, request) = self.next_request(Branch::at(target.leaf), &model);
         let measured = measure_next(&reader, &setup, &request)
             .await
             .map_err(|source| session_runtime_err!(Port, "context was not measured", source))?;
@@ -154,23 +154,23 @@ impl ContextMeter {
         }))
     }
 
-    /// Reads the branch that ends with `leaf` for a summary by `model`. Calls no model.
+    /// Reads `branch` for a summary by `model`. Calls no model.
     pub(crate) async fn plan_summary(
         &self,
-        leaf: Option<TurnId>,
+        branch: Branch,
         model: &ResolvedModel,
         order: SummaryOrder,
     ) -> Result<SummaryPlan, Error> {
-        let (reader, setup, request) = self.next_request(leaf, model);
+        let (reader, setup, request) = self.next_request(branch, model);
         plan_summary(&reader, setup, &request, order)
             .await
             .map_err(|source| session_runtime_err!(Port, "conversation was not read", source))
     }
 
-    /// What `model` gets after `leaf`: the branch, and the parts that are the same every time.
+    /// What `model` gets after `branch`: that, and the parts that are the same every time.
     fn next_request(
         &self,
-        leaf: Option<TurnId>,
+        branch: Branch,
         model: &ResolvedModel,
     ) -> (BranchReader, RequestSetup, RequestModel) {
         let parts = &self.parts;
@@ -184,7 +184,7 @@ impl ContextMeter {
         let reader = BranchReader {
             db: Arc::clone(&parts.db),
             blobs: Arc::clone(&parts.blobs),
-            leaf,
+            branch,
             deadline: parts.deadline,
         };
         let request = RequestModel {

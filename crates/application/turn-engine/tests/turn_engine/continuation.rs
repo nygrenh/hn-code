@@ -137,6 +137,7 @@ fn an_unfinished_parent_adds_one_note_before_the_message() {
     parent.rounds.push(RoundRecord {
         measured: measured(0, 0),
         finish_reason: None,
+        error_class: None,
         round: 1,
         intent_count: 3,
         admission: Some(RoundAdmission {
@@ -204,33 +205,15 @@ fn a_cut_off_script_is_told_by_its_finished_and_unfinished_calls() {
 }
 
 #[test]
-fn a_turn_over_the_context_cuts_history_for_every_descendant() {
-    let too_large = || {
-        let class = Some(FailureClass::ContextTooLarge);
-        ended(PARENT, "huge", TurnState::Failed, class)
-    };
-    let turns = vec![user_turn(OLD, "oldest"), too_large(), current(PARENT)];
+fn a_turn_over_the_context_stays_in_the_history() {
+    let class = Some(FailureClass::ContextTooLarge);
+    let huge = ended(PARENT, "huge", TurnState::Failed, class);
+    let turns = vec![user_turn(OLD, "oldest"), huge, current(PARENT)];
     let context =
         try_assemble(turns, CAPS, &BlobTexts::new(), &BTreeMap::new()).expect("assembles");
     let texts = users(&context);
-    assert_eq!(texts.len(), 1, "{texts:?}");
-    assert!(texts[0].contains("its context was too large"));
-    assert!(context.trimmed);
-
-    let child = TurnId::from_bytes([3; 16]);
-    let mut after = user_turn(child, "after");
-    after.turn.parent_turn_id = Some(PARENT);
-    let turns = vec![too_large(), after, current(child)];
-    let context =
-        try_assemble(turns, CAPS, &BlobTexts::new(), &BTreeMap::new()).expect("assembles");
-    let texts = users(&context);
-    let after = &texts[0];
-    assert!(
-        after.starts_with(&left_out(WORK_NOTE)) && after.ends_with("after"),
-        "{after}"
-    );
-    assert!(after.contains("its context was too large"));
-    assert_eq!(texts[1..], ["now"]);
+    assert_eq!(texts[..2], [opened("oldest"), "huge".to_owned()]);
+    assert!(texts[2].contains("its context was too large"), "{texts:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -289,9 +272,6 @@ fn a_current_turn_over_the_request_bound_is_too_large_and_an_older_one_is_droppe
             kind: agent::ErrorKind::ContextTooLarge
         }
     );
-    let turns = vec![big(user_turn(OLD, "")), user_turn(TURN, "now")];
-    let context = try_assemble(turns, CAPS, &texts, &BTreeMap::new()).expect("assembles");
-    assert_eq!(users(&context), [left_out(&opened("now"))]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -446,6 +426,7 @@ fn later_requests_say_that_a_reply_was_cut() {
             measured: measured(0, 0),
             round: 1,
             finish_reason: Some(finish),
+            error_class: None,
             intent_count: 0,
             admission: None,
             replay: None,

@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use id_base::TurnId;
 use session::{
-    BranchTurn, ContextLimits, ContextRead, ContextReader, ModelCallRecord, ReadStep, RoundRecord,
+    BranchTurn, ContextReader, ContextView, ModelCallRecord, ReadFrom, ReadStep, RoundRecord,
     RoundUsage, ThinkingRead, TurnRecord,
 };
 
@@ -11,8 +11,8 @@ use crate::{
     SqliteSessionDb,
     error::{corrupt, not_found},
     projection::{
-        read_blocks, read_messages, read_model_calls, read_plan_text, read_root_view,
-        read_tool_calls, select_turn,
+        read_blocks, read_failed_attempt, read_messages, read_model_calls, read_plan_text,
+        read_root_view, read_tool_calls, select_turn,
     },
 };
 
@@ -22,17 +22,22 @@ impl SqliteSessionDb {
     pub(crate) async fn read_context_of(
         &self,
         leaf: TurnId,
-        limits: ContextLimits,
-    ) -> StoreResult<ContextRead> {
+        from: ReadFrom,
+        thinking: ThinkingRead,
+    ) -> StoreResult<ContextView> {
         let mut tx = self.begin_read().await?;
         let record = select_turn(&mut tx, leaf)
             .await?
             .ok_or_else(|| not_found(ENTITY))?;
-        let root = match record.exit.root {
+        let start = match from {
+            ReadFrom::Exit => record.exit.root,
+            ReadFrom::Root(root) => root,
+        };
+        let root = match start {
             None => None,
             Some(root) => Some(read_root_view(&mut tx, root).await?),
         };
-        let mut reader = ContextReader::new(limits, root);
+        let mut reader = ContextReader::new(thinking, root);
         let mut step = reader.start(leaf);
         while let ReadStep::Turn(turn) = step {
             let record = select_turn(&mut tx, turn)
@@ -40,7 +45,14 @@ impl SqliteSessionDb {
                 .ok_or_else(|| corrupt(ENTITY, "parent_turn_id"))?;
             step = reader.push(branch_turn(&mut tx, record).await?)?;
         }
-        Ok(reader.finish())
+        let mut failed = None;
+        for turn in reader.turns() {
+            failed = read_failed_attempt(&mut tx, turn.turn.turn_id, start).await?;
+            if failed.is_some() {
+                break;
+            }
+        }
+        Ok(reader.finish(failed))
     }
 
     pub(crate) async fn read_one_turn(&self, turn: TurnId) -> StoreResult<BranchTurn> {
@@ -79,6 +91,7 @@ fn completed_rounds(calls: Vec<ModelCallRecord>) -> Vec<RoundRecord> {
         .map(|call| RoundRecord {
             round: call.round,
             finish_reason: call.finish_reason,
+            error_class: call.error_class,
             replay: call.replay,
             intent_count: call.intent_count.unwrap_or_default(),
             admission: call.admission,

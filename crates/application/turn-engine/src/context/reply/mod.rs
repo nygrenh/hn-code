@@ -8,7 +8,7 @@ use crate::prelude::*;
 use agent::{ChatRequest, OutputRoom};
 use session::re_exports::{OutputLimit, Usage};
 
-use super::{ContextBudget, UsageSample};
+use super::{ASSUMED_BYTES_PER_TOKEN, ContextBudget, UsageSample};
 
 /// Assumed bytes per token of text no reply has measured yet; low, so the estimate is high.
 const DENSE_BYTES_PER_TOKEN: u64 = 2;
@@ -25,7 +25,7 @@ impl ContextBudget {
     /// The output tokens `request` leaves free in the window.
     ///
     /// `None` when the window is unknown or nearly full. Without a usage sample the
-    /// room is at least what history selection kept free for the reply.
+    /// room is at least what the budget keeps free for the reply.
     pub fn output_room(&self, request: &ChatRequest) -> Option<OutputRoom> {
         let window = self.window_tokens()?;
         let bytes = u64::try_from(request.input_bytes()).unwrap_or(u64::MAX);
@@ -44,10 +44,11 @@ impl ContextBudget {
                 let prompt = bytes
                     .div_ceil(DENSE_BYTES_PER_TOKEN)
                     .saturating_add(messages.saturating_mul(MESSAGE_TOKENS));
-                let kept = self
-                    .max_input_tokens()
-                    .filter(|_| bytes <= self.max_bytes())
-                    .map_or(0, |input| window.saturating_sub(input));
+                let input = self.input_limit();
+                let kept = match bytes.div_ceil(ASSUMED_BYTES_PER_TOKEN) <= input {
+                    true => window.saturating_sub(input),
+                    false => 0,
+                };
                 free(prompt).max(kept)
             }
         };

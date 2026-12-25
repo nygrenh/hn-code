@@ -47,7 +47,6 @@ fn first_user_text(provider: &FakeProvider) -> String {
             _ => None,
         })
         .expect("a user message");
-    let text = text.strip_prefix(&left_out("")).unwrap_or(&text);
     text.strip_prefix(&opened(""))
         .expect("the mode note")
         .to_owned()
@@ -68,11 +67,11 @@ async fn a_150_kb_blob_user_message_reaches_the_model_whole() {
 async fn a_blob_past_the_fixed_limit_is_cut_the_same_whatever_the_budget() {
     const LIMIT: usize = 1024 * 1024;
     let body = long_text(LIMIT + 1);
-    for budget in [10_000, 8 * LIMIT as u64] {
+    for budget in [400_000, 8 * LIMIT as u64] {
         let port = blob_port(&body, true);
         let provider = FakeProvider::new(vec![text_round("done")]);
         let mut spec = spec(Mode::Agent, TurnConfig::default());
-        spec.budget = ContextBudget::new(budget);
+        spec.budget = ContextBudget::assumed(budget);
         run(&provider, Vec::new(), &port, spec, CancellationToken::new()).await;
         let text = first_user_text(&provider);
         let note = format!("\n[truncated: the full content is {} bytes]", body.len());
@@ -81,41 +80,6 @@ async fn a_blob_past_the_fixed_limit_is_cut_the_same_whatever_the_budget() {
         assert!(body.starts_with(prefix));
         assert_eq!(port.state.lock().unwrap().blob_reads, [LIMIT]);
     }
-}
-
-/// Older turns that cannot fit are not read, and leave whole.
-#[tokio::test]
-async fn blobs_of_turns_past_the_budget_are_not_loaded() {
-    let port = FakePort::new("now");
-    port.edit(|state| {
-        for n in 1..=5_u8 {
-            let body = format!("{n}{}", long_text(4_000));
-            let digest = BlobDigest::of(body.as_bytes());
-            let mut turn = user_turn(TurnId::from_bytes([n + 20; 16]), "");
-            turn.messages[0].content = Content::Blob {
-                blob: BlobRef {
-                    digest,
-                    size: body.len() as u64,
-                    media_type: MediaType::new("text/plain").expect("media type"),
-                },
-                preview: BoundedText::new(PREVIEW).expect("preview fits"),
-            };
-            state.older.push(turn);
-            state.blobs.push((digest, body.into_bytes()));
-        }
-    });
-    let provider = FakeProvider::new(vec![text_round("done")]);
-    let mut spec = spec(Mode::Agent, TurnConfig::default());
-    spec.budget = ContextBudget::new(10_000);
-    run(&provider, Vec::new(), &port, spec, CancellationToken::new()).await;
-    let request = &provider.requests()[0];
-    assert_eq!(
-        request.messages().len(),
-        3,
-        "two older turns and the message"
-    );
-    assert!(first_user_text(&provider).starts_with('4'));
-    assert_eq!(port.state.lock().unwrap().blob_reads.len(), 3);
 }
 
 #[tokio::test]
@@ -195,7 +159,9 @@ async fn a_script_of_the_largest_size_goes_back_exactly_and_is_read_once() {
     let port = FakePort::new("hi");
     let rounds = vec![round.clone(), tool_round("c2", "ghost"), text_round("done")];
     let provider = FakeProvider::new(rounds);
-    let report = run_default(&provider, Vec::new(), &port).await;
+    let mut spec = spec(Mode::Agent, TurnConfig::default());
+    spec.budget = ContextBudget::assumed(1_000_000);
+    let report = run(&provider, Vec::new(), &port, spec, CancellationToken::new()).await;
     assert!(matches!(report.outcome, Outcome::Completed { .. }));
     let requests = provider.requests();
     assert!(sent_args(&requests[1]) == [args_of(&round)]);

@@ -81,6 +81,10 @@ view_code!(
     SummaryWriter { Old = 1 => "old", New = 2 => "new" }
 );
 view_code!(
+    /// The queued work a question holds back.
+    ChoiceWork { Message = 1 => "message", Summary = 2 => "summary" }
+);
+view_code!(
     /// How it is known that a conversation does not fit a model.
     ChoiceEvidence { Estimated = 1 => "estimated", Refused = 2 => "refused" }
 );

@@ -62,7 +62,7 @@ error_base::define_error!(
 pub use actor::SessionActor;
 pub use config::{ActorConfig, ActorConfigParts};
 pub use context_usage::{
-    ChoiceState, ContextMeter, ContextMeterParts, ContextUsageView, SummaryChoiceView,
+    ChoiceState, ChoiceWork, ContextMeter, ContextMeterParts, ContextUsageView, SummaryChoiceView,
     WriterOutlook, WriterOutlooks,
 };
 pub use error::{Inbox, RuntimeEntity};

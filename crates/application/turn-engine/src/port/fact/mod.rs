@@ -5,20 +5,22 @@
 )]
 use crate::prelude::*;
 
-use std::{fmt, time::Duration};
+use std::{fmt, num::NonZeroU16, time::Duration};
 
 use agent::{
     ReplayState, ServedModel, ServedProvider, StructuredDiff, ToolArgs, ToolName, ToolOutcome,
 };
 use session::{
-    PlanDraft, ToolDecision,
+    ModelChoice, PlanDraft, ToolDecision,
     re_exports::{
         ApprovalId, ApprovalScope, AttemptId, BlobRef, BlockId, BlockKind, BoundedVec, ChildDigest,
         EffectSet, Effects, EnvironmentIdentity, FailureClass, FinishReason, ModelCallStatus,
-        RoundAdmission, SeenFilesUpdate, ToolCallId, ToolCapture, ToolDeadline, ToolOrigin,
-        ToolStatus, ToolSubject, Usage,
+        RoundAdmission, SeenFilesUpdate, SummaryChoiceId, SummaryId, ToolCallId, ToolCapture,
+        ToolDeadline, ToolOrigin, ToolStatus, ToolSubject, Usage,
     },
 };
+
+use crate::{SummaryError, SummaryText};
 
 /// One durable fact of the running turn. The engine mints the ids.
 ///
@@ -138,6 +140,15 @@ pub enum TurnFact {
         round: u32,
         admission: RoundAdmission,
     },
+    /// `ContextSummaryStarted`; the pre-effect record of the writer's requests.
+    SummaryStarted(SummaryStart),
+    /// `ContextRootCreated` or `ContextSummaryFailed`; ends the started summary, not the turn.
+    SummaryEnded {
+        /// What the writer returned.
+        result: Box<Result<SummaryText, SummaryError>>,
+        /// From the start of the run to its end, without the wait for a model server.
+        latency: Duration,
+    },
     /// `ModelCallCompleted`. Not sent after a Stop or a spent budget: completion closes it.
     RoundCompleted {
         /// The round.
@@ -164,6 +175,23 @@ pub enum TurnFact {
         /// makes a blob when it does not fit inline.
         replay: Option<ReplayState>,
     },
+}
+
+/// A summary the turn starts before its next round.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SummaryStart {
+    /// The run.
+    pub summary: SummaryId,
+    /// Whether the provider refused the last request for its size.
+    pub refused: bool,
+    /// Another model that writes it; `None` is the turn's own.
+    pub writer: Option<ModelChoice>,
+    /// The answer that chose the writer.
+    pub choice: Option<SummaryChoiceId>,
+    /// The version of the request for a summary.
+    pub prompt_version: NonZeroU16,
+    /// Estimated tokens of the next request without the summary.
+    pub tokens_before: u64,
 }
 
 impl fmt::Debug for TurnFact {
@@ -224,6 +252,11 @@ impl fmt::Debug for TurnFact {
                 .field("status", status)
                 .field("partial_effects", partial_effects)
                 .field("plan", &plan.is_some())
+                .finish_non_exhaustive(),
+            Self::SummaryStarted(start) => start.fmt(formatter),
+            Self::SummaryEnded { result, .. } => formatter
+                .debug_struct("SummaryEnded")
+                .field("result", result)
                 .finish_non_exhaustive(),
             Self::RoundAdmissionClosed { round, admission } => formatter
                 .debug_struct("RoundAdmissionClosed")

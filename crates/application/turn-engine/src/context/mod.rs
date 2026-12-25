@@ -4,26 +4,24 @@ use crate::prelude::*;
 use std::collections::BTreeMap;
 
 use agent::{ChatRequest, ChatRequestParts, ModelCallRef, ProviderCaps, ToolDescriptor};
-use session::re_exports::TurnId;
+use session::{ContextView, re_exports::TurnId};
 
 pub use budget::{
-    ASSUMED_BYTES_PER_TOKEN, ContextBudget, ContextWindow, DEFAULT_CONTEXT_BYTES, UsageSample,
+    ASSUMED_BYTES_PER_TOKEN, ContextBudget, ContextWindow, UNKNOWN_WINDOW_INPUT, UsageSample,
     WindowSource,
 };
-pub(crate) use load::ContextLoader;
+pub use keep::KeepSteps;
+pub(crate) use load::{ContextLoader, LoadedContext};
 pub use load::{MeasuredContext, RequestSetup, measure_next};
 pub use parent::{CutOff, ParentEnd};
 pub(crate) use render::{MAX_USER_TEXT_BYTES, carries_args, has_args, is_exact};
 pub(crate) use source::SummarySource;
 pub use texts::BlobTexts;
 pub(crate) use texts::decode_prefix;
-pub use trim::TrimmedView;
 pub(crate) use usage::latest_sample;
 pub use usage::{
     ContextUsage, RequestModel, SummaryHold, TokenBasis, TokenEstimate, UsageLevel, UsageParts,
 };
-
-pub(crate) use select::Scope;
 
 mod budget;
 mod keep;
@@ -36,14 +34,13 @@ mod root;
 mod select;
 mod source;
 mod texts;
-mod trim;
 mod usage;
 
 /// What the next request of a branch is assembled from.
 #[derive(Clone, Debug)]
 pub struct ContextInput<'a> {
     /// The context root and the turns after it, oldest first.
-    pub view: &'a TrimmedView,
+    pub view: &'a ContextView,
     /// The turn's system prompt.
     pub system: Option<&'a str>,
     /// The tools to offer, the same in every mode.
@@ -62,30 +59,26 @@ pub struct ContextInput<'a> {
     pub hold: SummaryHold,
 }
 
-/// An assembled request and what selection did.
+/// An assembled request and what it holds.
 #[derive(Clone, Debug)]
 pub struct AssembledContext {
     /// The validated request.
     pub request: ChatRequest,
     /// The turns it includes.
     pub turns: u32,
-    /// Whether older turns were left out, here or before.
-    pub trimmed: bool,
     /// How full the model's window is with it.
     pub usage: ContextUsage,
 }
 
-/// Assembles the request of `call`: the context root and the current turn always whole, then
-/// older turns, newest first, until the next one no longer fits. System prompt and tools
-/// count too.
+/// Assembles the request of `call`: the context root and every turn after it, whole. Nothing is
+/// ever left out; only a new root makes a request shorter.
 ///
-/// Without trimming, the messages of one request start the next one with the same root
-/// unchanged. So a turn's messages come only from its own rows and those of the turn before it.
+/// The messages of one request start the next one with the same root unchanged. So a turn's
+/// messages come only from its own rows and those of the turn before it.
 ///
-/// The root's text opens the first message, then a note when older turns were left out. A turn opens
-/// with a note when it is the first one sent, when its mode differs from the turn before, when
-/// that turn did not complete, or when it carries out a plan. A turn that failed with
-/// `ContextTooLarge` is left out with everything before it, until a later root is made.
+/// The root's text opens the first message. A turn opens with a note when it is the first one
+/// sent, when its mode differs from the turn before, when that turn did not complete, or when it
+/// carries out a plan.
 ///
 /// No side effects.
 ///
@@ -93,13 +86,13 @@ pub struct AssembledContext {
 ///
 /// [`ErrorKind::CorruptView`] when the view does not end with the turn of `call` or a
 /// stored value is unusable. [`ErrorKind::Agent`] when the request fails validation,
-/// with `ContextTooLarge` when the root and the current turn alone exceed the request bound.
+/// with `ContextTooLarge` when it exceeds the bound of any request.
 pub fn assemble(call: ModelCallRef, input: &ContextInput<'_>) -> Result<AssembledContext, Error> {
-    let current = input.view.view.turns.last();
+    let current = input.view.turns.last();
     if current.map(|turn| turn.turn.turn_id) != Some(call.turn_id()) {
         return Err(no_current_turn());
     }
-    let selection = select::select(input, Scope::Request)?;
+    let selection = select::select(input)?;
     let usage = usage::measure(input, &selection);
     let request = ChatRequest::try_new(ChatRequestParts {
         call,
@@ -111,7 +104,6 @@ pub fn assemble(call: ModelCallRef, input: &ContextInput<'_>) -> Result<Assemble
     Ok(AssembledContext {
         request,
         turns: selection.turns,
-        trimmed: selection.trimmed,
         usage,
     })
 }
@@ -125,8 +117,29 @@ pub fn assemble(call: ModelCallRef, input: &ContextInput<'_>) -> Result<Assemble
 ///
 /// As [`assemble`], but any end of the view and an empty one are fine.
 pub fn measure(input: &ContextInput<'_>) -> Result<ContextUsage, Error> {
-    let selection = select::select(input, Scope::Request)?;
+    let selection = select::select(input)?;
     Ok(usage::measure(input, &selection))
+}
+
+/// How full the window is with the next request, for deciding what goes before it.
+pub(crate) struct Fit {
+    pub(crate) usage: ContextUsage,
+    /// Whether the messages no reply answers yet fill the space by themselves.
+    pub(crate) message_too_large: bool,
+    /// Whether nothing but an earlier refusal says that the request is too long.
+    pub(crate) only_refused: bool,
+}
+
+/// As [`measure`], with what a summary cannot change.
+pub(crate) fn fit(input: &ContextInput<'_>) -> Result<Fit, Error> {
+    let selection = select::select(input)?;
+    let usage = usage::measure(input, &selection);
+    let message = usage::unanswered_tokens(&selection, &usage);
+    Ok(Fit {
+        message_too_large: message >= usage.input_limit,
+        only_refused: usage::only_refused(input, &selection, &usage),
+        usage,
+    })
 }
 
 pub(crate) fn no_current_turn() -> Error {
@@ -134,14 +147,6 @@ pub(crate) fn no_current_turn() -> Error {
         CorruptView { field: "turns" },
         "context view does not end with the current turn"
     )
-}
-
-/// The current turn alone is over the request bound.
-pub(crate) fn too_large() -> Error {
-    Error::from_agent(agent::Error::new(
-        agent::ErrorKind::ContextTooLarge,
-        "the turn no longer fits in one request; continue in a new turn",
-    ))
 }
 
 fn byte_count(bytes: usize) -> u64 {

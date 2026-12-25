@@ -19,6 +19,8 @@ pub struct ContextUsage {
     pub used: u64,
     /// What `used` rests on.
     pub basis: TokenBasis,
+    /// The most tokens a request may use.
+    pub input_limit: u64,
     /// Tokens kept free for the reply.
     pub reply_reserve: u64,
     /// Tokens a summary must free to be worth it.
@@ -35,8 +37,6 @@ pub struct ContextUsage {
     pub cached: Option<u64>,
     /// What `used` is made of.
     pub parts: UsageParts,
-    /// The oldest turn the model still reads, when older ones no longer fit and are left out.
-    pub reads_from: Option<TurnId>,
     /// The head this was measured at.
     pub head_seq: u64,
     /// The active leaf it was measured on.
