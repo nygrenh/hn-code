@@ -5,11 +5,7 @@ use base::BoxFuture;
 use id_base::ServerAddress;
 use session::re_exports::SessionId;
 
-use crate::ResourcePermit;
-
-/// Sessions that share one place in the queue of a model server; a session is its own family.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ModelFamily(SessionId);
+use crate::{Asker, ResourcePermit, WorkOrigin};
 
 /// What a model request is for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -22,15 +18,6 @@ pub enum ModelPurpose {
     Title,
 }
 
-/// Who waits for the answer to a model request.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum WaitedForBy {
-    /// Someone waits for the answer.
-    Person,
-    /// Nobody waits; others go first, but not forever.
-    Nobody,
-}
-
 /// Who asks which model server, and why.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelRequest {
@@ -39,17 +26,18 @@ pub struct ModelRequest {
     /// The session that asks.
     pub session: SessionId,
     /// Whose place in the queue it uses.
-    pub family: ModelFamily,
+    pub asker: Asker,
     /// What the answer is for.
     pub purpose: ModelPurpose,
-    /// Who waits for the answer.
-    pub waited_for_by: WaitedForBy,
 }
 
 /// The place of one turn, summary or title in the queue of its model server.
 ///
 /// An open, object-safe port. Dropping it means the work ended: the place is given up. A
 /// permit that is still held stays valid.
+///
+/// The queue sees only work that waits in it. Whoever ends a turn and has the next one ready
+/// lets that one ask before it drops this place, so the model does not go to others in between.
 pub trait ModelPlace: Send + Sync {
     /// Waits until the server takes one more request; the permit is held for that request.
     ///
@@ -72,27 +60,34 @@ pub trait ModelPlace: Send + Sync {
     /// Gives the place up at once, because the work now waits for something else. The next
     /// [`Self::acquire`] joins the end of the queue.
     fn give_up(&self);
+
+    /// A request that holds the slot is sent now. With [`Self::answer_began`] this measures what
+    /// a change of conversations costs, so every request says it, also one that is not measured.
+    fn request_sent(&self);
+
+    /// Optional: the first piece of the answer to the last [`Self::request_sent`] arrived now.
+    fn answer_began(&self);
 }
 
 impl ModelRequest {
-    /// A request of `session` for itself. Nobody waits for a title.
+    /// A request of `session` for itself.
     pub fn of_session(server: ServerAddress, session: SessionId, purpose: ModelPurpose) -> Self {
         Self {
             server,
             session,
-            family: ModelFamily::from(session),
+            asker: Asker::of_session(session, purpose.origin()),
             purpose,
-            waited_for_by: match purpose {
-                ModelPurpose::Turn | ModelPurpose::Summary => WaitedForBy::Person,
-                ModelPurpose::Title => WaitedForBy::Nobody,
-            },
         }
     }
 }
 
-impl From<SessionId> for ModelFamily {
-    fn from(session: SessionId) -> Self {
-        Self(session)
+impl ModelPurpose {
+    /// Every turn and summary of a session comes from a person; nobody waits for a title.
+    const fn origin(self) -> WorkOrigin {
+        match self {
+            Self::Turn | Self::Summary => WorkOrigin::Person,
+            Self::Title => WorkOrigin::Nobody,
+        }
     }
 }
 

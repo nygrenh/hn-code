@@ -10,7 +10,7 @@ use tokio::{sync::oneshot, time::Instant};
 use turn_engine::{OpeningSummary, OtherWriter, TurnPorts, TurnSpec, run_turn};
 
 use crate::{
-    ModelPurpose, ModelRequest,
+    ModelPurpose, ModelRequest, WorkOrigin,
     active_slot::ActiveGuard,
     port::{ActorTurnPort, TurnPortParts},
     project_folder::{ChangeRecorder, LazyHandle, SessionBlobSink},
@@ -80,7 +80,12 @@ impl SessionActor {
             self.key.session_id,
             ModelPurpose::Turn,
         ));
-        let slots = Arc::new(WorkSlots::new(self.active.clone(), share, place));
+        let slots = Arc::new(WorkSlots::new(
+            self.active.clone(),
+            WorkOrigin::Person,
+            share,
+            place,
+        ));
         let other = opening.as_ref().and_then(|opening| opening.writer.as_ref());
         let writer = other.map(|other| {
             slots.at(self.ports.resources.model_place(ModelRequest::of_session(

@@ -14,7 +14,7 @@ use turn_engine::{SummaryOrder, SummaryPlan};
 use work_queue::WorkItem;
 
 use crate::{
-    ContextMeter, ModelResolver, ResolvedModel,
+    ContextMeter, ModelResolver, ResolvedModel, WorkOrigin,
     actor::{
         SessionActor,
         choice::{QuestionPlace, WriterDecision, WriterQuestion},
@@ -161,7 +161,7 @@ impl SessionActor {
         owner
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
-                    let share = active.share().await?;
+                    let share = active.share(WorkOrigin::Person).await?;
                     Ok((share, Box::pin(preparation.start()).await?))
                 }
                 .await;

@@ -275,6 +275,8 @@ async fn a_free_model_costs_no_second_trip_through_the_line_for_session_active()
     assert_eq!(row.state(), &ItemState::Succeeded);
     assert_eq!(harness.provider.calls(), 3);
     assert_eq!(harness.resources.active_requests.load(Ordering::SeqCst), 1);
+    let marks = harness.resources.marks.lock().expect("lock").join(" ");
+    assert_eq!(marks, "sent answered sent answered sent answered");
 }
 
 /// Reads until the summary reports `wanted`.

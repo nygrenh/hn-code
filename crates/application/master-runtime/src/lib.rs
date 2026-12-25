@@ -105,6 +105,7 @@ mod readers;
 mod resources;
 mod runtime;
 mod shared;
+mod shared_line;
 mod startup;
 mod supervisor;
 

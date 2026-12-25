@@ -19,7 +19,7 @@ use super::{
     },
     turn::timeout_shutdown,
 };
-use crate::{ModelPurpose, SessionHandle, StopRequest, WaitedForBy};
+use crate::{ModelPurpose, SessionHandle, StopRequest, WorkOrigin};
 
 /// Waits until the title job runs and returns its item.
 pub(super) async fn running_title_item(
@@ -225,5 +225,5 @@ async fn a_title_waits_for_its_model_past_its_own_deadline() {
     let requests = harness.resources.model_requests.lock().expect("lock");
     let title = requests.last().expect("a request");
     assert_eq!(title.purpose, ModelPurpose::Title);
-    assert_eq!(title.waited_for_by, WaitedForBy::Nobody);
+    assert_eq!(title.asker.origin, WorkOrigin::Nobody);
 }

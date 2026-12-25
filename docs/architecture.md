@@ -70,7 +70,7 @@ The session actor's `ActorConfig` and the tools' `FileLimits` keep their compile
 - the **attention feed**, derived from session status transitions (approvals waiting, turns finished or failed);
 - the **session supervisor**, which opens session actors lazily, restarts a failed one with bounded backoff (then marks it unavailable), closes idle ones and drains them on shutdown;
 - the **model catalogues** (below);
-- the master resources: counted, FIFO-fair `session-active` permits, and the queue of each [model server](#model-servers). Process slots belong to the executor.
+- the master resources: counted `session-active` permits, and the queue of each [model server](#model-servers). Process slots belong to the executor.
 
 Every runtime command takes domain types and an `Actor` that the endpoint sets from the authenticated connection, never from a request body. Bounds and deadlines are `RuntimeConfig`, `ActorConfig` and `EndpointConfig` values.
 
@@ -107,7 +107,7 @@ Item states: `Queued`, `Running`, `Stopping`, then one of `Succeeded`, `Failed`,
 | `folder`         | session; shared or exclusive, writer-preferring | each tool call by effect (reads shared, writes and processes exclusive); workspace items exclusive for the whole item |
 | `process`        | master, counted                                 | `run_command`, `Execute`                                                                                              |
 | `model`          | master, one queue per model server              | one provider round, not the whole turn                                                                                |
-| `session-active` | master, counted                                 | one permit per session, shared by its running items; work that waits holds no share                                   |
+| `session-active` | master, counted                                 | one permit per session, shared by its running items; persons first, then groups; waiting work holds no share          |
 
 `WorkSlots` (`hn-code-session-runtime`) holds the `model` slot and the share of `session-active` of a turn, summary or title, and fixes their order: the model first. Work that has to queue for the model gives its share back at that moment, so nothing that holds `session-active` waits for a model, and whoever has a model slot waits for `session-active` only behind work that goes on. A free model slot is taken with the share still held. Turns admit without `folder` and take it per tool call, so workspace items run between tool calls.
 
@@ -117,11 +117,21 @@ Item states: `Queued`, `Running`, `Stopping`, then one of `Succeeded`, `Failed`,
 
 A model server is the `scheme://host[:port]` that a profile's requests go to (`ServerAddress`). It is a row of its own in `master.db` with its settings (`ModelServerSettings` in `hn-code-catalog`): requests at once, the order of the queue and the time limit to the first token. Profiles with one address share it, whatever their model or key. A server on a private address starts with one request at a time and a long first-token limit, because it reads a long prompt slowly. A hosted service starts without a limit, because it limits its callers itself. `ListProfiles` returns the servers, `SetModelServer` replaces the settings of one.
 
-`ModelScheduler` in `hn-code-master-runtime` holds one queue per server for turns, summaries and titles of every session. The rule is one comparison of ranks:
+`ModelScheduler` in `hn-code-master-runtime` holds one `SharedLine` per server for turns, summaries and titles of every session. The rules are plain data that gets the time (`Line`). Each request comes from an `Asker`: a group, an agent in it, and an origin (a person, work for another agent, or nobody). Today a session is a group of one, and every turn and summary comes from a person.
 
-- A request ranks by when its session joined the queue. One that nobody waits for (a title) ranks as if it had joined some minutes later, so it goes last and is still never starved.
-- **To the end** (the default): a session keeps its rank until its turn ends, and between two requests also its slot. A tool that runs longer than a few seconds lends the slot, and the session is the first to get one when it comes back. A wait for an approval or the folder gives rank and slot up at once.
-- **Take turns**: a session joins again for each request.
+**To the end** (the default) changes hands only between turns:
+
+- A turn keeps its slot between two requests. Two things take it away: a wait for an approval or the folder gives it up at once, and a tool that runs longer than `KEEP` lends it to the next in line for one whole turn. A turn that lent its slot keeps its place and goes on after that turn; one that waited joins the end of the line.
+- At the end of a turn, work of a person goes first, in the order it came.
+- Then the groups in line. A group keeps its place until it has had the model for one stretch, then it goes to the end. The agents of a group share the group's time by the same rule. A person's turn in between does not count as part of the stretch.
+- A title ranks as if it had joined some minutes later, so it goes last.
+- Nobody waits for ever. Once persons have had the model for a stretch longer than those in line behind them, the first in line gets one turn, and so on.
+
+A stretch is ten times what a change of conversations costs, and at least `SHORTEST_STRETCH`. `SwitchCost` measures it from the time between a sent request of a turn and the first piece of its answer: the median after other conversations used the server, less the median when it read the same conversation last. Until there are enough of both, a stretch is `UNMEASURED_STRETCH`. With several slots, a request that may or may not find its conversation in memory is not counted. A new limit starts the measurement again, and so does a restart of the master.
+
+**Take turns** puts a session at the end of the line again for each request.
+
+`session-active` uses a `SharedLine` too, with the same order and no slot kept between two pieces of work.
 
 A running request is never interrupted, also not by a lower limit. Time in the queue counts against no deadline and no budget, and Stop ends the wait at once. While work waits, `TurnProgress` or `SummaryProgress` carries the phase `queued_for_model` and how many requests go before it, for every subscriber. With a model slot but no free `session-active` permit the phase is `waiting_for_resource`.
 

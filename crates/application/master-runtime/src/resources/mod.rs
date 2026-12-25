@@ -1,36 +1,43 @@
-//! Master resources (S3-1 §2.4): counted `session-active` permits, FIFO-fair, and the queues of
-//! the model servers. Processes are bounded by the executor's own slots alone (decision E-P4-1).
+//! Master resources (S3-1 §2.4): counted `session-active` permits and the queues of the model
+//! servers. Processes are bounded by the executor's own slots alone (decision E-P4-1).
 use crate::prelude::*;
 
 use std::{fmt, sync::Arc};
 
 use base::BoxFuture;
-use session_runtime::{MasterResources, ModelPlace, ModelRequest, ResourcePermit};
-use tokio::sync::Semaphore;
-use work_queue::{Resource, ResourceRequest};
+use session_runtime::{Asker, MasterResources, ModelPlace, ModelRequest, ResourcePermit};
 
-use crate::model_queue::ModelScheduler;
+use crate::{
+    model_queue::ModelScheduler,
+    shared_line::{Place, SharedLine, Slot},
+};
 
 /// What sessions share. Closing it refuses every waiter and new request.
 pub(crate) struct Resources {
-    session_active: Arc<Semaphore>,
+    /// Sessions that work at the same time.
+    session_active: Arc<SharedLine>,
     models: ModelScheduler,
+}
+
+/// One share of `session-active`. The place goes first, so the slot is free at once.
+struct WorkPermit {
+    _place: Place,
+    _slot: Slot,
 }
 
 impl fmt::Debug for Resources {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Resources")
-            .field("session_active", &self.session_active.available_permits())
             .field("models", &self.models)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl Resources {
     pub(crate) fn new(executing_sessions: usize) -> Self {
         Self {
-            session_active: Arc::new(Semaphore::new(executing_sessions)),
+            session_active: SharedLine::with_slots(executing_sessions),
             models: ModelScheduler::default(),
         }
     }
@@ -45,34 +52,20 @@ impl Resources {
         self.session_active.close();
         self.models.close();
     }
-
-    fn semaphore(&self, resource: &Resource) -> Result<Arc<Semaphore>, session_runtime::Error> {
-        match resource {
-            Resource::SessionActive => Ok(Arc::clone(&self.session_active)),
-            Resource::Folder => Err(refused(master_runtime_err!(
-                Internal,
-                "the folder is a session resource"
-            ))),
-            Resource::Process => Err(refused(master_runtime_err!(
-                Internal,
-                "processes are bounded by the executor"
-            ))),
-        }
-    }
 }
 
 impl MasterResources for Resources {
-    fn acquire(
+    fn work_permit(
         &self,
-        request: ResourceRequest,
+        asker: Asker,
     ) -> BoxFuture<'_, Result<ResourcePermit, session_runtime::Error>> {
-        let semaphore = self.semaphore(request.resource());
         Box::pin(async move {
-            let permit = semaphore?
-                .acquire_owned()
-                .await
-                .map_err(|_closed| refused(Error::shutting_down()))?;
-            Ok(ResourcePermit::new(permit))
+            let place = self.session_active.place(asker);
+            let slot = place.wait(&|_ahead| {}).await.map_err(refused)?;
+            Ok(ResourcePermit::new(WorkPermit {
+                _place: place,
+                _slot: slot,
+            }))
         })
     }
 

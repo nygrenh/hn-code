@@ -16,7 +16,7 @@ use work_queue::{
 };
 
 use crate::{
-    SpoolKey,
+    SpoolKey, WorkOrigin,
     active_slot::ActiveGuard,
     project_folder::{FolderGuard, LockMode},
 };
@@ -97,7 +97,7 @@ impl SessionActor {
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
                     let guard = folder.acquire(LockMode::Exclusive).await?;
-                    let share = active.share().await?;
+                    let share = active.share(WorkOrigin::Person).await?;
                     Ok((guard, share))
                 }
                 .await;

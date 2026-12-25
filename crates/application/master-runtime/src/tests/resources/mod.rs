@@ -1,40 +1,80 @@
-//! Master resources: the executor as the only process bound (E-P4-1), shutdown refusal, and
-//! commands running in the project folder.
+//! Master resources: who works first, shutdown refusal, and commands running in the project
+//! folder.
 use crate::prelude::*;
 
+use std::time::Duration;
+
 use id_base::{ItemId, SessionId};
-use session_runtime::{EnqueueRequest, MasterResources};
+use session_runtime::{Asker, EnqueueRequest, MasterResources, WorkOrigin};
 use tokio::time::timeout;
 use work_queue::{
     Delivery, EnqueueCommand, ExecuteCommand, ExecuteTimeout, ItemPayload, ItemState, Lane,
-    Resource, ResourceMode, ResourceRequest, TurnOverrides, WorkingDir,
+    TurnOverrides, WorkingDir,
 };
 
 use super::fixtures::{Env, WAIT, create, key, register, shutdown, wait_for};
 use crate::resources::Resources;
 
+fn asker(session: u8, origin: WorkOrigin) -> Asker {
+    Asker::of_session(SessionId::from_bytes([session; 16]), origin)
+}
+
 #[tokio::test]
-async fn closing_refuses_waiters_and_processes_are_never_a_master_resource() {
+async fn closing_refuses_waiters_and_later_requests() {
     let resources = Resources::new(1);
-    let held = resources
-        .acquire(ResourceRequest::session_active())
-        .await
-        .expect("holder");
-    let waiter = resources.acquire(ResourceRequest::session_active());
+    let person = asker(1, WorkOrigin::Person);
+    let held = resources.work_permit(person).await.expect("holder");
+    let mut waiter = resources.work_permit(asker(2, WorkOrigin::Person));
+    let waits = timeout(Duration::ZERO, &mut waiter).await;
+    waits.expect_err("the only permit is held");
     resources.close();
     let refused = timeout(WAIT, waiter).await.expect("the waiter wakes");
-    refused.expect_err("the waiter is refused");
-    assert!(
-        resources
-            .acquire(ResourceRequest::session_active())
-            .await
-            .is_err(),
-        "a later request is refused too"
-    );
-    let process = ResourceRequest::new(Resource::Process, ResourceMode::Counted).expect("counted");
-    let refused = resources.acquire(process).await.expect_err("not granted");
+    let refused = refused.expect_err("the waiter is refused");
     assert_eq!(refused.kind(), session_runtime::ErrorKind::Port);
+    let later = resources.work_permit(person).await;
+    later.expect_err("a later request is refused too");
     drop(held);
+}
+
+#[tokio::test]
+async fn persons_work_first_then_groups_in_turn_then_titles() {
+    let resources = Resources::new(1);
+    let held = resources.work_permit(asker(9, WorkOrigin::Person)).await;
+    let agent = |group: u8, agent: u8| Asker {
+        group: SessionId::from_bytes([group; 16]).into(),
+        ..asker(agent, WorkOrigin::Agent)
+    };
+    let order = [
+        ("title", asker(1, WorkOrigin::Nobody)),
+        ("group 1", agent(1, 11)),
+        ("group 2", agent(2, 21)),
+        ("group 1 again", agent(1, 12)),
+        ("person", asker(3, WorkOrigin::Person)),
+    ];
+    let mut waiters = Vec::new();
+    for (name, asker) in order {
+        let mut waiter = resources.work_permit(asker);
+        let waits = timeout(Duration::ZERO, &mut waiter).await;
+        waits.expect_err("the only permit is held");
+        waiters.push((name, waiter));
+    }
+    drop(held);
+    let mut worked = Vec::new();
+    while !waiters.is_empty() {
+        let mut granted = None;
+        for (at, (_, waiter)) in waiters.iter_mut().enumerate() {
+            if let Ok(permit) = timeout(Duration::ZERO, waiter).await {
+                granted = Some((at, permit.expect("open")));
+                break;
+            }
+        }
+        let (at, permit) = granted.expect("a free permit is given at once");
+        worked.push(waiters.remove(at).0);
+        drop(permit);
+    }
+    // Group 1 used none of its stretch, so it goes on before group 2.
+    let expected = ["person", "group 1", "group 1 again", "group 2", "title"];
+    assert_eq!(worked, expected);
 }
 
 fn execute() -> EnqueueRequest {

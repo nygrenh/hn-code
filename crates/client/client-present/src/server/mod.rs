@@ -22,7 +22,8 @@ pub fn requests_at_once(limit: Option<u16>) -> String {
 pub fn queue_order(order: QueueOrder) -> Wording {
     match order {
         QueueOrder::ToEnd => Wording::label("Finish one response first").with_detail(
-            "A response keeps its place until it is done. While a tool runs long, others go ahead.",
+            "One response finishes before the next starts. While a tool runs long, the next one goes \
+             ahead and finishes first.",
         ),
         QueueOrder::TakeTurns => Wording::label("Take turns")
             .with_detail("A response goes to the back of the queue after each step."),

@@ -176,7 +176,7 @@ Every edit is checked against the item's revision, the one the editor loaded. Wh
 Below the profiles, **Model servers** lists each server they use, with its settings and its profiles. All sessions and profiles on one server wait in one queue. **Change** opens the settings:
 
 - **Requests at once**: how many requests the server gets at the same time; empty means no limit.
-- **Who goes next**: **Finish one response first**, or **Take turns** after each step.
+- **Who goes next**: **Finish one response first**, or **Take turns** after each step. While a tool of a response runs long, the next response goes ahead and finishes first.
 - **Longest wait for the first word**: the time limit of a started request. Time in the queue does not count.
 
 A new limit or order holds at once; the time limit holds from the next response.

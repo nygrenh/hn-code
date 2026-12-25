@@ -128,7 +128,7 @@ impl SessionActor {
             deadline,
         });
         let usage = UsageFeed::new(meter, parts.usage_interval, &token);
-        let active = ActiveSlot::new(Arc::clone(&ports.resources));
+        let active = ActiveSlot::new(Arc::clone(&ports.resources), key.session_id);
         let folder = FolderLock::new(parts.resource_wait_max);
         let mut actor = Self {
             key,

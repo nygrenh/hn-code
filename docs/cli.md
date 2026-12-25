@@ -320,7 +320,7 @@ hn-code servers set <address> [--requests-at-once <n> | --no-limit] [--order to-
 Every profile sends its requests to a model server. All sessions and profiles that use the same server wait in one queue, also for summaries and titles. A server on your own computer or network gets one request at a time until you change it; a hosted service has no limit here.
 
 - `--requests-at-once`: how many requests the server gets at the same time. `--no-limit` removes the limit.
-- `--order to-end`: one response finishes before the next starts. While a tool runs long, others go ahead. `take-turns`: a response goes to the back of the queue after each step.
+- `--order to-end`: one response finishes before the next starts. While a tool runs long, the next response goes ahead and finishes first. `take-turns`: a response goes to the back of the queue after each step.
 - `--first-token`: how long a started request may take to the first word. Time in the queue does not count.
 
 `<address>` may be the profile's whole base URL. A new limit or order holds at once and never interrupts a running request; the time limit holds from the next response. With `--json` a server is `server`, `requests_at_once` (`null` for no limit), `order` (`to_end` or `take_turns`), `first_token_secs` and `profiles`.

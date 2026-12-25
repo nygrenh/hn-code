@@ -48,6 +48,7 @@ impl Job {
         let report = match granted {
             Ok(()) => {
                 waits(TurnPhase::WaitingForModel);
+                self.slots.request_sent();
                 self.draft
                     .write(
                         &*self.model.provider,

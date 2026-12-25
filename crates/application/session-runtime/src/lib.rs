@@ -74,10 +74,10 @@ pub use handle::{
 };
 pub use live::OutputChunk;
 pub use ports::{
-    BaselineEnvironment, CommandEnvironments, MasterResources, ModelFamily, ModelPlace,
-    ModelPurpose, ModelRequest, ModelResolver, ModelUnusable, NamedModel, PhysicalOperations,
-    ProjectWorkspace, ResolvedModel, ResourcePermit, SessionBlobs, SessionPorts, SessionSpool,
-    SessionSpools, SpoolKey, StoreBlobs, WaitedForBy,
+    Asker, BaselineEnvironment, CommandEnvironments, MasterResources, ModelPlace, ModelPurpose,
+    ModelRequest, ModelResolver, ModelUnusable, NamedModel, PhysicalOperations, ProjectWorkspace,
+    ResolvedModel, ResourcePermit, SessionBlobs, SessionPorts, SessionSpool, SessionSpools,
+    SpoolKey, StoreBlobs, WorkAgent, WorkGroup, WorkOrigin,
 };
 pub use publish::{
     ApprovalNotice, IndexUpdate, IndexWatch, OpenChoice, StatusView, StatusWatch, TurnEndNotice,

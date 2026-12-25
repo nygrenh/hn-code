@@ -18,13 +18,15 @@ use std::{
 use turn_engine::TurnPhase;
 
 use crate::{
-    ModelPlace, ResourcePermit,
+    ModelPlace, ResourcePermit, WorkOrigin,
     active_slot::{ActiveGuard, ActiveSlot},
 };
 
 /// The slots of one turn, summary or title. Queued for the model or parked, it holds none.
 pub(crate) struct WorkSlots {
     active: ActiveSlot,
+    /// Whose work it is, for the line of `session-active`.
+    origin: WorkOrigin,
     share: Arc<Mutex<Option<ActiveGuard>>>,
     /// Its place in the queue of its model server.
     place: Box<dyn ModelPlace>,
@@ -32,9 +34,16 @@ pub(crate) struct WorkSlots {
 }
 
 impl WorkSlots {
-    pub(crate) fn new(active: ActiveSlot, share: ActiveGuard, place: Box<dyn ModelPlace>) -> Self {
+    /// Work of `origin` that already has a share.
+    pub(crate) fn new(
+        active: ActiveSlot,
+        origin: WorkOrigin,
+        share: ActiveGuard,
+        place: Box<dyn ModelPlace>,
+    ) -> Self {
         Self {
             active,
+            origin,
             share: Arc::new(Mutex::new(Some(share))),
             place,
             model: Mutex::new(None),
@@ -46,6 +55,7 @@ impl WorkSlots {
     pub(crate) fn at(&self, place: Box<dyn ModelPlace>) -> Self {
         Self {
             active: self.active.clone(),
+            origin: self.origin,
             share: Arc::clone(&self.share),
             place,
             model: Mutex::new(None),
@@ -69,6 +79,18 @@ impl WorkSlots {
         set(&self.model, None);
     }
 
+    /// A request is sent now, if a model slot is held.
+    pub(crate) fn request_sent(&self) {
+        if is_set(&self.model) {
+            self.place.request_sent();
+        }
+    }
+
+    /// The first piece of its answer arrived now.
+    pub(crate) fn answer_began(&self) {
+        self.place.answer_began();
+    }
+
     /// Takes a share of `session-active`; returns at once while it is held.
     ///
     /// # Errors
@@ -78,7 +100,7 @@ impl WorkSlots {
         if is_set(&self.share) {
             return Ok(());
         }
-        let share = self.active.share().await?;
+        let share = self.active.share(self.origin).await?;
         set(&self.share, Some(share));
         Ok(())
     }

@@ -22,7 +22,7 @@ pub(crate) enum ServersCommand {
 /// Who goes next at a model server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub(crate) enum OrderArg {
-    /// A response keeps its place until it is done.
+    /// One response finishes before the next starts.
     ToEnd,
     /// A response goes to the back of the queue after each step.
     TakeTurns,

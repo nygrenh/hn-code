@@ -121,7 +121,7 @@ async fn a_kept_slot_is_lent_after_its_time_and_not_before() {
     let started = Instant::now();
     let (second, _ahead) = wait(turn(&scheduler, 2));
     let _lent = second.await.expect("joined").expect("granted");
-    assert_eq!(started.elapsed(), line::KEEP);
+    assert_eq!(started.elapsed(), Duration::from_secs(10));
 }
 
 #[tokio::test(start_paused = true)]
@@ -200,13 +200,13 @@ async fn many_sessions_all_get_their_turn_in_order() {
         turns.push(tokio::spawn(async move {
             let joined = Mutex::new(Some(joined));
             let report = |_ahead| {
-                if let Some(joined) = lock(&joined).take() {
+                if let Some(joined) = joined.lock().expect("lock").take() {
                     joined.send(()).expect("the test listens");
                 }
             };
             for step in 0..3 {
                 let permit = place.acquire(&report).await.expect("granted");
-                lock(&order).push((session, step));
+                order.lock().expect("lock").push((session, step));
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 drop(permit);
                 // A short tool.
@@ -223,5 +223,5 @@ async fn many_sessions_all_get_their_turn_in_order() {
     let expected: Vec<_> = (1..20)
         .flat_map(|session| (0..3).map(move |step| (session, step)))
         .collect();
-    assert_eq!(*lock(&order), expected);
+    assert_eq!(*order.lock().expect("lock"), expected);
 }

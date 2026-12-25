@@ -18,7 +18,7 @@ use turn_engine::{SummaryDraft, SummaryError, SummaryOrder, SummaryPlan, Summary
 use work_queue::{FailureClass, WorkItem};
 
 use crate::{
-    ContextMeter, ModelPurpose, ModelRequest, ModelResolver, ResolvedModel,
+    ContextMeter, ModelPurpose, ModelRequest, ModelResolver, ResolvedModel, WorkOrigin,
     active_slot::ActiveGuard, context_usage::Branch, live::ProgressOf, work_slots::WorkSlots,
 };
 
@@ -211,7 +211,7 @@ impl SessionActor {
         owner
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
-                    let share = active.share().await?;
+                    let share = active.share(WorkOrigin::Person).await?;
                     Ok((share, Box::pin(preparation.start()).await?))
                 }
                 .await;
@@ -284,7 +284,12 @@ impl SessionActor {
             self.key.session_id,
             ModelPurpose::Summary,
         ));
-        let slots = Arc::new(WorkSlots::new(self.active.clone(), share, place));
+        let slots = Arc::new(WorkSlots::new(
+            self.active.clone(),
+            WorkOrigin::Person,
+            share,
+            place,
+        ));
         let run = self.session.state().open_summary();
         let run = run.ok_or_else(|| session_runtime_err!(Internal, "no summary was started"))?;
         let job = Job {

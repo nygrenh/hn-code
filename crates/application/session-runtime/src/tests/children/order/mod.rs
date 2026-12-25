@@ -153,8 +153,8 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
         parts.script_files,
         ports.blocking.clone(),
     );
-    let slot = ActiveSlot::new(Arc::clone(&ports.resources));
-    let share = slot.share().await.expect("free");
+    let slot = ActiveSlot::new(Arc::clone(&ports.resources), SessionId::from_bytes([4; 16]));
+    let share = slot.share(crate::WorkOrigin::Person).await.expect("free");
     let place = ports.resources.model_place(crate::ModelRequest::of_session(
         ServerAddress::of_url("http://localhost:1").expect("address"),
         SessionId::from_bytes([4; 16]),
@@ -162,7 +162,12 @@ async fn a_later_write_that_starts_first_waits_for_the_earlier_read() {
     ));
     let port = ActorTurnPort::new(
         TurnPortParts {
-            slots: Arc::new(WorkSlots::new(slot, share, place)),
+            slots: Arc::new(WorkSlots::new(
+                slot,
+                crate::WorkOrigin::Person,
+                share,
+                place,
+            )),
             writer: None,
             requests,
             db: Arc::from(harness.reader().await),

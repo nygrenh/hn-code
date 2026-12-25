@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use work_queue::{FailureClass, Title};
 
 use crate::{
-    MasterResources, ModelPurpose, ModelRequest, ModelResolver, ResolvedModel,
+    MasterResources, ModelPurpose, ModelRequest, ModelResolver, ResolvedModel, WorkOrigin,
     active_slot::{ActiveGuard, ActiveSlot},
     work_slots::WorkSlots,
 };
@@ -97,13 +97,14 @@ impl TitleJob {
         let server = resolved.server.clone();
         let request = ModelRequest::of_session(server, self.session, ModelPurpose::Title);
         let place = self.resources.model_place(request);
-        let slots = WorkSlots::new(self.active.clone(), share, place);
+        let slots = WorkSlots::new(self.active.clone(), WorkOrigin::Nobody, share, place);
         let Ok(()) = slots.next_request(&|_phase| {}).await else {
             return TitleReport::Failed(
                 FailureClass::ResourceBusy,
                 "the master takes no model requests",
             );
         };
+        slots.request_sent();
         timeout(self.deadline, self.ask(&resolved, text, cancel))
             .await
             .unwrap_or(TitleReport::Failed(

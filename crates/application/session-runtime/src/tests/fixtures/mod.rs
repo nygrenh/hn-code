@@ -36,8 +36,8 @@ use tokio::{
 };
 use turn_engine::{ContextBudget, TurnConfig, TurnConfigParts};
 use work_queue::{
-    Delivery, EnqueueCommand, ItemPayload, ItemState, Lane, MessageContent, ResourceRequest,
-    TurnMessage, TurnOverrides, TurnPayload, WorkItem,
+    Delivery, EnqueueCommand, ItemPayload, ItemState, Lane, MessageContent, TurnMessage,
+    TurnOverrides, TurnPayload, WorkItem,
 };
 
 use agent::{ProviderCallId, ToolComposition, ToolName};
@@ -45,7 +45,7 @@ use folder::{FileLimits, RepositoryPath};
 use futures_util::future::{AbortHandle, Abortable};
 
 use crate::{
-    ActorConfig, ActorConfigParts, DeltaMode, EnqueueRequest, EventCursor, MasterResources,
+    ActorConfig, ActorConfigParts, Asker, DeltaMode, EnqueueRequest, EventCursor, MasterResources,
     ModelPlace, ModelPurpose, ModelRequest, ModelResolver, ModelUnusable, NamedModel,
     ProjectWorkspace, ResolvedModel, ResourcePermit, SessionActor, SessionHandle, SessionPorts,
     StoreBlobs, SubscribeRequest, Subscription, SubscriptionItem, actor::Faults, ids::OsIds,
@@ -259,6 +259,8 @@ pub(crate) struct FakeResources {
     pub(crate) model_requests: Mutex<Vec<ModelRequest>>,
     /// How often a place at the model was given up.
     pub(crate) given_up: Arc<AtomicUsize>,
+    /// When requests were sent and answered, in order.
+    pub(crate) marks: Arc<Mutex<Vec<&'static str>>>,
     /// How often `session-active` was asked for.
     pub(crate) active_requests: AtomicUsize,
 }
@@ -267,6 +269,7 @@ pub(crate) struct FakeResources {
 struct FakePlace {
     model: Arc<Semaphore>,
     given_up: Arc<AtomicUsize>,
+    marks: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl ModelPlace for FakePlace {
@@ -290,6 +293,14 @@ impl ModelPlace for FakePlace {
     fn give_up(&self) {
         self.given_up.fetch_add(1, Ordering::SeqCst);
     }
+
+    fn request_sent(&self) {
+        self.marks.lock().expect("lock").push("sent");
+    }
+
+    fn answer_began(&self) {
+        self.marks.lock().expect("lock").push("answered");
+    }
 }
 
 pub(crate) const SLOTS: usize = 4;
@@ -302,6 +313,7 @@ impl FakeResources {
             title_model: Arc::new(Semaphore::new(SLOTS)),
             model_requests: Mutex::default(),
             given_up: Arc::default(),
+            marks: Arc::default(),
             active_requests: AtomicUsize::new(0),
         }
     }
@@ -333,10 +345,11 @@ impl MasterResources for FakeResources {
         Box::new(FakePlace {
             model: Arc::clone(model),
             given_up: Arc::clone(&self.given_up),
+            marks: Arc::clone(&self.marks),
         })
     }
 
-    fn acquire(&self, _request: ResourceRequest) -> BoxFuture<'_, Result<ResourcePermit, Error>> {
+    fn work_permit(&self, _asker: Asker) -> BoxFuture<'_, Result<ResourcePermit, Error>> {
         self.active_requests.fetch_add(1, Ordering::SeqCst);
         let semaphore = Arc::clone(&self.session_active);
         Box::pin(async move {

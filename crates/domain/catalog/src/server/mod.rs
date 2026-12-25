@@ -13,7 +13,7 @@ named_enum!(
     /// Who gets a free slot of a model server next.
     QueueOrder,
     "queue_order" {
-        /// A session keeps its place until its turn ends or it waits for something else.
+        /// Changes hands only between turns: persons first, then groups for a stretch each.
         ToEnd => "to_end",
         /// A session joins the queue again before every step.
         TakeTurns => "take_turns",

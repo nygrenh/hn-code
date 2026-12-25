@@ -393,10 +393,21 @@ impl TurnPort for ActorTurnPort {
     fn delta(&self, delta: TurnDelta) {
         match delta {
             TurnDelta::Block { block, text } => self.live.delta(block, &text),
-            TurnDelta::Phase { round, phase } => self
-                .live
-                .progress(ProgressOf::Turn(self.turn, round), phase),
+            TurnDelta::Phase { round, phase } => {
+                match phase {
+                    TurnPhase::WaitingForModel => self.slots.request_sent(),
+                    TurnPhase::Streaming => self.slots.answer_began(),
+                    _ => {}
+                }
+                self.live
+                    .progress(ProgressOf::Turn(self.turn, round), phase);
+            }
             TurnDelta::SummaryPhase { summary, phase } => {
+                if phase == TurnPhase::WaitingForModel {
+                    // Only the one that has a slot writes the summary.
+                    let either = self.writer.iter().chain([&*self.slots]);
+                    either.for_each(WorkSlots::request_sent);
+                }
                 self.live.progress(ProgressOf::Summary(summary), phase);
             }
             TurnDelta::ToolArgs { tool_call, json } => self.live.tool_args(tool_call, json),

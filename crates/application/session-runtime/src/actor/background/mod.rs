@@ -15,7 +15,7 @@ use work_queue::{
     ItemPayload, Lane, LaneKey, Title, WorkItem, lane_head,
 };
 
-use crate::active_slot::ActiveGuard;
+use crate::{WorkOrigin, active_slot::ActiveGuard};
 
 use super::{
     SessionActor, now,
@@ -77,7 +77,7 @@ impl SessionActor {
             TaskOwner::with_parent("background-admission", NonZeroUsize::MIN, &self.token);
         owner
             .spawn("admission", move |_cancel| async move {
-                let admitted = active.share().await;
+                let admitted = active.share(WorkOrigin::Nobody).await;
                 let _gone = sender.send(Admitted::Background(admitted));
                 Ok::<(), Infallible>(())
             })

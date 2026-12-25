@@ -15,16 +15,17 @@ use session::{
     re_exports::{BlobRef, MediaType, ProfileId},
 };
 use turn_engine::ContextBudget;
-use work_queue::ResourceRequest;
 
+pub use asker::{Asker, WorkAgent, WorkGroup, WorkOrigin};
 pub use environment::{BaselineEnvironment, CommandEnvironments};
-pub use model::{ModelFamily, ModelPlace, ModelPurpose, ModelRequest, WaitedForBy};
+pub use model::{ModelPlace, ModelPurpose, ModelRequest};
 pub use named::{ModelUnusable, NamedModel};
 pub use physical::PhysicalOperations;
 pub use project::ProjectWorkspace;
 pub use spool::{SessionSpool, SessionSpools, SpoolKey};
 pub use store_blobs::StoreBlobs;
 
+mod asker;
 mod environment;
 mod model;
 mod named;
@@ -64,16 +65,17 @@ impl fmt::Debug for ResourcePermit {
 ///
 /// # Deadlines and cancellation
 ///
-/// `acquire` waits FIFO-fair without a deadline; the caller drops it on Stop or shutdown.
+/// `work_permit` waits without a deadline; the caller drops it on Stop or shutdown.
 /// Dropping the future before it resolves acquires nothing.
 pub trait MasterResources: Send + Sync {
-    /// Acquires one resource request.
+    /// Waits until `asker` may work: one permit of `session-active`. Work of persons goes
+    /// first, then groups in turn.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Port`] when the resource cannot be granted at all, for example
-    /// during master shutdown. Nothing is held after an error.
-    fn acquire(&self, request: ResourceRequest) -> BoxFuture<'_, Result<ResourcePermit, Error>>;
+    /// [`ErrorKind::Port`] when no more work may start, as in a master shutdown. Nothing is
+    /// held after an error.
+    fn work_permit(&self, asker: Asker) -> BoxFuture<'_, Result<ResourcePermit, Error>>;
 
     /// Returns a place for `request` that has not joined the queue yet.
     fn model_place(&self, request: ModelRequest) -> Box<dyn ModelPlace>;

@@ -6,12 +6,20 @@ use crate::prelude::*;
 
 use catalog::{ModelServerSettings, RequestsAtOnce};
 use id_base::{ServerAddress, SessionId};
-use proptest::prelude::*;
 
 use super::*;
 
-const PERSON: WaitedForBy = WaitedForBy::Person;
-const NOBODY: WaitedForBy = WaitedForBy::Nobody;
+mod groups;
+mod measured;
+mod random;
+mod simulation;
+mod world;
+
+const PERSON: WorkOrigin = WorkOrigin::Person;
+const AGENT: WorkOrigin = WorkOrigin::Agent;
+const NOBODY: WorkOrigin = WorkOrigin::Nobody;
+const SECOND: Duration = Duration::from_secs(1);
+const MINUTE: Duration = Duration::from_secs(60);
 
 fn server(limit: Option<u16>, order: QueueOrder, revision: i64) -> ModelServer {
     let address = ServerAddress::of_url("http://localhost:1").expect("address");
@@ -32,34 +40,61 @@ struct Desk {
     now: Instant,
 }
 
-/// One session with its place.
+/// One conversation with the place of its turn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Asker {
-    family: ModelFamily,
+struct Turn {
+    group: u8,
+    agent: u8,
     place: PlaceId,
+}
+
+fn session(n: u8) -> SessionId {
+    SessionId::from_bytes([n; 16])
+}
+
+impl Turn {
+    fn asker(self, origin: WorkOrigin) -> Asker {
+        Asker {
+            group: session(self.group).into(),
+            agent: session(self.agent).into(),
+            origin,
+        }
+    }
 }
 
 impl Desk {
     fn new(limit: Option<u16>, order: QueueOrder) -> Self {
         Self {
-            line: Line::new(&server(limit, order, 1)),
+            line: Line::of_server(&server(limit, order, 1)),
             now: Instant::now(),
         }
     }
 
-    fn asker(&mut self, n: u8) -> Asker {
-        Asker {
-            family: ModelFamily::from(SessionId::from_bytes([n; 16])),
+    /// The turn of a session that is a group of its own.
+    fn alone(&mut self, n: u8) -> Turn {
+        self.turn(n, n)
+    }
+
+    fn turn(&mut self, group: u8, agent: u8) -> Turn {
+        Turn {
+            group,
+            agent,
             place: self.line.new_place(),
         }
     }
 
-    fn join(&mut self, asker: Asker, who: WaitedForBy) -> Ticket {
-        self.line.join(asker.place, asker.family, who, self.now)
+    fn join(&mut self, turn: Turn, origin: WorkOrigin) -> Ticket {
+        self.line.join(turn.place, turn.asker(origin), self.now)
     }
 
     fn pass(&mut self, time: Duration) {
         self.now += time;
+    }
+
+    /// Lets time that passed have its effect, as any step does.
+    fn settle(&mut self) {
+        self.line.pass(self.now);
+        self.line.start();
     }
 
     fn starts(&mut self, ticket: Ticket) -> bool {
@@ -73,21 +108,25 @@ impl Desk {
         }
     }
 
-    fn release(&mut self, asker: Asker) {
-        self.line.release(Some(asker.family), self.now);
+    fn release(&mut self, turn: Turn) {
+        self.line.release(turn.place, self.now);
     }
 
-    fn give_up(&mut self, asker: Asker) {
-        self.line.give_up(asker.place, asker.family, self.now);
+    fn give_up(&mut self, turn: Turn) {
+        self.line.give_up(turn.place, self.now);
+    }
+
+    /// Ends the running request of `turn`, and the turn.
+    fn end(&mut self, turn: Turn) {
+        self.release(turn);
+        self.give_up(turn);
     }
 }
-
-const SECOND: Duration = Duration::from_secs(1);
 
 #[test]
 fn requests_start_first_come_first_served_and_know_how_many_go_first() {
     let mut desk = Desk::new(Some(2), QueueOrder::ToEnd);
-    let askers: Vec<_> = (0..5).map(|n| desk.asker(n)).collect();
+    let askers: Vec<_> = (0..5).map(|n| desk.alone(n)).collect();
     let tickets: Vec<_> = askers
         .iter()
         .map(|asker| desk.join(*asker, PERSON))
@@ -109,7 +148,7 @@ fn requests_start_first_come_first_served_and_know_how_many_go_first() {
 #[test]
 fn to_the_end_keeps_the_slot_between_the_steps_of_a_turn() {
     let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let (first, second) = (desk.asker(1), desk.asker(2));
+    let (first, second) = (desk.alone(1), desk.alone(2));
     let step = desk.join(first, PERSON);
     assert!(desk.starts(step));
     let waits = desk.join(second, PERSON);
@@ -126,9 +165,9 @@ fn to_the_end_keeps_the_slot_between_the_steps_of_a_turn() {
 }
 
 #[test]
-fn a_long_tool_lends_the_slot_and_the_place_stays_first() {
+fn a_long_tool_lends_the_slot_for_one_whole_turn_and_the_place_stays_first() {
     let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let (first, second, third) = (desk.asker(1), desk.asker(2), desk.asker(3));
+    let (first, second, third) = (desk.alone(1), desk.alone(2), desk.alone(3));
     let step = desk.join(first, PERSON);
     assert!(desk.starts(step));
     let (borrows, waits) = (desk.join(second, PERSON), desk.join(third, PERSON));
@@ -140,21 +179,20 @@ fn a_long_tool_lends_the_slot_and_the_place_stays_first() {
     desk.pass(KEEP);
     assert!(desk.starts(borrows));
     let back = desk.join(first, PERSON);
-    assert_eq!(desk.ahead(back), 1, "a running request is not interrupted");
-    // The borrower's own place does not hold off the one that came before it.
+    assert_eq!(desk.ahead(back), 1);
     desk.release(second);
+    assert_eq!(desk.ahead(back), 1, "the borrower's turn is not over");
+    let borrows = desk.join(second, PERSON);
+    assert!(desk.starts(borrows));
+    desk.end(second);
     assert!(desk.starts(back));
-    assert_eq!(
-        desk.ahead(waits),
-        2,
-        "the turn that runs and the borrower's"
-    );
+    assert_eq!(desk.ahead(waits), 1);
 }
 
 #[test]
 fn a_wait_gives_the_place_up_at_once() {
     let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let (first, second) = (desk.asker(1), desk.asker(2));
+    let (first, second) = (desk.alone(1), desk.alone(2));
     let step = desk.join(first, PERSON);
     assert!(desk.starts(step));
     let waits = desk.join(second, PERSON);
@@ -167,33 +205,9 @@ fn a_wait_gives_the_place_up_at_once() {
 }
 
 #[test]
-fn a_family_keeps_its_place_until_its_last_member_gives_it_up() {
-    let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let (turn, other) = (desk.asker(1), desk.asker(2));
-    let summary = Asker {
-        place: desk.line.new_place(),
-        ..turn
-    };
-    let step = desk.join(turn, PERSON);
-    assert!(desk.starts(step));
-    let waits = desk.join(other, PERSON);
-    let writes = desk.join(summary, PERSON);
-    desk.release(turn);
-    assert!(
-        desk.starts(writes),
-        "a summary has the place of its session"
-    );
-    desk.release(summary);
-    desk.give_up(summary);
-    assert_eq!(desk.ahead(waits), 1);
-    desk.give_up(turn);
-    assert!(desk.starts(waits));
-}
-
-#[test]
 fn take_turns_queues_again_before_every_step() {
     let mut desk = Desk::new(Some(1), QueueOrder::TakeTurns);
-    let (first, second) = (desk.asker(1), desk.asker(2));
+    let (first, second) = (desk.alone(1), desk.alone(2));
     let step = desk.join(first, PERSON);
     assert!(desk.starts(step));
     let other = desk.join(second, PERSON);
@@ -208,15 +222,15 @@ fn take_turns_queues_again_before_every_step() {
 #[test]
 fn titles_go_last_but_are_not_starved() {
     let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let titled = desk.asker(0);
-    let mut runs = desk.asker(1);
+    let titled = desk.alone(0);
+    let mut runs = desk.alone(1);
     let first = desk.join(runs, PERSON);
     assert!(desk.starts(first));
     let title = desk.join(titled, NOBODY);
     let mut turns = 0_u8;
     // Every turn takes a minute, and the next one always waits already.
     loop {
-        let next = desk.asker(turns + 2);
+        let next = desk.alone(turns + 2);
         let waits = desk.join(next, PERSON);
         desk.pass(Duration::from_secs(60));
         desk.release(runs);
@@ -229,24 +243,24 @@ fn titles_go_last_but_are_not_starved() {
         assert!(desk.starts(waits));
         runs = next;
     }
-    assert_eq!(turns, 6, "people first, for five minutes");
+    assert_eq!(turns, 5, "people first, for one stretch");
 }
 
 #[test]
 fn a_title_does_not_use_or_keep_the_place_of_its_session() {
     let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let (session, other) = (desk.asker(1), desk.asker(2));
+    let (session, other) = (desk.alone(1), desk.alone(2));
     let title = desk.join(session, NOBODY);
     assert!(desk.starts(title));
     let waits = desk.join(other, PERSON);
-    desk.line.release(None, desk.now);
+    desk.release(session);
     assert!(desk.starts(waits));
 }
 
 #[test]
 fn a_new_limit_holds_at_once_and_interrupts_nothing() {
     let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let askers: Vec<_> = (0..4).map(|n| desk.asker(n)).collect();
+    let askers: Vec<_> = (0..4).map(|n| desk.alone(n)).collect();
     let tickets: Vec<_> = askers
         .iter()
         .map(|asker| desk.join(*asker, PERSON))
@@ -274,7 +288,7 @@ fn a_new_limit_holds_at_once_and_interrupts_nothing() {
 #[test]
 fn a_change_to_take_turns_frees_the_kept_slot() {
     let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let (first, second) = (desk.asker(1), desk.asker(2));
+    let (first, second) = (desk.alone(1), desk.alone(2));
     let step = desk.join(first, PERSON);
     assert!(desk.starts(step));
     let waits = desk.join(second, PERSON);
@@ -288,7 +302,7 @@ fn a_change_to_take_turns_frees_the_kept_slot() {
 #[test]
 fn a_request_can_leave_while_it_waits_and_after_it_was_granted() {
     let mut desk = Desk::new(Some(1), QueueOrder::TakeTurns);
-    let askers: Vec<_> = (0..4).map(|n| desk.asker(n)).collect();
+    let askers: Vec<_> = (0..4).map(|n| desk.alone(n)).collect();
     let tickets: Vec<_> = askers
         .iter()
         .map(|asker| desk.join(*asker, PERSON))
@@ -304,7 +318,7 @@ fn a_request_can_leave_while_it_waits_and_after_it_was_granted() {
 #[test]
 fn a_closed_line_starts_nothing() {
     let mut desk = Desk::new(Some(1), QueueOrder::ToEnd);
-    let (first, second) = (desk.asker(1), desk.asker(2));
+    let (first, second) = (desk.alone(1), desk.alone(2));
     let step = desk.join(first, PERSON);
     assert!(desk.starts(step));
     let waits = desk.join(second, PERSON);
@@ -312,93 +326,4 @@ fn a_closed_line_starts_nothing() {
     desk.release(first);
     desk.give_up(first);
     assert_eq!(desk.line.standing(waits, desk.now), Standing::Closed);
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Step {
-    Join(u8, bool),
-    PickUp(u8),
-    Release(u8),
-    GiveUp(u8),
-    Withdraw(u8),
-    Pass(u8),
-    Limit(u8),
-}
-
-fn step() -> impl Strategy<Value = Step> {
-    prop_oneof![
-        (0..6_u8, any::<bool>()).prop_map(|(n, person)| Step::Join(n, person)),
-        any::<u8>().prop_map(Step::PickUp),
-        any::<u8>().prop_map(Step::Release),
-        (0..6_u8).prop_map(Step::GiveUp),
-        any::<u8>().prop_map(Step::Withdraw),
-        (0..12_u8).prop_map(Step::Pass),
-        (1..4_u8).prop_map(Step::Limit),
-    ]
-}
-
-fn pick<T>(items: &mut Vec<T>, n: u8) -> Option<T> {
-    let at = usize::from(n).checked_rem(items.len())?;
-    Some(items.remove(at))
-}
-
-proptest! {
-    #[test]
-    fn no_slot_is_lost_or_given_twice(
-        steps in proptest::collection::vec(step(), 1..80),
-        to_end in any::<bool>(),
-    ) {
-        let order = if to_end { QueueOrder::ToEnd } else { QueueOrder::TakeTurns };
-        let mut desk = Desk::new(Some(1), order);
-        let askers: Vec<_> = (0..6).map(|n| desk.asker(n)).collect();
-        let mut waiting = Vec::new();
-        let mut running = Vec::new();
-        let (mut limit, mut revision) = (1_usize, 1);
-        for step in steps {
-            let grown = desk.line.running;
-            match step {
-                Step::Join(n, person) => {
-                    let asker = askers[usize::from(n)];
-                    let who = if person { PERSON } else { NOBODY };
-                    waiting.push((desk.join(asker, who), person.then_some(asker.family)));
-                }
-                Step::PickUp(n) => {
-                    if let Some(asked) = pick(&mut waiting, n) {
-                        if desk.starts(asked.0) {
-                            running.push(asked.1);
-                        } else {
-                            waiting.push(asked);
-                        }
-                    }
-                }
-                Step::Release(n) => {
-                    if let Some(family) = pick(&mut running, n) {
-                        desk.line.release(family, desk.now);
-                    }
-                }
-                Step::GiveUp(n) => desk.give_up(askers[usize::from(n)]),
-                Step::Withdraw(n) => {
-                    if let Some((ticket, _)) = pick(&mut waiting, n) {
-                        desk.line.withdraw(ticket, desk.now);
-                    }
-                }
-                Step::Pass(seconds) => {
-                    desk.pass(Duration::from_secs(seconds.into()));
-                    let now = desk.now;
-                    desk.line.settle(now);
-                }
-                Step::Limit(new) => {
-                    limit = usize::from(new);
-                    revision += 1;
-                    let now = desk.now;
-                    desk.line.configure(&server(Some(new.into()), order, revision), now);
-                }
-            }
-            let line = &desk.line;
-            prop_assert_eq!(line.running, running.len() + line.granted.len());
-            prop_assert!(line.running <= limit.max(grown));
-            let kept = line.kept.values().any(|kept| kept.slot_until.is_some());
-            prop_assert!(line.waiting.is_empty() || kept || line.running >= limit);
-        }
-    }
 }
