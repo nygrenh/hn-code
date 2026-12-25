@@ -6,7 +6,7 @@
 use crate::prelude::*;
 
 use event_records::EventSeq;
-use id_base::{ItemId, SummaryId};
+use id_base::{ItemId, SummaryChoiceId, SummaryId};
 use work_queue::{FailureClass, StateKind, SummaryFocus};
 
 use crate::{ContextSummaryFailed, ContextSummaryStarted, RootPlace, SummaryRun};
@@ -72,6 +72,8 @@ pub struct OpenSummary {
     pub item_id: ItemId,
     /// Where its root will be.
     pub place: RootPlace,
+    /// The answer that chose its writer.
+    pub choice: Option<SummaryChoiceId>,
 }
 
 impl OpenSummary {
@@ -97,4 +99,18 @@ pub enum SummaryEnd {
     Completed(SummaryRun),
     /// It wrote none.
     Failed(ContextSummaryFailed),
+}
+
+impl SummaryEnd {
+    /// Whether the run came to its own end. One that was stopped or interrupted may run again
+    /// with the same writer.
+    pub const fn is_final(&self) -> bool {
+        match self {
+            Self::Completed(_) => true,
+            Self::Failed(failed) => !matches!(
+                failed.failure,
+                SummaryFailure::Stopped | SummaryFailure::Interrupted
+            ),
+        }
+    }
 }

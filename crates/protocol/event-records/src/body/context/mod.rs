@@ -4,8 +4,8 @@ use crate::prelude::*;
 use id_base::{ContextRootId, ItemId, PlanId, ProfileId, SummaryChoiceId, SummaryId, TurnId};
 
 use crate::{
-    AutoHold, BoundedText, BoundedVec, ContextSeed, KeptMessage, SummaryCause, SummaryFailure,
-    SummaryMethod, Usage,
+    AutoHold, BoundedText, BoundedVec, ChoiceEvidence, ChoiceModel, ChoiceOutcome, ContextSeed,
+    KeptMessage, SummaryCause, SummaryFailure, SummaryMethod, Usage,
 };
 
 event_body!(
@@ -78,5 +78,36 @@ event_body!(
         root_id: Option<ContextRootId>,
         hold: AutoHold,
         item_id: ItemId,
+    }
+);
+
+event_body!(
+    /// `0x0504`: a conversation does not fit the model it goes to next, so a user has to choose
+    /// which model writes its summary. The item stays queued until then.
+    SummaryChoiceAsked {
+        choice_id: SummaryChoiceId,
+        /// The queued item that waits.
+        item_id: ItemId,
+        /// The end of the conversation.
+        leaf_turn_id: TurnId,
+        /// What requests after it start from.
+        base_root_id: Option<ContextRootId>,
+        /// The model that read the conversation so far.
+        old: ChoiceModel,
+        /// The model it goes to next.
+        new: ChoiceModel,
+        /// Estimated tokens of the conversation.
+        conversation_tokens: u64,
+        /// The most input tokens the new model takes.
+        limit_tokens: u64,
+        evidence: ChoiceEvidence,
+    }
+);
+
+event_body!(
+    /// `0x0505`: the question was answered or withdrawn. The record's actor did it.
+    SummaryChoiceResolved {
+        choice_id: SummaryChoiceId,
+        outcome: ChoiceOutcome,
     }
 );

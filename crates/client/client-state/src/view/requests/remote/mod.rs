@@ -137,7 +137,7 @@ impl Reads {
     }
 
     pub(super) fn forget_session(&mut self, session: Q<id_base::SessionId>) {
-        let keep = |query: &ReadRequest| !matches!(query, ReadRequest::ReadChildren { session: target, .. } | ReadRequest::ReadScripts { session: target, .. } if *target == session);
+        let keep = |query: &ReadRequest| !matches!(query, ReadRequest::ReadChildren { session: target, .. } | ReadRequest::ReadScripts { session: target, .. } | ReadRequest::ReadSummaryChoice { session: target, .. } if *target == session);
         self.by_resource.retain(|resource, _| keep(resource));
         self.order.retain(keep);
     }
@@ -172,7 +172,9 @@ fn bounded_key(query: &ReadRequest) -> bool {
         | ReadRequest::ReadToolArgs { .. }
         | ReadRequest::ListScratch { .. }
         | ReadRequest::ReadScratch { .. } => false,
-        ReadRequest::ReadChildren { .. } | ReadRequest::ReadScripts { .. } => true,
+        ReadRequest::ReadChildren { .. }
+        | ReadRequest::ReadScripts { .. }
+        | ReadRequest::ReadSummaryChoice { .. } => true,
         ReadRequest::ListSessions { after, .. } => cursor_fits(after),
         ReadRequest::SearchSessions { query, .. } => query.len() <= protocol::MAX_TITLE,
         ReadRequest::ListModels(_, models) => {

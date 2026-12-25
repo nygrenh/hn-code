@@ -29,6 +29,7 @@ use work_queue::{
 
 use crate::wire::errors::malformed_request;
 
+pub(crate) use choice::respond_summary_choice;
 pub(crate) use environment::{activate_environment, capture_environment, configure_environment};
 pub(crate) use models::{MODEL_TOKEN_LEN, ModelsRequest, list_models};
 pub(crate) use plan::respond_plan;
@@ -42,6 +43,7 @@ pub(crate) use work::{
     set_policy, summarise,
 };
 
+mod choice;
 mod environment;
 mod models;
 mod plan;

@@ -7,7 +7,7 @@ use client_state::view::{
     RpcFailureDetail, ScratchProblem,
 };
 
-use crate::{approval_state, item_state, plan_refusal, plural, session_status};
+use crate::{approval_state, choice_closed, item_state, plan_refusal, plural, session_status};
 
 /// The progress or failure of a submitted change.
 pub fn intent_status(status: &IntentStatus, master: Option<MasterId>) -> Wording {
@@ -66,6 +66,7 @@ pub fn failure(problem: &IntentFailure, master: Option<MasterId>) -> Wording {
         IntentFailure::MasterUnavailable => Wording::label("This master is no longer available"),
         IntentFailure::ApprovalResolved { state, .. } => approval_state(*state),
         IntentFailure::PlanRefused(refusal) => plan_refusal(*refusal, None),
+        IntentFailure::ChoiceClosed(end) => choice_closed(*end, None, None),
     }
 }
 
@@ -157,6 +158,7 @@ fn missing(entity: NotFoundEntity) -> Wording {
         NotFoundEntity::ToolCall => "The tool call no longer exists",
         NotFoundEntity::Subscription => "Live updates are unavailable",
         NotFoundEntity::Plan => "The plan no longer exists",
+        NotFoundEntity::SummaryChoice => "The question no longer exists",
         NotFoundEntity::ContextRoot => "The summary no longer exists",
         NotFoundEntity::Environment => "The project has no environment set up",
         NotFoundEntity::Unknown(_) => "The requested resource no longer exists",
@@ -188,6 +190,7 @@ fn precondition(current: &PreconditionView) -> Wording {
                 .with_detail(approval_state(*state).headline)
         }
         PreconditionView::PlanRefused(refusal) => plan_refusal(*refusal, None),
+        PreconditionView::ChoiceClosed(end) => choice_closed(*end, None, None),
         PreconditionView::ItemState(state) => Wording::label("The queue item changed")
             .with_detail(item_state(*state).headline)
             .with_next(NextStep::Refresh),

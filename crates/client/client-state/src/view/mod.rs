@@ -22,16 +22,21 @@ pub use catalog::{
     SessionPermissions, SessionRow, SessionRuleView, StopAcceptedView, StopTargetView, ToolView,
     ViewSource, WorkItemView,
 };
+pub use choice::{
+    ChoiceEnd, ChoiceModelView, ChoiceQuestion, ChoiceRespondedView, ChoiceStanding, ChoiceView,
+    ChoicesView, EndedChoice, ModelUnusable, SummaryChoiceView, SummaryForecast, WriterOutlook,
+};
 pub use codes::{
     ApprovalOutcome, ApprovalState, AttemptState, BlockAbortReason, BlockKind, CapturePhase,
-    CatalogFreshness, DataCollection, DeviceKind, Effects, EnvironmentProblem, EnvironmentStatus,
-    FailureClass, FallbackPolicy, FileChange, InterruptReason, ItemKind, ItemState, LaneKind,
-    LocalModelListStatus, Modality, Mode, ModelParam, NotFoundEntity, OutputStream, PageReset,
-    ParameterPolicy, Permission, PlanOutcome, PlanStart, PolicyDecision, ProviderKind,
-    Quantization, QueueOrder, ReasoningBudgetSupport, ReasoningLevel, ReasoningRequirement,
-    ReasoningVisibility, Retention, RpcCode, ScratchKind, SessionStatus, SortBy, SortPartition,
-    SummaryCause, TitleSource, TokenBasis, ToolEffect, ToolStatus, TurnOrigin, TurnOutcome,
-    TurnPhase, UsageLevel, WindowSource, WorkspaceOutcome,
+    CatalogFreshness, ChoiceEvidence, DataCollection, DeviceKind, Effects, EnvironmentProblem,
+    EnvironmentStatus, FailureClass, FallbackPolicy, FileChange, InterruptReason, ItemKind,
+    ItemState, LaneKind, LocalModelListStatus, Modality, Mode, ModelParam, NotFoundEntity,
+    OutputStream, PageReset, ParameterPolicy, Permission, PlanOutcome, PlanStart, PolicyDecision,
+    ProviderKind, Quantization, QueueOrder, ReasoningBudgetSupport, ReasoningLevel,
+    ReasoningRequirement, ReasoningVisibility, Retention, RpcCode, ScratchKind, SessionStatus,
+    SortBy, SortPartition, SummaryCause, SummaryMethod, SummaryWriter, TitleSource, TokenBasis,
+    ToolEffect, ToolStatus, TurnOrigin, TurnOutcome, TurnPhase, UsageLevel, WindowSource,
+    WithdrawnReason, WorkspaceOutcome,
 };
 pub use connection::{
     ConnectionView, DeviceView, MasterPhase, MasterSpec, PairingSecret, PairingTicket, VersionSkew,
@@ -107,6 +112,7 @@ mod ahead;
 mod attention;
 mod blob;
 mod catalog;
+mod choice;
 mod codes;
 mod connection;
 mod devices;

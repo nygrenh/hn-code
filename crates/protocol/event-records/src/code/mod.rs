@@ -8,11 +8,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::check::{Check, CheckMode};
 
 pub use values::{
-    ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, Effect, Effects,
-    FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
+    ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, ChoiceEvidence, Effect,
+    Effects, FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
     ModelCallStatus, PlanDecision, PlanStart, PolicyDecision, RecoveryReason, StopResult,
     StopScope, SummaryCause, SummaryMethod, TitleSource, ToolStatus, TurnOrigin, TurnOutcome,
-    WorkspaceOutcome,
+    WithdrawnReason, WorkspaceOutcome,
 };
 
 /// Defines an open code enum: registered variants plus `Unknown(u16)`.

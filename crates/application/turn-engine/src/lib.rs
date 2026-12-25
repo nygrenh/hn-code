@@ -49,7 +49,10 @@ pub use port::{
     ApprovalCancel, ApprovalVerdict, ContextReads, EnvironmentAnswer, MAX_DELTA_BYTES,
     ScriptResources, ScriptSeal, TurnDelta, TurnFact, TurnPhase, TurnPort,
 };
-pub use summary::{SummaryDraft, SummaryError, SummaryPlan, SummaryText, plan_summary};
+pub use summary::{
+    SummaryDraft, SummaryError, SummaryForecast, SummaryOrder, SummaryPlan, SummaryReader,
+    SummaryText, plan_summary,
+};
 
 mod chunk;
 mod config;

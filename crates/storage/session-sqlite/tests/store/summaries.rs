@@ -24,6 +24,7 @@ impl Fixture {
         let claim = SummaryClaim {
             item,
             writer: model(),
+            choice: None,
             prompt_version: NonZeroU16::MIN,
             tokens_before: 90,
             at: self.now(),
@@ -33,7 +34,11 @@ impl Fixture {
         item
     }
 
-    async fn end_summary(&mut self, item: ItemId, result: Result<WrittenSummary, FailedSummary>) {
+    pub async fn end_summary(
+        &mut self,
+        item: ItemId,
+        result: Result<WrittenSummary, FailedSummary>,
+    ) {
         let at = self.now();
         let plan = self
             .session
@@ -42,7 +47,7 @@ impl Fixture {
         self.commit(plan).await;
     }
 
-    async fn recover(&mut self) {
+    pub async fn recover(&mut self) {
         let input = RecoveryInput {
             reason: InterruptReason::Crash,
             recovery_reason: event_records::RecoveryReason::Crash,
@@ -91,7 +96,7 @@ impl Fixture {
     }
 }
 
-fn failed(failure: SummaryFailure) -> FailedSummary {
+pub fn failed(failure: SummaryFailure) -> FailedSummary {
     FailedSummary {
         message: Some(FailureMessage::truncated("no luck")),
         method: Some(SummaryMethod::Whole),

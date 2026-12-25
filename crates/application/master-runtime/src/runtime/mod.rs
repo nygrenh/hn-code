@@ -27,11 +27,13 @@ use crate::{
 };
 
 pub use approvals::{ApprovalListing, ArgsRead, ListedApproval, SessionReadout};
+pub use choices::{SummaryChoiceReadout, WriterReadout, WriterReadouts};
 pub use queue::SessionQueueFeed;
 pub use scratch::{ScratchPart, ScratchProblem, ScratchRange};
 
 mod api;
 mod approvals;
+mod choices;
 mod context;
 mod devices;
 mod environments;

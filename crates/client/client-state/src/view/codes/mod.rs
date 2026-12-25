@@ -73,6 +73,32 @@ view_code!(
         Running = 3 => "running",
         AwaitingApproval = 4 => "awaiting_approval",
         Error = 5 => "error",
+        AwaitingChoice = 6 => "awaiting_choice",
+    }
+);
+view_code!(
+    /// Which model of a question writes the summary.
+    SummaryWriter { Old = 1 => "old", New = 2 => "new" }
+);
+view_code!(
+    /// How it is known that a conversation does not fit a model.
+    ChoiceEvidence { Estimated = 1 => "estimated", Refused = 2 => "refused" }
+);
+view_code!(
+    /// Why a question ended without an answer.
+    WithdrawnReason {
+        MessageGone = 1 => "message_gone",
+        ModelChanged = 2 => "model_changed",
+        ConversationChanged = 3 => "conversation_changed",
+        FitsNow = 4 => "fits_now",
+    }
+);
+view_code!(
+    /// How much of the conversation the writer of a summary is given.
+    SummaryMethod {
+        Whole = 1 => "whole",
+        ToAnchor = 2 => "to_anchor",
+        Transcript = 3 => "transcript",
     }
 );
 view_code!(
@@ -281,6 +307,7 @@ view_code!(
         Environment = 13 => "environment",
         Plan = 14 => "plan",
         ContextRoot = 16 => "context_root",
+        SummaryChoice = 18 => "summary_choice",
     }
 );
 view_code!(

@@ -219,6 +219,7 @@ pub(super) fn transcript(session: Q<SessionId>) -> Result<SessionView, Error> {
         kept_records: vec![],
         plans: Default::default(),
         summaries: Default::default(),
+        choices: Default::default(),
         context: None,
         scratch_root: None,
         workspace_actions: vec![],

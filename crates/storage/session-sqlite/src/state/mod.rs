@@ -39,12 +39,13 @@ fn status_from(status: &str, reason: Option<&str>) -> StoreResult<SessionStatus>
         ("queued", None) => Ok(SessionStatus::Queued),
         ("running", None) => Ok(SessionStatus::Running),
         ("awaiting_approval", None) => Ok(SessionStatus::AwaitingApproval),
+        ("awaiting_choice", None) => Ok(SessionStatus::AwaitingChoice),
         ("error", Some(reason)) => Ok(SessionStatus::Error(reason)),
         _ => Err(corrupt(ENTITY, "status")),
     }
 }
 
-/// Writes the summary. Its `queued_count` and `pending_approval` are not columns.
+/// Writes the summary. Its `queued_count` and what is pending are not columns.
 pub(crate) async fn write_summary(
     conn: &mut SqliteConnection,
     summary: &SessionSummary,
@@ -91,7 +92,7 @@ pub(crate) async fn write_summary(
     Ok(())
 }
 
-/// Reads the summary, deriving the two index fields that are not columns.
+/// Reads the summary, deriving the index fields that are not columns.
 pub(crate) async fn read_summary(
     conn: &mut SqliteConnection,
     session_id: SessionId,
@@ -120,6 +121,11 @@ pub(crate) async fn read_summary(
     let pending_count =
         sqlx::query_scalar!("SELECT count(*) FROM approvals WHERE state = 'pending'")
             .fetch_one(&mut *conn)
+            .await
+            .sql(ENTITY)?;
+    let choice =
+        sqlx::query_scalar!("SELECT choice_id FROM summary_choices WHERE state = 'pending'")
+            .fetch_optional(&mut *conn)
             .await
             .sql(ENTITY)?;
     let timeout: Option<u64> =
@@ -154,5 +160,6 @@ pub(crate) async fn read_summary(
         queued_count: int_from(queued, ENTITY, "queued_count")?,
         pending_approval_count: int_from(pending_count, ENTITY, "pending_approval_count")?,
         pending_approval: optional_bytes_from(pending.as_deref(), ENTITY, "pending_approval")?,
+        pending_choice: optional_bytes_from(choice.as_deref(), ENTITY, "pending_choice")?,
     })
 }

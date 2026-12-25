@@ -16,16 +16,16 @@ use time_base::Timestamp;
 use crate::{
     AllowRule, ApprovalOutcome, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef,
     AutoHold, BlobRef, BlockAbortReason, BlockKind, BoundedText, BoundedVec, BranchCause,
-    CaptureLoss, CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, ContextSeed,
-    DiffFile, DiffSummary, Effect, EffectSet, Effects, FailureClass, FileChange, FileCounts,
-    FinishReason, GitRev, InterruptReason, ItemState, KeptMessage, MAX_BLOB_BYTES,
-    MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode, ModelCallStatus, NotableChild, OutputLimit,
-    PlanDecision, PlanStart, PolicyDecision, RecoveryReason, ReplayBody, ReplayContent, ReplyCut,
-    ResultContent, ResultField, ResultFields, ResultScalar, ResultValue, RoundAdmission,
-    RoundCutoff, SEEN_FILES_MEDIA_TYPE, SeenFilesUpdate, StopResult, StopScope, StopTarget,
-    SummaryCause, SummaryFailure, SummaryMethod, SummarySeed, TitleSource, ToolCapture,
-    ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject, TurnOrigin, TurnOutcome, Usage,
-    WorkspaceOutcome,
+    CaptureLoss, CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, ChoiceEvidence,
+    ChoiceModel, ChoiceOutcome, Content, ContextSeed, DiffFile, DiffSummary, Effect, EffectSet,
+    Effects, FailureClass, FileChange, FileCounts, FinishReason, GitRev, InterruptReason,
+    ItemState, KeptMessage, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES, Matcher, MediaType, Mode,
+    ModelCallStatus, NotableChild, OutputLimit, PlanDecision, PlanStart, PolicyDecision,
+    RecoveryReason, ReplayBody, ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields,
+    ResultScalar, ResultValue, RoundAdmission, RoundCutoff, SEEN_FILES_MEDIA_TYPE, SeenFilesUpdate,
+    StopResult, StopScope, StopTarget, SummaryCause, SummaryFailure, SummaryMethod, SummarySeed,
+    TitleSource, ToolCapture, ToolDeadline, ToolOrigin, ToolResult, ToolStatus, ToolSubject,
+    TurnOrigin, TurnOutcome, Usage, WithdrawnReason, WorkspaceOutcome,
 };
 
 /// Produces the value with the longest valid encoding (ext stays empty: v10
@@ -142,6 +142,12 @@ max_value!(
         served_provider: MaxInstance::max_instance(),
         latency_ms: MaxInstance::max_instance(),
     },
+    ChoiceModel => ChoiceModel {
+        profile_id: MaxInstance::max_instance(),
+        provider_kind: MaxInstance::max_instance(),
+        model: MaxInstance::max_instance(),
+    },
+    ChoiceOutcome => ChoiceOutcome::Withdrawn(MaxInstance::max_instance()),
     KeptMessage => KeptMessage {
         message_id: MaxInstance::max_instance(),
         kept_bytes: MaxInstance::max_instance(),
@@ -176,6 +182,7 @@ max_code!(
     BlockAbortReason,
     BlockKind,
     BranchCause,
+    ChoiceEvidence,
     Effect,
     Effects,
     FailureClass,
@@ -198,6 +205,7 @@ max_code!(
     ToolStatus,
     TurnOrigin,
     TurnOutcome,
+    WithdrawnReason,
     WorkspaceOutcome,
 );
 

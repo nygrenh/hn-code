@@ -19,6 +19,7 @@ use work_queue::ResourceRequest;
 
 pub use environment::{BaselineEnvironment, CommandEnvironments};
 pub use model::{ModelFamily, ModelPlace, ModelPurpose, ModelRequest, WaitedForBy};
+pub use named::{ModelUnusable, NamedModel};
 pub use physical::PhysicalOperations;
 pub use project::ProjectWorkspace;
 pub use spool::{SessionSpool, SessionSpools, SpoolKey};
@@ -26,6 +27,7 @@ pub use store_blobs::StoreBlobs;
 
 mod environment;
 mod model;
+mod named;
 mod physical;
 mod project;
 mod spool;
@@ -124,6 +126,22 @@ pub trait ModelResolver: Send + Sync {
         &self,
         profile: Option<ProfileId>,
     ) -> BoxFuture<'_, Result<Option<ResolvedModel>, Error>>;
+
+    /// Resolves a model that was chosen earlier, and says why it can no longer be used. The
+    /// default implementation knows a removed profile and one that names another model.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve`]. A missing key or a broken profile is an answer, not an error.
+    fn resolve_named<'a>(
+        &'a self,
+        model: &'a ModelChoice,
+    ) -> BoxFuture<'a, Result<NamedModel, Error>> {
+        Box::pin(async move {
+            let found = self.resolve(Some(model.profile_id)).await?;
+            Ok(NamedModel::of(model, found))
+        })
+    }
 
     /// Resolves the profile for a title job: the master's title profile, else
     /// `session_default`. The default implementation resolves `session_default`.

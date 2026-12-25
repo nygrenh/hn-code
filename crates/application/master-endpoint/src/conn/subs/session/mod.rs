@@ -162,6 +162,7 @@ impl Pump {
                     pending_approvals: view.pending_approval_count,
                     oldest_approval: view.pending_approval,
                     waiting_plan: view.waiting_plan,
+                    open_choice: view.pending_choice,
                     flags: self.flags,
                     head_seq: view.head_seq.get(),
                 };

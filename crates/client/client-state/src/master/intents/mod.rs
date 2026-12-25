@@ -178,6 +178,7 @@ impl MasterState {
             ReadRequest::ReadChildren { .. }
             | ReadRequest::ListScratch { .. }
             | ReadRequest::ReadScripts { .. }
+            | ReadRequest::ReadSummaryChoice { .. }
             | ReadRequest::ListProjects { .. }
             | ReadRequest::ListSessions { .. }
             | ReadRequest::GetSession(..)

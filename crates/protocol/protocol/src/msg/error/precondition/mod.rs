@@ -1,10 +1,11 @@
-//! Typed `precondition_failed.current` (`OpenEnum` tags 1-23).
+//! Typed `precondition_failed.current` (`OpenEnum` tags 1-25).
 use crate::prelude::*;
 
 use id_base::ProjectId;
 
 use crate::types::{
-    ApprovalState, EnvironmentProblemW, ItemStateW, OpenEnum, PlanOutcome, SessionStatus, WireActor,
+    ApprovalState, EnvironmentProblemW, ItemStateW, OpenEnum, PlanOutcome, SessionStatus,
+    SummaryWriterCode, WireActor, WithdrawnReasonCode,
 };
 
 /// What the server state was when a precondition failed.
@@ -66,6 +67,15 @@ pub enum PreconditionCurrent {
     LaneNotEmpty,
     /// The file is not the version that was being read (tag 23).
     FileChanged,
+    /// Somebody already chose who writes the summary (tag 24).
+    SummaryChoiceAnswered {
+        /// The answer that holds.
+        writer: SummaryWriterCode,
+        /// Who chose.
+        by: WireActor,
+    },
+    /// The question ended without an answer (tag 25).
+    SummaryChoiceWithdrawn(WithdrawnReasonCode),
 }
 
 impl Validate for PreconditionCurrent {
@@ -93,7 +103,9 @@ impl Validate for PreconditionCurrent {
             | Self::LeafMoved
             | Self::TurnRunning
             | Self::LaneNotEmpty
-            | Self::FileChanged => Ok(()),
+            | Self::FileChanged
+            | Self::SummaryChoiceAnswered { .. }
+            | Self::SummaryChoiceWithdrawn(_) => Ok(()),
         }
     }
 }
@@ -129,6 +141,8 @@ impl PreconditionCurrent {
             Self::TurnRunning => OpenEnum::pack(21, &()),
             Self::LaneNotEmpty => OpenEnum::pack(22, &()),
             Self::FileChanged => OpenEnum::pack(23, &()),
+            Self::SummaryChoiceAnswered { writer, by } => OpenEnum::pack(24, &(writer, by)),
+            Self::SummaryChoiceWithdrawn(reason) => OpenEnum::pack(25, reason),
         }
     }
 
@@ -168,6 +182,11 @@ impl PreconditionCurrent {
             21 => unit(open, Self::TurnRunning)?,
             22 => unit(open, Self::LaneNotEmpty)?,
             23 => unit(open, Self::FileChanged)?,
+            24 => {
+                let (writer, by) = open.unpack()?;
+                Self::SummaryChoiceAnswered { writer, by }
+            }
+            25 => Self::SummaryChoiceWithdrawn(open.unpack()?),
             _ => return Ok(None),
         }))
     }

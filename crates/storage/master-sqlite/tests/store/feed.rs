@@ -2,8 +2,8 @@
 use catalog::{
     Actor, AttentionChange, AttentionState, CatalogChange, CatalogEntity, DeleteSessionBegin,
     DeleteSessionFinish, ErrorKind, FeedChange, FeedCursor, FeedPage, FeedRead, FeedResume,
-    IndexUpdate, MasterStore, SessionStatus, TOMBSTONE_KEEP_AGE, TOMBSTONE_KEEP_NEWEST,
-    TombstoneRetention,
+    IndexUpdate, MasterStore, Resolutions, SessionStatus, TOMBSTONE_KEEP_AGE,
+    TOMBSTONE_KEEP_NEWEST, TombstoneRetention,
 };
 use id_base::TurnId;
 use time_base::Timestamp;
@@ -175,8 +175,7 @@ async fn a_deleting_row_reads_as_removed_and_its_attention_is_hidden() {
             at: at(1),
             detail: None,
         },
-        None,
-        None,
+        Resolutions::default(),
     )
     .expect("update");
     fixture
@@ -281,8 +280,7 @@ async fn updated_rows_coalesce_to_their_current_state() {
             session_id(5),
             summary(5, version, SessionStatus::Idle),
             AttentionChange::Keep,
-            None,
-            None,
+            Resolutions::default(),
         )
         .expect("update");
         fixture

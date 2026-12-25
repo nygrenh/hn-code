@@ -172,6 +172,16 @@ pub(crate) fn mutation_body(
             },
             idempotency_key: key,
         }),
+        Mutation::RespondSummaryChoice {
+            session,
+            choice,
+            writer,
+        } => ClientBody::RespondSummaryChoice(protocol::RespondSummaryChoice {
+            session_id: *session.id(),
+            choice_id: *choice,
+            writer: protocol::SummaryWriterCode::new(writer.code()),
+            idempotency_key: key,
+        }),
         Mutation::RegisterProject {
             name, repo_path, ..
         } => ClientBody::RegisterProject(RegisterProject {
@@ -373,6 +383,12 @@ pub(crate) fn read_body(read: ReadRequest) -> ClientBody {
                 after: cursor.after,
             }),
         }),
+        ReadRequest::ReadSummaryChoice { session, choice } => {
+            ClientBody::ReadSummaryChoice(protocol::ReadSummaryChoice {
+                session_id: *session.id(),
+                choice_id: choice,
+            })
+        }
         ReadRequest::ListScratch {
             session,
             path,

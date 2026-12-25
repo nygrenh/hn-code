@@ -1,28 +1,33 @@
 //! `/summarise` in the turn lane: read the conversation, refuse for free, or have the
-//! session's model write a summary in a child task and record its root.
+//! chosen model write a summary in a child task and record its root.
 use crate::prelude::*;
 
-use std::{convert::Infallible, num::NonZeroUsize, sync::Arc};
+use std::{convert::Infallible, num::NonZeroUsize, sync::Arc, time::Duration};
 
 use runtime_base::TaskOwner;
 use session::{
-    FailedSummary, StopOrigin, SummaryClaim, SummaryFailure, SummaryRun, WrittenSummary,
-    re_exports::{FailureMessage, ItemId, SummaryFocus},
+    ChoiceNeed, FailedSummary, StopOrigin, SummaryClaim, SummaryFailure, SummaryRun,
+    WrittenSummary,
+    re_exports::{FailureMessage, ItemId, ProfileId, SummaryChoiceId, SummaryFocus, TurnId},
 };
 use tokio::{
     sync::oneshot,
     time::{Instant, timeout, timeout_at},
 };
-use turn_engine::{SummaryDraft, SummaryError, SummaryPlan, SummaryText};
+use turn_engine::{
+    SummaryDraft, SummaryError, SummaryOrder, SummaryPlan, SummaryReader, SummaryText,
+};
 use work_queue::{FailureClass, WorkItem};
 
 use crate::{
-    ModelPurpose, ModelRequest, ResolvedModel, active_slot::ActiveGuard, live::ProgressOf,
-    work_slots::WorkSlots,
+    ContextMeter, ModelPurpose, ModelRequest, ModelResolver, ResolvedModel,
+    active_slot::ActiveGuard, live::ProgressOf, work_slots::WorkSlots,
 };
 
 use super::{
-    SessionActor, millis, now,
+    SessionActor,
+    choice::{WriterDecision, WriterQuestion},
+    millis, now,
     turn::{Admission, Admitted},
 };
 
@@ -32,10 +37,31 @@ mod job;
 
 /// What reading the conversation before a summary led to.
 pub(super) enum SummaryStart {
-    /// The model can write it; nothing is paid for yet.
-    Ready(ResolvedModel, Box<SummaryDraft>),
+    /// This model can write it; nothing is paid for yet.
+    Ready(Box<Ready>),
+    /// A person has to choose the model first.
+    Ask(Box<ChoiceNeed>),
     /// Nothing to do, and why.
     Refused(FailureClass, String),
+}
+
+/// A summary that can be started.
+pub(super) struct Ready {
+    model: ResolvedModel,
+    draft: SummaryDraft,
+    /// The answer that chose the model.
+    choice: Option<SummaryChoiceId>,
+}
+
+/// What an admission needs, copied from the actor.
+struct Preparation {
+    models: Arc<dyn ModelResolver>,
+    meter: Arc<ContextMeter>,
+    profile: Option<ProfileId>,
+    leaf: Option<TurnId>,
+    writer: WriterQuestion,
+    focus: Option<SummaryFocus>,
+    deadline: Duration,
 }
 
 /// The running summary's child task and what its end needs.
@@ -60,24 +86,17 @@ pub(super) async fn summary_report(child: Option<&mut SummaryChild>) -> Option<R
 }
 
 impl SummaryStart {
-    /// Decides on a plan by `model`, which must be able to read what it is to summarise when
-    /// another model wrote the newest turn.
-    fn of(model: ResolvedModel, plan: Result<SummaryPlan, Error>) -> Self {
-        let rejected = |message: &str| Self::Refused(FailureClass::Rejected, message.to_owned());
+    fn rejected(message: &str) -> Self {
+        Self::Refused(FailureClass::Rejected, message.to_owned())
+    }
+
+    /// Nothing to write, and why.
+    fn unplanned(plan: Result<Unplanned, Error>) -> Self {
         match plan {
-            Ok(SummaryPlan::Ready(draft)) => {
-                let (new, old) = (&model.choice.model, draft.last_model());
-                if new != old && !draft.fits() {
-                    return rejected(&format!(
-                        "This conversation does not fit {new}. Switch back to {old} to summarise it."
-                    ));
-                }
-                Self::Ready(model, draft)
-            }
-            Ok(SummaryPlan::NothingNew) => rejected(
+            Ok(Unplanned::NothingNew) => Self::rejected(
                 "There is nothing new to summarise. The newest response always stays as it is, so try again after the next one.",
             ),
-            Ok(SummaryPlan::TooShort) => rejected(
+            Ok(Unplanned::TooShort) => Self::rejected(
                 "This conversation is too short: a summary would not free any space. Try again when it is longer.",
             ),
             Err(error) => {
@@ -91,6 +110,82 @@ impl SummaryStart {
     }
 }
 
+/// Why there is no draft.
+enum Unplanned {
+    NothingNew,
+    TooShort,
+}
+
+impl Preparation {
+    /// Resolves the session's model, reads the conversation, and finds out who writes when it
+    /// does not fit after a switch.
+    async fn start(self) -> Result<SummaryStart, Error> {
+        let model = timeout(self.deadline, self.models.resolve(self.profile))
+            .await
+            .map_err(|_elapsed| Error::timeout())??;
+        let Some(model) = model else {
+            let message = "No model is selected.".to_owned();
+            return Ok(SummaryStart::Refused(FailureClass::NoProfile, message));
+        };
+        let draft = match self.plan(&model, SummaryReader::Writer).await {
+            Ok(draft) => draft,
+            Err(refused) => return Ok(refused),
+        };
+        let Some(size) = draft.overflow() else {
+            return Ok(ready(model, draft, None));
+        };
+        let decision = self
+            .writer
+            .decide(&model.choice, size, self.models.as_ref(), self.deadline)
+            .await?;
+        Ok(match decision {
+            WriterDecision::New(choice) => ready(model, draft, choice),
+            WriterDecision::Old(old, choice) => {
+                let input_limit = draft.input_limit();
+                match self.plan(&old, SummaryReader::Other { input_limit }).await {
+                    Ok(draft) => ready(*old, draft, Some(choice)),
+                    Err(refused) => refused,
+                }
+            }
+            WriterDecision::Ask(need) => SummaryStart::Ask(Box::new(need)),
+            WriterDecision::NobodyToAsk(old) => SummaryStart::rejected(&format!(
+                "This conversation does not fit {}. Switch back to {} to summarise it.",
+                model.choice.model, old.model
+            )),
+        })
+    }
+
+    async fn plan(
+        &self,
+        model: &ResolvedModel,
+        reader: SummaryReader,
+    ) -> Result<SummaryDraft, SummaryStart> {
+        let order = SummaryOrder {
+            focus: self.focus.clone(),
+            reader,
+        };
+        let plan = Box::pin(self.meter.plan_summary(self.leaf, model, order)).await;
+        Err(SummaryStart::unplanned(match plan {
+            Ok(SummaryPlan::Ready(draft)) => return Ok(*draft),
+            Ok(SummaryPlan::NothingNew) => Ok(Unplanned::NothingNew),
+            Ok(SummaryPlan::TooShort) => Ok(Unplanned::TooShort),
+            Err(error) => Err(error),
+        }))
+    }
+}
+
+fn ready(
+    model: ResolvedModel,
+    draft: SummaryDraft,
+    choice: Option<SummaryChoiceId>,
+) -> SummaryStart {
+    SummaryStart::Ready(Box::new(Ready {
+        model,
+        draft,
+        choice,
+    }))
+}
+
 impl SessionActor {
     /// Resolves the session's model and reads the conversation off the loop. The item heads
     /// the turn lane, so the branch stays as it is meanwhile.
@@ -100,28 +195,23 @@ impl SessionActor {
         focus: Option<SummaryFocus>,
     ) -> Result<(), Error> {
         let active = self.active.clone();
-        let models = Arc::clone(&self.ports.models);
-        let meter = self.usage.meter();
         let state = self.session.state();
-        let profile = state.policy().default_profile();
-        let leaf = state.tree().active_leaf();
-        let deadline = self.config.parts().store_op_deadline;
+        let preparation = Preparation {
+            models: Arc::clone(&self.ports.models),
+            meter: self.usage.meter(),
+            profile: state.policy().default_profile(),
+            leaf: state.tree().active_leaf(),
+            writer: self.writer_question(item),
+            focus,
+            deadline: self.config.parts().store_op_deadline,
+        };
         let (sender, result) = oneshot::channel();
         let mut owner = TaskOwner::with_parent("summary-admission", NonZeroUsize::MIN, &self.token);
         owner
             .spawn("admission", move |_cancel| async move {
                 let admitted = async {
                     let share = active.share().await?;
-                    let model = timeout(deadline, models.resolve(profile))
-                        .await
-                        .map_err(|_elapsed| Error::timeout())??;
-                    let Some(model) = model else {
-                        let message = "No model is selected.".to_owned();
-                        let refused = SummaryStart::Refused(FailureClass::NoProfile, message);
-                        return Ok((share, refused));
-                    };
-                    let plan = Box::pin(meter.plan_summary(leaf, &model, focus)).await;
-                    Ok((share, SummaryStart::of(model, plan)))
+                    Ok((share, Box::pin(preparation.start()).await?))
                 }
                 .await;
                 // A dropped receiver means the actor gave up; the permit is released here.
@@ -149,8 +239,17 @@ impl SessionActor {
         if self.session.queue().item(item).is_none() {
             return Ok(());
         }
-        let (model, draft) = match start {
-            SummaryStart::Ready(model, draft) => (model, draft),
+        let Ready {
+            model,
+            draft,
+            choice,
+        } = match start {
+            SummaryStart::Ready(ready) => *ready,
+            SummaryStart::Ask(need) => {
+                // Whoever waits for a person holds nothing.
+                drop(share);
+                return self.ask_writer(*need).await;
+            }
             SummaryStart::Refused(class, message) => {
                 return self.fail_queued(item, class, &message).await;
             }
@@ -158,6 +257,7 @@ impl SessionActor {
         let claim = SummaryClaim {
             item,
             writer: model.choice.clone(),
+            choice,
             prompt_version: SummaryDraft::PROMPT_VERSION,
             tokens_before: draft.tokens_before(),
             at: now()?,
@@ -167,7 +267,7 @@ impl SessionActor {
             .claim_summary(claim, &mut self.ids)
             .map_err(|source| Error::session(source, "summary claim planning failed"))?;
         self.commit(planned).await?;
-        self.spawn_summary(item, model, *draft, share)
+        self.spawn_summary(item, model, draft, share)
     }
 
     fn spawn_summary(

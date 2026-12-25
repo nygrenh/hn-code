@@ -12,7 +12,7 @@ use work_queue::{
 use crate::{
     ActiveBranchSet, AllowRule, AllowRuleAdded, ApprovalDecision, ApprovalResolution,
     ApprovalResolved, ContextRootSelected, IdSource, IdempotencyRecord, PlannedCommit, Session,
-    StopRequested, TitleSet, TitleSource,
+    StopRequested, TitleSet, TitleSource, WithdrawnReason,
     convert::{queue_error, record_error, state_to_record},
 };
 
@@ -65,9 +65,11 @@ impl Session {
         };
         let leaf_turn_id: TurnId = *leaf;
         let mut builder = self.begin(at);
+        let by = row.submitted().by;
+        builder.withdraw_choice(WithdrawnReason::ConversationChanged, by, ids)?;
         builder.event(
             ids.event_id()?,
-            row.submitted().by,
+            by,
             ActiveBranchSet {
                 leaf_turn_id,
                 item_id: Some(item),
@@ -109,7 +111,9 @@ impl Session {
             item_id: item,
         };
         let mut builder = self.begin(at);
-        builder.event(ids.event_id()?, row.submitted().by, event)?;
+        let by = row.submitted().by;
+        builder.withdraw_choice(WithdrawnReason::ConversationChanged, by, ids)?;
+        builder.event(ids.event_id()?, by, event)?;
         builder.queue_all(
             self.queue
                 .claim_and_finish(item, FinishOutcome::Succeeded, master(at))
@@ -336,6 +340,7 @@ impl Session {
             builder.event(ids.event_id()?, by.by, event)?;
         }
         builder.queue_all(plan.into_mutations());
+        builder.withdraw_gone_choice(by.by, ids)?;
         if let Some(record) = idempotency {
             builder.idempotency(record);
         }

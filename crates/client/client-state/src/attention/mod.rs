@@ -7,7 +7,7 @@ use crate::prelude::*;
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
-use id_base::{ApprovalId, ItemId, MasterId, PlanId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, MasterId, PlanId, SessionId, SummaryChoiceId, TurnId};
 use protocol::{AttentionChanges, AttentionSnapshotPage, Page};
 
 use crate::view::{AttentionEntry, AttentionState, AttentionView, Notification, NotifyKind};
@@ -24,6 +24,7 @@ enum NotifyKey {
     Approval(ApprovalId),
     /// A later turn that leaves the plan waiting is news again.
     Plan(PlanId, Option<TurnId>),
+    Choice(SummaryChoiceId),
     TurnFinished(TurnId),
     TurnFailed(TurnId),
     Interrupted(ItemId),
@@ -49,6 +50,18 @@ fn notification(entry: &AttentionEntry) -> Option<(NotifyKey, NotifyKind)> {
             NotifyKind::PlanReady {
                 plan: *plan,
                 title: title.clone(),
+            },
+        ),
+        AttentionState::AwaitingChoice {
+            choice,
+            old_model,
+            new_model,
+        } => (
+            NotifyKey::Choice(*choice),
+            NotifyKind::AwaitingChoice {
+                choice: *choice,
+                old_model: old_model.clone(),
+                new_model: new_model.clone(),
             },
         ),
         AttentionState::TurnFinished { turn } => (
@@ -188,7 +201,9 @@ impl AttentionProjection {
             let news = !first
                 || matches!(
                     entry.state,
-                    AttentionState::AwaitingApproval { .. } | AttentionState::PlanReady { .. }
+                    AttentionState::AwaitingApproval { .. }
+                        | AttentionState::AwaitingChoice { .. }
+                        | AttentionState::PlanReady { .. }
                 );
             if news {
                 self.notify(&entry, &mut notifications);

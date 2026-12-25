@@ -3,13 +3,10 @@ use crate::prelude::*;
 
 use std::num::NonZeroU32;
 
-use agent::ChatMessage;
-use session::{
-    Anchor, KeptMessage,
-    re_exports::{BoundedText, TurnId},
-};
+use agent::{ChatMessage, MAX_CHAT_REQUEST_BYTES};
+use session::{Anchor, KeptMessage, re_exports::TurnId};
 
-use crate::{ContextReads, RequestSetup};
+use crate::{ContextReads, RequestSetup, SummaryReader};
 
 use super::{
     ContextBudget, ContextLoader, RequestModel, byte_count,
@@ -28,17 +25,17 @@ pub(crate) struct SummarySource {
     keep: Keep,
     rate: TokenRate,
     limit: u64,
+    /// The input limit of the model that goes on from the summary, at most the writer's.
+    reader_limit: u64,
     /// The last thing the summary covers.
     pub(crate) anchor: Anchor,
     /// The newest turn.
     pub(crate) leaf: TurnId,
-    /// The model of the newest turn.
-    pub(crate) last_model: BoundedText<128>,
     /// Estimated tokens of the next request, with everything that is left out today.
     pub(crate) tokens: u64,
-    /// Whether requests leave older turns out.
+    /// Whether one request of this model cannot hold it all.
     pub(crate) trimmed: bool,
-    /// Whether the provider refused the newest request for its size.
+    /// Whether this model refused the conversation for its size.
     pub(crate) refused: bool,
 }
 
@@ -48,6 +45,7 @@ impl SummarySource {
         reads: &dyn ContextReads,
         setup: &RequestSetup,
         model: &RequestModel,
+        reader: SummaryReader,
     ) -> Result<Option<Self>, Error> {
         let mut loader = ContextLoader::default();
         let mut loaded = loader
@@ -67,8 +65,25 @@ impl SummarySource {
             tokens: used.tokens,
             bytes: selection.bytes(),
         };
-        let keep = Keep::of(&selection, KeepSteps::Latest, limit, rate);
+        let reader_limit = match reader {
+            SummaryReader::Writer => limit,
+            SummaryReader::Other { input_limit } => limit.min(input_limit),
+        };
+        let keep = Keep::of(&selection, KeepSteps::Latest, reader_limit, rate);
         let view = &loaded.view.view;
+        let root = view.root.as_ref().map(|root| root.id);
+        let mut refusals = view
+            .turns
+            .iter()
+            .filter(|turn| parent::is_cutoff(turn, root))
+            .peekable();
+        let was_refused = refusals.peek().is_some();
+        let refused = refusals.any(|turn| RequestModel::from(&turn.turn) == *model);
+        // Requests leave out what any model refused, but another one may still read it.
+        let readable = was_refused
+            && !refused
+            && used.tokens <= limit
+            && selection.bytes() <= byte_count(MAX_CHAT_REQUEST_BYTES);
         let Some(leaf) = view.turns.last() else {
             return Ok(None);
         };
@@ -81,11 +96,11 @@ impl SummarySource {
         Ok(Some(Self {
             anchor,
             leaf: leaf.turn.turn_id,
-            last_model: leaf.turn.model.clone(),
             tokens: used.tokens,
-            trimmed,
-            refused: parent::is_cutoff(leaf, view.root.as_ref().map(|root| root.id)),
+            trimmed: trimmed && !readable,
+            refused,
             limit,
+            reader_limit,
             loaded,
             selection,
             keep,
@@ -112,6 +127,11 @@ impl SummarySource {
         self.rate.tokens(bytes)
     }
 
+    /// Estimated tokens of `bytes` of conversation.
+    pub(crate) fn tokens_of(&self, bytes: usize) -> u64 {
+        self.rate.tokens(byte_count(bytes))
+    }
+
     /// Estimated tokens of the system prompt and the tools.
     pub(crate) fn instruction_tokens(&self) -> u64 {
         self.rate.tokens(self.selection.instructions)
@@ -134,7 +154,7 @@ impl SummarySource {
 
     /// The tokens the summary may take.
     pub(crate) fn summary_tokens(&self) -> u64 {
-        summary_tokens(self.limit)
+        summary_tokens(self.reader_limit)
     }
 
     /// How many of the newest steps with a reply stay.

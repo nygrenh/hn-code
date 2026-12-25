@@ -18,6 +18,7 @@
 //! `IdempotencyConflict`, `InvalidRequest`, `Unsupported`, `CursorMismatch`, `Precondition`,
 //! `ApprovalResolved` (a late approval answer, with the first writer's outcome),
 //! `PlanRefused` (a plan that cannot be answered now, with the reason),
+//! `SummaryChoiceClosed` (a question that was answered or withdrawn before),
 //! `Session` (a domain or store error with its kind), `Queue` (a queue rule or bound),
 //! `FenceLost`, `Timeout` (`store_op_deadline`), `Port` (a master port failed),
 //! `WorkspaceBusy` (`resource_wait_max` expired), `Workspace` (a command did not run),
@@ -42,6 +43,7 @@ error_base::define_error!(
             by: Option<work_queue::Actor>
         },
         PlanRefused { reason: PlanRefusal },
+        SummaryChoiceClosed { end: session::ChoiceEnd, by: work_queue::Actor },
         Session { kind: session::ErrorKind },
         Queue { kind: work_queue::ErrorKind },
         FenceLost,
@@ -59,23 +61,27 @@ error_base::define_error!(
 
 pub use actor::SessionActor;
 pub use config::{ActorConfig, ActorConfigParts};
-pub use context_usage::{ContextMeter, ContextMeterParts, ContextUsageView};
+pub use context_usage::{
+    ChoiceState, ContextMeter, ContextMeterParts, ContextUsageView, SummaryChoiceView,
+    WriterOutlook, WriterOutlooks,
+};
 pub use error::{Inbox, RuntimeEntity};
 pub use handle::{
     ApprovalResponded, BlobsCollected, CollectBlobsRequest, EditRequest, Edited, EnqueueRequest,
     Enqueued, PlanOutcome, PlanRefusal, PlanResponded, RespondApprovalRequest, RespondPlanRequest,
-    RetryRequest, SessionHandle, SetTitleRequest, StopAccepted, StopRequest, StopTargetState,
-    TitleAccepted,
+    RespondSummaryChoiceRequest, RetryRequest, SessionHandle, SetTitleRequest, StopAccepted,
+    StopRequest, StopTargetState, SummaryChoiceResponded, TitleAccepted,
 };
 pub use live::OutputChunk;
 pub use ports::{
     BaselineEnvironment, CommandEnvironments, MasterResources, ModelFamily, ModelPlace,
-    ModelPurpose, ModelRequest, ModelResolver, PhysicalOperations, ProjectWorkspace, ResolvedModel,
-    ResourcePermit, SessionBlobs, SessionPorts, SessionSpool, SessionSpools, SpoolKey, StoreBlobs,
-    WaitedForBy,
+    ModelPurpose, ModelRequest, ModelResolver, ModelUnusable, NamedModel, PhysicalOperations,
+    ProjectWorkspace, ResolvedModel, ResourcePermit, SessionBlobs, SessionPorts, SessionSpool,
+    SessionSpools, SpoolKey, StoreBlobs, WaitedForBy,
 };
 pub use publish::{
-    ApprovalNotice, IndexUpdate, IndexWatch, StatusView, StatusWatch, TurnEndNotice, WaitingPlan,
+    ApprovalNotice, IndexUpdate, IndexWatch, OpenChoice, StatusView, StatusWatch, TurnEndNotice,
+    WaitingPlan,
 };
 pub use queue_feed::{
     MAX_INCLUDE_TERMINAL, QueueFeedItem, QueueSubscribeRequest, QueueSubscription,

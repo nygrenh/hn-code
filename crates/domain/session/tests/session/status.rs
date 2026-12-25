@@ -16,29 +16,66 @@ use crate::fixtures::{Harness, at, turn_payload};
 fn precedence_is_approval_running_queued_error_idle() {
     let error = Some(ErrorReason::Failed);
     let table = [
-        ((true, true, true, error), SessionStatus::AwaitingApproval),
-        ((true, true, true, None), SessionStatus::AwaitingApproval),
-        ((true, true, false, error), SessionStatus::AwaitingApproval),
-        ((true, true, false, None), SessionStatus::AwaitingApproval),
-        ((true, false, true, error), SessionStatus::AwaitingApproval),
-        ((true, false, true, None), SessionStatus::AwaitingApproval),
-        ((true, false, false, error), SessionStatus::AwaitingApproval),
-        ((true, false, false, None), SessionStatus::AwaitingApproval),
-        ((false, true, true, error), SessionStatus::Running),
-        ((false, true, true, None), SessionStatus::Running),
-        ((false, true, false, error), SessionStatus::Running),
-        ((false, true, false, None), SessionStatus::Running),
-        ((false, false, true, error), SessionStatus::Queued),
-        ((false, false, true, None), SessionStatus::Queued),
         (
-            (false, false, false, error),
+            (true, false, true, true, error),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (true, false, true, true, None),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (true, false, true, false, error),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (true, false, true, false, None),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (true, false, false, true, error),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (true, false, false, true, None),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (true, false, false, false, error),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (true, false, false, false, None),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (true, true, true, true, error),
+            SessionStatus::AwaitingApproval,
+        ),
+        (
+            (false, true, true, true, error),
+            SessionStatus::AwaitingChoice,
+        ),
+        (
+            (false, true, false, true, None),
+            SessionStatus::AwaitingChoice,
+        ),
+        ((false, false, true, true, error), SessionStatus::Running),
+        ((false, false, true, true, None), SessionStatus::Running),
+        ((false, false, true, false, error), SessionStatus::Running),
+        ((false, false, true, false, None), SessionStatus::Running),
+        ((false, false, false, true, error), SessionStatus::Queued),
+        ((false, false, false, true, None), SessionStatus::Queued),
+        (
+            (false, false, false, false, error),
             SessionStatus::Error(ErrorReason::Failed),
         ),
-        ((false, false, false, None), SessionStatus::Idle),
+        ((false, false, false, false, None), SessionStatus::Idle),
     ];
-    for ((pending_approval, executing, queued, error), expected) in table {
+    for ((pending_approval, pending_choice, executing, queued, error), expected) in table {
         let inputs = StatusInputs {
             pending_approval,
+            pending_choice,
             executing,
             queued,
             error,
@@ -56,6 +93,7 @@ fn status_text_is_the_stored_column_value() {
         SessionStatus::AwaitingApproval.as_str(),
         "awaiting_approval"
     );
+    assert_eq!(SessionStatus::AwaitingChoice.as_str(), "awaiting_choice");
     let error = SessionStatus::Error(ErrorReason::Interrupted);
     assert_eq!(error.as_str(), "error");
     assert_eq!(error.error_reason(), Some(ErrorReason::Interrupted));

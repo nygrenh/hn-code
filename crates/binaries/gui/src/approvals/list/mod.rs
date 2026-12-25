@@ -63,6 +63,10 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
                 Some(detail),
             )
         }
+        AttentionState::AwaitingChoice { new_model, .. } => (
+            client_present::choice_waiting(),
+            Some(client_present::choice_reason(new_model)),
+        ),
         AttentionState::PlanReady { title, .. } => {
             (client_present::plan_ready(), Some(title.clone()))
         }
@@ -133,6 +137,7 @@ fn entry<'a>(app: &'a App, l: Ctx, e: &'a AttentionEntry) -> Option<Element<'a, 
             )
         }
         AttentionState::None
+        | AttentionState::AwaitingChoice { .. }
         | AttentionState::PlanReady { .. }
         | AttentionState::TurnFailed { .. }
         | AttentionState::Interrupted { .. }
@@ -194,6 +199,7 @@ pub(crate) fn status_color(l: Ctx, state: &AttentionState) -> iced::Color {
     match state {
         AttentionState::TurnFailed { .. } => p.red,
         AttentionState::AwaitingApproval { .. }
+        | AttentionState::AwaitingChoice { .. }
         | AttentionState::PlanReady { .. }
         | AttentionState::Interrupted { .. }
         | AttentionState::Unknown(_) => p.amber,
@@ -256,6 +262,7 @@ const fn needs_you(state: &AttentionState) -> bool {
     matches!(
         state,
         AttentionState::AwaitingApproval { .. }
+            | AttentionState::AwaitingChoice { .. }
             | AttentionState::PlanReady { .. }
             | AttentionState::TurnFailed { .. }
             | AttentionState::Interrupted { .. }

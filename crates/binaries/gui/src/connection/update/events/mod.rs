@@ -170,6 +170,7 @@ impl App {
                 | MutationKind::SetProfileSecret
                 | MutationKind::RespondApproval
                 | MutationKind::RespondPlan
+                | MutationKind::RespondSummaryChoice
                 | MutationKind::Execute
                 | MutationKind::CreateInvite
                 | MutationKind::RenameDevice
@@ -302,6 +303,8 @@ impl App {
                 | IntentReply::ToolArgs(..)
                 | IntentReply::ApprovalResponded(..)
                 | IntentReply::PlanResponded(..)
+                | IntentReply::ChoiceResponded(..)
+                | IntentReply::SummaryChoice(_)
                 | IntentReply::QueueItemEdited(..)
                 | IntentReply::SessionDeleted(..)
                 | IntentReply::Queue { .. }

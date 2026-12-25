@@ -313,6 +313,11 @@ fn every_storable_change_round_trips_through_its_stored_form() {
             expected_leaf: id_base::TurnId::from_bytes([7; 16]),
             answer: hn_code_client_state::view::PlanAnswer::Reject,
         },
+        Mutation::RespondSummaryChoice {
+            session,
+            choice: id_base::SummaryChoiceId::from_bytes([8; 16]),
+            writer: hn_code_client_state::view::SummaryWriter::Old,
+        },
         Mutation::RenameDevice {
             master: master(),
             device: crate::common::paired_device().id,

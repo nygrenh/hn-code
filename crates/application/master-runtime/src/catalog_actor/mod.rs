@@ -142,14 +142,8 @@ impl CatalogActor {
         let at = Timestamp::now()
             .map_err(|source| master_runtime_err!(Internal, "clock unavailable", source))?;
         let transition = attention::transition(seen, summary.status, Notices::from(&update), at)?;
-        let update = IndexUpdate::new(
-            session_id,
-            summary,
-            transition.change,
-            transition.resolved,
-            transition.resolved_plan,
-        )
-        .map_err(|source| Error::catalog(source, "invalid index update"))?;
+        let update = IndexUpdate::new(session_id, summary, transition.change, transition.resolved)
+            .map_err(|source| Error::catalog(source, "invalid index update"))?;
         let shared = Arc::clone(&self.shared);
         let outcome = shared
             .call(

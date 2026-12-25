@@ -43,7 +43,7 @@ error_base::define_error!(
 pub use actor::{Actor, ActorKey};
 pub use attention::{
     ApprovalOutcome, AttentionChange, AttentionDetail, AttentionEntry, AttentionRecord,
-    AttentionState, ResolvedApproval,
+    AttentionState, Resolutions, ResolvedApproval,
 };
 pub use device::{
     Device, DeviceKind, DeviceName, DeviceParts, DeviceStaticPub, LAST_SEEN_WRITE_INTERVAL,

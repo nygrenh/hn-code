@@ -16,6 +16,7 @@ const ENTITY: CatalogEntity = CatalogEntity::Session;
 struct AttentionColumns {
     approval: Option<Vec<u8>>,
     at: Option<i64>,
+    choice: Option<Vec<u8>>,
     detail: Option<Vec<u8>>,
     kind: &'static str,
     plan: Option<Vec<u8>>,
@@ -56,6 +57,7 @@ struct SummaryColumns<'a> {
     mode: &'static str,
     pending_approval: Option<Vec<u8>>,
     pending_approvals: i64,
+    pending_choice: Option<Vec<u8>>,
     queued: i64,
     source: &'static str,
     status: &'static str,
@@ -69,6 +71,7 @@ impl From<Option<&AttentionRecord>> for AttentionColumns {
             return Self {
                 approval: None,
                 at: None,
+                choice: None,
                 detail: None,
                 kind: "none",
                 plan: None,
@@ -77,8 +80,8 @@ impl From<Option<&AttentionRecord>> for AttentionColumns {
             };
         };
         let bytes = |turn: Option<TurnId>| turn.map(|turn| turn.as_bytes().to_vec());
-        let (kind, turn, approval, plan) = match record.state {
-            AttentionState::None => ("none", None, None, None),
+        let (kind, turn, approval, choice, plan) = match record.state {
+            AttentionState::None => ("none", None, None, None, None),
             AttentionState::AwaitingApproval {
                 approval_id,
                 turn_id,
@@ -87,24 +90,36 @@ impl From<Option<&AttentionRecord>> for AttentionColumns {
                 bytes(turn_id),
                 Some(approval_id.as_bytes().to_vec()),
                 None,
+                None,
+            ),
+            AttentionState::AwaitingChoice { choice_id } => (
+                "awaiting_choice",
+                None,
+                None,
+                Some(choice_id.as_bytes().to_vec()),
+                None,
             ),
             AttentionState::PlanReady { plan_id, turn_id } => (
                 "plan_ready",
                 bytes(turn_id),
                 None,
+                None,
                 Some(plan_id.as_bytes().to_vec()),
             ),
             AttentionState::TurnFinished { turn_id } => {
-                ("turn_finished", bytes(Some(turn_id)), None, None)
+                ("turn_finished", bytes(Some(turn_id)), None, None, None)
             }
             AttentionState::TurnFailed { turn_id } => {
-                ("turn_failed", bytes(Some(turn_id)), None, None)
+                ("turn_failed", bytes(Some(turn_id)), None, None, None)
             }
-            AttentionState::Interrupted { turn_id } => ("interrupted", bytes(turn_id), None, None),
+            AttentionState::Interrupted { turn_id } => {
+                ("interrupted", bytes(turn_id), None, None, None)
+            }
         };
         Self {
             approval,
             at: Some(record.at.unix_millis()),
+            choice,
             detail: record
                 .detail
                 .as_ref()
@@ -156,6 +171,7 @@ impl<'a> From<&'a SessionSummary> for SummaryColumns<'a> {
                 None,
                 Some(approval.as_bytes().to_vec()),
             ),
+            SessionStatus::AwaitingChoice(_) => ("awaiting_choice", None, None),
             SessionStatus::Error(reason) => ("error", Some(error_reason_text(reason)), None),
         };
         Self {
@@ -169,6 +185,10 @@ impl<'a> From<&'a SessionSummary> for SummaryColumns<'a> {
             mode: mode_text(summary.mode),
             pending_approval,
             pending_approvals: i64::from(summary.status.pending_approvals()),
+            pending_choice: summary
+                .status
+                .open_choice()
+                .map(|choice| choice.as_bytes().to_vec()),
             queued: i64::from(summary.queued.get()),
             source: title_source_text(summary.title_source),
             status,
@@ -203,7 +223,8 @@ pub(super) async fn finish_create(
         "UPDATE sessions SET lifecycle = 'active', title = ?2, title_fold = ?3, title_source = ?4,
             status = ?5, error_reason = ?6, mode = ?7, default_profile_id = ?8, queued_count = ?9,
             pending_approval_id = ?10, pending_approvals = ?11, last_activity_at = ?12,
-            indexed_through_seq = ?13, summary_version = ?14, change_seq = ?15
+            indexed_through_seq = ?13, summary_version = ?14, change_seq = ?15,
+            pending_choice_id = ?16
          WHERE session_id = ?1 AND lifecycle = 'creating'",
         session_id_arg,
         columns.title,
@@ -220,6 +241,7 @@ pub(super) async fn finish_create(
         columns.indexed,
         columns.version,
         seq,
+        columns.pending_choice,
     )
     .execute(conn)
     .await
@@ -243,9 +265,9 @@ pub(super) async fn insert(
         "INSERT INTO sessions (session_id, project_id, lifecycle, title, title_fold, title_source,
             status, error_reason, mode, default_profile_id, queued_count, pending_approval_id,
             pending_approvals, last_activity_at, indexed_through_seq, summary_version,
-            created_by_kind, created_by_device, created_at, change_seq)
+            created_by_kind, created_by_device, created_at, change_seq, pending_choice_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-            ?19, ?20)",
+            ?19, ?20, ?21)",
         session_id_arg,
         project_id_arg,
         row.lifecycle,
@@ -266,6 +288,7 @@ pub(super) async fn insert(
         created_by.device,
         created_at,
         seq,
+        columns.pending_choice,
     )
     .execute(conn)
     .await
@@ -282,6 +305,9 @@ pub(super) async fn store_index_update(
     let summary = SummaryColumns::from(&parts.summary);
     let attention = AttentionColumns::from(parts.attention.as_ref());
     let resolved = ResolvedColumns::from(parts.last_resolved);
+    let resolved_choice = parts
+        .last_resolved_choice
+        .map(|choice| choice.as_bytes().to_vec());
     let resolved_plan = parts
         .last_resolved_plan
         .map(|plan| plan.as_bytes().to_vec());
@@ -295,7 +321,8 @@ pub(super) async fn store_index_update(
             attention_turn_id = ?16, attention_at = ?17, attention_seq = ?18,
             attention_approval_id = ?19, attention_detail = ?20, last_resolved_approval_id = ?21,
             last_resolved_outcome = ?22, last_resolved_by = ?23, change_seq = ?24,
-            attention_plan_id = ?25, last_resolved_plan_id = ?26
+            attention_plan_id = ?25, last_resolved_plan_id = ?26, pending_choice_id = ?27,
+            attention_choice_id = ?28, last_resolved_choice_id = ?29
          WHERE session_id = ?1 AND summary_version < ?14",
         session_id_arg,
         summary.title,
@@ -323,6 +350,9 @@ pub(super) async fn store_index_update(
         seq,
         attention.plan,
         resolved_plan,
+        summary.pending_choice,
+        attention.choice,
+        resolved_choice,
     )
     .execute(conn)
     .await

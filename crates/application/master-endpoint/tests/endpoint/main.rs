@@ -31,6 +31,7 @@ mod decode;
 mod defaults;
 mod devices;
 mod e2e;
+mod e2e_choices;
 mod e2e_plans;
 mod e2e_queue;
 mod e2e_revoke;

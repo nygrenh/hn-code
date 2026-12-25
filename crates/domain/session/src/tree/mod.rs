@@ -8,7 +8,7 @@ use std::{
 
 use id_base::{ItemId, TurnId};
 
-use crate::{TurnRecord, TurnState};
+use crate::{ModelChoice, TurnRecord, TurnState};
 
 pub(crate) use roots::PlanTurn;
 
@@ -67,6 +67,13 @@ impl TurnTree {
             next = turn.parent_turn_id;
             Some(turn)
         })
+    }
+
+    /// Returns the model that answered last on the branch of `leaf`: the newest one that read it.
+    pub fn last_reader(&self, leaf: TurnId) -> Option<ModelChoice> {
+        self.ancestry(leaf)
+            .filter(|turn| turn.was_read())
+            .find_map(TurnRecord::choice)
     }
 
     /// Returns every turn by id.

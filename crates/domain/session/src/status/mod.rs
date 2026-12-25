@@ -1,6 +1,7 @@
 //! Core-derived session status and its precedence (S3-1 §2.3).
 use crate::prelude::*;
 
+use id_base::{ApprovalId, SummaryChoiceId};
 use time_base::Timestamp;
 use work_queue::{
     FailureClass, ItemKind, ItemState, LaneKind, QueueChangeKind, QueueMutation, WorkQueue,
@@ -27,6 +28,8 @@ pub enum SessionStatus {
     Running,
     /// A turn waits for an approval.
     AwaitingApproval,
+    /// A queued item waits for a user to choose which model writes a summary.
+    AwaitingChoice,
     /// The last item ended badly and nothing was enqueued since.
     Error(ErrorReason),
 }
@@ -39,6 +42,7 @@ impl SessionStatus {
             Self::Queued => "queued",
             Self::Running => "running",
             Self::AwaitingApproval => "awaiting_approval",
+            Self::AwaitingChoice => "awaiting_choice",
             Self::Error(_) => "error",
         }
     }
@@ -57,6 +61,8 @@ impl SessionStatus {
 pub struct StatusInputs {
     /// A pending approval exists.
     pub pending_approval: bool,
+    /// A question about the writer of a summary is open.
+    pub pending_choice: bool,
     /// An item is Running or Stopping in the turn, workspace or background lanes.
     pub executing: bool,
     /// A non-control item is Queued.
@@ -69,7 +75,8 @@ impl StatusInputs {
     /// Reads the queue's part.
     pub fn from_queue(
         queue: &WorkQueue,
-        pending_approval: bool,
+        pending_approval: Option<ApprovalId>,
+        pending_choice: Option<SummaryChoiceId>,
         error: Option<ErrorReason>,
     ) -> Self {
         let counted = |lane: LaneKind| {
@@ -79,7 +86,8 @@ impl StatusInputs {
             )
         };
         Self {
-            pending_approval,
+            pending_approval: pending_approval.is_some(),
+            pending_choice: pending_choice.is_some(),
             executing: queue
                 .items()
                 .any(|item| item.state().is_executing() && counted(item.lane().kind())),
@@ -91,10 +99,12 @@ impl StatusInputs {
     }
 }
 
-/// Derives the status, top rule first: approval, running, queued, error, idle.
+/// Derives the status, top rule first: approval, choice, running, queued, error, idle.
 pub const fn derive_status(inputs: StatusInputs) -> SessionStatus {
     if inputs.pending_approval {
         SessionStatus::AwaitingApproval
+    } else if inputs.pending_choice {
+        SessionStatus::AwaitingChoice
     } else if inputs.executing {
         SessionStatus::Running
     } else if inputs.queued {

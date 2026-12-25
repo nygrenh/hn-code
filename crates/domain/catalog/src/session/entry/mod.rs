@@ -1,12 +1,12 @@
 //! The session index row and the `summary_version`-guarded update rule.
 use crate::prelude::*;
 
-use id_base::PlanId;
+use id_base::{PlanId, SummaryChoiceId};
 
 use crate::{
     AttentionChange, AttentionEntry, AttentionRecord, AttentionState, BootEpoch, CatalogChange,
-    FeedChange, HeadSeq, QueuedCount, ResolvedApproval, SessionAvailability, SessionLifecycle,
-    SessionMode, SessionStatus, SessionTitle, SummaryVersion, TitleSource,
+    FeedChange, HeadSeq, QueuedCount, Resolutions, ResolvedApproval, SessionAvailability,
+    SessionLifecycle, SessionMode, SessionStatus, SessionTitle, SummaryVersion, TitleSource,
 };
 
 /// The summary mirror; the session database holds the authoritative copy.
@@ -53,6 +53,8 @@ pub struct SessionIndexParts {
     pub last_resolved: Option<ResolvedApproval>,
     /// Last plan that stopped waiting for a decision, when there was one.
     pub last_resolved_plan: Option<PlanId>,
+    /// Last question which model writes a summary that ended, when there was one.
+    pub last_resolved_choice: Option<SummaryChoiceId>,
     /// Boot epoch of an actor that has not closed cleanly.
     pub open_epoch: Option<BootEpoch>,
     /// Who created the session.
@@ -75,8 +77,7 @@ pub struct IndexUpdate {
     session_id: SessionId,
     summary: SessionSummary,
     attention: AttentionChange,
-    resolved: Option<ResolvedApproval>,
-    resolved_plan: Option<PlanId>,
+    resolved: Resolutions,
 }
 
 /// Why an index update changed nothing.
@@ -136,6 +137,7 @@ impl SessionIndexEntry {
             if attention.state == AttentionState::None
                 && parts.last_resolved.is_none()
                 && parts.last_resolved_plan.is_none()
+                && parts.last_resolved_choice.is_none()
             {
                 return Err(corrupt("cleared attention has no resolution"));
             }
@@ -190,12 +192,14 @@ impl SessionIndexEntry {
         }
         self.parts.summary = update.summary;
         self.parts.change_seq = change_seq;
-        if update.resolved.is_some() {
-            self.parts.last_resolved = update.resolved;
-        }
-        if update.resolved_plan.is_some() {
-            self.parts.last_resolved_plan = update.resolved_plan;
-        }
+        let Resolutions {
+            approval,
+            choice,
+            plan,
+        } = update.resolved;
+        self.parts.last_resolved = approval.or(self.parts.last_resolved);
+        self.parts.last_resolved_choice = choice.or(self.parts.last_resolved_choice);
+        self.parts.last_resolved_plan = plan.or(self.parts.last_resolved_plan);
         if let AttentionChange::Set { state, at, detail } = update.attention {
             self.parts.attention = Some(AttentionRecord {
                 state,
@@ -257,22 +261,24 @@ impl IndexUpdate {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Invalid`] on `attention` when an awaiting-approval
-    /// attention disagrees with the status, or attention is cleared without the
-    /// resolution that announces it (R-08).
+    /// Returns [`ErrorKind::Invalid`] on `attention` when attention for an
+    /// approval or a choice disagrees with the status, or attention is cleared without
+    /// the resolution that announces it (R-08).
     pub fn new(
         session_id: SessionId,
         summary: SessionSummary,
         attention: AttentionChange,
-        resolved: Option<ResolvedApproval>,
-        resolved_plan: Option<PlanId>,
+        resolved: Resolutions,
     ) -> Result<Self, Error> {
         if let AttentionChange::Set { state, .. } = &attention {
             let consistent = match state {
                 AttentionState::AwaitingApproval { approval_id, .. } => {
                     summary.status.oldest_approval() == Some(*approval_id)
                 }
-                AttentionState::None => resolved.is_some() || resolved_plan.is_some(),
+                AttentionState::AwaitingChoice { choice_id } => {
+                    summary.status.open_choice() == Some(*choice_id)
+                }
+                AttentionState::None => !resolved.is_empty(),
                 AttentionState::PlanReady { .. }
                 | AttentionState::TurnFinished { .. }
                 | AttentionState::TurnFailed { .. }
@@ -290,7 +296,6 @@ impl IndexUpdate {
             summary,
             attention,
             resolved,
-            resolved_plan,
         })
     }
 
@@ -312,16 +317,10 @@ impl IndexUpdate {
         &self.attention
     }
 
-    /// Returns the approval resolution this update announces.
+    /// Returns what no longer waits for a person.
     #[must_use]
-    pub const fn resolved(&self) -> Option<&ResolvedApproval> {
-        self.resolved.as_ref()
-    }
-
-    /// Returns the plan that no longer waits for a decision.
-    #[must_use]
-    pub const fn resolved_plan(&self) -> Option<PlanId> {
-        self.resolved_plan
+    pub const fn resolved(&self) -> Resolutions {
+        self.resolved
     }
 }
 

@@ -17,7 +17,9 @@ mod invocation;
 mod result;
 mod seen;
 mod tool;
-pub use context::{ContextSeed, KeptMessage, SummaryFailure, SummarySeed};
+pub use context::{
+    ChoiceModel, ChoiceOutcome, ContextSeed, KeptMessage, SummaryFailure, SummarySeed,
+};
 pub use cut::{OutputLimit, ReplyCut};
 pub use invocation::{
     ApprovalScope, CaptureLoss, CaptureState, ToolCapture, ToolDeadline, ToolSubject,

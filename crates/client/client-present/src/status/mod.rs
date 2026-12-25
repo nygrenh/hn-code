@@ -14,6 +14,7 @@ pub const fn session_status(status: SessionStatus) -> Wording {
         SessionStatus::Queued => "Queued",
         SessionStatus::Running => "Working",
         SessionStatus::AwaitingApproval => "Waiting for approval",
+        SessionStatus::AwaitingChoice => crate::choice_waiting(),
         SessionStatus::Error => "Needs attention",
         SessionStatus::Unknown(_) => "Unknown session status",
     })
@@ -23,7 +24,7 @@ pub const fn session_status(status: SessionStatus) -> Wording {
 pub const fn session_badge(status: SessionStatus) -> Option<&'static str> {
     match status {
         SessionStatus::Running => Some("Working"),
-        SessionStatus::AwaitingApproval => Some("Needs you"),
+        SessionStatus::AwaitingApproval | SessionStatus::AwaitingChoice => Some("Needs you"),
         SessionStatus::Error => Some("Failed"),
         SessionStatus::Idle | SessionStatus::Queued | SessionStatus::Unknown(_) => None,
     }

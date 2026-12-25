@@ -79,7 +79,7 @@ async fn assert_closed(harness: &mut Harness, item: ItemId, nth: usize) {
 async fn a_crash_before_or_after_any_commit_of_a_script_turn_closes_it_once() {
     for fault in [Fault::HangBefore, Fault::HangAfter] {
         let mut nth = 0;
-        while crash_at(nth, fault.clone()).await {
+        while Box::pin(crash_at(nth, fault.clone())).await {
             nth += 1;
         }
         assert!(nth >= 10, "only {nth} commits were cut");

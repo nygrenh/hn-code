@@ -211,6 +211,11 @@ fn precondition_current_round_trips_every_tag() {
         PreconditionCurrent::TurnRunning,
         PreconditionCurrent::LaneNotEmpty,
         PreconditionCurrent::FileChanged,
+        PreconditionCurrent::SummaryChoiceAnswered {
+            writer: SummaryWriterCode::NEW,
+            by: actor(),
+        },
+        PreconditionCurrent::SummaryChoiceWithdrawn(WithdrawnReasonCode::FITS_NOW),
     ];
     for (index, current) in all.into_iter().enumerate() {
         let open = current.to_open().expect("encode");
@@ -255,6 +260,11 @@ fn attention_state_round_trips_and_keeps_unknown_tags() {
             plan_id: PlanId::from_bytes([4; 16]),
             turn_id: Some(TurnId::from_bytes([2; 16])),
             title: "Add retry".to_owned(),
+        },
+        AttentionState::AwaitingChoice {
+            choice_id: SummaryChoiceId::from_bytes([5; 16]),
+            old_model: "large".to_owned(),
+            new_model: "small".to_owned(),
         },
     ];
     for (index, state) in all.into_iter().enumerate() {

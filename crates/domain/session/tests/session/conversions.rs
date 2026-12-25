@@ -11,14 +11,16 @@ use event_records::{
 };
 use hn_code_session::{
     ActiveBranchSet, AllowRule, AllowRuleAdded, Anchor, ApprovalRequested, ApprovalResolution,
-    ApprovalResolved, BlockAborted, BlockCompleted, BlockStarted, ContextRoot, ContextRootCreated,
-    ContextRootSelected, ContextSummaryFailed, ContextSummaryStarted, ErrorKind, KeptMessage,
-    ModelCallCompleted, ModelCallStarted, PlanDecided, PlanDecision, PlanDraft, PlanProposed,
-    PolicySet, Recovered, RootHead, RootPlace, RootSeed, SessionCreated, SessionEvent,
-    SteerDelivered, StopApplied, StopRequested, SummaryCause, SummaryFailure, SummaryMethod,
-    SummaryRun, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
-    ToolDecision, TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd,
-    WorkspaceActionFinished, WorkspaceActionStarted,
+    ApprovalResolved, BlockAborted, BlockCompleted, BlockStarted, ChoiceEnd, ChoiceEvidence,
+    ChoiceQuestion, ChoiceSize, ContextRoot, ContextRootCreated, ContextRootSelected,
+    ContextSummaryFailed, ContextSummaryStarted, ErrorKind, KeptMessage, ModelCallCompleted,
+    ModelCallStarted, PlanDecided, PlanDecision, PlanDraft, PlanProposed, PolicySet, Recovered,
+    RootHead, RootPlace, RootSeed, SessionCreated, SessionEvent, SteerDelivered, StopApplied,
+    StopRequested, SummaryCause, SummaryChoiceAsked, SummaryChoiceResolved, SummaryFailure,
+    SummaryMethod, SummaryRun, SummaryWriter, TitleSet, TitleSource, ToolCallCompleted,
+    ToolCallRequested, ToolCallStarted, ToolDecision, TurnEnd, TurnFinished, TurnLineage,
+    TurnStarted, UserMessage, WithdrawnReason, WorkspaceActionEnd, WorkspaceActionFinished,
+    WorkspaceActionStarted,
     re_exports::{
         AllowMatcher, AllowRuleTool, ApprovalId, ApprovalTimeout, AttemptId, BlobDigest, BlockId,
         ContextRootId, Effect, Effects, EventId, FailureClass, InterruptReason, ItemId, MessageId,
@@ -571,6 +573,28 @@ fn every_event() -> Vec<SessionEvent> {
             latency_ms: 4,
         }
         .into(),
+        SummaryChoiceAsked {
+            choice_id: SummaryChoiceId::from_bytes([5; 16]),
+            item_id: item(1),
+            question: ChoiceQuestion {
+                leaf: turn(1),
+                base_root: Some(ContextRootId::from_bytes([1; 16])),
+                old: crate::fixtures::model(),
+                new: crate::fixtures::small_model(),
+            },
+            size: ChoiceSize {
+                conversation_tokens: 210_000,
+                limit_tokens: 28_000,
+                evidence: ChoiceEvidence::Refused,
+            },
+        }
+        .into(),
+        choice_resolved(ChoiceEnd::Answered(SummaryWriter::Old)).into(),
+        choice_resolved(ChoiceEnd::Answered(SummaryWriter::New)).into(),
+        choice_resolved(ChoiceEnd::Withdrawn(WithdrawnReason::MessageGone)).into(),
+        choice_resolved(ChoiceEnd::Withdrawn(WithdrawnReason::ModelChanged)).into(),
+        choice_resolved(ChoiceEnd::Withdrawn(WithdrawnReason::ConversationChanged)).into(),
+        choice_resolved(ChoiceEnd::Withdrawn(WithdrawnReason::FitsNow)).into(),
         plan_proposed().into(),
         plan_decided(PlanDecision::Rejected).into(),
         plan_decided(PlanDecision::Accepted {
@@ -592,11 +616,18 @@ fn every_event() -> Vec<SessionEvent> {
     ]
 }
 
+fn choice_resolved(end: ChoiceEnd) -> SummaryChoiceResolved {
+    SummaryChoiceResolved {
+        choice_id: SummaryChoiceId::from_bytes([5; 16]),
+        end,
+    }
+}
+
 #[test]
 fn every_kind_round_trips_through_canonical_bytes() {
     let events = every_event();
     let kinds: std::collections::BTreeSet<_> = events.iter().map(|event| event.kind()).collect();
-    assert_eq!(kinds.len(), 31, "every registered kind is covered");
+    assert_eq!(kinds.len(), 33, "every registered kind is covered");
     for event in events {
         let body = EventBody::try_from(event.clone()).unwrap();
         let meta = RecordMeta {

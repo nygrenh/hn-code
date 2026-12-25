@@ -10,6 +10,7 @@ use id_base::{
 };
 use time_base::Timestamp;
 
+use super::choice::ChoicesView;
 use super::codes::{
     BlockAbortReason, BlockKind, Effects, FailureClass, InterruptReason, Mode, SessionStatus,
     TitleSource, TurnOrigin, TurnOutcome, TurnPhase,
@@ -453,6 +454,8 @@ pub struct SessionView {
     pub plans: PlansView,
     /// Every summary run and context root of the session.
     pub summaries: SummariesView,
+    /// Every question which model writes a summary, and which one waits.
+    pub choices: ChoicesView,
     /// The last measured context usage; [`Self::context_usage`] says whether it still holds.
     pub context: Option<Box<ContextUsage>>,
     /// Absolute path of the scratch folder on the master; `None` until

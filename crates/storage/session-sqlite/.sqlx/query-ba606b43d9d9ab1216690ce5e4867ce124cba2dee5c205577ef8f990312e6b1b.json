@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE summary_choices SET state = ?2, withdrawn_reason = ?3, resolved_by_kind = ?4,\n           resolved_by_device = ?5, resolved_seq = ?6\n         WHERE choice_id = ?1 AND state = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "ba606b43d9d9ab1216690ce5e4867ce124cba2dee5c205577ef8f990312e6b1b"
+}

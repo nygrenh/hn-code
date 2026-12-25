@@ -46,9 +46,9 @@ use futures_util::future::{AbortHandle, Abortable};
 
 use crate::{
     ActorConfig, ActorConfigParts, DeltaMode, EnqueueRequest, EventCursor, MasterResources,
-    ModelPlace, ModelPurpose, ModelRequest, ModelResolver, ProjectWorkspace, ResolvedModel,
-    ResourcePermit, SessionActor, SessionHandle, SessionPorts, StoreBlobs, SubscribeRequest,
-    Subscription, SubscriptionItem, actor::Faults, ids::OsIds,
+    ModelPlace, ModelPurpose, ModelRequest, ModelResolver, ModelUnusable, NamedModel,
+    ProjectWorkspace, ResolvedModel, ResourcePermit, SessionActor, SessionHandle, SessionPorts,
+    StoreBlobs, SubscribeRequest, Subscription, SubscriptionItem, actor::Faults, ids::OsIds,
 };
 
 pub(crate) use environment::{FakeEnvironments, Kept};
@@ -323,13 +323,31 @@ pub(crate) struct FakeModels {
     pub(crate) budget: ContextBudget,
     /// The model and budget every profile names from now on, instead of the first ones.
     pub(crate) switched: Mutex<Option<(&'static str, ContextBudget)>>,
+    /// Profiles that do not name the first model.
+    pub(crate) profiles: Mutex<BTreeMap<ProfileId, FakeProfile>>,
     /// How often a turn, a title or a measurement asked for a model.
     pub(crate) resolved: AtomicUsize,
     /// Lookups wait here while it is closed to them.
     pub(crate) gate: Semaphore,
 }
 
+/// What a profile of [`FakeModels::profiles`] leads to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FakeProfile {
+    Model(&'static str, ContextBudget),
+    Removed,
+    KeyMissing,
+}
+
 impl FakeModels {
+    pub(crate) fn set(&self, profile: ProfileId, to: FakeProfile) {
+        self.profiles.lock().expect("lock").insert(profile, to);
+    }
+
+    fn profile(&self, profile: ProfileId) -> Option<FakeProfile> {
+        self.profiles.lock().expect("lock").get(&profile).copied()
+    }
+
     fn resolved(
         &self,
         provider: &Arc<FakeProvider>,
@@ -338,9 +356,14 @@ impl FakeModels {
         let none = self.no_profile.load(Ordering::SeqCst);
         let switched = *self.switched.lock().expect("lock");
         let (model, budget) = switched.unwrap_or(("fake-model", self.budget));
-        profile.filter(|_| !none).map(|profile_id| {
+        profile.filter(|_| !none).and_then(|profile_id| {
+            let (model, budget) = match self.profile(profile_id) {
+                Some(FakeProfile::Model(model, budget)) => (model, budget),
+                Some(FakeProfile::Removed | FakeProfile::KeyMissing) => return None,
+                None => (model, budget),
+            };
             let provider: Arc<dyn ModelProvider> = Arc::clone(provider) as _;
-            ResolvedModel {
+            Some(ResolvedModel {
                 choice: ModelChoice {
                     profile_id,
                     provider_kind: BoundedText::new("fake").expect("fits"),
@@ -351,7 +374,7 @@ impl FakeModels {
                 provider,
                 budget,
                 system: None,
-            }
+            })
         })
     }
 }
@@ -367,6 +390,18 @@ impl ModelResolver for FakeModels {
             let _open = self.gate.acquire().await.expect("gate");
             Ok(resolved)
         })
+    }
+
+    fn resolve_named<'a>(
+        &'a self,
+        model: &'a ModelChoice,
+    ) -> BoxFuture<'a, Result<NamedModel, Error>> {
+        let profile = self.profile(model.profile_id);
+        let named = match profile {
+            Some(FakeProfile::KeyMissing) => NamedModel::Unusable(ModelUnusable::SecretMissing),
+            _ => NamedModel::of(model, self.resolved(&self.provider, Some(model.profile_id))),
+        };
+        Box::pin(async move { Ok(named) })
     }
 
     fn resolve_title(
@@ -515,6 +550,7 @@ impl Harness {
                 no_profile: AtomicBool::new(false),
                 budget: ContextBudget::new(1 << 20),
                 switched: Mutex::new(None),
+                profiles: Mutex::new(BTreeMap::new()),
                 resolved: AtomicUsize::new(0),
                 gate: Semaphore::new(1),
             }),

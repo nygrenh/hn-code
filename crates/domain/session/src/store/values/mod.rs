@@ -3,15 +3,17 @@ use crate::prelude::*;
 
 use event_log::ChainHead;
 use event_records::{EncodedRecord, EventSeq};
-use id_base::{ApprovalId, MasterId, ProfileId, ProjectId, SessionId, ToolCallId, TurnId};
+use id_base::{
+    ApprovalId, MasterId, ProfileId, ProjectId, SessionId, SummaryChoiceId, ToolCallId, TurnId,
+};
 use std::collections::BTreeSet;
 use time_base::Timestamp;
 use work_queue::{Actor, ApprovalTimeout, ExecutionAttempt, Mode, Title, WorkItem};
 
 use crate::{
     AllowRuleRecord, ApprovalRecord, BlockRecord, MessagePlace, ModelCallRecord, OpenSummary,
-    PlanDecisionRecord, PlanHead, RootHead, SessionKey, SessionStatus, ToolCallRecord, TurnRecord,
-    WorkspaceActionRecord,
+    PlanDecisionRecord, PlanHead, RootHead, SessionKey, SessionStatus, SummaryChoiceRecord,
+    ToolCallRecord, TurnRecord, WorkspaceActionRecord,
 };
 
 text_enum!(
@@ -157,6 +159,8 @@ pub struct SessionSummary {
     pub pending_approval: Option<ApprovalId>,
     /// Number of pending approvals.
     pub pending_approval_count: u32,
+    /// The open question which model writes a summary.
+    pub pending_choice: Option<SummaryChoiceId>,
 }
 
 /// The `queue_meta` singleton.
@@ -215,6 +219,8 @@ pub struct SessionSnapshot {
     pub roots: Vec<RootHead>,
     /// The `context_summaries` row in state `running`.
     pub open_summary: Option<OpenSummary>,
+    /// Every `summary_choices` row.
+    pub choices: Vec<SummaryChoiceRecord>,
     /// The place of every `messages` row.
     pub messages: Vec<MessagePlace>,
     /// Every `plans` row without its text.

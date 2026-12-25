@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::fmt;
 
 use event_records::re_exports::BlobDigest;
-use id_base::{IdempotencyKey, ItemId, MasterId, ProfileId, ProjectId, SessionId};
+use id_base::{IdempotencyKey, ItemId, MasterId, ProfileId, ProjectId, SessionId, SummaryChoiceId};
 
 use super::catalog::ModelServerView;
 use super::connection::PairingTicket;
@@ -138,6 +138,14 @@ pub enum ReadRequest {
         /// The version that earlier parts came from; required beyond offset 0.
         stamp: Option<crate::view::ScratchStamp>,
     },
+    /// Reads the question which model writes a summary, with what each answer means now;
+    /// answered with [`IntentReply::SummaryChoice`].
+    ReadSummaryChoice {
+        /// The session.
+        session: Q<SessionId>,
+        /// The question.
+        choice: SummaryChoiceId,
+    },
     /// Reads a bounded page of a script's children.
     ReadChildren {
         session: Q<SessionId>,
@@ -234,6 +242,7 @@ impl ReadRequest {
             | Self::ReadBlob { session, .. }
             | Self::ListScratch { session, .. }
             | Self::ReadScratch { session, .. }
+            | Self::ReadSummaryChoice { session, .. }
             | Self::ReadChildren { session, .. }
             | Self::ReadScripts { session, .. }
             | Self::ReadToolArgs { session, .. }

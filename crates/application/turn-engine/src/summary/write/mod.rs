@@ -3,9 +3,7 @@ use crate::prelude::*;
 
 use std::time::Duration;
 
-use agent::{
-    ChatMessage, ChatRequest, ChatRequestParts, MAX_CHAT_REQUEST_BYTES, ModelCallRef, ModelProvider,
-};
+use agent::{ChatMessage, ChatRequest, ChatRequestParts, ModelCallRef, ModelProvider};
 use runtime_base::CancellationToken;
 use session::{
     SummaryFailure, SummaryMethod,
@@ -13,16 +11,14 @@ use session::{
 };
 use tokio::time::Instant;
 
-use crate::{ASSUMED_BYTES_PER_TOKEN, TurnConfig, engine::Halt};
+use crate::{TurnConfig, engine::Halt};
 
 use super::{
     SummaryDraft, SummaryError, SummaryText,
-    instruction::{Instruction, Unusable},
+    instruction::Unusable,
     reply::{Limits, Spent, ask},
+    size::MAX_PARTS,
 };
-
-/// Most parts a conversation is read in.
-const MAX_PARTS: u16 = 16;
 
 /// Why a run ended without a summary.
 enum End {
@@ -146,61 +142,15 @@ impl End {
 
 impl Writer<'_> {
     async fn write(&mut self) -> Result<String, End> {
-        let source = &self.draft.source;
-        if !source.trimmed {
-            for (method, messages) in [
-                (SummaryMethod::Whole, source.whole()),
-                (SummaryMethod::ToAnchor, source.covered()),
-            ] {
-                let refused = source.refused && method == SummaryMethod::Whole;
-                if refused || !self.fits(method, messages) {
-                    continue;
-                }
-                self.method = method;
-                match self.ask_twice(messages).await {
-                    Err(end) if end.is_too_large() => {}
-                    answer => return answer,
-                }
+        for (method, messages) in self.draft.in_one_request() {
+            self.method = method;
+            match self.ask_twice(messages).await {
+                Err(end) if end.is_too_large() => {}
+                answer => return answer,
             }
         }
         self.method = SummaryMethod::Transcript;
         self.write_in_parts().await
-    }
-
-    /// Whether `messages`, the request for a summary and its answer go into the window.
-    fn fits(&self, method: SummaryMethod, messages: &[ChatMessage]) -> bool {
-        let source = &self.draft.source;
-        let instruction = self.instruction(method, None);
-        let tokens = source
-            .tokens_with(messages)
-            .saturating_add(assumed_tokens(&instruction))
-            .saturating_add(self.answer_tokens());
-        tokens <= self.window()
-    }
-
-    /// The model's window, or the input limit when it is unknown.
-    fn window(&self) -> u64 {
-        let budget = self.draft.source.budget();
-        budget.window_tokens().unwrap_or(budget.input_limit())
-    }
-
-    /// Room for the answer: the profile's limit, or twice the summary to allow for reasoning.
-    fn answer_tokens(&self) -> u64 {
-        let source = &self.draft.source;
-        let limit = source.budget().reply_limit().map(u64::from);
-        limit.unwrap_or(source.summary_tokens().saturating_mul(2))
-    }
-
-    fn instruction(&self, method: SummaryMethod, unusable: Option<Unusable>) -> String {
-        let source = &self.draft.source;
-        Instruction {
-            method,
-            kept_steps: source.kept_steps(),
-            max_tokens: source.summary_tokens(),
-            focus: self.draft.focus.as_ref(),
-            unusable,
-        }
-        .text()
     }
 
     /// Asks after `messages`, which stay as they are, and once more when the answer is no
@@ -208,7 +158,7 @@ impl Writer<'_> {
     async fn ask_twice(&mut self, messages: &[ChatMessage]) -> Result<String, End> {
         let mut unusable = None;
         for _attempt in 0..2 {
-            let text = self.instruction(self.method, unusable);
+            let text = self.draft.instruction(self.method, unusable);
             let mut messages = messages.to_vec();
             messages.push(ChatMessage::User { text });
             let request = self.request(messages)?;
@@ -248,17 +198,12 @@ impl Writer<'_> {
         let source = &self.draft.source;
         let transcript = source.transcript();
         let mut rest = transcript.as_str();
-        let first = self.part_bytes(0);
-        let later = self.part_bytes(
-            usize::try_from(source.bytes_of(source.summary_tokens())).unwrap_or(usize::MAX),
-        );
-        let parts = rest.len().saturating_sub(first).div_ceil(later.max(1));
-        if first == 0 || later == 0 || parts >= usize::from(MAX_PARTS) {
+        if self.draft.parts(transcript.len()).is_none() {
             return Err(End::TooLong);
         }
         let mut summary = String::new();
         for part in 1..=MAX_PARTS {
-            let size = self.part_bytes(summary.len());
+            let size = self.draft.part_bytes(summary.len());
             if size == 0 {
                 break;
             }
@@ -274,29 +219,10 @@ impl Writer<'_> {
         }
         Err(End::TooLong)
     }
-
-    /// Bytes of text one part may hold beside a summary so far of `summary` bytes: at most half
-    /// the input limit, and what the window leaves.
-    fn part_bytes(&self, summary: usize) -> usize {
-        let source = &self.draft.source;
-        let instruction = self.instruction(SummaryMethod::Transcript, Some(Unusable::NoHeadings));
-        let frame = part_text(MAX_PARTS, true, "", "");
-        let free = self
-            .window()
-            .saturating_sub(source.instruction_tokens())
-            .saturating_sub(assumed_tokens(&instruction))
-            .saturating_sub(assumed_tokens(&frame))
-            .saturating_sub(self.answer_tokens());
-        let bytes = source.bytes_of(free.min(source.limit() / 2));
-        let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
-        bytes
-            .min(MAX_CHAT_REQUEST_BYTES / 2)
-            .saturating_sub(summary)
-    }
 }
 
 /// One part of the conversation as a user message.
-fn part_text(part: u16, last: bool, summary: &str, text: &str) -> String {
+pub(super) fn part_text(part: u16, last: bool, summary: &str, text: &str) -> String {
     let mut message = String::new();
     if part > 1 {
         message.push_str(&format!(
@@ -329,9 +255,4 @@ fn split(text: &str, size: usize) -> (&str, &str) {
     let near = |mark: &str| head.rfind(mark).filter(|at| *at > end / 2);
     let end = near("\n\n").or_else(|| near("\n")).unwrap_or(end);
     text.split_at(end)
-}
-
-fn assumed_tokens(text: &str) -> u64 {
-    let bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
-    bytes.div_ceil(ASSUMED_BYTES_PER_TOKEN)
 }

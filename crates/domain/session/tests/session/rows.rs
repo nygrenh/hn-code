@@ -7,11 +7,11 @@ use hn_code_session::{
     AllowRuleRecord, ApprovalRecord, AttemptChange, BlockRecord, ContextRootRecord, MessagePlace,
     MessageRecord, ModelCallRecord, OpenSummary, PlanDecisionRecord, PlanRecord,
     ProjectionChange as Change, ProjectionDelta, QueueMeta, RunningRows, Session, SessionCommit,
-    SessionMeta, SessionSnapshot, SummaryEnd, SummaryRecord, TitleSource, ToolCallRecord,
-    ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
+    SessionMeta, SessionSnapshot, SummaryChoiceRecord, SummaryEnd, SummaryRecord, TitleSource,
+    ToolCallRecord, ToolCallState, TurnRecord, TurnState, WorkspaceActionRecord,
     re_exports::{
         ApprovalId, AttemptId, BlockId, ContextRootId, ExecutionAttempt, ItemId, MessageId, PlanId,
-        RuleId, SummaryId, ToolCallId, TurnId,
+        RuleId, SummaryChoiceId, SummaryId, ToolCallId, TurnId,
     },
 };
 use work_queue::AttemptState;
@@ -32,6 +32,7 @@ pub struct Rows {
     pub active_leaf: Option<TurnId>,
     pub roots: BTreeMap<ContextRootId, ContextRootRecord>,
     pub summaries: BTreeMap<SummaryId, (SummaryRecord, Option<SummaryEnd>)>,
+    pub choices: BTreeMap<SummaryChoiceId, SummaryChoiceRecord>,
     pub plans: BTreeMap<PlanId, PlanRecord>,
     /// By sequence, so the last one of a plan is its latest.
     pub decisions: Vec<PlanDecisionRecord>,
@@ -56,6 +57,7 @@ impl Rows {
             active_leaf: None,
             roots: BTreeMap::new(),
             summaries: BTreeMap::new(),
+            choices: BTreeMap::new(),
             plans: BTreeMap::new(),
             decisions: Vec::new(),
             policy_revision: 1,
@@ -119,6 +121,16 @@ impl Rows {
                 let turn = self.turns.get_mut(turn_id).unwrap();
                 turn.entry = *entry;
                 turn.exit = *exit;
+            }
+            Change::SummaryChoiceInserted(record) => {
+                self.choices.insert(record.choice_id, (**record).clone());
+            }
+            Change::SummaryChoiceEnded {
+                choice_id,
+                resolution,
+            } => {
+                let row = self.choices.get_mut(choice_id).unwrap();
+                assert_eq!(row.resolution.replace(*resolution), None);
             }
             Change::SummaryInserted(record) => {
                 assert!(self.open_summary().is_none(), "one run at a time");
@@ -283,7 +295,25 @@ impl Rows {
             summary_id: record.event.summary_id,
             item_id: record.event.item_id,
             place: record.event.place,
+            choice: record.event.choice_id,
         })
+    }
+
+    /// Every question; a run that came to its own end has used its answer up.
+    fn choice_rows(&self) -> Vec<SummaryChoiceRecord> {
+        let used = |choice| {
+            let mut runs = self.summaries.values();
+            runs.any(|(run, end)| {
+                run.event.choice_id == Some(choice)
+                    && end.as_ref().is_some_and(SummaryEnd::is_final)
+            })
+        };
+        let rows = self.choices.values().cloned();
+        rows.map(|row| SummaryChoiceRecord {
+            spent: used(row.choice_id),
+            ..row
+        })
+        .collect()
     }
 
     /// What `SessionDb::load` returns, with the live summary and queue from `session`.
@@ -331,6 +361,7 @@ impl Rows {
                 })
                 .collect(),
             open_summary: self.open_summary(),
+            choices: self.choice_rows(),
             plans: self.plans.values().map(PlanRecord::head).collect(),
             plan_decisions: self
                 .plans

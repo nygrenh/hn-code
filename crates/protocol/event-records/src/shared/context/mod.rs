@@ -1,11 +1,11 @@
 //! The parts of a context root.
 use crate::prelude::*;
 
-use id_base::{MessageId, SummaryId};
+use id_base::{MessageId, ProfileId, SummaryId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BoundedText, Content, FailureClass, SummaryMethod, Usage,
+    BoundedText, Content, FailureClass, SummaryMethod, Usage, WithdrawnReason,
     check::{Check, CheckMode},
 };
 
@@ -98,6 +98,44 @@ impl Check for SummaryFailure {
             | Self::TooLong
             | Self::Stopped
             | Self::Interrupted => Ok(()),
+        }
+    }
+}
+
+/// A model a user may choose to write a summary.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ChoiceModel {
+    /// Its profile.
+    pub profile_id: ProfileId,
+    /// The profile's provider kind.
+    pub provider_kind: BoundedText<32>,
+    /// The model.
+    pub model: BoundedText<128>,
+}
+
+impl Check for ChoiceModel {
+    fn check(&self, mode: CheckMode) -> Result<(), Error> {
+        self.provider_kind.check(mode)?;
+        self.model.check(mode)
+    }
+}
+
+/// How a question about the writer of a summary ended. Closed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum ChoiceOutcome {
+    /// The model that read the conversation so far writes it.
+    Old,
+    /// The model the conversation goes to writes it.
+    New,
+    /// Nobody answered, and the question no longer matters.
+    Withdrawn(WithdrawnReason),
+}
+
+impl Check for ChoiceOutcome {
+    fn check(&self, mode: CheckMode) -> Result<(), Error> {
+        match self {
+            Self::Old | Self::New => Ok(()),
+            Self::Withdrawn(reason) => reason.check(mode),
         }
     }
 }

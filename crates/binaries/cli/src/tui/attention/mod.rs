@@ -24,11 +24,12 @@ pub(crate) struct Alert {
     pub(crate) notice: Option<String>,
 }
 
-/// Bell for approvals and ended or failed turns; a notice when the session is
+/// Bell for approvals, questions, plans and ended or failed turns; a notice when the session is
 /// not the one on screen.
 pub(crate) fn alert(notification: &Notification, shown: Q<SessionId>) -> Alert {
     let bell = match &notification.kind {
         NotifyKind::AwaitingApproval { .. }
+        | NotifyKind::AwaitingChoice { .. }
         | NotifyKind::PlanReady { .. }
         | NotifyKind::TurnFinished { .. }
         | NotifyKind::TurnFailed { .. } => true,

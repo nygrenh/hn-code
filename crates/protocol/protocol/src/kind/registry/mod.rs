@@ -159,6 +159,10 @@ kinds! {
     OPEN_SCRIPT_PAGE = 0x050C, "OpenScriptPage", ServerToClient, RESP, None, Encoded;
     RESPOND_PLAN = 0x050D, "RespondPlan", ClientToServer, REQ, Some(Kind::PLAN_RESPONDED), Bounded;
     PLAN_RESPONDED = 0x050E, "PlanResponded", ServerToClient, RESP, None, Bounded;
+    RESPOND_SUMMARY_CHOICE = 0x050F, "RespondSummaryChoice", ClientToServer, REQ, Some(Kind::SUMMARY_CHOICE_RESPONDED), Bounded;
+    SUMMARY_CHOICE_RESPONDED = 0x0510, "SummaryChoiceResponded", ServerToClient, RESP, None, Bounded;
+    READ_SUMMARY_CHOICE = 0x0511, "ReadSummaryChoice", ClientToServer, REQ, Some(Kind::SUMMARY_CHOICE_INFO), Bounded;
+    SUMMARY_CHOICE_INFO = 0x0512, "SummaryChoiceInfo", ServerToClient, RESP, None, Bounded;
 
     SUBSCRIBE_SESSION_LIST = 0x0601, "SubscribeSessionList", ClientToServer, REQ, Some(Kind::SUBSCRIBED), Bounded;
     SUBSCRIBE_SESSION = 0x0602, "SubscribeSession", ClientToServer, REQ, Some(Kind::SUBSCRIBED), Bounded;

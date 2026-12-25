@@ -3,10 +3,10 @@ use hn_code_catalog::{
     Actor, ApprovalOutcome, Archival, AttentionChange, AttentionDetail, AttentionRecord,
     AttentionState, AvailabilityReason, CatalogChange, CatalogEntity, ChangeSeq, DeleteRequest,
     ErrorKind, IndexUpdate, IndexUpdateDrop, IndexUpdateOutcome, Precondition, QueuedCount,
-    ResolvedApproval, SessionActivity, SessionAvailability, SessionErrorReason, SessionIndexEntry,
-    SessionIndexParts, SessionLifecycle, SessionMode, SessionStatus, SessionSummary, SessionTitle,
-    SummaryVersion, TitleSource,
-    re_exports::{ApprovalId, ProjectId, SessionId, Timestamp, TurnId},
+    Resolutions, ResolvedApproval, SessionActivity, SessionAvailability, SessionErrorReason,
+    SessionIndexEntry, SessionIndexParts, SessionLifecycle, SessionMode, SessionStatus,
+    SessionSummary, SessionTitle, SummaryVersion, TitleSource,
+    re_exports::{ApprovalId, ProjectId, SessionId, SummaryChoiceId, Timestamp, TurnId},
 };
 
 fn at(millis: i64) -> Timestamp {
@@ -65,6 +65,7 @@ fn parts(lifecycle: SessionLifecycle) -> SessionIndexParts {
         attention: None,
         last_resolved: None,
         last_resolved_plan: None,
+        last_resolved_choice: None,
         open_epoch: None,
         created_by: Actor::Master,
         created_at: at(1),
@@ -81,8 +82,7 @@ fn update(summary_version: i64, title: &str) -> IndexUpdate {
         session(),
         summary(summary_version, title),
         AttentionChange::Keep,
-        None,
-        None,
+        Resolutions::default(),
     )
     .expect("update")
 }
@@ -178,8 +178,7 @@ fn update_for_another_session_is_refused() {
         SessionId::from_bytes([7; 16]),
         summary(6, "x"),
         AttentionChange::Keep,
-        None,
-        None,
+        Resolutions::default(),
     )
     .expect("update");
     let mut entry = entry(SessionLifecycle::Active);
@@ -202,7 +201,8 @@ fn attention_transition_records_the_assigned_seq() {
         at: at(7),
         detail: None,
     };
-    let update = IndexUpdate::new(session(), summary(6, "x"), change, None, None).expect("update");
+    let update = IndexUpdate::new(session(), summary(6, "x"), change, Resolutions::default())
+        .expect("update");
     entry.apply_update(update, seq(11)).expect("apply");
     let attention = entry.attention_entry().expect("attention");
     assert_eq!(attention.record.seq, seq(11));
@@ -225,8 +225,16 @@ fn approval_resolution_is_announced_on_the_transition_out_of_awaiting() {
         at: at(7),
         detail: None,
     };
-    let update = IndexUpdate::new(session(), summary(6, "x"), change, Some(resolved()), None)
-        .expect("update");
+    let update = IndexUpdate::new(
+        session(),
+        summary(6, "x"),
+        change,
+        Resolutions {
+            approval: Some(resolved()),
+            ..Resolutions::default()
+        },
+    )
+    .expect("update");
     entry.apply_update(update, seq(11)).expect("apply");
     let attention = entry.attention_entry().expect("resolution entry");
     assert_eq!(attention.record.state, AttentionState::None);
@@ -240,8 +248,8 @@ fn cleared_attention_without_a_resolution_is_refused() {
         at: at(7),
         detail: None,
     };
-    let error =
-        IndexUpdate::new(session(), summary(6, "x"), change, None, None).expect_err("refused");
+    let error = IndexUpdate::new(session(), summary(6, "x"), change, Resolutions::default())
+        .expect_err("refused");
     assert_eq!(error.kind(), ErrorKind::Invalid { field: "attention" });
 }
 
@@ -256,14 +264,19 @@ fn awaiting_attention_must_agree_with_the_status() {
         detail: None,
     };
     let idle = summary(6, "x");
-    IndexUpdate::new(session(), idle.clone(), change.clone(), None, None)
-        .expect_err("status is idle");
+    IndexUpdate::new(
+        session(),
+        idle.clone(),
+        change.clone(),
+        Resolutions::default(),
+    )
+    .expect_err("status is idle");
 
     let awaiting = SessionSummary {
         status: SessionStatus::AwaitingApproval(approval(), std::num::NonZeroU32::MIN),
         ..idle
     };
-    IndexUpdate::new(session(), awaiting, change, None, None).expect("consistent");
+    IndexUpdate::new(session(), awaiting, change, Resolutions::default()).expect("consistent");
 }
 
 #[test]
@@ -527,4 +540,36 @@ fn attention_detail_debug_prints_only_its_length() {
         "{output}"
     );
     assert!(!output.contains("115, 107"), "{output}");
+}
+
+#[test]
+fn a_choice_waits_with_the_status_and_its_end_clears_the_attention() {
+    let choice_id = SummaryChoiceId::from_bytes([8; 16]);
+    let set = |state| AttentionChange::Set {
+        state,
+        at: at(7),
+        detail: None,
+    };
+    let asked = set(AttentionState::AwaitingChoice { choice_id });
+    let nothing = Resolutions::default();
+    IndexUpdate::new(session(), summary(6, "x"), asked.clone(), nothing).expect_err("idle");
+    let waiting = SessionSummary {
+        status: SessionStatus::AwaitingChoice(choice_id),
+        ..summary(6, "x")
+    };
+    assert_eq!(waiting.status.pending_approvals(), 0);
+    let update = IndexUpdate::new(session(), waiting, asked, nothing).expect("consistent");
+    let mut entry = entry(SessionLifecycle::Active);
+    entry.apply_update(update, seq(11)).expect("apply");
+    assert_eq!(entry.parts().last_resolved_choice, None);
+
+    let ended = Resolutions {
+        choice: Some(choice_id),
+        ..nothing
+    };
+    let cleared = set(AttentionState::None);
+    let update = IndexUpdate::new(session(), summary(7, "x"), cleared, ended).expect("announced");
+    entry.apply_update(update, seq(12)).expect("apply");
+    assert_eq!(entry.parts().last_resolved_choice, Some(choice_id));
+    SessionIndexEntry::from_parts(entry.into_parts()).expect("a valid row");
 }

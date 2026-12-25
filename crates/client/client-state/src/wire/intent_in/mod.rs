@@ -7,8 +7,8 @@ use protocol::{AllowRuleSpecW, ClientBody, Decision, MessageContent, MoveTo, Pro
 
 use crate::view::{
     AllowRule, ApprovalDecision, ApprovalTimeoutChange, Delivery, Mode, Mutation, PlanAnswer,
-    PlanStart, ProfileChange, QueueMove, RuleMatcher, SessionPolicyChoice, StopRequest, ToolEffect,
-    TurnOverrides,
+    PlanStart, ProfileChange, QueueMove, RuleMatcher, SessionPolicyChoice, StopRequest,
+    SummaryWriter, ToolEffect, TurnOverrides,
 };
 
 fn mode(mode: protocol::Mode) -> Mode {
@@ -151,6 +151,14 @@ pub(crate) fn stored_mutation(
                     },
                     protocol::PlanAnswerW::Reject => PlanAnswer::Reject,
                 },
+            },
+            body.idempotency_key,
+        ),
+        ClientBody::RespondSummaryChoice(body) => (
+            Mutation::RespondSummaryChoice {
+                session: session(body.session_id),
+                choice: body.choice_id,
+                writer: SummaryWriter::from_code(body.writer.get()),
             },
             body.idempotency_key,
         ),

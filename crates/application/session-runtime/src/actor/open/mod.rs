@@ -12,8 +12,12 @@ use tokio::sync::mpsc;
 
 use crate::{
     ActorConfig, ContextMeter, ContextMeterParts, RuntimeEntity, SessionHandle, SessionPorts,
-    WaitingPlan, active_slot::ActiveSlot, context_usage::UsageFeed, ids, live::Live,
-    project_folder::FolderLock, publish::Publisher,
+    active_slot::ActiveSlot,
+    context_usage::UsageFeed,
+    ids,
+    live::Live,
+    project_folder::FolderLock,
+    publish::{Publisher, Waiting},
 };
 
 use super::{SessionActor, bounded_store, now};
@@ -104,7 +108,7 @@ impl SessionActor {
             parts.notifier_capacity,
             key.session_id,
             &summary,
-            session.waiting_plan().map(WaitingPlan::from),
+            Waiting::of(&session),
             queue_head,
         );
         let handle = SessionHandle::new(
@@ -147,6 +151,7 @@ impl SessionActor {
             job: None,
             background: None,
             admission: None,
+            asked_for: None,
             active,
             approvals: BTreeMap::new(),
             block_spools: BTreeMap::new(),

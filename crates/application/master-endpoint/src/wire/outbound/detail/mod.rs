@@ -200,6 +200,15 @@ pub(crate) fn attention_entry(item: &AttentionItem) -> Option<AttentionEntryW> {
             turn_id: *turn_id,
             title: title.clone(),
         },
+        AttentionKind::AwaitingChoice {
+            choice_id,
+            old_model,
+            new_model,
+        } => protocol::AttentionState::AwaitingChoice {
+            choice_id: *choice_id,
+            old_model: old_model.clone(),
+            new_model: new_model.clone(),
+        },
         AttentionKind::TurnFinished { turn_id } => {
             protocol::AttentionState::TurnFinished { turn_id: *turn_id }
         }

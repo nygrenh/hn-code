@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::collections::BTreeMap;
 
 use id_base::ItemId;
-use work_queue::{ItemPayload, QueueChangeKind, StateKind, TurnPayload};
+use work_queue::{ItemPayload, Lane, QueueChangeKind, StateKind, TurnPayload};
 
 use crate::{
     CommitBuilder, PlanDecided, PlanDecision, PlannedCommit, SessionCommit, TurnEnd,
@@ -22,6 +22,7 @@ impl CommitBuilder<'_> {
             return Err(violated(ValidationRule::EmptyCommit));
         }
         self.check_items()?;
+        self.check_choice()?;
         self.check_steer()?;
         self.check_completions()
     }
@@ -64,6 +65,20 @@ impl CommitBuilder<'_> {
             }
         }
         Ok(())
+    }
+
+    /// An open question has a queued item that waits, and a person who can answer.
+    fn check_choice(&self) -> Result<(), Error> {
+        let Some(open) = self.next.state.choices().pending() else {
+            return Ok(());
+        };
+        let from_person = (self.next.queue.item(open.item_id))
+            .is_some_and(|item| item.lane() == &Lane::Turn && item.submitted().by.is_person());
+        if from_person && self.waits(open.item_id) {
+            Ok(())
+        } else {
+            Err(violated(ValidationRule::ChoiceWithoutItem))
+        }
     }
 
     fn item_claimed(&self, item: ItemId) -> bool {

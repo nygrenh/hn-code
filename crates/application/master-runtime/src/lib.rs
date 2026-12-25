@@ -75,6 +75,7 @@ pub use projects::{RepoPathProblem, expand_home};
 pub use runtime::{
     ApprovalListing, ArgsRead, ListedApproval, MasterRuntime, OfferedTool, ScratchPart,
     ScratchProblem, ScratchRange, SessionQueueFeed, SessionReadout, SessionSubscription,
+    SummaryChoiceReadout, WriterReadout, WriterReadouts,
 };
 
 mod attention;

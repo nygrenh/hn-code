@@ -66,6 +66,7 @@ fn session(project: ProjectId, lifecycle: SessionLifecycle) -> FeedChange {
         attention: None,
         last_resolved: None,
         last_resolved_plan: None,
+        last_resolved_choice: None,
         open_epoch: None,
         created_by: Actor::Master,
         created_at: at(1),

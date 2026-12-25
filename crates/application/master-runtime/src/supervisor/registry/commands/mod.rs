@@ -44,10 +44,10 @@ impl Registry {
                 };
                 let _gone = reply.send(handle);
             }
-            Command::RefreshContexts => {
+            Command::ProfilesChanged => {
                 for slot in self.slots.values() {
                     if let Slot::Running { handle, .. } = slot
-                        && let Err(error) = handle.refresh_context_usage()
+                        && let Err(error) = handle.profiles_changed()
                     {
                         debug!(error = %error, "context usage not refreshed");
                     }

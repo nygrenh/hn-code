@@ -12,9 +12,9 @@ use protocol::{
 };
 
 use crate::view::{
-    BlockState, BlockView, IntegrityFailure, KeptRecordView, Mode, OpenBlock, PlansView,
-    ProjectionState, SessionChange, SessionStatus, SessionView, StreamState, SummariesView,
-    SyncState, TitleSource, TranscriptEntry, TurnPhase, TurnState, WaitingPlanView,
+    BlockState, BlockView, ChoicesView, IntegrityFailure, KeptRecordView, Mode, OpenBlock,
+    PlansView, ProjectionState, SessionChange, SessionStatus, SessionView, StreamState,
+    SummariesView, SyncState, TitleSource, TranscriptEntry, TurnPhase, TurnState, WaitingPlanView,
 };
 use crate::wire::events::{fault_of, verified_record};
 
@@ -23,6 +23,7 @@ pub(crate) use output::UnknownCall;
 
 mod ahead;
 mod args;
+mod choices;
 mod output;
 mod plans;
 mod project;
@@ -88,6 +89,7 @@ impl SessionModel {
                 workspace_actions: Vec::new(),
                 plans: PlansView::default(),
                 summaries: SummariesView::default(),
+                choices: ChoicesView::default(),
                 context: None,
                 scratch_root: None,
             },
@@ -186,6 +188,7 @@ impl SessionModel {
             plan,
             as_of_seq: push.head_seq,
         });
+        self.view.choices.waiting = push.open_choice;
         if push.pending_approvals == 0 {
             self.nothing_waits(push.head_seq);
         } else {

@@ -64,21 +64,22 @@ pub use event::{
     BlockAborted, BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected,
     ContextSummaryFailed, ContextSummaryStarted, ModelCallCompleted, ModelCallStarted, PlanDecided,
     PlanProposed, PolicySet, Recovered, RoundAdmissionClosed, SessionCreated, SessionEvent,
-    SteerDelivered, StopApplied, StopRequested, SummaryRun, TitleSet, TitleSource,
-    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnEnd, TurnFinished, TurnLineage,
-    TurnStarted, UserMessage, WorkspaceActionEnd, WorkspaceActionFinished, WorkspaceActionStarted,
+    SteerDelivered, StopApplied, StopRequested, SummaryChoiceAsked, SummaryChoiceResolved,
+    SummaryRun, TitleSet, TitleSource, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
+    TurnEnd, TurnFinished, TurnLineage, TurnStarted, UserMessage, WorkspaceActionEnd,
+    WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use failure::{ConflictCurrent, SessionEntity, SessionLimit, ValidationRule};
 pub use idempotency::{
     ActorKey, CommandKindText, IDEMPOTENCY_RETENTION, IdempotencyOutcome, IdempotencyRecord,
     IdempotencyRef, IdempotencyStatus, QUEUE_CHANGE_RETENTION, approval_digest, check_idempotency,
-    plan_digest,
+    choice_digest, plan_digest,
 };
 pub use ids::IdSource;
 pub use plan::{
-    Completion, CompletionPath, FailedSummary, MessageSource, ModelChoice, OpenBlockEnd,
-    RecoveryInput, Session, SessionKey, SessionSeed, SpoolOwner, SpooledOutput, StopOrigin,
-    SummaryClaim, TurnClaim, TurnPlacement, WorkspaceEnd, WrittenSummary,
+    ChoiceNeed, Completion, CompletionPath, FailedSummary, MessageSource, ModelChoice,
+    OpenBlockEnd, RecoveryInput, Session, SessionKey, SessionSeed, SpoolOwner, SpooledOutput,
+    StopOrigin, SummaryClaim, TurnClaim, TurnPlacement, WorkspaceEnd, WrittenSummary,
 };
 pub use policy::{AllowRule, MAX_LIVE_RULES, Policy, ToolArgs, ToolDecision};
 pub use project::{ProjectionChange, ProjectionDelta, TurnEnded, project, rebuild};
@@ -101,6 +102,10 @@ pub use store::{
     SessionSummary, TitleOrigin, subject_text,
 };
 pub use summary::{OpenSummary, SummaryCause, SummaryEnd, SummaryFailure, SummaryRecord};
+pub use summary_choice::{
+    ChoiceEnd, ChoiceEvidence, ChoiceQuestion, ChoiceResolution, ChoiceSize, SummaryChoiceRecord,
+    SummaryChoices, SummaryWriter, WithdrawnReason,
+};
 pub use tree::{TurnOrigin, TurnTree};
 
 // Declared first so its macros are in textual scope for every module.
@@ -126,6 +131,7 @@ mod state;
 mod status;
 mod store;
 mod summary;
+mod summary_choice;
 mod tree;
 
 pub mod prelude;

@@ -1,7 +1,7 @@
 //! Durable, state and control pushes (0x07xx, S3-2 §3.8): `corr = 0`, `sub != 0`.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId};
+use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, SummaryChoiceId};
 use serde::{Deserialize, Serialize};
 
 use crate::event::WireEvent;
@@ -9,7 +9,7 @@ use crate::msg::catalog::{ProjectInfo, SessionSummary};
 use crate::msg::subscribe::{FeedCursor, QueueCursor};
 use crate::msg::work::WorkItemSummary;
 use crate::types::{EndReason, MAX_PUSH_ENTRIES, Page, ResetReason, SessionFlags, SessionStatus};
-use crate::validate::list;
+use crate::validate::{BoundReason, bound, list};
 
 pub use attention::{
     AttentionChanges, AttentionEntryW, AttentionSnapshotPage, AttentionState, ResolvedApprovalW,
@@ -195,6 +195,8 @@ pub struct SessionStatusPush {
     pub oldest_approval: Option<ApprovalId>,
     /// The plan on the active branch that waits for an answer.
     pub waiting_plan: Option<PlanId>,
+    /// The question that waits for an answer.
+    pub open_choice: Option<SummaryChoiceId>,
     /// Flags.
     pub flags: SessionFlags,
     /// Head sequence.
@@ -235,6 +237,9 @@ wire_body! {
 
 impl Validate for SessionStatusPush {
     fn validate(&self) -> Result<(), Error> {
+        if self.status == SessionStatus::AWAITING_CHOICE && self.open_choice.is_none() {
+            return Err(bound("open_choice", BoundReason::OutOfRange));
+        }
         crate::msg::catalog::approval_count(
             self.status,
             self.pending_approvals,

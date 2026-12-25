@@ -3,11 +3,11 @@ use crate::prelude::*;
 
 use std::{fmt, str::FromStr};
 
-use id_base::{ApprovalId, IdempotencyKey, ItemId, MasterId};
+use id_base::{ApprovalId, IdempotencyKey, ItemId, MasterId, SummaryChoiceId};
 use time_base::Timestamp;
 use work_queue::{Actor, AllowMatcher, CommandDigest, CommandDigestBuilder, CommandKind};
 
-use crate::{ApprovalDecision, PlanAnswer, PlanChoice};
+use crate::{ApprovalDecision, PlanAnswer, PlanChoice, SummaryWriter};
 
 /// Newest `idempotency` rows kept per session; an older key counts as new.
 pub const IDEMPOTENCY_RETENTION: u32 = 4096;
@@ -50,6 +50,8 @@ pub enum CommandKindText {
     RespondApproval,
     /// An answer to a plan.
     DecidePlan,
+    /// An answer to the question which model writes a summary.
+    ChooseSummaryWriter,
 }
 
 impl CommandKindText {
@@ -59,6 +61,7 @@ impl CommandKindText {
             Self::Queue(kind) => kind.as_str(),
             Self::RespondApproval => "respond_approval",
             Self::DecidePlan => "decide_plan",
+            Self::ChooseSummaryWriter => "choose_summary_writer",
         }
     }
 }
@@ -67,7 +70,11 @@ impl FromStr for CommandKindText {
     type Err = work_queue::Error;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let own = [Self::RespondApproval, Self::DecidePlan];
+        let own = [
+            Self::RespondApproval,
+            Self::DecidePlan,
+            Self::ChooseSummaryWriter,
+        ];
         match own.into_iter().find(|kind| kind.as_str() == text) {
             Some(kind) => Ok(kind),
             None => text.parse().map(Self::Queue),
@@ -217,5 +224,15 @@ pub fn plan_digest(answer: &PlanAnswer) -> CommandDigest {
             builder.text("reject");
         }
     }
+    builder.finish()
+}
+
+/// Returns the digest of an answer to the question which model writes a summary.
+pub fn choice_digest(choice: SummaryChoiceId, writer: SummaryWriter) -> CommandDigest {
+    let mut builder = CommandDigestBuilder::new(CommandKindText::ChooseSummaryWriter.as_str());
+    builder.bytes(choice.as_bytes()).text(match writer {
+        SummaryWriter::Old => "old",
+        SummaryWriter::New => "new",
+    });
     builder.finish()
 }

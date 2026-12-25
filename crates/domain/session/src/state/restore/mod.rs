@@ -4,11 +4,11 @@ use crate::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use id_base::ToolCallId;
-use work_queue::{AttemptAction, AttemptState};
+use work_queue::{AttemptAction, AttemptState, ItemState, WorkItem};
 
 use crate::{
     ApprovalEntry, ApprovalResolution, ApprovalState, BlockState, Policy, RunningRows,
-    SessionSnapshot, ToolCallState, TurnState, TurnTree,
+    SessionSnapshot, SummaryChoices, ToolCallState, TurnState, TurnTree,
 };
 
 use super::{OpenAction, RunningTurn, SessionState, ToolPhase, ToolRun};
@@ -55,6 +55,7 @@ impl SessionState {
         tree.check_links()?;
         let running = restore_running(snapshot, &tree)?;
         check_summary(snapshot, running.as_ref())?;
+        let choices = restore_choices(snapshot)?;
         let approvals = snapshot
             .approvals
             .iter()
@@ -108,8 +109,36 @@ impl SessionState {
                 })
                 .collect::<BTreeMap<_, _>>(),
             open_summary: snapshot.open_summary,
+            choices,
             follow_ups: VecDeque::new(),
         })
+    }
+}
+
+/// An open question belongs to a queued item and to the idle active leaf.
+fn restore_choices(snapshot: &SessionSnapshot) -> Result<SummaryChoices, Error> {
+    let mut choices = SummaryChoices::default();
+    for record in &snapshot.choices {
+        choices.insert(record.clone());
+    }
+    let open = choices.pending();
+    let placed = open.is_none_or(|open| {
+        let waits =
+            |item: &&WorkItem| item.id() == open.item_id && item.state() == &ItemState::Queued;
+        snapshot.running.is_none()
+            && snapshot.summary.active_leaf == Some(open.question.leaf)
+            && snapshot.items.iter().find(waits).is_some()
+    });
+    if placed && open.map(|open| open.choice_id) == snapshot.summary.pending_choice {
+        Ok(choices)
+    } else {
+        Err(session_err!(
+            Corrupt {
+                entity: SessionEntity::SummaryChoice,
+                detail: "pending"
+            },
+            "stored open question is inconsistent"
+        ))
     }
 }
 

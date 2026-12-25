@@ -11,6 +11,7 @@
 )]
 
 mod approvals;
+mod choice;
 mod completion;
 mod concurrent;
 mod context_root;

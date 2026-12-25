@@ -11,10 +11,11 @@ use work_queue::Actor;
 
 use crate::{
     AllowRule, AllowRuleRecord, ApprovalRecord, AutoHold, BlockRecord, BlockState,
-    ContextRootRecord, ContextStart, MessageOrigin, MessageRecord, ModelCallRecord,
-    PlanDecisionRecord, PlanRecord, ProjectionChange as Change, RootSeed, SessionEvent as Event,
-    SessionState, SummaryEnd, SummaryRecord, ToolCallRecord, ToolCallState, TurnLineage,
-    TurnOrigin, TurnRecord, TurnState, WorkspaceActionRecord,
+    ChoiceResolution, ContextRootRecord, ContextStart, MessageOrigin, MessageRecord,
+    ModelCallRecord, PlanDecisionRecord, PlanRecord, ProjectionChange as Change, RootSeed,
+    SessionEvent as Event, SessionState, SummaryChoiceRecord, SummaryEnd, SummaryRecord,
+    ToolCallRecord, ToolCallState, TurnLineage, TurnOrigin, TurnRecord, TurnState,
+    WorkspaceActionRecord,
 };
 
 use super::TurnEnded;
@@ -389,6 +390,28 @@ pub(super) fn changes(state: &SessionState, event: Event, context: Context) -> V
                 .into_iter()
                 .collect()
         }
+        Event::SummaryChoiceAsked(event) => {
+            let event = *event;
+            vec![Change::SummaryChoiceInserted(Box::new(
+                SummaryChoiceRecord {
+                    choice_id: event.choice_id,
+                    item_id: event.item_id,
+                    question: event.question,
+                    size: event.size,
+                    asked_seq: seq,
+                    resolution: None,
+                    spent: false,
+                },
+            ))]
+        }
+        Event::SummaryChoiceResolved(event) => vec![Change::SummaryChoiceEnded {
+            choice_id: event.choice_id,
+            resolution: ChoiceResolution {
+                end: event.end,
+                by: actor,
+                seq,
+            },
+        }],
         Event::PlanProposed(event) => {
             let event = *event;
             vec![Change::PlanInserted(Box::new(PlanRecord {

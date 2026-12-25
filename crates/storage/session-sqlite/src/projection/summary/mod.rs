@@ -9,7 +9,10 @@ use session::{
 use work_queue::SummaryFocus;
 
 use crate::{
-    columns::{UsageColumns, blob, bytes_from, int, optional_blob, optional_int_from, seq},
+    columns::{
+        UsageColumns, blob, bytes_from, int, optional_blob, optional_bytes_from, optional_int_from,
+        seq,
+    },
     error::corrupt,
 };
 
@@ -171,7 +174,7 @@ pub(crate) async fn read_open_summary(
     conn: &mut SqliteConnection,
 ) -> StoreResult<Option<OpenSummary>> {
     let row = sqlx::query!(
-        "SELECT summary_id, item_id, at_turn_id, before_round
+        "SELECT summary_id, item_id, at_turn_id, before_round, choice_id
          FROM context_summaries WHERE state = 'running'"
     )
     .fetch_optional(&mut *conn)
@@ -194,5 +197,6 @@ pub(crate) async fn read_open_summary(
                     .ok_or_else(|| corrupt(ENTITY, "before_round"))?,
             },
         },
+        choice: optional_bytes_from(row.choice_id.as_deref(), ENTITY, "choice_id")?,
     }))
 }

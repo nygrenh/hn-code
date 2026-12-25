@@ -498,6 +498,7 @@ fn session_of(body: &ClientBody) -> Option<SessionId> {
         ClientBody::EnqueueExecute(body) => Some(body.session_id),
         ClientBody::RespondApproval(body) => Some(body.session_id),
         ClientBody::RespondPlan(body) => Some(body.session_id),
+        ClientBody::RespondSummaryChoice(body) => Some(body.session_id),
         ClientBody::EnqueueRegenerate(body) => Some(body.session_id),
         ClientBody::EnqueueEditAndResend(body) => Some(body.session_id),
         ClientBody::EnqueueRetry(body) => Some(body.session_id),

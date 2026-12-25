@@ -71,16 +71,16 @@ pub use body::{
     BlockCompleted, BlockStarted, ContextRootCreated, ContextRootSelected, ContextSummaryFailed,
     ContextSummaryStarted, EventBody, KindBody, ModelCallCompleted, ModelCallStarted, PlanDecided,
     PlanProposed, PolicySet, Recovered, RoundAdmissionClosed, SessionCreated, SteerDelivered,
-    StopApplied, StopRequested, TitleSet, ToolCallCompleted, ToolCallRequested, ToolCallStarted,
-    TurnFinished, TurnStarted, UnknownBody, UserMessage, WorkspaceActionFinished,
-    WorkspaceActionStarted,
+    StopApplied, StopRequested, SummaryChoiceAsked, SummaryChoiceResolved, TitleSet,
+    ToolCallCompleted, ToolCallRequested, ToolCallStarted, TurnFinished, TurnStarted, UnknownBody,
+    UserMessage, WorkspaceActionFinished, WorkspaceActionStarted,
 };
 pub use code::{
-    ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, Effect, EffectSet,
-    Effects, FailureClass, FileChange, FinishReason, InterruptReason, ItemState, Matcher, Mode,
-    ModelCallStatus, PlanDecision, PlanStart, PolicyDecision, RecoveryReason, StopResult,
-    StopScope, SummaryCause, SummaryMethod, TitleSource, ToolStatus, TurnOrigin, TurnOutcome,
-    WorkspaceOutcome,
+    ApprovalOutcome, AutoHold, BlockAbortReason, BlockKind, BranchCause, ChoiceEvidence, Effect,
+    EffectSet, Effects, FailureClass, FileChange, FinishReason, InterruptReason, ItemState,
+    Matcher, Mode, ModelCallStatus, PlanDecision, PlanStart, PolicyDecision, RecoveryReason,
+    StopResult, StopScope, SummaryCause, SummaryMethod, TitleSource, ToolStatus, TurnOrigin,
+    TurnOutcome, WithdrawnReason, WorkspaceOutcome,
 };
 pub use encoded::EncodedRecord;
 pub use ext::{Ext, ExtList, MAX_EXT_ENTRIES, MAX_EXT_VALUE_BYTES};
@@ -91,13 +91,14 @@ pub use record::{ChainLink, EventRecord, RecordMeta};
 pub use seq::EventSeq;
 pub use shared::{
     AllowRule, ApprovalScope, ArgsContent, AttachmentName, AttachmentRef, BlobRef, CaptureLoss,
-    CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, Content, ContextSeed, DiffFile,
-    DiffSummary, FileCounts, GitRev, KeptMessage, MAX_BLOB_BYTES, MAX_INLINE_RESULT_BYTES,
-    MAX_RESULT_BYTES, MediaType, NotableChild, OutputLimit, REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE,
-    ReplayBody, ReplayContent, ReplyCut, ResultContent, ResultField, ResultFields, ResultRecords,
-    ResultScalar, ResultValue, RoundAdmission, RoundCutoff, SEEN_FILES_MEDIA_TYPE, SeenFile,
-    SeenFiles, SeenFilesUpdate, SeenVersion, StopTarget, SummaryFailure, SummarySeed, ToolCapture,
-    ToolDeadline, ToolOrigin, ToolResult, ToolSubject, Usage,
+    CaptureState, ChildDigest, ChildGroup, ChildGroupCounts, ChoiceModel, ChoiceOutcome, Content,
+    ContextSeed, DiffFile, DiffSummary, FileCounts, GitRev, KeptMessage, MAX_BLOB_BYTES,
+    MAX_INLINE_RESULT_BYTES, MAX_RESULT_BYTES, MediaType, NotableChild, OutputLimit,
+    REPLAY_MEDIA_TYPE, RESULT_MEDIA_TYPE, ReplayBody, ReplayContent, ReplyCut, ResultContent,
+    ResultField, ResultFields, ResultRecords, ResultScalar, ResultValue, RoundAdmission,
+    RoundCutoff, SEEN_FILES_MEDIA_TYPE, SeenFile, SeenFiles, SeenFilesUpdate, SeenVersion,
+    StopTarget, SummaryFailure, SummarySeed, ToolCapture, ToolDeadline, ToolOrigin, ToolResult,
+    ToolSubject, Usage,
 };
 pub use text::{BoundedBytes, BoundedText};
 pub use vec::BoundedVec;

@@ -5,12 +5,12 @@ use crate::prelude::*;
 use std::num::NonZeroU32;
 
 use catalog::{
-    AttentionChange, AttentionDetail, AttentionEntry, AttentionState, ChangeSeq, ResolvedApproval,
-    SessionIndexEntry, SessionStatus,
+    AttentionChange, AttentionDetail, AttentionEntry, AttentionState, ChangeSeq, Resolutions,
+    ResolvedApproval, SessionIndexEntry, SessionStatus,
 };
-use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, SummaryChoiceId, TurnId};
 use session::TurnEnd;
-use session_runtime::{ApprovalNotice, TurnEndNotice, WaitingPlan};
+use session_runtime::{ApprovalNotice, OpenChoice, TurnEndNotice, WaitingPlan};
 use time_base::Timestamp;
 use work_queue::{Effects, FailureClass};
 
@@ -26,7 +26,7 @@ const MAX_PREVIEW: usize = 512;
 /// What a session needs attention for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AttentionKind {
-    /// Nothing; the transition announces a resolved approval or plan.
+    /// Nothing; the transition announces a resolved approval, choice or plan.
     None,
     /// An approval waits for an answer.
     AwaitingApproval {
@@ -38,6 +38,15 @@ pub enum AttentionKind {
         tool: String,
         /// The arguments, at most 512 bytes.
         args_preview: String,
+    },
+    /// A summary waits until somebody chooses the model that writes it.
+    AwaitingChoice {
+        /// The question.
+        choice_id: SummaryChoiceId,
+        /// The model that read the conversation last.
+        old_model: String,
+        /// The model it does not fit.
+        new_model: String,
     },
     /// A plan waits for a decision, which can be given now or after the running work.
     PlanReady {
@@ -100,6 +109,14 @@ impl AttentionItem {
                     count,
                     tool,
                     args_preview,
+                }
+            }
+            AttentionState::AwaitingChoice { choice_id } => {
+                let [old_model, new_model] = detail.texts()?;
+                AttentionKind::AwaitingChoice {
+                    choice_id,
+                    old_model,
+                    new_model,
                 }
             }
             AttentionState::PlanReady { plan_id, turn_id } => {
@@ -173,7 +190,9 @@ impl Seen {
                 | AttentionState::TurnFailed { turn_id } => Some(turn_id),
                 AttentionState::PlanReady { turn_id, .. }
                 | AttentionState::Interrupted { turn_id } => turn_id,
-                AttentionState::None | AttentionState::AwaitingApproval { .. } => None,
+                AttentionState::None
+                | AttentionState::AwaitingApproval { .. }
+                | AttentionState::AwaitingChoice { .. } => None,
             });
         let last_resolved = parts.last_resolved.map(|resolved| resolved.approval_id);
         Self {
@@ -192,9 +211,7 @@ impl Seen {
 #[derive(Debug)]
 pub(crate) struct Transition {
     pub(crate) change: AttentionChange,
-    pub(crate) resolved: Option<ResolvedApproval>,
-    /// The plan that no longer waits.
-    pub(crate) resolved_plan: Option<PlanId>,
+    pub(crate) resolved: Resolutions,
     pub(crate) seen: Seen,
 }
 
@@ -205,6 +222,7 @@ pub(crate) struct Notices<'a> {
     pub(crate) last_approval: Option<&'a ApprovalNotice>,
     pub(crate) oldest_pending: Option<&'a ApprovalNotice>,
     pub(crate) waiting_plan: Option<&'a WaitingPlan>,
+    pub(crate) open_choice: Option<&'a OpenChoice>,
 }
 
 impl<'a> From<&'a session_runtime::IndexUpdate> for Notices<'a> {
@@ -214,15 +232,16 @@ impl<'a> From<&'a session_runtime::IndexUpdate> for Notices<'a> {
             last_approval: update.last_approval.as_ref(),
             oldest_pending: update.oldest_pending.as_ref(),
             waiting_plan: update.waiting_plan.as_ref(),
+            open_choice: update.open_choice.as_ref(),
         }
     }
 }
 
 /// Derives the attention transition of one index update.
 ///
-/// A new approval request, a new resolution, a plan that starts or stops waiting, or a turn
-/// end not seen before is a transition. A pending approval comes first, then a ready plan,
-/// then the turn end. Stops are the user's own doing and draw no attention by themselves.
+/// A new approval request, a new resolution, a plan or a choice that starts or stops waiting,
+/// or a turn end not seen before is a transition. A pending approval comes first, then an open
+/// choice, a ready plan, and the turn end. Stops are the user's own doing and draw no attention by themselves.
 pub(crate) fn transition(
     seen: Seen,
     status: SessionStatus,
@@ -244,6 +263,10 @@ pub(crate) fn transition(
         }),
         _ => None,
     };
+    let resolved_choice = seen
+        .status
+        .open_choice()
+        .filter(|seen| status.open_choice() != Some(*seen));
     let last_turn = last_turn.map(|notice| notice.turn_id).or(seen.last_turn);
     // Work keeps a new plan closed, so it is ready once the session rests, and then stays so.
     let ready = notices.waiting_plan.filter(|plan| {
@@ -257,9 +280,13 @@ pub(crate) fn transition(
             } else {
                 None
             }
+        } else if let Some(open) = status.open_choice() {
+            let new = seen.status.open_choice() != Some(open);
+            new.then(|| choosing(open, notices.open_choice))
+                .transpose()?
         } else if let Some(plan) = ready {
             let new = seen.plan != Some(plan.plan_id) || turn_state.is_some();
-            (new || resolved.is_some()).then(|| {
+            (new || resolved.is_some() || resolved_choice.is_some()).then(|| {
                 let state = AttentionState::PlanReady {
                     plan_id: plan.plan_id,
                     turn_id: last_turn,
@@ -268,7 +295,7 @@ pub(crate) fn transition(
             })
         } else if turn_state.is_some() {
             turn_state
-        } else if resolved.is_some() || seen.plan.is_some() {
+        } else if resolved.is_some() || resolved_choice.is_some() || seen.plan.is_some() {
             Some((AttentionState::None, Detail::default()))
         } else {
             None
@@ -291,10 +318,13 @@ pub(crate) fn transition(
     };
     Ok(Transition {
         change,
-        resolved,
-        resolved_plan: seen
-            .plan
-            .filter(|_| ready.is_none_or(|ready| Some(ready.plan_id) != seen.plan)),
+        resolved: Resolutions {
+            approval: resolved,
+            choice: resolved_choice,
+            plan: seen
+                .plan
+                .filter(|_| ready.is_none_or(|ready| Some(ready.plan_id) != seen.plan)),
+        },
         seen: Seen {
             status,
             last_turn,
@@ -341,6 +371,23 @@ fn awaiting(
         count.get().to_string(),
     ]);
     Ok((state, detail))
+}
+
+/// The state of a session whose summary waits for the answer to `open`.
+fn choosing(
+    open: SummaryChoiceId,
+    notice: Option<&OpenChoice>,
+) -> Result<(AttentionState, Detail), Error> {
+    let notice = notice.filter(|notice| notice.choice_id == open);
+    let Some(notice) = notice else {
+        return Err(master_runtime_err!(
+            Internal,
+            "open choice detail is missing"
+        ));
+    };
+    let models = [&notice.old_model, &notice.new_model].map(|model| model.as_str().to_owned());
+    let state = AttentionState::AwaitingChoice { choice_id: open };
+    Ok((state, Detail::texts_of(&models)))
 }
 
 fn turn_end_state(notice: &TurnEndNotice) -> Option<(AttentionState, Detail)> {

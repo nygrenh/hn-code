@@ -1,12 +1,12 @@
 //! Durable per-session attention (S3-3 §2.3, §8.6; S4 R-08).
 use crate::prelude::*;
 
-use id_base::{ApprovalId, PlanId, TurnId};
+use id_base::{ApprovalId, PlanId, SummaryChoiceId, TurnId};
 
 /// What needs a client's attention.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum AttentionState {
-    /// Nothing is left; the transition exists to announce a resolved approval or plan.
+    /// Nothing is left; the transition exists to announce a resolved approval, choice or plan.
     None,
     /// An approval is pending.
     AwaitingApproval {
@@ -14,6 +14,11 @@ pub enum AttentionState {
         approval_id: ApprovalId,
         /// The turn asking, when the approval belongs to a turn.
         turn_id: Option<TurnId>,
+    },
+    /// A summary waits until somebody chooses the model that writes it.
+    AwaitingChoice {
+        /// The open question.
+        choice_id: SummaryChoiceId,
     },
     /// A plan waits for a decision.
     PlanReady {
@@ -63,6 +68,25 @@ pub struct ResolvedApproval {
     pub outcome: ApprovalOutcome,
     /// Who resolved it.
     pub by: Actor,
+}
+
+/// What stopped waiting for a person with one index update.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Resolutions {
+    /// The approval that was resolved.
+    pub approval: Option<ResolvedApproval>,
+    /// The question which model writes a summary that was answered or withdrawn.
+    pub choice: Option<SummaryChoiceId>,
+    /// The plan that no longer waits for a decision.
+    pub plan: Option<PlanId>,
+}
+
+impl Resolutions {
+    /// Returns whether nothing stopped waiting.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.approval.is_none() && self.choice.is_none() && self.plan.is_none()
+    }
 }
 
 /// Opaque encoded domain detail; the runtime owns its format. It can quote tool

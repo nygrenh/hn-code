@@ -13,6 +13,7 @@ mod archive;
 mod branches;
 mod changes;
 mod children;
+mod choices;
 mod collect;
 mod edits;
 mod environments;

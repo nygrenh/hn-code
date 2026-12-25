@@ -9,6 +9,7 @@ use crate::prelude::*;
 pub(crate) mod approval;
 pub(crate) mod blob;
 pub(crate) mod catalog;
+pub(crate) mod choice;
 pub(crate) mod connection;
 pub(crate) mod delta;
 pub(crate) mod environment;

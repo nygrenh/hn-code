@@ -21,6 +21,8 @@ text_enum!(
         ContextRoot = "context_root",
         /// `context_summaries`.
         ContextSummary = "context_summary",
+        /// `summary_choices`.
+        SummaryChoice = "summary_choice",
         /// `plans` and `plan_decisions`.
         Plan = "plan",
         /// `messages`.
@@ -71,6 +73,9 @@ pub enum ConflictCurrent {
     ItemRevision(ItemRevision),
     /// Why a plan cannot be answered.
     Plan(PlanConflict),
+    /// The question which model writes a summary was answered or withdrawn; see
+    /// [`SummaryChoiceRecord::resolution`](crate::SummaryChoiceRecord::resolution).
+    ChoiceClosed,
 }
 
 text_enum!(
@@ -141,6 +146,18 @@ text_enum!(
         SummaryNotRunning = "summary_not_running",
         /// A turn goes on, ends or starts while a summary is being written.
         SummaryLeft = "summary_left",
+        /// A question about the writer of a summary is open already.
+        ChoiceAlreadyOpen = "choice_already_open",
+        /// The id of such a question was used before.
+        DuplicateChoice = "duplicate_choice",
+        /// A question or its answer does not fit the conversation it is about.
+        ChoiceMismatch = "choice_mismatch",
+        /// The end of a question names another one than the open one.
+        ChoiceNotOpen = "choice_not_open",
+        /// The conversation changes while a question about it is open.
+        ChoiceLeft = "choice_left",
+        /// An open question without the queued item of a person that waits for it.
+        ChoiceWithoutItem = "choice_without_item",
         /// `ContextRootSelected` names a turn that is not the idle active leaf.
         NotIdleLeaf = "not_idle_leaf",
         /// The selected root does not exist.

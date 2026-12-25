@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT summary_id, item_id, at_turn_id, before_round\n         FROM context_summaries WHERE state = 'running'",
+  "query": "SELECT summary_id, item_id, at_turn_id, before_round, choice_id\n         FROM context_summaries WHERE state = 'running'",
   "describe": {
     "columns": [
       {
@@ -46,12 +46,23 @@
             "name": "before_round"
           }
         }
+      },
+      {
+        "name": "choice_id",
+        "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "context_summaries",
+            "name": "choice_id"
+          }
+        }
       }
     ],
     "parameters": {
       "Right": 0
     },
-    "nullable": [false, false, false, true]
+    "nullable": [false, false, false, true, true]
   },
-  "hash": "d6b909abfdec28029ba04727d74845cbc55805f430ff78f3b74331f071cfaf1a"
+  "hash": "fc87fe6835a6e4ffa657dc2ccfd04227f1ea53fdfcd71b74e2e0694a6ecf1aae"
 }

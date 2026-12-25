@@ -10,7 +10,8 @@ use work_queue::{Mode, Title};
 
 use crate::{
     ApprovalEntry, ApprovalState, MessagePlace, OpenSummary, Policy, ProjectionChange,
-    ProjectionDelta, RootSeed, SessionKey, TitleOrigin, TitleSource, TurnEnd, TurnTree,
+    ProjectionDelta, RootSeed, SessionKey, SummaryChoices, TitleOrigin, TitleSource, TurnEnd,
+    TurnTree,
 };
 
 pub(crate) use running::args_identity;
@@ -61,6 +62,7 @@ pub struct SessionState {
     seen_tool_ids: identity_set::IdentitySet,
     open_actions: BTreeMap<ItemId, OpenAction>,
     open_summary: Option<OpenSummary>,
+    choices: SummaryChoices,
     follow_ups: VecDeque<FollowUp>,
 }
 
@@ -88,6 +90,7 @@ impl SessionState {
             seen_tool_ids: identity_set::IdentitySet::default(),
             open_actions: BTreeMap::new(),
             open_summary: None,
+            choices: SummaryChoices::default(),
             follow_ups: VecDeque::new(),
         })
     }
@@ -173,6 +176,11 @@ impl SessionState {
     /// Returns the summary that is being written.
     pub const fn open_summary(&self) -> Option<OpenSummary> {
         self.open_summary
+    }
+
+    /// Returns the questions which model writes a summary.
+    pub const fn choices(&self) -> &SummaryChoices {
+        &self.choices
     }
 
     /// Applies a validated delta from [`project`](crate::project).
@@ -265,9 +273,22 @@ impl SessionState {
                     summary_id: record.event.summary_id,
                     item_id: record.event.item_id,
                     place: record.event.place,
+                    choice: record.event.choice_id,
                 });
             }
-            ProjectionChange::SummaryEnded { .. } => self.open_summary = None,
+            ProjectionChange::SummaryEnded { end, .. } => {
+                let used = self.open_summary.take().and_then(|open| open.choice);
+                if let Some(choice) = used.filter(|_| end.is_final()) {
+                    self.choices.spend(choice);
+                }
+            }
+            ProjectionChange::SummaryChoiceInserted(record) => {
+                self.choices.insert((**record).clone());
+            }
+            ProjectionChange::SummaryChoiceEnded {
+                choice_id,
+                resolution,
+            } => self.choices.resolve(*choice_id, *resolution),
             ProjectionChange::ContextRootInserted(record) => {
                 self.tree.insert_root(record.root.head);
                 if let RootSeed::Plan(plan) = record.root.seed {

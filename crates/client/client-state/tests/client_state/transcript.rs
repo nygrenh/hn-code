@@ -383,6 +383,7 @@ fn status_and_progress_are_shown_as_received() {
             head_seq: 12,
             oldest_approval: None,
             waiting_plan: None,
+            open_choice: None,
             pending_approvals: 0,
         }),
     );

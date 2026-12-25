@@ -17,6 +17,16 @@ pub enum Actor {
     Device(DeviceId),
 }
 
+impl Actor {
+    /// Whether a person stands behind it, who can be asked something.
+    pub const fn is_person(self) -> bool {
+        match self {
+            Self::Device(_) => true,
+            Self::Master => false,
+        }
+    }
+}
+
 /// Who changed something and when. A passive record with no invariants.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Attribution {

@@ -96,7 +96,9 @@ impl SessionActor {
         }
         while self.accepting && self.admission.is_none() {
             let turn_lane_idle = self.turn.is_none() && self.summary.is_none();
-            if let Some(head) = turn_lane_idle.then(|| self.runnable_turn()).flatten() {
+            let head = turn_lane_idle.then(|| self.runnable_turn()).flatten();
+            // The lane waits behind an open question, the other lanes do not.
+            if let Some(head) = head.filter(|head| !self.awaits_writer(head.id())) {
                 match head.payload() {
                     ItemPayload::Turn(
                         TurnPayload::SetPolicy(_)
@@ -209,6 +211,9 @@ impl SessionActor {
             .map_err(Error::queue)?;
         let mut builder = self.session.begin(at);
         builder.queue_all(mutations);
+        builder
+            .withdraw_gone_choice(Actor::Master, &mut self.ids)
+            .map_err(|source| Error::session(source, "question not withdrawn"))?;
         let planned = builder
             .finish()
             .map_err(|source| Error::session(source, "item failure planning failed"))?;

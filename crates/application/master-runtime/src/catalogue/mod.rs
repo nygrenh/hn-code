@@ -11,6 +11,7 @@ use std::{
     time::Instant,
 };
 
+use agent::ModelPricing;
 use catalog::{PageLimit, ProviderKind};
 use runtime_base::TaskOwner;
 
@@ -77,6 +78,21 @@ impl Catalogs {
         }
         let (snapshot, freshness) = cache.read(query.refresh, &self.owner).await?;
         Ok(query::cut(&snapshot, freshness, query, after, limit))
+    }
+
+    /// Reads the listed prices of one model; `None` when no catalogue of `kind` lists it.
+    pub(crate) async fn pricing(
+        &self,
+        kind: ProviderKind,
+        model: &str,
+    ) -> Result<Option<ModelPricing>, Error> {
+        let Some(cache) = self.caches.get(&kind) else {
+            return Ok(None);
+        };
+        let (snapshot, _) = cache.read(RefreshPolicy::Cached, &self.owner).await?;
+        let mut models = snapshot.models().iter();
+        let listed = models.find(|listed| listed.id.as_str() == model);
+        Ok(listed.map(|listed| listed.pricing))
     }
 
     /// Cancels running fetches and joins them; later reads fail `ShuttingDown`.

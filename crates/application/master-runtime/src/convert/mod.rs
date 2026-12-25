@@ -26,11 +26,7 @@ pub(crate) fn summary(from: &session::SessionSummary) -> Result<SessionSummary, 
             TitleOrigin::Auto => TitleSource::Auto,
             TitleOrigin::User => TitleSource::User,
         },
-        status: status(
-            from.status,
-            from.pending_approval,
-            from.pending_approval_count,
-        )?,
+        status: status(from)?,
         mode: mode(from.mode),
         default_profile: from.default_profile_id,
         queued,
@@ -42,12 +38,10 @@ pub(crate) fn summary(from: &session::SessionSummary) -> Result<SessionSummary, 
     })
 }
 
-/// The catalog status, carrying the pending approval the session reports.
-pub(crate) fn status(
-    status: session::SessionStatus,
-    pending: Option<id_base::ApprovalId>,
-    count: u32,
-) -> Result<SessionStatus, Error> {
+/// The catalog status, carrying what the session waits for.
+fn status(from: &session::SessionSummary) -> Result<SessionStatus, Error> {
+    let status = from.status;
+    let (pending, count) = (from.pending_approval, from.pending_approval_count);
     if (pending.is_some() != (count > 0))
         || (status == session::SessionStatus::AwaitingApproval) != (count > 0)
     {
@@ -61,6 +55,10 @@ pub(crate) fn status(
             pending.ok_or_else(|| invalid("pending_approval"))?,
             std::num::NonZeroU32::new(count).ok_or_else(|| invalid("pending_approval_count"))?,
         ),
+        session::SessionStatus::AwaitingChoice => {
+            let choice = from.pending_choice;
+            SessionStatus::AwaitingChoice(choice.ok_or_else(|| invalid("pending_choice"))?)
+        }
         session::SessionStatus::Error(ErrorReason::Failed) => {
             SessionStatus::Error(SessionErrorReason::Failed)
         }

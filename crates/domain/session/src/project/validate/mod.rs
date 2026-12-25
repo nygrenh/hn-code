@@ -15,6 +15,7 @@ use crate::{
     tree::PlanTurn,
 };
 
+mod choice;
 mod context;
 mod plan;
 
@@ -25,6 +26,7 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
     check_genesis(state, event)?;
     check_follow_up(state, event)?;
     context::check_summary_left(state, event)?;
+    choice::check_left(state, event)?;
     match event {
         Event::SessionCreated(event) => {
             if event.master_id != state.key().master_id {
@@ -120,7 +122,12 @@ pub(super) fn validate(state: &SessionState, event: &Event) -> Result<(), Error>
         }
         Event::ContextRootCreated(event) => context::check_created(state, &event.root),
         Event::ContextRootSelected(event) => context::check_selected(state, event),
-        Event::ContextSummaryStarted(event) => context::check_started(state, event),
+        Event::ContextSummaryStarted(event) => {
+            context::check_started(state, event)?;
+            choice::check_used(state, event)
+        }
+        Event::SummaryChoiceAsked(event) => choice::check_asked(state, event),
+        Event::SummaryChoiceResolved(event) => choice::check_resolved(state, event),
         Event::ContextSummaryFailed(event) => {
             context::check_open(state, event.summary_id).map(drop)
         }

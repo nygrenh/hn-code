@@ -4,9 +4,9 @@ use catalog::{
     AvailabilityReason, BootEpoch, CatalogEntity, CreateSessionBegin, CreateSessionFinish,
     DeleteRequest, DeleteSessionBegin, DeleteSessionFinish, ErrorKind, IdempotencyClaim,
     IdempotencyState, IndexUpdate, IndexUpdateDrop, IndexUpdateOutcome, MasterStore,
-    PendingResolution, Precondition, SessionActivity, SessionAvailability, SessionFilter,
-    SessionIndexEntry, SessionLifecycle, SessionStatus, SessionSummary, SessionTitle, TitleSearch,
-    TitleSearchQuery, TombstoneTarget, UnarchiveSession,
+    PendingResolution, Precondition, Resolutions, SessionActivity, SessionAvailability,
+    SessionFilter, SessionIndexEntry, SessionLifecycle, SessionStatus, SessionSummary,
+    SessionTitle, TitleSearch, TitleSearchQuery, TombstoneTarget, UnarchiveSession,
 };
 use id_base::{ApprovalId, ProjectId};
 
@@ -46,7 +46,13 @@ fn delete_finish(n: u8) -> DeleteSessionFinish {
 }
 
 fn index_update(n: u8, summary: SessionSummary) -> IndexUpdate {
-    IndexUpdate::new(session_id(n), summary, AttentionChange::Keep, None, None).expect("update")
+    IndexUpdate::new(
+        session_id(n),
+        summary,
+        AttentionChange::Keep,
+        Resolutions::default(),
+    )
+    .expect("update")
 }
 
 fn not_found(entity: CatalogEntity) -> ErrorKind {

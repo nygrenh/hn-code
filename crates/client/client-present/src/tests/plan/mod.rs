@@ -107,6 +107,7 @@ pub(super) fn view(turns: Vec<TurnView>, plans: Vec<PlanView>) -> SessionView {
         turns: turns.into_iter().map(Arc::new).collect(),
         kept_records: Vec::new(),
         summaries: SummariesView::default(),
+        choices: Default::default(),
         plans: PlansView {
             all: plans.into_iter().map(Arc::new).collect(),
             waiting: None,

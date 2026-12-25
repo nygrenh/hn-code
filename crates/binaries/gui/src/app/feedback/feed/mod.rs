@@ -10,7 +10,7 @@ use client_state::re_exports::{MasterId, SessionId, Timestamp};
 use client_state::view::{AttentionState, MutationKind, NotifyKind, Q, Target};
 
 use client_state::view::PlanStanding;
-use id_base::PlanId;
+use id_base::{PlanId, SummaryChoiceId};
 
 use crate::app::Severity;
 use crate::model::Model;
@@ -297,6 +297,10 @@ fn answered(card: &mut Card, model: &Model) -> bool {
     };
     let approval = match &note.kind {
         NotifyKind::AwaitingApproval { approval, .. } => approval,
+        NotifyKind::AwaitingChoice { choice, .. } => {
+            let (session, choice) = (note.session, *choice);
+            return choice_answered(card, model, session, choice);
+        }
         NotifyKind::PlanReady { plan, .. } => {
             let (session, plan) = (note.session, *plan);
             return plan_answered(card, model, session, plan);
@@ -326,6 +330,26 @@ fn answered(card: &mut Card, model: &Model) -> bool {
                 .flat_map(|turn| turn.tool_calls())
                 .any(|call| call.approval.as_ref().is_some_and(|a| a.id == *approval))
         })
+}
+
+/// Whether `model` shows that `choice` ended; a model older than it says nothing.
+fn choice_answered(
+    card: &mut Card,
+    model: &Model,
+    session: Q<SessionId>,
+    choice: SummaryChoiceId,
+) -> bool {
+    let entries = model.attention.entries.iter();
+    let waits = entries.filter(|entry| entry.session == session).any(|entry| {
+        matches!(&entry.state, AttentionState::AwaitingChoice { choice: it, .. } if *it == choice)
+    });
+    let view = model.transcript(session);
+    let known = view.and_then(|view| view.choices.get(choice));
+    if waits || known.is_some_and(|choice| choice.ended.is_none()) {
+        card.waited = true;
+        return false;
+    }
+    card.waited || known.is_some()
 }
 
 /// Whether `model` shows that `plan` no longer waits; a model older than it says nothing.

@@ -176,6 +176,7 @@ pub fn view(session: u8, mut turns: Vec<TurnView>) -> SessionView {
         kept_records: Vec::new(),
         plans: Default::default(),
         summaries: Default::default(),
+        choices: Default::default(),
         scratch_root: None,
         context: None,
         workspace_actions: Vec::new(),

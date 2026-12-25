@@ -35,6 +35,8 @@ pub enum RuntimeEntity {
     Approval,
     /// A plan.
     Plan,
+    /// A question which model writes a summary.
+    SummaryChoice,
     /// A context root.
     ContextRoot,
 }

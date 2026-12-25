@@ -6,19 +6,22 @@ use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 use agent::ToolComposition;
 use session::{
     SessionDb, SessionSummary,
-    re_exports::{BoundedText, ContextRootId, EventSeq, ProfileId, SummaryFocus, TurnId},
+    re_exports::{BoundedText, ContextRootId, EventSeq, ProfileId, TurnId},
 };
 use tokio::{sync::Mutex, time::timeout};
 use turn_engine::{
-    ContextUsage, RequestModel, RequestSetup, SummaryPlan, measure_next, plan_summary,
+    ContextUsage, RequestModel, RequestSetup, SummaryOrder, SummaryPlan, measure_next, plan_summary,
 };
 
 use crate::{ModelResolver, ResolvedModel, SessionBlobs, prompt::system_prompt};
 
 pub(crate) use feed::UsageFeed;
+pub(crate) use outlook::OpenQuestion;
+pub use outlook::{ChoiceState, SummaryChoiceView, WriterOutlook, WriterOutlooks};
 pub(crate) use reader::BranchReader;
 
 mod feed;
+mod outlook;
 mod reader;
 
 /// How full the window is with the next request, and what was measured.
@@ -156,10 +159,10 @@ impl ContextMeter {
         &self,
         leaf: Option<TurnId>,
         model: &ResolvedModel,
-        focus: Option<SummaryFocus>,
+        order: SummaryOrder,
     ) -> Result<SummaryPlan, Error> {
         let (reader, setup, request) = self.next_request(leaf, model);
-        plan_summary(&reader, setup, &request, focus)
+        plan_summary(&reader, setup, &request, order)
             .await
             .map_err(|source| session_runtime_err!(Port, "conversation was not read", source))
     }

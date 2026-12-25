@@ -14,6 +14,7 @@ use crate::{
     turn_ending,
 };
 
+mod choice;
 mod context;
 mod plan;
 mod scratch;

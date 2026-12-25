@@ -7,7 +7,7 @@ use catalog::{
     SessionIndexParts, SessionLifecycle, SessionStatus, SessionSummary, SessionTitle,
     SummaryVersion,
 };
-use id_base::{ApprovalId, PlanId, ProfileId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, PlanId, ProfileId, ProjectId, SessionId, SummaryChoiceId, TurnId};
 
 use crate::{
     columns::{
@@ -26,6 +26,7 @@ pub(crate) struct SessionRow {
     pub(crate) archived_by_kind: Option<String>,
     pub(crate) attention_approval_id: Option<Vec<u8>>,
     pub(crate) attention_at: Option<i64>,
+    pub(crate) attention_choice_id: Option<Vec<u8>>,
     pub(crate) attention_detail: Option<Vec<u8>>,
     pub(crate) attention_kind: String,
     pub(crate) attention_plan_id: Option<Vec<u8>>,
@@ -46,6 +47,7 @@ pub(crate) struct SessionRow {
     pub(crate) last_activity_at: i64,
     pub(crate) last_resolved_approval_id: Option<Vec<u8>>,
     pub(crate) last_resolved_by: Option<Vec<u8>>,
+    pub(crate) last_resolved_choice_id: Option<Vec<u8>>,
     pub(crate) last_resolved_outcome: Option<String>,
     pub(crate) last_resolved_plan_id: Option<Vec<u8>>,
     pub(crate) lifecycle: String,
@@ -53,6 +55,7 @@ pub(crate) struct SessionRow {
     pub(crate) open_epoch: Option<i64>,
     pub(crate) pending_approval_id: Option<Vec<u8>>,
     pub(crate) pending_approvals: i64,
+    pub(crate) pending_choice_id: Option<Vec<u8>>,
     pub(crate) project_id: Vec<u8>,
     pub(crate) queued_count: i64,
     pub(crate) session_id: Vec<u8>,
@@ -103,6 +106,10 @@ impl TryFrom<SessionRow> for SessionIndexEntry {
                 .last_resolved_plan_id
                 .map(|id| bytes_from(id, ENTITY, "last_resolved_plan_id").map(PlanId::from_bytes))
                 .transpose()?,
+            last_resolved_choice: row
+                .last_resolved_choice_id
+                .map(|id| choice_from(id, "last_resolved_choice_id"))
+                .transpose()?,
             open_epoch: row
                 .open_epoch
                 .map(|epoch| BootEpoch::try_from(epoch).stored(ENTITY, "open_epoch"))
@@ -117,6 +124,10 @@ impl TryFrom<SessionRow> for SessionIndexEntry {
             change_seq: ChangeSeq::try_from(row.change_seq).stored(ENTITY, "change_seq")?,
         })
     }
+}
+
+fn choice_from(id: Vec<u8>, column: &'static str) -> StoreResult<SummaryChoiceId> {
+    bytes_from(id, ENTITY, column).map(SummaryChoiceId::from_bytes)
 }
 
 fn attention(row: &SessionRow) -> StoreResult<Option<AttentionRecord>> {
@@ -148,6 +159,13 @@ fn attention(row: &SessionRow) -> StoreResult<Option<AttentionRecord>> {
         "awaiting_approval" => AttentionState::AwaitingApproval {
             approval_id: approval.ok_or_else(|| corrupt(ENTITY, "attention_approval_id"))?,
             turn_id: turn,
+        },
+        "awaiting_choice" => AttentionState::AwaitingChoice {
+            choice_id: row
+                .attention_choice_id
+                .clone()
+                .ok_or_else(|| corrupt(ENTITY, "attention_choice_id"))
+                .and_then(|id| choice_from(id, "attention_choice_id"))?,
         },
         "plan_ready" => AttentionState::PlanReady {
             plan_id: plan.ok_or_else(|| corrupt(ENTITY, "attention_plan_id"))?,
@@ -249,18 +267,22 @@ fn status(row: &SessionRow) -> StoreResult<SessionStatus> {
         row.status.as_str(),
         row.error_reason.as_deref(),
         row.pending_approval_id.clone(),
+        row.pending_choice_id.clone(),
     ) {
-        ("idle", None, None) => Ok(SessionStatus::Idle),
-        ("queued", None, None) => Ok(SessionStatus::Queued),
-        ("running", None, None) => Ok(SessionStatus::Running),
-        ("awaiting_approval", None, Some(approval)) => Ok(SessionStatus::AwaitingApproval(
+        ("idle", None, None, None) => Ok(SessionStatus::Idle),
+        ("queued", None, None, None) => Ok(SessionStatus::Queued),
+        ("running", None, None, None) => Ok(SessionStatus::Running),
+        ("awaiting_approval", None, Some(approval), None) => Ok(SessionStatus::AwaitingApproval(
             ApprovalId::from_bytes(bytes_from(approval, ENTITY, "pending_approval_id")?),
             u32::try_from(row.pending_approvals)
                 .ok()
                 .and_then(std::num::NonZeroU32::new)
                 .ok_or_else(|| corrupt(ENTITY, "pending_approvals"))?,
         )),
-        ("error", Some(reason), None) => Ok(SessionStatus::Error(error_reason_from(reason)?)),
+        ("awaiting_choice", None, None, Some(choice)) => {
+            choice_from(choice, "pending_choice_id").map(SessionStatus::AwaitingChoice)
+        }
+        ("error", Some(reason), None, None) => Ok(SessionStatus::Error(error_reason_from(reason)?)),
         _ => Err(corrupt(ENTITY, "status")),
     }
 }

@@ -67,11 +67,11 @@ impl MasterRuntime {
         meter.measure_stored(summary).await.map_err(failed)
     }
 
-    /// Has the open sessions measure again after a profile changed.
-    pub(super) fn refresh_contexts(&self) {
-        // Only a subscriber's number is late then; the next request brings a new one.
-        if let Err(error) = self.supervisor.refresh_contexts() {
-            warn!(error = %error, "context usage not refreshed");
+    /// Has the open sessions measure again, and ask again if needed, after a profile changed.
+    pub(super) fn profiles_changed(&self) {
+        // The next request of a session resolves its profile anew anyway.
+        if let Err(error) = self.supervisor.profiles_changed() {
+            warn!(error = %error, "sessions not told of a changed profile");
         }
     }
 }

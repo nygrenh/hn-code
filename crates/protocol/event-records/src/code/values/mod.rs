@@ -18,6 +18,14 @@ open_code!(
     SummaryMethod { Whole = 1, ToAnchor = 2, Transcript = 3 }
 );
 open_code!(
+    /// How the master knew that a conversation does not fit a model.
+    ChoiceEvidence { Estimated = 1, Refused = 2 }
+);
+open_code!(
+    /// Why a question about the writer of a summary ended without an answer.
+    WithdrawnReason { MessageGone = 1, ModelChanged = 2, ConversationChanged = 3, FitsNow = 4 }
+);
+open_code!(
     /// What a user answered to a plan.
     PlanDecision { Accepted = 1, Rejected = 2 }
 );

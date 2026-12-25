@@ -223,11 +223,12 @@ impl Session {
             at,
         };
         let failed = model.is_none();
+        let mut builder = self.begin(at);
+        builder.settle_choice(item, model.as_ref(), ids)?;
         let (profile_id, provider_kind, model_name) = match model {
             Some(choice) => (Some(choice.profile_id), choice.provider_kind, choice.model),
             None => (None, BoundedText::default(), BoundedText::default()),
         };
-        let mut builder = self.begin(at);
         builder.event(
             ids.event_id()?,
             submitter,

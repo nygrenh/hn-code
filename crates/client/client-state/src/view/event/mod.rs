@@ -4,8 +4,8 @@ use crate::prelude::*;
 use std::sync::Arc;
 
 use id_base::{
-    ApprovalId, BlockId, DeviceId, ItemId, MasterId, PlanId, SessionId, SummaryId, ToolCallId,
-    TurnId,
+    ApprovalId, BlockId, DeviceId, ItemId, MasterId, PlanId, SessionId, SummaryChoiceId, SummaryId,
+    ToolCallId, TurnId,
 };
 
 use super::IntentAction;
@@ -290,6 +290,8 @@ pub enum SessionChange {
     Summary(SummaryId),
     /// What the messages after this turn start from changed.
     ContextRoot(TurnId),
+    /// The question which model writes a summary was asked or ended.
+    SummaryChoice(SummaryChoiceId),
     /// A new context usage value arrived.
     ContextUsage,
     /// A workspace action started.

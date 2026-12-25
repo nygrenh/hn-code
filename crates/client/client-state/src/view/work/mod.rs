@@ -60,6 +60,8 @@ impl WorkStatus {
 pub struct AttentionSummary {
     /// Sessions waiting for approval.
     pub awaiting_approval: usize,
+    /// Sessions waiting for the choice who writes a summary.
+    pub awaiting_choice: usize,
     /// Sessions whose plan waits for an answer.
     pub plan_ready: usize,
     /// Sessions whose latest turn finished successfully.
@@ -80,6 +82,7 @@ impl AttentionSummary {
             match entry.state {
                 AttentionState::None => {}
                 AttentionState::AwaitingApproval { .. } => summary.awaiting_approval += 1,
+                AttentionState::AwaitingChoice { .. } => summary.awaiting_choice += 1,
                 AttentionState::PlanReady { .. } => summary.plan_ready += 1,
                 AttentionState::TurnFinished { .. } => summary.finished += 1,
                 AttentionState::TurnFailed { .. } => summary.failed += 1,

@@ -17,6 +17,7 @@ use crate::{
     attention::{Notices, Seen, Transition, transition},
 };
 
+mod choices;
 mod plans;
 
 fn approval() -> ApprovalId {
@@ -68,6 +69,7 @@ fn step(
             oldest_pending: notice
                 .filter(|notice| matches!(notice, ApprovalNotice::Requested { .. })),
             waiting_plan: None,
+            open_choice: None,
         },
         now(),
     )
@@ -88,7 +90,7 @@ fn stored(change: &Transition, seq: u64) -> AttentionItem {
             seq: ChangeSeq::try_from(seq).expect("seq"),
             detail,
         },
-        resolved: change.resolved,
+        resolved: change.resolved.approval,
     })
     .expect("readable detail")
 }
@@ -285,6 +287,7 @@ fn resolving_one_of_several_approvals_keeps_waiting_on_the_next_oldest() {
             last_approval: None,
             oldest_pending: Some(&first_request),
             waiting_plan: None,
+            open_choice: None,
         },
         now(),
     )
@@ -297,6 +300,7 @@ fn resolving_one_of_several_approvals_keeps_waiting_on_the_next_oldest() {
             last_approval: None,
             oldest_pending: Some(&first_request),
             waiting_plan: None,
+            open_choice: None,
         },
         now(),
     )
@@ -316,12 +320,15 @@ fn resolving_one_of_several_approvals_keeps_waiting_on_the_next_oldest() {
             last_approval: Some(&answered),
             oldest_pending: Some(&second_request),
             waiting_plan: None,
+            open_choice: None,
         },
         now(),
     )
     .expect("transition");
     assert_eq!(
-        next.resolved.map(|resolution| resolution.approval_id),
+        next.resolved
+            .approval
+            .map(|resolution| resolution.approval_id),
         Some(first)
     );
     let item = stored(&next, 8);
@@ -338,12 +345,16 @@ fn resolving_one_of_several_approvals_keeps_waiting_on_the_next_oldest() {
             last_approval: Some(&answered),
             oldest_pending: Some(&second_request),
             waiting_plan: None,
+            open_choice: None,
         },
         now(),
     )
     .expect("transition");
     assert_eq!(again.change, AttentionChange::Keep);
-    assert_eq!(again.resolved, None, "a resolution is announced once");
+    assert_eq!(
+        again.resolved.approval, None,
+        "a resolution is announced once"
+    );
 }
 
 #[test]
@@ -358,6 +369,7 @@ fn a_pending_status_without_its_request_is_an_error() {
                 last_approval: None,
                 oldest_pending: pending,
                 waiting_plan: None,
+                open_choice: None,
             },
             now(),
         )

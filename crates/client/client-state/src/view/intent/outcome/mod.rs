@@ -10,6 +10,7 @@ use super::super::catalog::{
     ApprovalRespondedView, ApprovalSummaryView, BlobChunkView, MasterInfoView, ModelServerView,
     ProfileView, ProjectView, SessionDetailView, SessionRow, StopAcceptedView, WorkItemView,
 };
+use super::super::choice::{ChoiceEnd, ChoiceRespondedView, SummaryChoiceView};
 use super::super::codes::{
     ApprovalState, EnvironmentProblem, ItemKind, ItemState, NotFoundEntity, RpcCode, SessionStatus,
 };
@@ -99,6 +100,10 @@ pub enum IntentReply {
     ApprovalResponded(ApprovalRespondedView, Replayed),
     /// This client's answer decided the plan.
     PlanResponded(PlanRespondedView, Replayed),
+    /// This client's answer chose who writes the summary.
+    ChoiceResponded(ChoiceRespondedView, Replayed),
+    /// The question which model writes a summary, and what each answer means now.
+    SummaryChoice(Box<SummaryChoiceView>),
     /// A queued item was edited.
     QueueItemEdited(Box<WorkItemView>, Replayed),
     /// A session was deleted.
@@ -159,6 +164,8 @@ pub enum PreconditionView {
     },
     /// The plan cannot be answered now, and why.
     PlanRefused(PlanRefusal),
+    /// The question which model writes a summary ended first.
+    ChoiceClosed(ChoiceEnd),
     /// The item's current state.
     ItemState(ItemState),
     /// Bytes of a staged upload the master has received.
@@ -301,6 +308,8 @@ pub enum IntentFailure {
     },
     /// The plan was decided or replaced, or the session moved on, first.
     PlanRefused(PlanRefusal),
+    /// Another client answered the question first, or it no longer matters.
+    ChoiceClosed(ChoiceEnd),
 }
 
 impl IntentFailure {
@@ -327,6 +336,7 @@ impl IntentFailure {
             Self::MasterUnavailable => "master_unavailable",
             Self::ApprovalResolved { .. } => "approval_resolved",
             Self::PlanRefused(_) => "plan_refused",
+            Self::ChoiceClosed(_) => "choice_closed",
         }
     }
 }

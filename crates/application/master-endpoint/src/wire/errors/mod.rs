@@ -23,7 +23,7 @@ use session_runtime::{ErrorKind as SessionKind, RuntimeEntity};
 use work_queue::{ErrorKind as QueueKind, QueueLimitKind};
 
 use crate::wire::outbound::{
-    approval_state, item_state_kind, live_status, plan_refusal, queue_actor,
+    approval_state, item_state_kind, live_status, plan_refusal, queue_actor, summary_choice_end,
 };
 
 /// Retry hint for `busy` answers.
@@ -353,6 +353,10 @@ fn session_runtime(
             precondition(&plan_refusal(*reason)),
             "plan cannot be answered now",
         ),
+        SessionKind::SummaryChoiceClosed { end, by } => (
+            precondition(&summary_choice_end(*end, *by)),
+            "question is closed",
+        ),
         SessionKind::Port
         | SessionKind::Workspace
         | SessionKind::Blob
@@ -625,6 +629,7 @@ fn runtime_entity(entity: RuntimeEntity) -> NotFoundEntity {
         RuntimeEntity::Blob => NotFoundEntity::BLOB,
         RuntimeEntity::Approval => NotFoundEntity::APPROVAL,
         RuntimeEntity::Plan => NotFoundEntity::PLAN,
+        RuntimeEntity::SummaryChoice => NotFoundEntity::SUMMARY_CHOICE,
         RuntimeEntity::ContextRoot => NotFoundEntity::CONTEXT_ROOT,
     }
 }

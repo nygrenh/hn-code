@@ -383,6 +383,13 @@ pub(crate) fn reply(master: MasterId, body: ServerBody) -> Result<IntentReply, E
         ServerBody::PlanResponded(body) => {
             IntentReply::PlanResponded(super::plan::plan_responded(&body), replayed(body.replayed))
         }
+        ServerBody::SummaryChoiceResponded(body) => IntentReply::ChoiceResponded(
+            super::choice::choice_responded(&body),
+            replayed(body.replayed),
+        ),
+        ServerBody::SummaryChoiceInfo(body) => {
+            IntentReply::SummaryChoice(Box::new(super::choice::summary_choice(body)))
+        }
         ServerBody::DeviceList(body) => IntentReply::Devices(
             body.devices
                 .into_iter()
@@ -568,6 +575,12 @@ fn precondition(current: PreconditionCurrent) -> PreconditionView {
         PreconditionCurrent::CaptureRunning => PreconditionView::CaptureRunning,
         PreconditionCurrent::Environment(problem) => {
             PreconditionView::Environment(crate::view::EnvironmentProblem::from_code(problem.get()))
+        }
+        PreconditionCurrent::SummaryChoiceAnswered { writer, by } => {
+            PreconditionView::ChoiceClosed(super::choice::answered(writer, by))
+        }
+        PreconditionCurrent::SummaryChoiceWithdrawn(reason) => {
+            PreconditionView::ChoiceClosed(super::choice::withdrawn(reason))
         }
         // `failure_detail` tells this one as a problem of the path.
         PreconditionCurrent::FileChanged => PreconditionView::Other,

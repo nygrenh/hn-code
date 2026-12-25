@@ -39,6 +39,7 @@ pub(crate) enum BoundRead {
     Scripts(protocol::ReadScripts),
     Args(protocol::ReadToolArgs),
     Open(protocol::ReadOpenScript),
+    Choice(protocol::ReadSummaryChoice),
     ScratchPage {
         session: id_base::SessionId,
         limit: u16,
@@ -58,6 +59,7 @@ impl BoundRead {
             protocol::ClientBody::ReadScripts(read) => Some(Self::Scripts(*read)),
             protocol::ClientBody::ReadToolArgs(read) => Some(Self::Args(*read)),
             protocol::ClientBody::ReadOpenScript(read) => Some(Self::Open(*read)),
+            protocol::ClientBody::ReadSummaryChoice(read) => Some(Self::Choice(*read)),
             protocol::ClientBody::ListScratch(read) => Some(Self::ScratchPage {
                 session: read.session_id,
                 limit: read.limit,
@@ -78,6 +80,7 @@ impl BoundRead {
             Self::Scripts(read) => read.session_id,
             Self::Args(read) => read.session_id,
             Self::Open(read) => read.session_id,
+            Self::Choice(read) => read.session_id,
             Self::ScratchPage { session, .. } | Self::ScratchChunk { session, .. } => session,
         }
     }
@@ -109,6 +112,9 @@ impl BoundRead {
                 })
             }
             (Self::Open(_), protocol::ServerBody::OpenScriptPage(_)) => true,
+            (Self::Choice(read), protocol::ServerBody::SummaryChoiceInfo(info)) => {
+                info.choice_id == read.choice_id
+            }
             (Self::Args(read), protocol::ServerBody::ToolArgs(args)) => {
                 args.of == read.of
                     && args.offset == read.offset

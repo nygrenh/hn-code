@@ -426,6 +426,8 @@ pub(crate) async fn resolve_session(
         | IntentReply::ToolArgs(..)
         | IntentReply::ApprovalResponded(..)
         | IntentReply::PlanResponded(..)
+        | IntentReply::ChoiceResponded(..)
+        | IntentReply::SummaryChoice(_)
         | IntentReply::QueueItemEdited(..)
         | IntentReply::SessionDeleted(..)
         | IntentReply::Queue { .. }

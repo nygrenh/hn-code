@@ -12,16 +12,18 @@ use work_queue::{Actor, EnqueueCommand, StateKind, StopScope, Title, WorkItem};
 
 use crate::{
     ContextMeter, Inbox, IndexWatch, StatusWatch, SubscribeRequest, Subscription,
-    context_usage::UsageTarget,
+    context_usage::{OpenQuestion, UsageTarget},
 };
 
 pub use approval::{ApprovalResponded, RespondApprovalRequest};
 pub use blobs::{BlobsCollected, CollectBlobsRequest};
+pub use choice::{RespondSummaryChoiceRequest, SummaryChoiceResponded};
 pub use proposal::{PlanOutcome, PlanRefusal, PlanResponded, RespondPlanRequest};
 pub use queue::{EditRequest, Edited, RetryRequest};
 
 mod approval;
 mod blobs;
+mod choice;
 mod proposal;
 mod queue;
 mod usage;
@@ -112,14 +114,17 @@ pub(crate) enum Control {
     Subscribe(SubscribeRequest, Reply<Subscription>),
     RespondApproval(Box<RespondApprovalRequest>, Reply<ApprovalResponded>),
     RespondPlan(Box<RespondPlanRequest>, Reply<PlanResponded>),
+    RespondSummaryChoice(RespondSummaryChoiceRequest, Reply<SummaryChoiceResponded>),
+    /// The question, answered at once; the asker estimates.
+    ReadSummaryChoice(session::re_exports::SummaryChoiceId, Reply<OpenQuestion>),
     ReadApproval(
         session::re_exports::ApprovalId,
         Reply<Option<session::ApprovalRecord>>,
     ),
     /// What to measure, answered at once; the asker measures.
     ContextUsage(Reply<(Arc<ContextMeter>, UsageTarget)>),
-    /// The profile behind the session changed.
-    MeasureUsage,
+    /// A profile changed.
+    ProfilesChanged,
     OpenScript(Reply<Option<session::re_exports::ToolCallId>>),
     Edit(Box<EditRequest>, Reply<Edited>),
     SubscribeQueue(

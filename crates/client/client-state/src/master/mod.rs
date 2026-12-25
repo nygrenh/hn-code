@@ -228,6 +228,7 @@ impl MasterState {
                 | Mutation::SetProfileSecret { .. }
                 | Mutation::RespondApproval { .. }
                 | Mutation::RespondPlan { .. }
+                | Mutation::RespondSummaryChoice { .. }
                 | Mutation::Execute { .. }
                 | Mutation::CreateInvite { .. }
                 | Mutation::RevokeInvite { .. }
@@ -281,6 +282,7 @@ impl MasterState {
                 | (Mutation::SetProfileSecret { .. }, _)
                 | (Mutation::RespondApproval { .. }, _)
                 | (Mutation::RespondPlan { .. }, _)
+                | (Mutation::RespondSummaryChoice { .. }, _)
                 | (Mutation::Execute { .. }, _)
                 | (Mutation::CreateInvite { .. }, _)
                 | (Mutation::RevokeInvite { .. }, _)

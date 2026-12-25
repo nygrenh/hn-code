@@ -27,7 +27,7 @@ fn focus(text: &str) -> SummaryFocus {
     SummaryFocus::new(text).unwrap()
 }
 
-fn run() -> SummaryRun {
+pub fn run() -> SummaryRun {
     SummaryRun {
         method: SummaryMethod::Whole,
         requests: 2,
@@ -42,7 +42,7 @@ fn run() -> SummaryRun {
     }
 }
 
-fn written(anchor: Anchor) -> WrittenSummary {
+pub fn written(anchor: Anchor) -> WrittenSummary {
     WrittenSummary {
         anchor,
         text: Content::Inline(BoundedText::new("what happened").unwrap()),
@@ -51,7 +51,7 @@ fn written(anchor: Anchor) -> WrittenSummary {
     }
 }
 
-fn failed(failure: SummaryFailure) -> FailedSummary {
+pub fn failed(failure: SummaryFailure) -> FailedSummary {
     FailedSummary {
         message: Some(FailureMessage::truncated("no luck")),
         method: Some(SummaryMethod::Whole),
@@ -71,7 +71,7 @@ fn terminal(commit: &hn_code_session::SessionCommit, item: ItemId) -> StateKind 
 }
 
 impl Harness {
-    fn summarise_item(&mut self, words: Option<&str>) -> ItemId {
+    pub fn summarise_item(&mut self, words: Option<&str>) -> ItemId {
         self.enqueue(ItemPayload::Turn(TurnPayload::Summarise {
             focus: words.map(focus),
         }))
@@ -81,6 +81,7 @@ impl Harness {
         let claim = SummaryClaim {
             item,
             writer: model(),
+            choice: None,
             prompt_version: NonZeroU16::MIN,
             tokens_before: 90,
             at: self.now(),
@@ -94,7 +95,7 @@ impl Harness {
         self.session.state().open_summary().unwrap()
     }
 
-    fn finish_summary(
+    pub fn finish_summary(
         &mut self,
         item: ItemId,
         result: Result<WrittenSummary, FailedSummary>,
@@ -105,7 +106,7 @@ impl Harness {
             .finish_summary(item, result, stop, now, &mut self.ids)
     }
 
-    fn stop_item(&mut self, item: ItemId) -> StopOrigin {
+    pub fn stop_item(&mut self, item: ItemId) -> StopOrigin {
         let (stop_item, by) = (self.item_id(), self.by());
         let plan = self
             .session
@@ -117,7 +118,7 @@ impl Harness {
         }
     }
 
-    fn recover(&mut self) -> hn_code_session::SessionCommit {
+    pub fn recover(&mut self) -> hn_code_session::SessionCommit {
         let input = RecoveryInput {
             reason: InterruptReason::Crash,
             recovery_reason: RecoveryReason::Crash,
@@ -143,13 +144,13 @@ impl Harness {
         }
     }
 
-    fn select_item(&mut self, turn: TurnId, root: Option<ContextRootId>) -> ItemId {
+    pub fn select_item(&mut self, turn: TurnId, root: Option<ContextRootId>) -> ItemId {
         self.enqueue(ItemPayload::Turn(TurnPayload::SelectContextRoot(
             SelectContextRoot { turn, root },
         )))
     }
 
-    fn apply_select(&mut self, item: ItemId) -> Result<PlannedCommit, Error> {
+    pub fn apply_select(&mut self, item: ItemId) -> Result<PlannedCommit, Error> {
         let now = self.now();
         self.session
             .apply_select_context_root(item, now, &mut self.ids)
@@ -557,6 +558,7 @@ fn a_stored_run_without_its_item_is_corrupt() {
             summary_id: SummaryId::from_bytes([1; 16]),
             item_id: harness.item_id(),
             place,
+            choice: None,
         });
         let error = hn_code_session::SessionState::restore(&snapshot).unwrap_err();
         assert!(matches!(error.kind(), ErrorKind::Corrupt { .. }));

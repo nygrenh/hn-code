@@ -4,16 +4,16 @@ use std::{num::NonZeroU32, time::Duration};
 
 use agent::{ChatMessage, ChatRequest, FinishReason};
 use hn_code_turn_engine::{
-    ContextBudget, RequestModel, RequestSetup, SummaryDraft, SummaryError, SummaryPlan,
-    SummaryText, TurnConfig, WindowSource, assemble, plan_summary,
+    ContextBudget, RequestModel, RequestSetup, SummaryDraft, SummaryError, SummaryOrder,
+    SummaryPlan, SummaryReader, SummaryText, TurnConfig, WindowSource, assemble, plan_summary,
 };
 use runtime_base::CancellationToken;
 use session::{
-    Anchor, BranchTurn, KeptMessage, KeptText, MessageOrigin, PlanText, RootText, RootView,
-    SummaryFailure, SummaryMethod, TurnState,
+    Anchor, BranchTurn, ChoiceEvidence, KeptMessage, KeptText, MessageOrigin, PlanText, RootText,
+    RootView, SummaryFailure, SummaryMethod, TurnState,
     re_exports::{
         BlobDigest, BlobRef, BoundedText, Content, ContextRootId, FailureClass, MediaType,
-        MessageId, PlanId, SummaryFocus, ToolStatus, TurnId,
+        MessageId, PlanId, ProfileId, SummaryFocus, ToolStatus, TurnId,
     },
 };
 
@@ -67,6 +67,9 @@ struct Setting {
     provider: FakeProvider,
     budget: ContextBudget,
     focus: Option<SummaryFocus>,
+    /// The writer, when it is not the model of the turns.
+    model: Option<RequestModel>,
+    reader: SummaryReader,
     config: TurnConfig,
     cancel: CancellationToken,
 }
@@ -83,6 +86,8 @@ impl Setting {
             provider: FakeProvider::new(scripts),
             budget: ContextBudget::default(),
             focus: None,
+            model: None,
+            reader: SummaryReader::Writer,
             config: TurnConfig::default(),
             cancel: CancellationToken::new(),
         }
@@ -98,8 +103,15 @@ impl Setting {
     }
 
     async fn plan(&self) -> SummaryPlan {
-        let model = RequestModel::from(&turn_record(TURN));
-        plan_summary(&self.port, self.setup(), &model, self.focus.clone())
+        let model = self
+            .model
+            .clone()
+            .unwrap_or_else(|| RequestModel::from(&turn_record(TURN)));
+        let order = SummaryOrder {
+            focus: self.focus.clone(),
+            reader: self.reader,
+        };
+        plan_summary(&self.port, self.setup(), &model, order)
             .await
             .expect("plans")
     }
@@ -537,13 +549,19 @@ async fn a_conversation_over_the_window_is_read_in_parts_with_what_requests_leav
         .edit(|state| state.blobs = vec![(digest, long.clone().into_bytes())]);
     setting.budget = windowed(16_384);
     let draft = setting.draft().await;
-    assert!(!draft.fits(), "requests leave the first turn out");
+    let size = draft.overflow().expect("requests leave the first turn out");
+    assert_eq!(size.evidence, ChoiceEvidence::Estimated);
+    assert_eq!(size.conversation_tokens, draft.tokens_before());
+    let forecast = draft.forecast().expect("a forecast");
     assert!(draft.tokens_before() > 16_384);
     let written = setting.write().await.expect("a summary");
     assert_eq!(written.method, SummaryMethod::Transcript);
     let requests = setting.requests();
     assert!(requests.len() > 1, "{}", requests.len());
     assert_eq!(usize::from(written.requests), requests.len());
+    assert_eq!(forecast.method, SummaryMethod::Transcript);
+    assert_eq!(usize::from(forecast.requests), requests.len());
+    assert!(forecast.input_tokens > draft.tokens_before());
     let mut whole = String::new();
     for (index, request) in requests.iter().enumerate() {
         assert_eq!(request.system(), Some("be brief"));
@@ -573,6 +591,7 @@ async fn a_conversation_over_the_window_is_read_in_parts_with_what_requests_leav
 async fn a_conversation_over_sixteen_parts_fails_before_it_costs_anything() {
     let mut setting = Setting::new(vec![work(FIRST, "tidy up", 40, 9_000)], Vec::new());
     setting.budget = windowed(8_192);
+    assert_eq!(setting.draft().await.forecast(), None);
     let error = failure(&setting).await;
     assert_eq!(
         (error.failure, error.requests),
@@ -584,6 +603,73 @@ async fn a_conversation_over_sixteen_parts_fails_before_it_costs_anything() {
             .as_str()
             .contains("choose a model with a larger window")
     );
+}
+
+/// A model of another profile than the turns were written with.
+fn other_model() -> RequestModel {
+    RequestModel {
+        profile_id: Some(ProfileId::from_bytes([77; 16])),
+        model: BoundedText::new("other").expect("a name"),
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_for_size_counts_only_for_the_model_that_refused() {
+    let mut refused = work(SECOND, "go on", 1, 3_000);
+    refused.turn.state = TurnState::Failed;
+    refused.turn.failure_class = Some(FailureClass::ContextTooLarge);
+    let later = work(TURN, "and on", 2, 3_000);
+    let first = work(FIRST, "tidy up", 4, 3_000);
+    for turns in [
+        vec![first.clone(), refused.clone()],
+        vec![first, refused, later],
+    ] {
+        let mut setting = Setting::new(turns, vec![text_round(GOOD)]);
+        let size = setting.draft().await.overflow().expect("it was refused");
+        assert_eq!(size.evidence, ChoiceEvidence::Refused);
+
+        setting.model = Some(other_model());
+        let draft = setting.draft().await;
+        assert_eq!(draft.overflow(), None);
+        let forecast = draft.forecast().expect("a forecast");
+        assert_eq!(
+            (forecast.method, forecast.requests),
+            (SummaryMethod::Whole, 1)
+        );
+        let written = setting.write().await.expect("a summary");
+        assert_eq!(written.method, SummaryMethod::Whole);
+        let request = &setting.requests()[0];
+        assert!(request.input_bytes() > 12_000, "the first turn is in it");
+    }
+}
+
+#[tokio::test]
+async fn what_stays_is_sized_for_the_model_that_reads_on() {
+    let turns = || vec![work(FIRST, &"m".repeat(20_000), 4, 3_000)];
+    let mut setting = Setting::new(turns(), vec![text_round(GOOD)]);
+    let input_limit = 8_192;
+    setting.budget = windowed(100_000);
+    let own = setting.write().await.expect("a summary");
+    assert_eq!(own.kept, [kept(FIRST)]);
+
+    setting.reader = SummaryReader::Other { input_limit };
+    setting.provider = FakeProvider::new(vec![text_round(GOOD)]);
+    let draft = setting.draft().await;
+    assert_eq!(draft.overflow(), None, "the writer reads it whole");
+    let written = setting.write().await.expect("a summary");
+    assert_eq!(written.method, SummaryMethod::Whole);
+    let cut = written.kept[0].kept_bytes.expect("the message is cut");
+    assert!(u64::from(cut.get()) < input_limit);
+    assert!(last_text(&setting.requests()[0]).contains("At most"));
+
+    // A larger window of the next reader does not make the writer write more.
+    setting.budget = windowed(input_limit);
+    setting.reader = SummaryReader::Other {
+        input_limit: 1_000_000,
+    };
+    let small = setting.draft().await;
+    setting.reader = SummaryReader::Writer;
+    assert_eq!(small.forecast(), setting.draft().await.forecast());
 }
 
 #[tokio::test]

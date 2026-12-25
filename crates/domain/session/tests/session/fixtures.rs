@@ -12,7 +12,7 @@ use hn_code_session::{
     re_exports::{
         Actor, ApprovalId, AttemptId, Attribution, BlockId, ContextRootId, DeviceId, EventId,
         ItemId, MasterId, MessageId, Mode, PlanId, ProfileId, ProjectId, QueueLimits, RuleId,
-        SessionId, SummaryId, Timestamp, ToolCallId, TurnId,
+        SessionId, SummaryChoiceId, SummaryId, Timestamp, ToolCallId, TurnId,
     },
 };
 use work_queue::{
@@ -65,6 +65,10 @@ impl IdSource for Ids {
     fn summary_id(&mut self) -> Result<SummaryId, Error> {
         Ok(SummaryId::from_bytes(self.next_bytes()))
     }
+
+    fn summary_choice_id(&mut self) -> Result<SummaryChoiceId, Error> {
+        Ok(SummaryChoiceId::from_bytes(self.next_bytes()))
+    }
 }
 
 pub fn at(millis: i64) -> Timestamp {
@@ -113,6 +117,15 @@ pub fn model() -> ModelChoice {
         profile_id: profile(),
         provider_kind: BoundedText::new("openai").unwrap(),
         model: BoundedText::new("gpt").unwrap(),
+    }
+}
+
+/// A model of another profile, with a smaller window.
+pub fn small_model() -> ModelChoice {
+    ModelChoice {
+        profile_id: ProfileId::from_bytes([5; 16]),
+        provider_kind: BoundedText::new("local").unwrap(),
+        model: BoundedText::new("qwen").unwrap(),
     }
 }
 

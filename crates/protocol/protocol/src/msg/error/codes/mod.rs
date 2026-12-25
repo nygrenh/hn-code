@@ -82,6 +82,7 @@ open_code!(
         SCRATCH_PATH = 15 => "scratch_path",
         CONTEXT_ROOT = 16 => "context_root",
         MODEL_SERVER = 17 => "model_server",
+        SUMMARY_CHOICE = 18 => "summary_choice",
     }
 );
 open_code!(

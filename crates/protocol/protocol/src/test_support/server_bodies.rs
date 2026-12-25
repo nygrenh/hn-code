@@ -285,6 +285,13 @@ pub fn server_bodies() -> Vec<ServerBody> {
             replayed: Replayed::Yes,
         }
         .into(),
+        SummaryChoiceResponded {
+            choice_id: SummaryChoiceId::from_bytes(ID),
+            writer: SummaryWriterCode::new(u16::MAX),
+            replayed: Replayed::Yes,
+        }
+        .into(),
+        summary_choice_info().into(),
         ApprovalList {
             approvals: vec![ApprovalSummaryW {
                 session_id: SessionId::from_bytes(ID),
@@ -426,6 +433,7 @@ pub fn server_bodies() -> Vec<ServerBody> {
         SessionStatusPush {
             oldest_approval: Some(ApprovalId::from_bytes(ID)),
             waiting_plan: Some(PlanId::from_bytes(ID)),
+            open_choice: Some(SummaryChoiceId::from_bytes(ID)),
             pending_approvals: u32::MAX,
             status: SessionStatus::new(u16::MAX),
             flags: SessionFlags {
@@ -646,5 +654,38 @@ fn script_row(origin: ToolOriginW) -> ScriptCallW {
             },
         }),
         requested_seq: u64::MAX - 1,
+    }
+}
+
+/// An open question at its largest.
+pub(super) fn summary_choice_info() -> SummaryChoiceInfo {
+    let model = || ChoiceModelW {
+        profile_id: ProfileId::from_bytes(ID),
+        provider_kind: s(MAX_NAME),
+        model: s(128),
+    };
+    let outlook = || WriterOutlookW::Ready {
+        server: address(),
+        forecast: SummaryForecastW {
+            method: SummaryMethodCode::new(u16::MAX),
+            requests: u16::MAX,
+            input_tokens: u64::MAX,
+            output_tokens: u64::MAX,
+            max_cost_pico_usd: Some(u64::MAX),
+        },
+    };
+    SummaryChoiceInfo {
+        choice_id: SummaryChoiceId::from_bytes(ID),
+        item_id: ItemId::from_bytes(ID),
+        leaf_turn_id: TurnId::from_bytes(ID),
+        old: model(),
+        new: model(),
+        conversation_tokens: u64::MAX,
+        limit_tokens: u64::MAX,
+        evidence: ChoiceEvidenceCode::new(u16::MAX),
+        state: SummaryChoiceStateW::Open {
+            old: outlook(),
+            new: outlook(),
+        },
     }
 }

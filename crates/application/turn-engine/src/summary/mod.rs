@@ -8,16 +8,19 @@ use crate::prelude::*;
 use std::num::NonZeroU16;
 
 use session::{
-    Anchor, KeptMessage, SummaryFailure, SummaryMethod,
+    Anchor, ChoiceEvidence, ChoiceSize, KeptMessage, SummaryFailure, SummaryMethod,
     re_exports::{BoundedText, FailureMessage, SummaryFocus, Usage},
 };
 
 use crate::{ContextReads, RequestModel, RequestSetup, context::SummarySource};
 
+pub use size::SummaryForecast;
+
 use instruction::PROMPT_VERSION;
 
 mod instruction;
 mod reply;
+mod size;
 mod write;
 
 /// What a summary has to work with, read but not yet paid for.
@@ -35,6 +38,27 @@ impl std::fmt::Debug for SummaryDraft {
             .field("tokens", &self.source.tokens)
             .finish_non_exhaustive()
     }
+}
+
+/// What a summary is for.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SummaryOrder {
+    /// What to look at most.
+    pub focus: Option<SummaryFocus>,
+    /// Who reads the conversation after it.
+    pub reader: SummaryReader,
+}
+
+/// The model that goes on from the summary. What stays word for word is sized for it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SummaryReader {
+    /// The one that writes it.
+    Writer,
+    /// Another one.
+    Other {
+        /// The tokens it can be sent.
+        input_limit: u64,
+    },
 }
 
 /// Whether there is something to summarise.
@@ -111,9 +135,9 @@ pub async fn plan_summary(
     reads: &dyn ContextReads,
     setup: RequestSetup,
     model: &RequestModel,
-    focus: Option<SummaryFocus>,
+    order: SummaryOrder,
 ) -> Result<SummaryPlan, Error> {
-    let Some(source) = SummarySource::load(reads, &setup, model).await? else {
+    let Some(source) = SummarySource::load(reads, &setup, model, order.reader).await? else {
         return Ok(SummaryPlan::NothingNew);
     };
     if !source.frees_space(0) {
@@ -122,7 +146,7 @@ pub async fn plan_summary(
     Ok(SummaryPlan::Ready(Box::new(SummaryDraft {
         source,
         setup,
-        focus,
+        focus: order.focus,
     })))
 }
 
@@ -135,14 +159,27 @@ impl SummaryDraft {
         self.source.tokens
     }
 
-    /// Whether the next request can hold the whole conversation.
-    pub const fn fits(&self) -> bool {
-        !self.source.trimmed && self.source.tokens <= self.source.limit()
+    /// The tokens the writer can be sent.
+    pub const fn input_limit(&self) -> u64 {
+        self.source.limit()
     }
 
-    /// The model of the newest turn.
-    pub const fn last_model(&self) -> &BoundedText<128> {
-        &self.source.last_model
+    /// By how much the conversation is too long for the writer's next request; `None` when that
+    /// can hold all of it.
+    pub fn overflow(&self) -> Option<ChoiceSize> {
+        let source = &self.source;
+        let limit_tokens = source.limit().max(1);
+        let size = |conversation_tokens: u64, evidence| ChoiceSize {
+            conversation_tokens,
+            limit_tokens,
+            evidence,
+        };
+        if source.refused {
+            return Some(size(source.tokens.max(1), ChoiceEvidence::Refused));
+        }
+        let over = limit_tokens.saturating_add(1);
+        let estimated = source.trimmed || source.tokens > limit_tokens;
+        estimated.then(|| size(source.tokens.max(over), ChoiceEvidence::Estimated))
     }
 }
 

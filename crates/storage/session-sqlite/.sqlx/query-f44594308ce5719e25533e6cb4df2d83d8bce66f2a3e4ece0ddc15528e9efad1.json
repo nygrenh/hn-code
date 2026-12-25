@@ -1,0 +1,249 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT choice_id, item_id, leaf_turn_id, base_root_id, old_profile_id,\n                  old_provider_kind, old_model, new_profile_id, new_provider_kind, new_model,\n                  conversation_tokens, limit_tokens, evidence, state, withdrawn_reason,\n                  resolved_by_kind, resolved_by_device, asked_seq, resolved_seq,\n                  EXISTS (SELECT 1 FROM context_summaries AS run\n                          WHERE run.choice_id = summary_choices.choice_id\n                            AND (run.state = 'completed'\n                                 OR (run.state = 'failed'\n                                     AND run.failure NOT IN ('stopped','interrupted'))))\n                    AS \"spent!: bool\"\n           FROM summary_choices ORDER BY asked_seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "choice_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "choice_id"
+          }
+        }
+      },
+      {
+        "name": "item_id",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "name": "leaf_turn_id",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "leaf_turn_id"
+          }
+        }
+      },
+      {
+        "name": "base_root_id",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "base_root_id"
+          }
+        }
+      },
+      {
+        "name": "old_profile_id",
+        "ordinal": 4,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "old_profile_id"
+          }
+        }
+      },
+      {
+        "name": "old_provider_kind",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "old_provider_kind"
+          }
+        }
+      },
+      {
+        "name": "old_model",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "old_model"
+          }
+        }
+      },
+      {
+        "name": "new_profile_id",
+        "ordinal": 7,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "new_profile_id"
+          }
+        }
+      },
+      {
+        "name": "new_provider_kind",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "new_provider_kind"
+          }
+        }
+      },
+      {
+        "name": "new_model",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "new_model"
+          }
+        }
+      },
+      {
+        "name": "conversation_tokens",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "conversation_tokens"
+          }
+        }
+      },
+      {
+        "name": "limit_tokens",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "limit_tokens"
+          }
+        }
+      },
+      {
+        "name": "evidence",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "evidence"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "withdrawn_reason",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "withdrawn_reason"
+          }
+        }
+      },
+      {
+        "name": "resolved_by_kind",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "resolved_by_kind"
+          }
+        }
+      },
+      {
+        "name": "resolved_by_device",
+        "ordinal": 16,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "resolved_by_device"
+          }
+        }
+      },
+      {
+        "name": "asked_seq",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "asked_seq"
+          }
+        }
+      },
+      {
+        "name": "resolved_seq",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "resolved_seq"
+          }
+        }
+      },
+      {
+        "name": "spent!: bool",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "f44594308ce5719e25533e6cb4df2d83d8bce66f2a3e4ece0ddc15528e9efad1"
+}

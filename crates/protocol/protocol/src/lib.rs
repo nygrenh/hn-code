@@ -47,6 +47,7 @@ pub use kind::{Direction, FrameFit, Kind, KindClass, KindDirection, KindInfo, Pu
 pub use msg::approval::*;
 pub use msg::blob::*;
 pub use msg::catalog::*;
+pub use msg::choice::*;
 pub use msg::connection::*;
 pub use msg::delta::*;
 pub use msg::environment::*;

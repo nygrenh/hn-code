@@ -8,7 +8,7 @@ use hn_code_client_state::view::{
     Actor, ApprovalState, AttentionChange, AttentionState, ClientEvent, Effects, FailureClass,
     Intent, Notification, NotifyKind, Q,
 };
-use id_base::{ItemId, PlanId, SessionId, TurnId};
+use id_base::{ItemId, PlanId, SessionId, SummaryChoiceId, TurnId};
 use protocol::{
     ApprovalState as WireState, AttentionChanges, AttentionCursor, AttentionEntryW,
     AttentionSnapshotPage, AttentionState as WireAttention, ClientBody, Corr,
@@ -453,4 +453,34 @@ fn a_waiting_plan_is_announced_at_once_and_again_after_a_later_turn() {
     let gone = harness.push(sub, changes(vec![entry(4, SESSION, &WireAttention::None)]));
     assert!(notifications(&gone).is_empty());
     assert_eq!(state(&harness), 0);
+}
+
+fn awaiting_choice(choice: u8) -> WireAttention {
+    WireAttention::AwaitingChoice {
+        choice_id: SummaryChoiceId::from_bytes([choice; 16]),
+        old_model: String::from("large"),
+        new_model: String::from("small"),
+    }
+}
+
+#[test]
+fn a_question_is_announced_at_once_and_only_once() {
+    let (mut harness, sub) = following();
+    let first = harness.push(
+        sub,
+        snapshot(vec![entry(1, SESSION, &awaiting_choice(64))], 1),
+    );
+    assert!(matches!(
+        notifications(&first).as_slice(),
+        [Notification { kind: NotifyKind::AwaitingChoice { new_model, .. }, .. }]
+            if new_model == "small"
+    ));
+    let mut later =
+        |seq, state: &WireAttention| harness.push(sub, changes(vec![entry(seq, SESSION, state)]));
+    let same = later(2, &awaiting_choice(64));
+    assert!(notifications(&same).is_empty());
+    let next = later(3, &awaiting_choice(65));
+    assert_eq!(notifications(&next).len(), 1);
+    let gone = later(4, &WireAttention::None);
+    assert!(notifications(&gone).is_empty());
 }

@@ -8,8 +8,8 @@ use agent::{
     ReplayFormat, ReplayState, Tool, re_exports::CancellationToken,
 };
 use hn_code_turn_engine::{
-    ContextBudget, CutOff, Outcome, ParentEnd, RequestModel, RequestSetup, SummaryPlan, TurnConfig,
-    plan_summary,
+    ContextBudget, CutOff, Outcome, ParentEnd, RequestModel, RequestSetup, SummaryOrder,
+    SummaryPlan, SummaryReader, TurnConfig, plan_summary,
 };
 use proptest::prelude::*;
 use session::{
@@ -455,7 +455,11 @@ impl Session {
         let system = spec(Mode::Agent, TurnConfig::default()).system;
         let setup = RequestSetup::new(system, &composition(tools()), caps, budget);
         let model = RequestModel::from(&turn_record(TURN));
-        let plan = plan_summary(&port, setup, &model, None).await;
+        let order = SummaryOrder {
+            focus: None,
+            reader: SummaryReader::Writer,
+        };
+        let plan = plan_summary(&port, setup, &model, order).await;
         let SummaryPlan::Ready(draft) = plan.expect("plans") else {
             return;
         };

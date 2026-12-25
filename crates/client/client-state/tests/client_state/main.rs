@@ -13,6 +13,7 @@ mod branches;
 mod caller_key;
 mod catalog;
 mod chain;
+mod choices;
 mod common;
 mod conflict;
 mod context_usage;

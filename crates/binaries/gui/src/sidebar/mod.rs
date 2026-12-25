@@ -33,7 +33,7 @@ pub(crate) const SEARCH_ID: &str = "sidebar-search";
 pub(crate) fn status_color(p: Pal, s: SessionStatus) -> Color {
     match s {
         SessionStatus::Running | SessionStatus::Queued => p.accent,
-        SessionStatus::AwaitingApproval => p.amber,
+        SessionStatus::AwaitingApproval | SessionStatus::AwaitingChoice => p.amber,
         SessionStatus::Error => p.red,
         SessionStatus::Idle | SessionStatus::Unknown(_) => p.faint,
     }

@@ -53,6 +53,41 @@ open_code!(
         RUNNING = 3 => "running",
         AWAITING_APPROVAL = 4 => "awaiting_approval",
         ERROR = 5 => "error",
+        AWAITING_CHOICE = 6 => "awaiting_choice",
+    }
+);
+open_code!(
+    /// Which model of a question writes the summary.
+    SummaryWriterCode { OLD = 1 => "old", NEW = 2 => "new" }
+);
+open_code!(
+    /// How it is known that a conversation does not fit a model.
+    ChoiceEvidenceCode { ESTIMATED = 1 => "estimated", REFUSED = 2 => "refused" }
+);
+open_code!(
+    /// Why a question ended without an answer.
+    WithdrawnReasonCode {
+        MESSAGE_GONE = 1 => "message_gone",
+        MODEL_CHANGED = 2 => "model_changed",
+        CONVERSATION_CHANGED = 3 => "conversation_changed",
+        FITS_NOW = 4 => "fits_now",
+    }
+);
+open_code!(
+    /// How much of the conversation the writer of a summary is given.
+    SummaryMethodCode {
+        WHOLE = 1 => "whole",
+        TO_ANCHOR = 2 => "to_anchor",
+        TRANSCRIPT = 3 => "transcript",
+    }
+);
+open_code!(
+    /// Why a model named by a question cannot be used.
+    ModelUnusableCode {
+        PROFILE_REMOVED = 1 => "profile_removed",
+        SECRET_MISSING = 2 => "secret_missing",
+        OTHER_MODEL = 3 => "other_model",
+        INVALID_PROFILE = 4 => "invalid_profile",
     }
 );
 open_code!(

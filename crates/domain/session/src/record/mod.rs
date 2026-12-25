@@ -20,7 +20,8 @@ use time_base::Timestamp;
 use work_queue::{Actor, Effects, FailureClass, Mode};
 
 use crate::{
-    AllowRule, ApprovalResolution, ContextStart, ToolDecision, TurnOrigin, WorkspaceActionEnd,
+    AllowRule, ApprovalResolution, ContextStart, ModelChoice, ToolDecision, TurnOrigin,
+    WorkspaceActionEnd,
 };
 
 text_enum!(
@@ -168,6 +169,22 @@ pub struct TurnRecord {
     pub started_at: Timestamp,
     /// When it finished.
     pub finished_at: Option<Timestamp>,
+}
+
+impl TurnRecord {
+    /// Returns the resolved model, if the turn has one.
+    pub fn choice(&self) -> Option<ModelChoice> {
+        Some(ModelChoice {
+            profile_id: self.profile_id?,
+            provider_kind: self.provider_kind.clone(),
+            model: self.model.clone(),
+        })
+    }
+
+    /// Whether its model got at least one request through. The last round of a failed turn did not.
+    pub(crate) fn was_read(&self) -> bool {
+        self.rounds > u32::from(self.failure_class.is_some())
+    }
 }
 
 /// One `messages` row with its `message_attachments`.

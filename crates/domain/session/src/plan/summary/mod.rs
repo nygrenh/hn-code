@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::num::NonZeroU16;
 
 use event_records::{BoundedText, BoundedVec, Content, StopResult, Usage};
-use id_base::ItemId;
+use id_base::{ItemId, SummaryChoiceId};
 use time_base::Timestamp;
 use work_queue::{
     Actor, Attribution, EndedBy, FailureMessage, FinishOutcome, ItemPayload, StateKind, TurnPayload,
@@ -24,6 +24,8 @@ pub struct SummaryClaim {
     pub item: ItemId,
     /// Who writes.
     pub writer: ModelChoice,
+    /// The answer that chose them.
+    pub choice: Option<SummaryChoiceId>,
     /// The version of the request for a summary.
     pub prompt_version: NonZeroU16,
     /// Estimated tokens of the next request without the summary.
@@ -92,6 +94,7 @@ impl Session {
         let SummaryClaim {
             item,
             writer,
+            choice,
             prompt_version,
             tokens_before,
             at,
@@ -109,6 +112,7 @@ impl Session {
             .active_leaf()
             .ok_or_else(|| violated(ValidationRule::InvalidRootPlace))?;
         let mut builder = self.begin(at);
+        builder.settle_choice(item, Some(&writer), ids)?;
         builder.event(
             ids.event_id()?,
             row.submitted().by,
@@ -119,7 +123,7 @@ impl Session {
                 cause: SummaryCause::Command {
                     focus: focus.clone(),
                 },
-                choice_id: None,
+                choice_id: choice,
                 prompt_version,
                 writer,
                 tokens_before,

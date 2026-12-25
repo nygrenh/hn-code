@@ -10,9 +10,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::bootstrap::{Hello, Reject, Welcome};
 use crate::kind::Direction;
 use crate::msg::{
-    approval::*, blob::*, catalog::*, connection::*, delta::*, environment::*, error::*, models::*,
-    pairing::*, plan::*, profile::*, push::*, queue::*, scratch::*, script::*, subscribe::*,
-    usage::*, work::*,
+    approval::*, blob::*, catalog::*, choice::*, connection::*, delta::*, environment::*, error::*,
+    models::*, pairing::*, plan::*, profile::*, push::*, queue::*, scratch::*, script::*,
+    subscribe::*, usage::*, work::*,
 };
 
 /// A DTO that is the body of exactly one kind.
@@ -167,6 +167,8 @@ body_enum!(
         ReadScripts,
         ReadOpenScript,
         RespondPlan,
+        RespondSummaryChoice,
+        ReadSummaryChoice,
         SubscribeSessionList,
         SubscribeSession,
         SubscribeQueue,
@@ -227,6 +229,8 @@ body_enum!(
         ScriptsPage,
         OpenScriptPage,
         PlanResponded,
+        SummaryChoiceResponded,
+        SummaryChoiceInfo,
         Subscribed,
         Unsubscribed,
         SessionEvents,

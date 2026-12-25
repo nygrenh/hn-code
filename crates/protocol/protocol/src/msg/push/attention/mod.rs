@@ -2,9 +2,10 @@
 //! per session; a resolution is a transition carrying `resolved`.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, SummaryChoiceId, TurnId};
 use serde::{Deserialize, Serialize};
 
+use crate::msg::profile::MAX_MODEL;
 use crate::msg::subscribe::AttentionCursor;
 use crate::types::{
     ApprovalState, Effects, FailureClass, MAX_NAME, MAX_PUSH_ENTRIES, MAX_TITLE, OpenEnum, Page,
@@ -14,7 +15,7 @@ use crate::validate::{BoundReason, bound, list, text};
 
 const MAX_ATTENTION_PREVIEW: usize = 512;
 
-/// Typed `AttentionEntryW.state` (`OpenEnum` tags 0-5).
+/// Typed `AttentionEntryW.state` (`OpenEnum` tags 0-6).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AttentionState {
     /// Nothing needs attention (tag 0).
@@ -58,6 +59,15 @@ pub enum AttentionState {
         /// Its title, 1..200 bytes.
         title: String,
     },
+    /// A summary waits until somebody chooses the model that writes it (tag 6).
+    AwaitingChoice {
+        /// The question.
+        choice_id: SummaryChoiceId,
+        /// The model that read the conversation last, 1..128 bytes.
+        old_model: String,
+        /// The model it does not fit, 1..128 bytes.
+        new_model: String,
+    },
 }
 
 impl AttentionState {
@@ -83,6 +93,11 @@ impl AttentionState {
                 turn_id,
                 title,
             } => OpenEnum::pack(5, &(plan_id, turn_id, title)),
+            Self::AwaitingChoice {
+                choice_id,
+                old_model,
+                new_model,
+            } => OpenEnum::pack(6, &(choice_id, old_model, new_model)),
         }
     }
 
@@ -125,6 +140,14 @@ impl AttentionState {
                     title,
                 }
             }
+            6 => {
+                let (choice_id, old_model, new_model) = open.unpack()?;
+                Self::AwaitingChoice {
+                    choice_id,
+                    old_model,
+                    new_model,
+                }
+            }
             _ => return Ok(None),
         }))
     }
@@ -146,6 +169,14 @@ impl Validate for AttentionState {
                 text("state.args_preview", args_preview, 0, MAX_ATTENTION_PREVIEW)
             }
             Self::PlanReady { title, .. } => text("state.title", title, 1, MAX_TITLE),
+            Self::AwaitingChoice {
+                old_model,
+                new_model,
+                ..
+            } => {
+                text("state.old_model", old_model, 1, MAX_MODEL)?;
+                text("state.new_model", new_model, 1, MAX_MODEL)
+            }
             Self::None
             | Self::TurnFinished { .. }
             | Self::TurnFailed { .. }

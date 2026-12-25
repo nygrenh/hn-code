@@ -16,6 +16,7 @@ mod approvals;
 mod blobs;
 mod calls;
 mod children;
+mod choices;
 mod completion;
 mod context_start;
 mod context_walk;

@@ -80,6 +80,7 @@ impl Error {
                 Conflict,
                 crate::approval::plan_refusal_text(*refusal, own, &[])
             ),
+            IntentFailure::ChoiceClosed(_) => cli_err!(Conflict, message),
             IntentFailure::Conflict(failure) => {
                 let hint = match failure.detail {
                     RpcFailureDetail::Precondition(PreconditionView::Revision(current)) => {
@@ -107,6 +108,7 @@ impl Error {
                         | PreconditionView::InUse(_)
                         | PreconditionView::ApprovalResolved { .. }
                         | PreconditionView::PlanRefused(_)
+                        | PreconditionView::ChoiceClosed(_)
                         | PreconditionView::ItemState(_)
                         | PreconditionView::UploadOffset(_)
                         | PreconditionView::UploadIncomplete
@@ -215,6 +217,7 @@ fn revision_hint(current: u32, change: Option<MutationKind>) -> String {
             | MutationKind::SetProfileSecret
             | MutationKind::RespondApproval
             | MutationKind::RespondPlan
+            | MutationKind::RespondSummaryChoice
             | MutationKind::Execute
             | MutationKind::CreateInvite
             | MutationKind::RevokeInvite

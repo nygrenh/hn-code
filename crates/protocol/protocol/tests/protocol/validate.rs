@@ -1046,6 +1046,66 @@ fn a_ready_plan_needs_a_title() {
 }
 
 #[test]
+fn a_question_names_models_that_fit() {
+    let entry = |old: String, new: String| AttentionEntryW {
+        state: AttentionState::AwaitingChoice {
+            choice_id: SummaryChoiceId::from_bytes(K),
+            old_model: old,
+            new_model: new,
+        }
+        .to_open()
+        .expect("encode"),
+        ..attention()
+    };
+    rejects(&entry(String::new(), s(1)), "state.old_model", TooShort);
+    rejects(&entry(s(1), s(129)), "state.new_model", TooLong);
+    let info = server_bodies().into_iter().find_map(|body| match body {
+        ServerBody::SummaryChoiceInfo(info) => Some(info),
+        _ => None,
+    });
+    let info = info.expect("sample");
+    let model = |model| ChoiceModelW {
+        model,
+        ..info.new.clone()
+    };
+    let old = SummaryChoiceInfo {
+        old: model(s(129)),
+        ..info.clone()
+    };
+    rejects(&old, "model", TooLong);
+    let gone = SummaryChoiceInfo {
+        state: SummaryChoiceStateW::Open {
+            old: WriterOutlookW::Unusable {
+                reason: ModelUnusableCode::OTHER_MODEL,
+                model: Some(String::new()),
+            },
+            new: WriterOutlookW::TooLong {
+                server: ServerAddress::of_url("http://localhost:1").expect("address"),
+            },
+        },
+        ..info.clone()
+    };
+    rejects(&gone, "outlook.model", TooShort);
+}
+
+#[test]
+fn a_waiting_session_names_its_question() {
+    let push = SessionStatusPush {
+        status: SessionStatus::AWAITING_CHOICE,
+        pending_approvals: 0,
+        oldest_approval: None,
+        waiting_plan: None,
+        open_choice: None,
+        flags: SessionFlags {
+            archived: Archived::No,
+            unavailable: Availability::Ok,
+        },
+        head_seq: 1,
+    };
+    rejects(&push, "open_choice", OutOfRange);
+}
+
+#[test]
 fn a_session_detail_bounds_the_path_of_its_scratch_folder() {
     let whole = server_bodies()
         .into_iter()

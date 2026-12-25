@@ -264,6 +264,33 @@ fn every_plan_refusal_names_the_state_the_client_has_to_show() {
 }
 
 #[test]
+fn a_closed_question_names_its_end() {
+    use session_runtime::re_exports::{ChoiceEnd, SummaryWriter, WithdrawnReason};
+    let device = id_base::DeviceId::from_bytes([7; 32]);
+    let cases = [
+        (
+            ChoiceEnd::Answered(SummaryWriter::New),
+            PreconditionCurrent::SummaryChoiceAnswered {
+                writer: protocol::SummaryWriterCode::NEW,
+                by: WireActor::Device(device),
+            },
+        ),
+        (
+            ChoiceEnd::Withdrawn(WithdrawnReason::FitsNow),
+            PreconditionCurrent::SummaryChoiceWithdrawn(protocol::WithdrawnReasonCode::FITS_NOW),
+        ),
+    ];
+    for (end, current) in cases {
+        let by = work_queue::Actor::Device(device);
+        let closed = session(Session::SummaryChoiceClosed { end, by });
+        let (code, detail) = map(closed, Kind::RESPOND_SUMMARY_CHOICE);
+        assert_eq!(code, ErrorCode::PRECONDITION_FAILED);
+        let current = current.to_open().unwrap();
+        assert_eq!(detail, Some(ErrorDetail::PreconditionFailed { current }));
+    }
+}
+
+#[test]
 fn queue_resource_limit_uses_configured_runtime_capacity() {
     let error = master_runtime::Error::new(
         session(Session::Queue {

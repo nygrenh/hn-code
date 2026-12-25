@@ -22,6 +22,7 @@ fn target_master(target: Target) -> MasterId {
         Target::Queue(id) => id.master(),
         Target::Approval(id) => id.master(),
         Target::Plan(id) => id.master(),
+        Target::SummaryChoice(id) => id.master(),
         Target::Profile(id) => id.master(),
         Target::Project(id) => id.master(),
         Target::Device(id) => id.master(),

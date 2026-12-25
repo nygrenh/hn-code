@@ -1,0 +1,24 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT choice_id FROM summary_choices WHERE state = 'pending'",
+  "describe": {
+    "columns": [
+      {
+        "name": "choice_id",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "summary_choices",
+            "name": "choice_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [false]
+  },
+  "hash": "3983795eb332fce249e1abda4f5de9bb3609fe1f54abc2d42fb6176d4907468a"
+}

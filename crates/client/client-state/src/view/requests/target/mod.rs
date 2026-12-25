@@ -3,6 +3,7 @@ use crate::prelude::*;
 
 use id_base::{
     ApprovalId, DeviceId, InviteId, ItemId, MasterId, PlanId, ProfileId, ProjectId, SessionId,
+    SummaryChoiceId,
 };
 
 use crate::view::{Mutation, StopRequest};
@@ -18,6 +19,8 @@ pub enum Target {
     Approval(Q<ApprovalId>),
     /// A plan.
     Plan(Q<PlanId>),
+    /// A question which model writes a summary.
+    SummaryChoice(Q<SummaryChoiceId>),
     /// An existing model profile.
     Profile(Q<ProfileId>),
     /// A project or its session collection.
@@ -69,6 +72,9 @@ impl Target {
             Mutation::RespondPlan { session, plan, .. } => {
                 Self::Plan(Q::new(session.master(), *plan))
             }
+            Mutation::RespondSummaryChoice {
+                session, choice, ..
+            } => Self::SummaryChoice(Q::new(session.master(), *choice)),
             Mutation::RenameSession { session, .. }
             | Mutation::ArchiveSession { session }
             | Mutation::UnarchiveSession { session }

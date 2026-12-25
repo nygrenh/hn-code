@@ -3,17 +3,17 @@ use crate::prelude::*;
 
 use event_log::ChainHead;
 use event_records::{Criticality, EncodedRecord, EventRecord, EventSeq, KindClass, Usage};
-use id_base::{BlockId, RuleId, SummaryId, TurnId};
+use id_base::{BlockId, RuleId, SummaryChoiceId, SummaryId, TurnId};
 use time_base::Timestamp;
 use work_queue::{Actor, ApprovalTimeout, Effects, FailureClass, Mode, Title};
 
 use crate::{
-    AllowRuleRecord, ApprovalRecord, ApprovalResolved, BlockRecord, BlockState, ContextRootRecord,
-    ContextStart, MessageRecord, ModelCallCompleted, ModelCallRecord, PlanDecisionRecord,
-    PlanRecord, SessionCreated, SessionKey, SessionState, SummaryEnd, SummaryRecord, TitleSource,
-    ToolCallCompleted, ToolCallRecord, TurnEnd, TurnFinished, TurnRecord, TurnState,
-    WorkspaceActionFinished, WorkspaceActionRecord, convert::actor_from_record, failure::violated,
-    state::turn_end_state,
+    AllowRuleRecord, ApprovalRecord, ApprovalResolved, BlockRecord, BlockState, ChoiceResolution,
+    ContextRootRecord, ContextStart, MessageRecord, ModelCallCompleted, ModelCallRecord,
+    PlanDecisionRecord, PlanRecord, SessionCreated, SessionKey, SessionState, SummaryChoiceRecord,
+    SummaryEnd, SummaryRecord, TitleSource, ToolCallCompleted, ToolCallRecord, TurnEnd,
+    TurnFinished, TurnRecord, TurnState, WorkspaceActionFinished, WorkspaceActionRecord,
+    convert::actor_from_record, failure::violated, state::turn_end_state,
 };
 
 mod changes;
@@ -88,6 +88,15 @@ pub enum ProjectionChange {
         end: Box<SummaryEnd>,
         /// The event.
         ended_seq: EventSeq,
+    },
+    /// Inserts `summary_choices` as pending.
+    SummaryChoiceInserted(Box<SummaryChoiceRecord>),
+    /// Ends the pending `summary_choices` row.
+    SummaryChoiceEnded {
+        /// The question.
+        choice_id: SummaryChoiceId,
+        /// How it ended.
+        resolution: ChoiceResolution,
     },
     /// Inserts `context_roots` and `context_root_messages`.
     ContextRootInserted(Box<ContextRootRecord>),

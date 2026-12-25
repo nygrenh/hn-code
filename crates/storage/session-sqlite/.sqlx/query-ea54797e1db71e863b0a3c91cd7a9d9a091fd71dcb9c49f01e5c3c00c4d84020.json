@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE summary_choices SET item_id = (SELECT item_id FROM turns)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "ea54797e1db71e863b0a3c91cd7a9d9a091fd71dcb9c49f01e5c3c00c4d84020"
+}

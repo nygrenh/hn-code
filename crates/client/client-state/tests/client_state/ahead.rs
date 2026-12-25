@@ -215,6 +215,7 @@ fn status(pending: u32, oldest: Option<ApprovalId>, head_seq: u64) -> ServerBody
         pending_approvals: pending,
         oldest_approval: oldest,
         waiting_plan: None,
+        open_choice: None,
         flags: SessionFlags {
             archived: protocol::Archived::No,
             unavailable: protocol::Availability::Ok,

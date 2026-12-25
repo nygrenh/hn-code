@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO summary_choices\n           (choice_id, item_id, leaf_turn_id, base_root_id, old_profile_id, old_provider_kind,\n            old_model, new_profile_id, new_provider_kind, new_model, conversation_tokens,\n            limit_tokens, evidence, state, asked_seq)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'pending', ?14)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 14
+    },
+    "nullable": []
+  },
+  "hash": "10920e4d24bfacf080bf442cbcd8935f304dc82d16d27f0b09c95563358ff5ed"
+}

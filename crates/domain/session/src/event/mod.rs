@@ -6,6 +6,7 @@ use id_base::{ItemId, TurnId};
 
 use crate::PlanDecision;
 
+pub use choice::{SummaryChoiceAsked, SummaryChoiceResolved};
 pub use context::{ContextRootCreated, ContextRootSelected, SummaryRun};
 pub use control::{Recovered, StopApplied, StopRequested};
 pub use plan::{PlanDecided, PlanProposed};
@@ -62,6 +63,7 @@ macro_rules! mirror_event {
     };
 }
 
+mod choice;
 mod context;
 mod control;
 mod plan;
@@ -171,6 +173,8 @@ session_events!(
     ContextSummaryFailed,
     ContextRootCreated,
     ContextRootSelected,
+    SummaryChoiceAsked,
+    SummaryChoiceResolved,
     PlanProposed,
     PlanDecided,
 );
@@ -197,6 +201,7 @@ impl SessionEvent {
             Self::ContextSummaryStarted(event) => Some(event.place.turn()),
             Self::ContextRootCreated(event) => Some(event.root.head.place.turn()),
             Self::ContextRootSelected(event) => Some(event.turn_id),
+            Self::SummaryChoiceAsked(event) => Some(event.question.leaf),
             Self::PlanProposed(event) => Some(event.turn_id),
             Self::PlanDecided(event) => Some(event.leaf_turn_id),
             _ => None,
@@ -217,6 +222,7 @@ impl SessionEvent {
             Self::StopApplied(event) => Some(event.item_id),
             Self::ContextSummaryStarted(event) => Some(event.item_id),
             Self::ContextRootSelected(event) => Some(event.item_id),
+            Self::SummaryChoiceAsked(event) => Some(event.item_id),
             Self::PlanDecided(event) => match event.decision {
                 PlanDecision::Accepted { item, .. } => Some(item),
                 PlanDecision::Rejected => None,

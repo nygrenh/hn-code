@@ -111,6 +111,10 @@ impl SessionModel {
             EventBody::ContextRootSelected(body) => {
                 self.context_root_selected(seq, &body, changes)?;
             }
+            EventBody::SummaryChoiceAsked(body) => self.choice_asked(record, *body, changes)?,
+            EventBody::SummaryChoiceResolved(body) => {
+                self.choice_resolved(record, &body, changes)?;
+            }
             // Allow-rule, model-call start, stop and recovery records are audit only.
             _ => {}
         }

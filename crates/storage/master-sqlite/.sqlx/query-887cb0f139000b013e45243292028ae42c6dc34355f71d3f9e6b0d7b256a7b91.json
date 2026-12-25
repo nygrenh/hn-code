@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT session_id AS \"session_id!\", project_id, lifecycle, availability,\n                availability_reason, title, title_source, status, error_reason, mode,\n                default_profile_id, queued_count, pending_approval_id, attention_kind,\n                attention_turn_id, attention_at, attention_seq, attention_approval_id,\n                attention_plan_id, attention_detail, last_resolved_approval_id, last_resolved_outcome,\n                last_resolved_by, last_resolved_plan_id, pending_approvals, last_activity_at, indexed_through_seq,\n                summary_version, open_epoch, created_by_kind, created_by_device, created_at,\n                archived_at, archived_by_kind, archived_by_device, delete_requested_at,\n                deleted_by_kind, deleted_by_device, change_seq\n               FROM sessions WHERE lifecycle IN ('active', 'archived')\n                AND (?1 IS NULL OR project_id = ?1)\n                AND (?2 OR lifecycle = 'active')\n                AND title_fold LIKE ?3 ESCAPE '\\'\n             ORDER BY last_activity_at DESC, session_id LIMIT ?4",
+  "query": "SELECT session_id AS \"session_id!\", project_id, lifecycle, availability,\n                availability_reason, title, title_source, status, error_reason, mode,\n                default_profile_id, queued_count, pending_approval_id, attention_kind,\n                attention_turn_id, attention_at, attention_seq, attention_approval_id,\n                attention_choice_id, attention_plan_id, attention_detail, last_resolved_approval_id,\n                last_resolved_outcome, last_resolved_by, last_resolved_choice_id, last_resolved_plan_id,\n                pending_approvals, pending_choice_id, last_activity_at, indexed_through_seq,\n                summary_version, open_epoch, created_by_kind, created_by_device, created_at,\n                archived_at, archived_by_kind, archived_by_device, delete_requested_at,\n                deleted_by_kind, deleted_by_device, change_seq\n               FROM sessions WHERE attention_kind <> 'none' AND attention_seq > ?1\n                AND lifecycle IN ('active', 'archived')\n             ORDER BY attention_seq LIMIT ?2",
   "describe": {
     "columns": [
       {
@@ -202,8 +202,19 @@
         }
       },
       {
-        "name": "attention_plan_id",
+        "name": "attention_choice_id",
         "ordinal": 18,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "attention_choice_id"
+          }
+        }
+      },
+      {
+        "name": "attention_plan_id",
+        "ordinal": 19,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -214,7 +225,7 @@
       },
       {
         "name": "attention_detail",
-        "ordinal": 19,
+        "ordinal": 20,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -225,7 +236,7 @@
       },
       {
         "name": "last_resolved_approval_id",
-        "ordinal": 20,
+        "ordinal": 21,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -236,7 +247,7 @@
       },
       {
         "name": "last_resolved_outcome",
-        "ordinal": 21,
+        "ordinal": 22,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -247,7 +258,7 @@
       },
       {
         "name": "last_resolved_by",
-        "ordinal": 22,
+        "ordinal": 23,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -257,8 +268,19 @@
         }
       },
       {
+        "name": "last_resolved_choice_id",
+        "ordinal": 24,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "last_resolved_choice_id"
+          }
+        }
+      },
+      {
         "name": "last_resolved_plan_id",
-        "ordinal": 23,
+        "ordinal": 25,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -269,7 +291,7 @@
       },
       {
         "name": "pending_approvals",
-        "ordinal": 24,
+        "ordinal": 26,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -279,8 +301,19 @@
         }
       },
       {
+        "name": "pending_choice_id",
+        "ordinal": 27,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "pending_choice_id"
+          }
+        }
+      },
+      {
         "name": "last_activity_at",
-        "ordinal": 25,
+        "ordinal": 28,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -291,7 +324,7 @@
       },
       {
         "name": "indexed_through_seq",
-        "ordinal": 26,
+        "ordinal": 29,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -302,7 +335,7 @@
       },
       {
         "name": "summary_version",
-        "ordinal": 27,
+        "ordinal": 30,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -313,7 +346,7 @@
       },
       {
         "name": "open_epoch",
-        "ordinal": 28,
+        "ordinal": 31,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -324,7 +357,7 @@
       },
       {
         "name": "created_by_kind",
-        "ordinal": 29,
+        "ordinal": 32,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -335,7 +368,7 @@
       },
       {
         "name": "created_by_device",
-        "ordinal": 30,
+        "ordinal": 33,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -346,7 +379,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 31,
+        "ordinal": 34,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -357,7 +390,7 @@
       },
       {
         "name": "archived_at",
-        "ordinal": 32,
+        "ordinal": 35,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -368,7 +401,7 @@
       },
       {
         "name": "archived_by_kind",
-        "ordinal": 33,
+        "ordinal": 36,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -379,7 +412,7 @@
       },
       {
         "name": "archived_by_device",
-        "ordinal": 34,
+        "ordinal": 37,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -390,7 +423,7 @@
       },
       {
         "name": "delete_requested_at",
-        "ordinal": 35,
+        "ordinal": 38,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -401,7 +434,7 @@
       },
       {
         "name": "deleted_by_kind",
-        "ordinal": 36,
+        "ordinal": 39,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -412,7 +445,7 @@
       },
       {
         "name": "deleted_by_device",
-        "ordinal": 37,
+        "ordinal": 40,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -423,7 +456,7 @@
       },
       {
         "name": "change_seq",
-        "ordinal": 38,
+        "ordinal": 41,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -434,7 +467,7 @@
       }
     ],
     "parameters": {
-      "Right": 4
+      "Right": 2
     },
     "nullable": [
       false,
@@ -461,7 +494,10 @@
       true,
       true,
       true,
+      true,
+      true,
       false,
+      true,
       false,
       false,
       false,
@@ -478,5 +514,5 @@
       false
     ]
   },
-  "hash": "647b131be690dc13a673edf9dce5cb7af901340b9b668dd8fa0f53a7bea43f94"
+  "hash": "887cb0f139000b013e45243292028ae42c6dc34355f71d3f9e6b0d7b256a7b91"
 }

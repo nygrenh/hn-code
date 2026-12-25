@@ -233,6 +233,7 @@ pub(super) fn work_body(
         | Mutation::SetProfileSecret { .. }
         | Mutation::RespondApproval { .. }
         | Mutation::RespondPlan { .. }
+        | Mutation::RespondSummaryChoice { .. }
         | Mutation::CreateInvite { .. }
         | Mutation::RevokeInvite { .. }
         | Mutation::RenameDevice { .. }

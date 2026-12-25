@@ -12,12 +12,14 @@ use crate::{
     convert::queue_error, derive_status,
 };
 
+pub use choice::ChoiceNeed;
 pub use claim::{MessageSource, ModelChoice, TurnClaim, TurnPlacement};
 pub use complete::{Completion, CompletionPath, OpenBlockEnd, StopOrigin};
 pub use recover::{RecoveryInput, SpoolOwner, SpooledOutput};
 pub use summary::{FailedSummary, SummaryClaim, WrittenSummary};
 pub use workspace::WorkspaceEnd;
 
+mod choice;
 mod claim;
 mod complete;
 mod control;
@@ -198,7 +200,9 @@ impl Session {
             .state
             .running()
             .and_then(|running| running.pending_approval());
-        let inputs = StatusInputs::from_queue(&self.queue, pending_approval.is_some(), self.mark);
+        let pending_choice = self.state.choices().pending().map(|open| open.choice_id);
+        let inputs =
+            StatusInputs::from_queue(&self.queue, pending_approval, pending_choice, self.mark);
         let queued = self
             .queue
             .items()
@@ -224,6 +228,7 @@ impl Session {
             pending_approval_count: self.state.running().map_or(0, |run| {
                 u32::try_from(run.pending_approval_count()).unwrap_or(u32::MAX)
             }),
+            pending_choice,
         };
         if previous.is_some_and(|previous| *previous != summary) {
             summary.summary_version = summary.summary_version.saturating_add(1);

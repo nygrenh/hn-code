@@ -173,7 +173,9 @@ impl App {
         {
             let limited = !matches!(
                 note.kind,
-                NotifyKind::AwaitingApproval { .. } | NotifyKind::PlanReady { .. }
+                NotifyKind::AwaitingApproval { .. }
+                    | NotifyKind::AwaitingChoice { .. }
+                    | NotifyKind::PlanReady { .. }
             );
             let alert = desktop::Alert {
                 session: note.session,

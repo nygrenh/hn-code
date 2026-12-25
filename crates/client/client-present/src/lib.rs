@@ -13,6 +13,7 @@ pub use chat::{
     row_line, session_model, thinking, tool_change, tool_kind, tool_line, tool_request,
     tool_result, tool_subject, tool_verb, turn_changes, working,
 };
+pub use choice::{choice_closed, choice_reason, choice_waiting};
 pub use close::{CloseLead, UNSAVED_ROW, Unsaved, unsaved_changes};
 pub use context::{
     UsageDetail, UsageSummary, context_advice, context_bar, context_details, context_left_out,
@@ -95,6 +96,7 @@ pub use wording::{Case, NextStep, Wording};
 
 mod change;
 mod chat;
+mod choice;
 mod close;
 mod context;
 mod ending;

@@ -1,7 +1,7 @@
 //! Conversions between the closed work-queue codes and the open stored codes.
 use crate::prelude::*;
 
-use crate::{AutoHold, SummaryMethod};
+use crate::{AutoHold, ChoiceEvidence, SummaryMethod, WithdrawnReason};
 use event_records as records;
 use work_queue::{
     Actor, Effect, Effects, FailureClass, InterruptReason, Mode, PlanStart, StateKind,
@@ -33,6 +33,12 @@ closed_code!(hold_to_record, hold_from_record, AutoHold, "auto_hold" { None, Unt
 closed_code!(start_to_record, start_from_record, PlanStart, "start" { Continue, Fresh });
 closed_code!(method_to_record, method_from_record, SummaryMethod, "summary_method" {
     Whole, ToAnchor, Transcript,
+});
+closed_code!(evidence_to_record, evidence_from_record, ChoiceEvidence, "evidence" {
+    Estimated, Refused,
+});
+closed_code!(withdrawn_to_record, withdrawn_from_record, WithdrawnReason, "withdrawn_reason" {
+    MessageGone, ModelChanged, ConversationChanged, FitsNow,
 });
 closed_code!(effect_to_record, effect_from_record, Effect, "effect" {
     ReadWorkspace, WriteWorkspace, RunProcess, Network, External, Delegates,

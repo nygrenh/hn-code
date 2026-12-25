@@ -412,6 +412,18 @@ pub fn client_bodies() -> Vec<ClientBody> {
             idempotency_key: key(),
         }
         .into(),
+        RespondSummaryChoice {
+            session_id: sid(),
+            choice_id: SummaryChoiceId::from_bytes(ID),
+            writer: SummaryWriterCode::new(u16::MAX),
+            idempotency_key: key(),
+        }
+        .into(),
+        ReadSummaryChoice {
+            session_id: sid(),
+            choice_id: SummaryChoiceId::from_bytes(ID),
+        }
+        .into(),
         ListApprovals {
             session_id: Some(sid()),
             state: ApprovalFilter::Recent,

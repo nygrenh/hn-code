@@ -2,9 +2,9 @@
 use catalog::{
     Actor, ApprovalOutcome, AttentionChange, AttentionDetail, AttentionEntry, AttentionState,
     CatalogEntity, ErrorKind, FeedCursor, FeedRead, IndexUpdate, IndexUpdateOutcome, MasterStore,
-    ResolvedApproval, SessionStatus,
+    Resolutions, ResolvedApproval, SessionStatus,
 };
-use id_base::{ApprovalId, TurnId};
+use id_base::{ApprovalId, SummaryChoiceId, TurnId};
 
 use crate::support::{Fixture, at, kind_of, limit, session_id, summary};
 
@@ -28,8 +28,7 @@ fn awaiting(version: i64) -> IndexUpdate {
             at: at(100),
             detail: Some(AttentionDetail::try_from(vec![1, 2, 3]).expect("detail")),
         },
-        None,
-        None,
+        Resolutions::default(),
     )
     .expect("update")
 }
@@ -55,12 +54,14 @@ fn resolved_to_none(version: i64, by: Actor) -> IndexUpdate {
             at: at(200),
             detail: None,
         },
-        Some(ResolvedApproval {
-            approval_id: approval(),
-            outcome: ApprovalOutcome::Approved,
-            by,
-        }),
-        None,
+        Resolutions {
+            approval: Some(ResolvedApproval {
+                approval_id: approval(),
+                outcome: ApprovalOutcome::Approved,
+                by,
+            }),
+            ..Resolutions::default()
+        },
     )
     .expect("update")
 }
@@ -191,8 +192,7 @@ async fn terminal_states_replace_attention_and_keep_the_last_resolution() {
                 at: at(300),
                 detail: None,
             },
-            None,
-            None,
+            Resolutions::default(),
         )
         .expect("update");
         fixture
@@ -224,8 +224,7 @@ async fn keep_leaves_attention_and_its_seq_alone() {
             SessionStatus::AwaitingApproval(approval(), std::num::NonZeroU32::MIN),
         ),
         AttentionChange::Keep,
-        None,
-        None,
+        Resolutions::default(),
     )
     .expect("update");
     fixture.store.apply_index_update(keep).await.expect("apply");
@@ -263,8 +262,7 @@ async fn list_attention_pages_by_seq() {
                 at: at(1),
                 detail: None,
             },
-            None,
-            None,
+            Resolutions::default(),
         )
         .expect("update");
         fixture
@@ -332,4 +330,40 @@ async fn awaiting_attention_without_its_approval_id_is_corrupt() {
             detail: "attention_approval_id"
         }
     );
+}
+
+#[tokio::test]
+async fn a_choice_is_stored_with_its_status_attention_and_end() {
+    let fixture = setup().await;
+    let choice_id = SummaryChoiceId::from_bytes([8; 16]);
+    let nothing = Resolutions::default();
+    let ended = Resolutions {
+        choice: Some(choice_id),
+        ..nothing
+    };
+    let waits = AttentionState::AwaitingChoice { choice_id };
+    let cases = [
+        (2, SessionStatus::AwaitingChoice(choice_id), waits, nothing),
+        (3, SessionStatus::Queued, AttentionState::None, ended),
+    ];
+    for (version, status, state, resolved) in cases {
+        let change = AttentionChange::Set {
+            state,
+            at: at(300),
+            detail: None,
+        };
+        let summary = summary(5, version, status);
+        let update = IndexUpdate::new(session_id(5), summary, change, resolved).expect("update");
+        fixture
+            .store
+            .apply_index_update(update)
+            .await
+            .expect("apply");
+        let stored = fixture.store.get_session(session_id(5)).await.expect("get");
+        let parts = stored.parts();
+        assert_eq!(parts.summary.status, status);
+        assert_eq!(parts.last_resolved_choice, resolved.choice);
+        let entries = feed(&fixture, FeedCursor::MIN).await;
+        assert_eq!(entries.last().expect("entry").record.state, state);
+    }
 }

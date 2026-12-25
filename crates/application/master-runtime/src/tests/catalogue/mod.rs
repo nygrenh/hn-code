@@ -120,7 +120,7 @@ pub(super) fn catalogue(models: &[(&str, bool)]) -> ModelCatalog {
     ModelCatalog::try_new(models, 0).expect("catalogue")
 }
 
-fn descriptor(id: &str, tools: bool) -> ModelDescriptor {
+pub(super) fn descriptor(id: &str, tools: bool) -> ModelDescriptor {
     let supported = if tools {
         SupportedParams::from(ModelParam::Tools).with(ModelParam::Temperature)
     } else {

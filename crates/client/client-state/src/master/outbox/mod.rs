@@ -292,6 +292,9 @@ impl MasterState {
                     RpcFailureDetail::Precondition(PreconditionView::PlanRefused(refusal)) => {
                         IntentFailure::PlanRefused(refusal)
                     }
+                    RpcFailureDetail::Precondition(PreconditionView::ChoiceClosed(end)) => {
+                        IntentFailure::ChoiceClosed(end)
+                    }
                     RpcFailureDetail::None
                     | RpcFailureDetail::Field(_)
                     | RpcFailureDetail::Folder(_)
@@ -381,6 +384,7 @@ impl MasterState {
                         ..
                     })
                     | RpcFailureDetail::Precondition(PreconditionView::PlanRefused(_))
+                    | RpcFailureDetail::Precondition(PreconditionView::ChoiceClosed(_))
                     | RpcFailureDetail::Precondition(PreconditionView::ItemState(_))
                     | RpcFailureDetail::Precondition(PreconditionView::LaneMismatch)
                     | RpcFailureDetail::Precondition(PreconditionView::ActiveSessions(_))
@@ -565,6 +569,7 @@ const fn conflict_revision(failure: &RpcFailure) -> Option<u32> {
         | RpcFailureDetail::Precondition(PreconditionView::InUse(_))
         | RpcFailureDetail::Precondition(PreconditionView::ApprovalResolved { .. })
         | RpcFailureDetail::Precondition(PreconditionView::PlanRefused(_))
+        | RpcFailureDetail::Precondition(PreconditionView::ChoiceClosed(_))
         | RpcFailureDetail::Precondition(PreconditionView::ItemState(_))
         | RpcFailureDetail::Precondition(PreconditionView::UploadOffset(_))
         | RpcFailureDetail::Precondition(PreconditionView::UploadIncomplete)

@@ -140,6 +140,7 @@ impl Script {
             pending_approvals: 0,
             oldest_approval: None,
             waiting_plan: waiting.map(plan),
+            open_choice: None,
             flags: SessionFlags {
                 archived: Archived::No,
                 unavailable: Availability::Ok,

@@ -130,7 +130,7 @@ async fn another_profile_or_a_changed_one_is_measured_again() {
     usage_where(&mut watcher, |usage| usage.profile_id == other).await;
 
     let before = harness.models.resolved.load(Ordering::SeqCst);
-    handle.refresh_context_usage().expect("asked");
+    handle.profiles_changed().expect("asked");
     let deadline = tokio::time::Instant::now() + WAIT;
     while harness.models.resolved.load(Ordering::SeqCst) == before {
         assert!(tokio::time::Instant::now() < deadline, "not measured again");
@@ -144,7 +144,7 @@ async fn nothing_is_measured_without_a_subscriber() {
     let (handle, _exit) = harness.start().await;
     let item = enqueue(&handle, "a").await;
     harness.wait_item(item, ItemState::is_terminal).await;
-    handle.refresh_context_usage().expect("asked");
+    handle.profiles_changed().expect("asked");
     // The actor answered after the refresh, so it has handled it.
     handle.open_script().await.expect("alive");
     sleep(Duration::from_millis(60)).await;

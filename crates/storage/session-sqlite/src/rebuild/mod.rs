@@ -189,8 +189,13 @@ async fn rebuilt_summary(
     let pending = state
         .running()
         .and_then(|running| running.pending_approval());
-    let status: SessionStatus =
-        derive_status(StatusInputs::from_queue(&queue, pending.is_some(), mark));
+    let pending_choice = state.choices().pending().map(|open| open.choice_id);
+    let status: SessionStatus = derive_status(StatusInputs::from_queue(
+        &queue,
+        pending,
+        pending_choice,
+        mark,
+    ));
     let policy = state.policy();
     let queued = queue
         .items()
@@ -213,5 +218,6 @@ async fn rebuilt_summary(
         pending_approval_count: state.running().map_or(0, |running| {
             u32::try_from(running.pending_approvals().count()).unwrap_or(u32::MAX)
         }),
+        pending_choice,
     })
 }

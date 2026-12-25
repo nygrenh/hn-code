@@ -7,7 +7,8 @@ pub use event_records::{
 };
 pub use id_base::{
     ApprovalId, AttemptId, BlockId, DeviceId, IdempotencyKey, InviteId, ItemId, MasterId,
-    MessageId, ProfileId, ProjectId, RuleId, ServerAddress, SessionId, ToolCallId, TurnId,
+    MessageId, ProfileId, ProjectId, RuleId, ServerAddress, SessionId, SummaryChoiceId, ToolCallId,
+    TurnId,
 };
 pub use integrity_base::{EnvironmentIdentity, SourceIdentity};
 pub use protocol::{ClientBody, Corr, Decoded, FrameHeaderParts, StaticPub, WireCodec};

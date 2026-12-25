@@ -9,6 +9,7 @@ pub(crate) use approval::{
     list_approvals, read_active_approvals, seen_approval_ids, select_approval,
 };
 pub(crate) use block::read_blocks;
+pub(crate) use choice::read_choices;
 pub(crate) use context_root::{read_root_heads, read_root_view};
 pub(crate) use message::{read_message_places, read_messages, select_user_message};
 pub(crate) use model_call::read_model_calls;
@@ -22,6 +23,7 @@ pub(crate) use workspace::read_open_actions;
 
 mod approval;
 mod block;
+mod choice;
 mod context_root;
 mod message;
 mod model_call;
@@ -62,6 +64,11 @@ pub(crate) async fn apply_change(conn: &mut SqliteConnection, change: &Change) -
             end,
             ended_seq,
         } => summary::end(conn, *summary_id, end, *ended_seq).await,
+        Change::SummaryChoiceInserted(record) => choice::insert(conn, record).await,
+        Change::SummaryChoiceEnded {
+            choice_id,
+            resolution,
+        } => choice::end(conn, *choice_id, *resolution).await,
         Change::ContextRootInserted(record) => context_root::insert(conn, record).await,
         Change::PlanInserted(plan) => plan::insert(conn, plan).await,
         Change::PlanDecisionInserted(record) => plan::insert_decision(conn, record).await,

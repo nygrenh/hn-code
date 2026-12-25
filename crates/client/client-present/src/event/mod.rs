@@ -16,6 +16,9 @@ pub fn notification(notification: &Notification) -> Wording {
             };
             Wording::label("Waiting for approval").with_detail(detail)
         }
+        NotifyKind::AwaitingChoice { new_model, .. } => {
+            Wording::label(crate::choice_waiting()).with_detail(crate::choice_reason(new_model))
+        }
         NotifyKind::PlanReady { title, .. } => {
             Wording::label(crate::plan_ready()).with_detail(title.clone())
         }

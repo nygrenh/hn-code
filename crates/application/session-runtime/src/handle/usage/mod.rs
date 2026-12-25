@@ -34,13 +34,17 @@ impl SessionHandle {
         meter.measure(target).await
     }
 
-    /// Measures again for the subscribers, because the profile itself changed. Without a
-    /// subscriber nothing happens.
+    /// Reads the profiles again: the usage is measured for its subscribers, and an open
+    /// question which model writes a summary is checked, because the model may fit now.
     ///
     /// # Errors
     ///
     /// `Busy` for a full control inbox and `Unavailable` once the actor stopped.
-    pub fn refresh_context_usage(&self) -> Result<(), Error> {
-        send(&self.inner.control, Control::MeasureUsage, Inbox::Control)
+    pub fn profiles_changed(&self) -> Result<(), Error> {
+        send(
+            &self.inner.control,
+            Control::ProfilesChanged,
+            Inbox::Control,
+        )
     }
 }

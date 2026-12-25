@@ -44,6 +44,11 @@ impl SessionActor {
                 let result = self.respond_plan(*request).await;
                 respond(reply, result)
             }
+            Control::RespondSummaryChoice(request, reply) => {
+                let result = self.respond_summary_choice(request).await;
+                respond(reply, result)
+            }
+            Control::ReadSummaryChoice(choice, reply) => respond(reply, self.open_question(choice)),
             Control::ReadApproval(approval, reply) => {
                 let result = self.approval_row(approval).await;
                 respond(reply, result)
@@ -52,7 +57,10 @@ impl SessionActor {
                 let result = self.usage_target();
                 respond(reply, result.map(|target| (self.usage.meter(), target)))
             }
-            Control::MeasureUsage => self.measure_usage(),
+            Control::ProfilesChanged => {
+                self.readmit_turn_lane();
+                self.measure_usage()
+            }
             Control::OpenScript(reply) => respond(reply, Ok(self.open_script())),
             Control::Edit(request, reply) => {
                 let result = self.edit(*request).await;

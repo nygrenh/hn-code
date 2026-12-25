@@ -203,6 +203,10 @@ pub(crate) fn desktop_text(note: &Notification, model: &Model) -> Option<String>
         } else {
             format!("{title}: needs approval for {tool}")
         }),
+        NotifyKind::AwaitingChoice { .. } => Some(format!(
+            "{title}: {}",
+            client_present::Case::Lower.apply(client_present::choice_waiting())
+        )),
         NotifyKind::PlanReady { .. } => Some(format!(
             "{title}: {}",
             client_present::Case::Lower.apply(client_present::plan_ready())

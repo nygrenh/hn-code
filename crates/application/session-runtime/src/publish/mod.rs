@@ -4,9 +4,10 @@ use crate::prelude::*;
 use std::collections::BTreeMap;
 
 use session::{
-    PlanHead, SessionStatus, SessionSummary, TurnEnd,
+    PlanHead, Session, SessionStatus, SessionSummary, SummaryChoiceRecord, TurnEnd,
     re_exports::{
-        ApprovalId, ApprovalOutcome, EventSeq, ItemId, PlanId, SessionId, ToolCallId, TurnId,
+        ApprovalId, ApprovalOutcome, BoundedText, EventSeq, ItemId, PlanId, SessionId,
+        SummaryChoiceId, ToolCallId, TurnId,
     },
 };
 use tokio::sync::{broadcast, watch};
@@ -38,6 +39,8 @@ pub struct StatusView {
     pub pending_approval: Option<ApprovalId>,
     /// The plan on the active branch that waits for an answer.
     pub waiting_plan: Option<PlanId>,
+    /// The open question which model writes a summary.
+    pub pending_choice: Option<SummaryChoiceId>,
 }
 
 /// The last turn that ended, for the attention feed.
@@ -96,6 +99,44 @@ impl From<&PlanHead> for WaitingPlan {
     }
 }
 
+/// The open question which model writes a summary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OpenChoice {
+    /// The question.
+    pub choice_id: SummaryChoiceId,
+    /// The model that read the conversation last.
+    pub old_model: BoundedText<128>,
+    /// The model it does not fit.
+    pub new_model: BoundedText<128>,
+}
+
+impl From<&SummaryChoiceRecord> for OpenChoice {
+    fn from(record: &SummaryChoiceRecord) -> Self {
+        Self {
+            choice_id: record.choice_id,
+            old_model: record.question.old.model.clone(),
+            new_model: record.question.new.model.clone(),
+        }
+    }
+}
+
+/// What waits for a person besides approvals.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Waiting {
+    pub(crate) plan: Option<WaitingPlan>,
+    pub(crate) choice: Option<OpenChoice>,
+}
+
+impl Waiting {
+    pub(crate) fn of(session: &Session) -> Self {
+        let choice = session.state().choices().pending();
+        Self {
+            plan: session.waiting_plan().map(WaitingPlan::from),
+            choice: choice.map(OpenChoice::from),
+        }
+    }
+}
+
 /// A summary refresh for the catalog, sent after each commit that bumped
 /// `summary_version`. Only the newest is kept: updates coalesce.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -112,6 +153,8 @@ pub struct IndexUpdate {
     pub oldest_pending: Option<ApprovalNotice>,
     /// The plan that waits, also while a turn or a queued message still keeps it closed.
     pub waiting_plan: Option<WaitingPlan>,
+    /// The question that waits for an answer.
+    pub open_choice: Option<OpenChoice>,
 }
 
 /// Watches the status. Cheap to clone.
@@ -188,7 +231,7 @@ impl Publisher {
         capacity: usize,
         session_id: SessionId,
         summary: &SessionSummary,
-        waiting_plan: Option<WaitingPlan>,
+        waiting: Waiting,
         queue_head: u64,
     ) -> Self {
         let (notices, _) = broadcast::channel(capacity);
@@ -196,14 +239,15 @@ impl Publisher {
             change_seq: queue_head,
             closed: false,
         });
-        let (status, _) = watch::channel(status_of(summary, waiting_plan.as_ref()));
+        let (status, _) = watch::channel(status_of(summary, waiting.plan.as_ref()));
         let (index, _) = watch::channel(IndexUpdate {
             session_id,
             summary: summary.clone(),
             last_turn: None,
             last_approval: None,
             oldest_pending: None,
-            waiting_plan,
+            waiting_plan: waiting.plan,
+            open_choice: waiting.choice,
         });
         Self {
             notices,
@@ -245,7 +289,7 @@ impl Publisher {
     pub(crate) fn committed(
         &mut self,
         summary: &SessionSummary,
-        waiting_plan: Option<WaitingPlan>,
+        waiting: Waiting,
         turn: Option<TurnEndNotice>,
         approvals: Vec<ApprovalNotice>,
     ) {
@@ -290,7 +334,7 @@ impl Publisher {
             .pending_approval
             .and_then(|id| self.pending.get(&id).cloned());
         self.status.send_if_modified(|current| {
-            let next = status_of(summary, waiting_plan.as_ref());
+            let next = status_of(summary, waiting.plan.as_ref());
             let changed = *current != next;
             *current = next;
             changed
@@ -304,7 +348,8 @@ impl Publisher {
                 current.last_turn = last_turn;
                 current.last_approval = last_approval;
                 current.oldest_pending = oldest_pending;
-                current.waiting_plan = waiting_plan;
+                current.waiting_plan = waiting.plan;
+                current.open_choice = waiting.choice;
             }
             newer || approval_changed
         });
@@ -324,5 +369,6 @@ fn status_of(summary: &SessionSummary, waiting: Option<&WaitingPlan>) -> StatusV
         pending_approval_count: summary.pending_approval_count,
         pending_approval: summary.pending_approval,
         waiting_plan: waiting.map(|plan| plan.plan_id),
+        pending_choice: summary.pending_choice,
     }
 }

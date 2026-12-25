@@ -39,7 +39,7 @@ pub(super) fn long_round(name: &str) -> Vec<Step> {
 }
 
 /// A session of two finished turns; `after` are the rounds that follow.
-async fn talked(after: Vec<Vec<Step>>) -> (Harness, SessionHandle, [TurnId; 2]) {
+pub(super) async fn talked(after: Vec<Vec<Step>>) -> (Harness, SessionHandle, [TurnId; 2]) {
     let mut rounds = vec![long_round("first"), long_round("second")];
     rounds.extend(after);
     let mut harness = Harness::new(rounds, config(|_| {})).await;
@@ -49,7 +49,7 @@ async fn talked(after: Vec<Vec<Step>>) -> (Harness, SessionHandle, [TurnId; 2]) 
     (harness, handle, [first, second])
 }
 
-async fn run(harness: &Harness, handle: &SessionHandle, text: &str) -> TurnId {
+pub(super) async fn run(harness: &Harness, handle: &SessionHandle, text: &str) -> TurnId {
     let item = enqueue(handle, text).await;
     let row = harness.wait_item(item, ItemState::is_terminal).await;
     assert_eq!(row.state(), &ItemState::Succeeded);
@@ -63,13 +63,13 @@ pub(super) async fn summarise(handle: &SessionHandle, focus: Option<&str>) -> It
 }
 
 /// How an item ended.
-async fn ended(harness: &Harness, item: ItemId) -> ItemState {
+pub(super) async fn ended(harness: &Harness, item: ItemId) -> ItemState {
     let row = harness.wait_item(item, ItemState::is_terminal).await;
     row.state().clone()
 }
 
 /// The class and message an item failed with.
-async fn failed(harness: &Harness, item: ItemId) -> (FailureClass, String) {
+pub(super) async fn failed(harness: &Harness, item: ItemId) -> (FailureClass, String) {
     let state = ended(harness, item).await;
     let ItemState::Failed { class, message } = state else {
         panic!("it failed: {state:?}");
@@ -78,7 +78,7 @@ async fn failed(harness: &Harness, item: ItemId) -> (FailureClass, String) {
     (class, message.unwrap_or_default())
 }
 
-fn roots(events: &[SessionEvent]) -> Vec<&ContextRootCreated> {
+pub(super) fn roots(events: &[SessionEvent]) -> Vec<&ContextRootCreated> {
     let roots = events.iter().filter_map(|event| match event {
         SessionEvent::ContextRootCreated(root) => Some(&**root),
         _ => None,
@@ -86,7 +86,7 @@ fn roots(events: &[SessionEvent]) -> Vec<&ContextRootCreated> {
     roots.collect()
 }
 
-fn failures(events: &[SessionEvent]) -> Vec<&ContextSummaryFailed> {
+pub(super) fn failures(events: &[SessionEvent]) -> Vec<&ContextSummaryFailed> {
     let failures = events.iter().filter_map(|event| match event {
         SessionEvent::ContextSummaryFailed(failed) => Some(&**failed),
         _ => None,
@@ -94,13 +94,13 @@ fn failures(events: &[SessionEvent]) -> Vec<&ContextSummaryFailed> {
     failures.collect()
 }
 
-fn starts(events: &[SessionEvent]) -> usize {
+pub(super) fn starts(events: &[SessionEvent]) -> usize {
     let started = |event: &&SessionEvent| matches!(event, SessionEvent::ContextSummaryStarted(_));
     events.iter().filter(started).count()
 }
 
 /// The first message of the newest request.
-fn opening(harness: &Harness) -> String {
+pub(super) fn opening(harness: &Harness) -> String {
     let requests = harness.provider.requests.lock().expect("lock");
     match requests.last().expect("a request").messages().first() {
         Some(ChatMessage::User { text }) => text.clone(),
@@ -230,26 +230,16 @@ async fn nothing_is_paid_for_when_there_is_nothing_to_summarise() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_smaller_model_is_refused_with_both_names_and_the_old_one_is_not() {
-    let (harness, handle, _) = talked(vec![text_round(SUMMARY)]).await;
-    let small = ContextBudget::new(12_000).with_window(3_000, WindowSource::User);
-    *harness.models.switched.lock().expect("lock") = Some(("small", small));
-    let item = summarise(&handle, None).await;
-    let refused =
-        "This conversation does not fit small. Switch back to fake-model to summarise it.";
-    assert_eq!(
-        failed(&harness, item).await,
-        (FailureClass::Rejected, refused.to_owned())
-    );
-    assert_eq!(harness.provider.calls(), 2);
+async fn only_a_switch_to_a_model_it_does_not_fit_needs_a_person() {
     let large = ContextBudget::new(1 << 20);
-    *harness.models.switched.lock().expect("lock") = Some(("other", large));
-    let item = summarise(&handle, None).await;
-    assert_eq!(
-        ended(&harness, item).await,
-        ItemState::Succeeded,
-        "it fits this one"
-    );
+    let small = ContextBudget::new(12_000).with_window(3_000, WindowSource::User);
+    // Another model it fits, and the same model with a smaller window.
+    for (model, budget) in [("other", large), ("fake-model", small)] {
+        let (harness, handle, _) = talked(vec![text_round(SUMMARY); 8]).await;
+        *harness.models.switched.lock().expect("lock") = Some((model, budget));
+        let item = summarise(&handle, None).await;
+        assert_eq!(ended(&harness, item).await, ItemState::Succeeded);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

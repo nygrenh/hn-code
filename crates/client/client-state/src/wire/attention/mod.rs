@@ -45,6 +45,15 @@ pub(crate) fn attention_entry(
             turn: turn_id,
             title,
         },
+        Some(protocol::AttentionState::AwaitingChoice {
+            choice_id,
+            old_model,
+            new_model,
+        }) => AttentionState::AwaitingChoice {
+            choice: choice_id,
+            old_model,
+            new_model,
+        },
         Some(protocol::AttentionState::TurnFinished { turn_id }) => {
             AttentionState::TurnFinished { turn: turn_id }
         }

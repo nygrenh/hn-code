@@ -6,6 +6,7 @@
 use crate::prelude::*;
 
 pub(crate) mod attention;
+pub(crate) mod choice;
 pub(crate) mod environment;
 pub(crate) mod events;
 pub(crate) mod inbound;

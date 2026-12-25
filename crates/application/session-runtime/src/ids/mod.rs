@@ -4,7 +4,8 @@ use crate::prelude::*;
 use session::{
     IdSource,
     re_exports::{
-        ApprovalId, ContextRootId, EventId, ItemId, MessageId, PlanId, RuleId, SummaryId, TurnId,
+        ApprovalId, ContextRootId, EventId, ItemId, MessageId, PlanId, RuleId, SummaryChoiceId,
+        SummaryId, TurnId,
     },
 };
 
@@ -31,6 +32,7 @@ impl IdSource for OsIds {
     mint!(plan_id, PlanId);
     mint!(context_root_id, ContextRootId);
     mint!(summary_id, SummaryId);
+    mint!(summary_choice_id, SummaryChoiceId);
 }
 
 /// Mints a work item id.

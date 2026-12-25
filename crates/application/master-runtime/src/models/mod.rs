@@ -10,12 +10,12 @@ use std::{
 
 use agent::ModelProvider;
 use base::BoxFuture;
-use catalog::{ModelProfile, ProfileParams, Revision, SecretState};
+use catalog::{ModelProfile, ProfileParams, ProviderKind, Revision, SecretState};
 use id_base::ProfileId;
 use key_store::{KeyAlias, ProviderSecret};
 use session::{ModelChoice, re_exports::BoundedText};
 use session_runtime::{
-    ModelResolver, ResolvedModel,
+    ModelResolver, ModelUnusable, NamedModel, ResolvedModel,
     re_exports::{ASSUMED_BYTES_PER_TOKEN, ContextBudget, WindowSource},
 };
 
@@ -138,6 +138,24 @@ impl Resolver {
         }))
     }
 
+    /// Why the profile leads to no provider.
+    async fn unusable(&self, profile: ProfileId) -> Result<ModelUnusable, Error> {
+        let shared = &self.shared;
+        let read = shared.call(shared.store().get_profile(profile), "profile read failed");
+        Ok(match read.await {
+            Err(error) if is_not_found(&error) => ModelUnusable::ProfileRemoved,
+            Err(error) => return Err(error),
+            Ok(profile) => match profile.parts().secret {
+                SecretState::None
+                    if profile.parts().provider.kind() == ProviderKind::OpenRouter =>
+                {
+                    ModelUnusable::SecretMissing
+                }
+                SecretState::None | SecretState::Set(_) => ModelUnusable::InvalidProfile,
+            },
+        })
+    }
+
     async fn provider(
         &self,
         profile: &ModelProfile,
@@ -245,6 +263,33 @@ impl ModelResolver for Resolver {
     ) -> BoxFuture<'_, Result<Option<ResolvedModel>, session_runtime::Error>> {
         Box::pin(async move {
             self.resolve_profile(profile).await.map_err(|source| {
+                error_base::translate(
+                    source,
+                    session_runtime::ErrorKind::Port,
+                    "model resolution failed",
+                )
+            })
+        })
+    }
+
+    /// Tells a removed profile, a missing key and a broken profile apart from a failure.
+    fn resolve_named<'a>(
+        &'a self,
+        model: &'a ModelChoice,
+    ) -> BoxFuture<'a, Result<NamedModel, session_runtime::Error>> {
+        Box::pin(async move {
+            let named = match self.resolve_profile(Some(model.profile_id)).await {
+                Ok(Some(found)) => Ok(NamedModel::of(model, Some(found))),
+                Ok(None) => self
+                    .unusable(model.profile_id)
+                    .await
+                    .map(NamedModel::Unusable),
+                Err(error) if error.kind() == ErrorKind::MissingActiveSecret => {
+                    Ok(NamedModel::Unusable(ModelUnusable::SecretMissing))
+                }
+                Err(error) => Err(error),
+            };
+            named.map_err(|source| {
                 error_base::translate(
                     source,
                     session_runtime::ErrorKind::Port,

@@ -1,7 +1,7 @@
 //! The per-master attention feed and the notifications derived from it.
 use crate::prelude::*;
 
-use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, TurnId};
+use id_base::{ApprovalId, ItemId, PlanId, ProjectId, SessionId, SummaryChoiceId, TurnId};
 use time_base::Timestamp;
 
 use super::codes::{ApprovalState, Effects, FailureClass};
@@ -30,6 +30,15 @@ pub enum AttentionState {
         turn: Option<TurnId>,
         /// Its title.
         title: String,
+    },
+    /// A summary waits until somebody chooses the model that writes it.
+    AwaitingChoice {
+        /// The question.
+        choice: SummaryChoiceId,
+        /// The model that read the conversation last.
+        old_model: String,
+        /// The model it does not fit.
+        new_model: String,
     },
     /// A turn finished.
     TurnFinished {
@@ -119,6 +128,15 @@ pub enum NotifyKind {
         plan: PlanId,
         /// Its title.
         title: String,
+    },
+    /// A summary waits until somebody chooses the model that writes it.
+    AwaitingChoice {
+        /// The question.
+        choice: SummaryChoiceId,
+        /// The model that read the conversation last.
+        old_model: String,
+        /// The model it does not fit.
+        new_model: String,
     },
     /// A turn finished.
     TurnFinished {

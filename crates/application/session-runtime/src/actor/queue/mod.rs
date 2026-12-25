@@ -85,6 +85,9 @@ impl SessionActor {
             builder.register_blob(blob);
         }
         builder.queue_all(mutations);
+        builder
+            .withdraw_gone_choice(by, &mut self.ids)
+            .map_err(|source| Error::session(source, "question not withdrawn"))?;
         builder.idempotency(idempotency_record(
             reference,
             edit_kind(&command),
@@ -97,9 +100,8 @@ impl SessionActor {
             .map_err(|source| Error::session(source, "queue edit planning failed"))?;
         let receipt = self.commit(planned).await?;
         // The head, its overrides or its payload may have changed: admit afresh.
-        if self.admission.is_some() {
-            self.admission = None;
-        }
+        self.admission = None;
+        self.asked_for = None;
         Ok(Edited {
             item: self.item_now(item_id).await?,
             queue_change_seq: receipt.change_seqs.last().copied().unwrap_or_default(),

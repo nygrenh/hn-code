@@ -268,6 +268,7 @@ pub(crate) fn approval_count(
                 | SessionStatus::RUNNING
                 | SessionStatus::ERROR
                 | SessionStatus::AWAITING_APPROVAL
+                | SessionStatus::AWAITING_CHOICE
         ) && status != SessionStatus::AWAITING_APPROVAL
             && count > 0)
     {

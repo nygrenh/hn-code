@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 use std::num::NonZeroU32;
 
-use id_base::ApprovalId;
+use id_base::{ApprovalId, SummaryChoiceId};
 
 text_newtype!(
     /// A session title; empty until one is set.
@@ -40,6 +40,8 @@ pub enum SessionStatus {
     Running,
     /// The oldest pending approval and total number of pending approvals.
     AwaitingApproval(ApprovalId, NonZeroU32),
+    /// A summary waits until somebody chooses the model that writes it.
+    AwaitingChoice(SummaryChoiceId),
     /// The last terminal item failed or was interrupted.
     Error(SessionErrorReason),
 }
@@ -126,7 +128,20 @@ impl SessionStatus {
     pub const fn pending_approvals(self) -> u32 {
         match self {
             Self::AwaitingApproval(_, count) => count.get(),
-            Self::Idle | Self::Queued | Self::Running | Self::Error(_) => 0,
+            Self::Idle
+            | Self::Queued
+            | Self::Running
+            | Self::AwaitingChoice(_)
+            | Self::Error(_) => 0,
+        }
+    }
+
+    /// Returns the open question which model writes a summary, if any.
+    #[must_use]
+    pub const fn open_choice(self) -> Option<SummaryChoiceId> {
+        match self {
+            Self::AwaitingChoice(id) => Some(id),
+            _ => None,
         }
     }
 }

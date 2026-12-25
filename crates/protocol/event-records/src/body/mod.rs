@@ -13,6 +13,7 @@ use crate::{
 
 pub use context::{
     ContextRootCreated, ContextRootSelected, ContextSummaryFailed, ContextSummaryStarted,
+    SummaryChoiceAsked, SummaryChoiceResolved,
 };
 pub use control::{Recovered, StopApplied, StopRequested};
 pub use plan::{PlanDecided, PlanProposed};
@@ -187,6 +188,8 @@ event_registry! {
     ContextSummaryFailed = CONTEXT_SUMMARY_FAILED, 0x0501, NonCritical;
     ContextRootCreated = CONTEXT_ROOT_CREATED, 0x0502, Critical;
     ContextRootSelected = CONTEXT_ROOT_SELECTED, 0x0503, Critical;
+    SummaryChoiceAsked = SUMMARY_CHOICE_ASKED, 0x0504, NonCritical;
+    SummaryChoiceResolved = SUMMARY_CHOICE_RESOLVED, 0x0505, NonCritical;
     PlanProposed = PLAN_PROPOSED, 0x0600, NonCritical;
     PlanDecided = PLAN_DECIDED, 0x0601, NonCritical;
 }

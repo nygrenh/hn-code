@@ -22,6 +22,7 @@ use work_queue::{
     WorkItem,
 };
 
+pub(crate) use choice::{summary_choice_end, summary_choice_info, summary_choice_responded};
 pub(crate) use detail::{approval_summary, attention_entry, session_detail, tool_effect};
 pub(crate) use environment::{environment_source, project_environment};
 pub(crate) use models::{model_info, model_page, model_page_token};
@@ -33,6 +34,7 @@ pub(crate) use scratch::{scratch_chunk, scratch_entry};
 pub(crate) use script::{children_page, open_script, scripts_page, tool_args};
 pub(crate) use usage::context_usage;
 
+mod choice;
 mod detail;
 mod environment;
 mod models;
@@ -115,6 +117,7 @@ pub(crate) fn session_status(status: catalog::SessionStatus) -> SessionStatus {
         catalog::SessionStatus::Queued => SessionStatus::QUEUED,
         catalog::SessionStatus::Running => SessionStatus::RUNNING,
         catalog::SessionStatus::AwaitingApproval(..) => SessionStatus::AWAITING_APPROVAL,
+        catalog::SessionStatus::AwaitingChoice(_) => SessionStatus::AWAITING_CHOICE,
         catalog::SessionStatus::Error(_) => SessionStatus::ERROR,
     }
 }
@@ -125,6 +128,7 @@ pub(crate) const fn live_status(status: session::SessionStatus) -> SessionStatus
         session::SessionStatus::Queued => SessionStatus::QUEUED,
         session::SessionStatus::Running => SessionStatus::RUNNING,
         session::SessionStatus::AwaitingApproval => SessionStatus::AWAITING_APPROVAL,
+        session::SessionStatus::AwaitingChoice => SessionStatus::AWAITING_CHOICE,
         session::SessionStatus::Error(_) => SessionStatus::ERROR,
     }
 }

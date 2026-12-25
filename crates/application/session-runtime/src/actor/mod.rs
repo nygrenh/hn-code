@@ -7,13 +7,13 @@ use event_records::{self as records, EventBody, EventKind};
 use runtime_base::CancellationToken;
 use session::{
     CommitReceipt, Lease, PlannedCommit, Session, SessionCommit, SessionDb, SessionKey,
-    re_exports::{ApprovalId, Timestamp},
+    re_exports::{ApprovalId, ItemId, Timestamp},
 };
 use tokio::{sync::mpsc, time::timeout};
 use work_queue::Actor;
 
 use crate::{
-    ActorConfig, ApprovalNotice, SessionPorts, TurnEndNotice, WaitingPlan,
+    ActorConfig, ApprovalNotice, SessionPorts, TurnEndNotice,
     active_slot::ActiveSlot,
     context_usage::UsageFeed,
     handle::{Control, Work},
@@ -21,7 +21,7 @@ use crate::{
     live::Live,
     port::ChildMessage,
     project_folder::FolderLock,
-    publish::Publisher,
+    publish::{Publisher, Waiting},
 };
 
 use approval::Waiter;
@@ -33,6 +33,7 @@ use workspace::WorkspaceJob;
 mod approval;
 mod archive;
 mod background;
+mod choice;
 mod close;
 mod collect;
 mod control;
@@ -81,6 +82,8 @@ pub struct SessionActor {
     job: Option<WorkspaceJob>,
     background: Option<BackgroundJob>,
     admission: Option<Admission>,
+    /// The item whose summary waits for an answer; `None` when that must be checked again.
+    asked_for: Option<ItemId>,
     /// `session-active`; every running or admitted item holds its own share.
     active: ActiveSlot,
     approvals: BTreeMap<ApprovalId, Waiter>,
@@ -154,11 +157,12 @@ impl SessionActor {
             self.wake_approval(resolved);
         }
         if let Some(summary) = self.session.summary() {
-            let waiting = self.session.waiting_plan().map(WaitingPlan::from);
+            let waiting = Waiting::of(&self.session);
             self.publisher
                 .committed(summary, waiting, last, decoded.approvals);
         }
         if decoded.context_moved {
+            self.asked_for = None;
             self.measure_usage()?;
         }
         Ok(receipt)
